@@ -56,6 +56,18 @@ pub struct DeployMod {
     pub target: DeployTarget,
 }
 
+/// A file Hearth writes itself, such as Cyberpunk's `modlist.txt`.
+///
+/// Applied after mod files, so it wins that path. It is not a mod conflict.
+/// `source` must be a file outside the game folder; its parent is the staging
+/// root the deployer links from.
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratedFile {
+    pub rel_path: PathBuf,
+    pub target: DeployTarget,
+    pub source: PathBuf,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DeployInput {
     pub game_root: PathBuf,
@@ -63,6 +75,9 @@ pub struct DeployInput {
     pub mod_dir: PathBuf,
     /// Enabled mods in order from lowest to highest priority.
     pub mods: Vec<DeployMod>,
+    /// Manager-owned files. Omitted entries are removed on the next deploy
+    /// when Hearth still owns them.
+    pub generated: Vec<GeneratedFile>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -320,6 +335,11 @@ pub fn plan(input: &DeployInput) -> Result<DeployPlan> {
                 .or_insert((file, Vec::new()));
         }
     }
+    for item in &input.generated {
+        let file = generated_file(item, &game_root)?;
+        let target = u8::from(file.target == DeployTarget::ModDir);
+        candidates.insert((target, key(&file.rel_path)), (file, Vec::new()));
+    }
     let mut plan = DeployPlan {
         game_root,
         mod_dir: mod_dir.into(),
@@ -328,7 +348,7 @@ pub fn plan(input: &DeployInput) -> Result<DeployPlan> {
     };
     for ((_, path), (file, mut losers)) in candidates {
         losers.retain(|id| *id != file.mod_id);
-        if !losers.is_empty() {
+        if !losers.is_empty() && file.mod_id != ModId::MIN {
             plan.conflicts.push(ConflictWinner {
                 path,
                 winner: file.mod_id,
@@ -355,6 +375,30 @@ pub fn plan(input: &DeployInput) -> Result<DeployPlan> {
         }
     }
     Ok(plan)
+}
+
+fn generated_file(item: &GeneratedFile, game_root: &Path) -> Result<PlannedFile> {
+    validate_relative(&item.rel_path)?;
+    let source = fs::canonicalize(&item.source).map_err(|error| io(&item.source, error))?;
+    let info = fs::symlink_metadata(&source).map_err(|error| io(&source, error))?;
+    if filesystem::reparse(&info) || !info.is_file() {
+        return Err(DeployError::UnsafePath(source));
+    }
+    if source.starts_with(game_root) || game_root.starts_with(&source) {
+        return Err(DeployError::UnsafePath(source));
+    }
+    let staging_root = source
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| DeployError::UnsafePath(source.clone()))?
+        .to_path_buf();
+    Ok(PlannedFile {
+        rel_path: item.rel_path.clone(),
+        target: item.target,
+        mod_id: ModId::MIN,
+        source,
+        staging_root,
+    })
 }
 
 fn staged_files(item: &DeployMod, game_root: &Path) -> Result<BTreeMap<String, PlannedFile>> {

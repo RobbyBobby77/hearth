@@ -36,6 +36,7 @@ impl Fixture {
             game_root: self.root.clone(),
             mod_dir: "Data".into(),
             mods,
+            generated: Vec::new(),
         })
         .unwrap()
     }
@@ -712,7 +713,8 @@ fn rejects_cross_target_destinations_that_alias() {
         plan(&DeployInput {
             game_root: f.root.clone(),
             mod_dir: "Data".into(),
-            mods: vec![data, root]
+            mods: vec![data, root],
+            generated: Vec::new(),
         }),
         Err(DeployError::PathCollision(_))
     ));
@@ -728,4 +730,98 @@ fn parallel_jobs_can_remove_links_to_the_same_file() {
     }
     let manifest = f.deploy(&f.plan(vec![a]), None);
     assert_eq!(f.purge(&manifest).removed.len(), 17);
+}
+
+fn modlist(temp: &Path, text: &str) -> GeneratedFile {
+    let source = temp.join("generated").join("modlist.txt");
+    // A new inode: rewriting a hardlinked source would change the game file.
+    if source.exists() {
+        fs::remove_file(&source).unwrap();
+    }
+    write(&source, text);
+    GeneratedFile {
+        rel_path: PathBuf::from("archive/pc/mod/modlist.txt"),
+        target: DeployTarget::ModDir,
+        source,
+    }
+}
+
+#[test]
+fn generated_modlist_round_trip_owns_removes_and_preserves() {
+    let f = Fixture::new();
+    let rel = PathBuf::from("archive").join("pc").join("mod").join("modlist.txt");
+    let dest = f.root.join(&rel);
+    let shipped = f.staged(1, &[("archive/pc/mod/modlist.txt", "from a mod"), ("archive/pc/mod/Clothes.archive", "archive")]);
+    let input = |generated: Vec<GeneratedFile>, mods: Vec<DeployMod>| DeployInput {
+        game_root: f.root.clone(),
+        mod_dir: PathBuf::new(),
+        mods,
+        generated,
+    };
+
+    let first = plan(&input(vec![modlist(f.temp.path(), "Zebra.archive\r\nAlpha.archive")], vec![shipped.clone()])).unwrap();
+    assert!(first.conflicts().is_empty());
+    assert_eq!(first.winners().iter().find(|file| file.rel_path == rel).unwrap().mod_id, ModId::MIN);
+    let manifest = f.deploy(&first, None);
+    assert_eq!(read(&dest), "Zebra.archive\r\nAlpha.archive");
+    assert_eq!(read(&f.root.join("archive/pc/mod/Clothes.archive")), "archive");
+
+    let updated = plan(&input(vec![modlist(f.temp.path(), "Alpha.archive\r\nZebra.archive")], vec![shipped.clone()])).unwrap();
+    let manifest = f.deploy(&updated, Some(&manifest));
+    assert_eq!(read(&dest), "Alpha.archive\r\nZebra.archive");
+
+    let without = plan(&input(Vec::new(), vec![shipped])).unwrap();
+    let manifest = f.deploy(&without, Some(&manifest));
+    assert_eq!(read(&dest), "from a mod");
+    assert_eq!(manifest.files().find(|file| file.rel_path == rel).unwrap().mod_id, 1);
+
+    let owned = plan(&input(vec![modlist(f.temp.path(), "Zebra.archive")], vec![])).unwrap();
+    let manifest = f.deploy(&owned, Some(&manifest));
+    assert_eq!(read(&dest), "Zebra.archive");
+    write(&dest, "edited by the user");
+    let again = plan(&input(vec![modlist(f.temp.path(), "Alpha.archive")], vec![])).unwrap();
+    let manifest = f.deploy(&again, Some(&manifest));
+    assert_eq!(read(&dest), "edited by the user");
+    assert_eq!(manifest.preserved().collect::<Vec<_>>(), [rel.as_path()]);
+    let report = f.purge(&manifest);
+    assert_eq!(read(&dest), "edited by the user");
+    assert!(report.preserved.iter().any(|path| path == &rel));
+
+    let f = Fixture::new();
+    let dest = f.root.join(&rel);
+    write(&dest, "the player's list");
+    let owned = plan(&DeployInput {
+        game_root: f.root.clone(),
+        mod_dir: PathBuf::new(),
+        mods: vec![],
+        generated: vec![modlist(f.temp.path(), "managed")],
+    })
+    .unwrap();
+    let manifest = f.deploy(&owned, None);
+    assert_eq!(read(&dest), "managed");
+    let report = f.purge(&manifest);
+    assert_eq!(read(&dest), "the player's list");
+    assert!(report.restored.iter().any(|path| path == &rel));
+
+    let f = Fixture::new();
+    let dest = f.root.join(&rel);
+    let owned = plan(&DeployInput {
+        game_root: f.root.clone(),
+        mod_dir: PathBuf::new(),
+        mods: vec![],
+        generated: vec![modlist(f.temp.path(), "managed")],
+    })
+    .unwrap();
+    let manifest = f.deploy(&owned, None);
+    assert_eq!(read(&dest), "managed");
+    let cleared = plan(&DeployInput {
+        game_root: f.root.clone(),
+        mod_dir: PathBuf::new(),
+        mods: vec![],
+        generated: vec![],
+    })
+    .unwrap();
+    let manifest = f.deploy(&cleared, Some(&manifest));
+    assert!(!dest.exists());
+    assert_eq!(manifest.files().count(), 0);
 }
