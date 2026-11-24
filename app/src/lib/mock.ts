@@ -124,6 +124,23 @@ const state: AppState = {
 
 const lastDeploy = new Map([["skyrimse", Math.floor(Date.now() / 1000) - 7200]]);
 
+const previewGame = (globalThis as { __HEARTH_GAME?: string }).__HEARTH_GAME;
+if (previewGame) {
+  const chosen = state.games.find((game) => game.id === previewGame);
+  if (chosen) {
+    const found = chosen.detected[0];
+    Object.assign(chosen, {
+      managed: true,
+      path: found?.path ?? "D:\\Games\\Example",
+      store: found?.store ?? "steam",
+      profiles: [{ id: 1, name: "Default" }],
+      activeProfile: 1,
+      stagingDir: `D:\\Hearth\\mods\\${chosen.id}`,
+    });
+    state.activeGame = chosen.id;
+  }
+}
+
 if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
   const fallout = state.games.find((game) => game.id === "fallout4")!;
   Object.assign(fallout, {
@@ -206,6 +223,50 @@ const pluginNames = [
   ["Lux - Orbis.esp", false, true, false],
   ["RaceMenu.esp", false, false, false],
 ] as const;
+
+let cyberpunkArchives: PluginView[] = [
+  {
+    key: "AlphaClothes.archive",
+    name: "AlphaClothes.archive",
+    group: "Alpha Clothes",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "1",
+    overrides: [{ name: "Zebra Clothes", count: 12 }],
+  },
+  {
+    key: "BetterLights.archive",
+    name: "BetterLights.archive",
+    group: "Better Lights",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "2",
+    unreadable: true,
+  },
+  {
+    key: "ZebraClothes.archive",
+    name: "ZebraClothes.archive",
+    group: "Zebra Clothes",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "3",
+  },
+];
 
 let plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
   name,
@@ -425,6 +486,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [] };
     }
     case "list_plugins":
+      if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);
       return state.activeGame === "skyrimse" ? structuredClone(plugins) : [];
     case "set_plugin_active":
       plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
@@ -432,6 +494,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return structuredClone(plugins);
     case "set_plugin_order": {
       const order = args.names as string[];
+      if (state.activeGame === "cyberpunk2077") {
+        cyberpunkArchives = order.map((n) => cyberpunkArchives.find((p) => (p.key ?? p.name) === n)!);
+        cyberpunkArchives.forEach((p, i) => (p.loadIndex = String(i + 1)));
+        return structuredClone(cyberpunkArchives);
+      }
       plugins = order.map((n) => plugins.find((p) => p.name === n)!);
       reindex();
       return structuredClone(plugins);

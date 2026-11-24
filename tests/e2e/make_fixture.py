@@ -121,6 +121,20 @@ def main():
     print(out)
 
 
+def red_archive(hashes):
+    """Tiny RED4 .archive: 40-byte header, customDataLength 0, then the file table.
+
+    Matches WolvenKit's ArchiveWriter at tag 8.6. Each record is a NameHash64
+    plus 48 zero bytes. Tests share a hash so load order has a real conflict.
+    """
+    count = len(hashes)
+    index_pos = 44
+    index = struct.pack("<IIQIII", 8, count * 56, 0, count, 0, 0)
+    index += b"".join(struct.pack("<Q", value) + bytes(48) for value in hashes)
+    header = struct.pack("<4sIQIQIQ", b"RDAR", 12, index_pos, len(index), 0, 0, index_pos + len(index))
+    return header + struct.pack("<I", 0) + index
+
+
 def make_cyberpunk(out: Path):
     """A fake Cyberpunk 2077 install plus one archive per common mod type."""
     game = out / "game" / "Cyberpunk 2077"
@@ -129,6 +143,8 @@ def make_cyberpunk(out: Path):
     cp = out / "archives" / "cyberpunk"
     cp.mkdir(parents=True)
     write_zip(cp / "Better Lights-1234-1-0-1700000002.zip", {"BetterLights.archive": b"RDAR archive"})
+    write_zip(cp / "Alpha Clothes-9-1-0-1700000003.zip", {"AlphaClothes.archive": red_archive([1, 100])})
+    write_zip(cp / "Zebra Clothes-8-1-0-1700000004.zip", {"ZebraClothes.archive": red_archive([1, 200])})
     write_zip(cp / "Hotkeys CET.zip", {
         "HotkeysMod/init.lua": b"print('hotkeys')",
         "HotkeysMod/config.json": b"{}",

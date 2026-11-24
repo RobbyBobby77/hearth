@@ -125,6 +125,17 @@ pub struct BrowserGuide {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArchiveOverrideView {
+    pub name: String,
+    pub count: u64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -137,6 +148,15 @@ pub struct PluginView {
     pub missing_masters: Vec<String>,
     pub locked: bool,
     pub load_index: Option<String>,
+    /// Cyberpunk: the mod that shipped this archive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Cyberpunk: later mods whose resources this archive wins.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<ArchiveOverrideView>,
+    /// Cyberpunk: the file is listed, but its table could not be read.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unreadable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

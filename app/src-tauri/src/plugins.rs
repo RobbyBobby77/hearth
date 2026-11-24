@@ -72,6 +72,9 @@ fn views(entries: Vec<PluginEntry>) -> Vec<PluginView> {
                 missing_masters: p.missing_masters,
                 locked: p.locked,
                 load_index,
+                group: None,
+                overrides: Vec::new(),
+                unreadable: false,
             }
         })
         .collect()
@@ -115,12 +118,20 @@ pub async fn list_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
     if active.def.family == GameFamily::BaldursGate3 {
         return blocking(move || crate::baldurs_gate_3::load(&active)).await;
     }
+    if active.def.family == GameFamily::RedEngine {
+        let ctx = ctx.inner().clone();
+        return blocking(move || crate::cyberpunk::list(&ctx, &active)).await;
+    }
     with_manager(ctx.inner().clone(), |pm| Ok(views(pm.load()?))).await
 }
 
 #[tauri::command]
 pub async fn set_plugin_active(ctx: State<'_, Ctx>, name: String, active: bool) -> CmdResult<Vec<PluginView>> {
     let game = ctx.active()?;
+    if game.def.family == GameFamily::RedEngine {
+        let _ = (name, active);
+        return Err(CmdError::user("Enable or disable the mod. Cyberpunk archives don't switch on one by one."));
+    }
     if game.def.family == GameFamily::BaldursGate3 {
         let _guard = ctx.deploy_lock.lock().await;
         let entries = blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_active(inventory, &name, active))).await?;
@@ -137,6 +148,18 @@ pub async fn set_plugin_active(ctx: State<'_, Ctx>, name: String, active: bool) 
 #[tauri::command]
 pub async fn set_plugin_order(ctx: State<'_, Ctx>, names: Vec<String>) -> CmdResult<Vec<PluginView>> {
     let game = ctx.active()?;
+    if game.def.family == GameFamily::RedEngine {
+        let _guard = ctx.deploy_lock.lock().await;
+        let ctx = ctx.inner().clone();
+        blocking({
+            let ctx = ctx.clone();
+            let game = game.clone();
+            move || crate::cyberpunk::store_user_order(&ctx, &game, &names)
+        })
+        .await?;
+        crate::deploy::run_locked(&ctx, &game, None).await?;
+        return blocking(move || crate::cyberpunk::list(&ctx, &game)).await;
+    }
     if game.def.family == GameFamily::BaldursGate3 {
         let _guard = ctx.deploy_lock.lock().await;
         return blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_order(inventory, &names))).await;
@@ -199,6 +222,9 @@ pub async fn sort(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
 }
 
 pub async fn sort_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>> {
+    if active.def.family == GameFamily::RedEngine {
+        return Err(CmdError::user("Drag Cyberpunk archives on the Load order page. The first one to load wins."));
+    }
     let list = masterlist(&ctx, &active.def.id.to_string()).await;
     with_game_mutation(ctx, active, move |pm| {
         match pm.sort(list.as_deref()) {

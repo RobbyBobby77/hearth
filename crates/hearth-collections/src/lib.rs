@@ -64,6 +64,9 @@ pub struct InstallPlan {
     pub plugin_rules: Vec<PluginRule>,
     pub mod_rules: Vec<ModRule>,
     pub warnings: Vec<PlanWarning>,
+    /// Cyberpunk `archive/pc/mod` file names. `None` when the manifest has no
+    /// `archiveLoadOrder`, so applying the plan must not clear a saved order.
+    pub archive_order: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +213,7 @@ pub fn plan(
             .collect(),
         mod_rules: manifest.mod_rules.clone(),
         warnings,
+        archive_order: manifest.archive_load_order.clone(),
     })
 }
 

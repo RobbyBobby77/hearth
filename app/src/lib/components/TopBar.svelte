@@ -36,8 +36,8 @@
   let newProfile = $state<string | null>(null);
   let maximized = $state(false);
 
-  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "baldurs_gate3"];
+  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3, archives for Cyberpunk).
+  const LOAD_ORDER_FAMILIES = ["bethesda", "baldurs_gate3", "red_engine"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
     { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },

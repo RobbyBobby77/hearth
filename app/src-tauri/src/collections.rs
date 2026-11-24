@@ -741,7 +741,7 @@ fn fail_session(ctx: &Ctx, id: &str, title: &str, error: CmdError) {
 /// Puts the collection's mods in the author's order (after the user's other
 /// mods), enables them, deploys, then sets the load order.
 async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
-    let Some((order, plugins)) = with_running(ctx, id, |s| {
+    let Some((order, plugins, archive_order)) = with_running(ctx, id, |s| {
         let by_key: HashMap<&str, ModId> =
             s.items.iter().filter_map(|i| Some((i.key.as_str(), i.installed_mod?))).collect();
         let order: Vec<ModId> = s.plan.mod_order.iter().filter_map(|k| by_key.get(k.0.as_str()).copied()).collect();
@@ -753,7 +753,7 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
                     order.push(m);
                 }
         }
-        (order, s.plan.plugins.clone())
+        (order, s.plan.plugins.clone(), s.plan.archive_order.clone())
     }) else {
         return Ok(());
     };
@@ -768,6 +768,11 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
             store.set_profile_mod(&row)?;
         }
         store.reorder_profile(active.profile, &full)?;
+    }
+    if active.def.family == GameFamily::RedEngine
+        && let Some(names) = archive_order.as_ref()
+    {
+        crate::cyberpunk::store_explicit_order(ctx, active.profile, names)?;
     }
     crate::deploy::run_for(ctx.clone(), active.clone()).await?;
 

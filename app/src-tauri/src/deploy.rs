@@ -56,6 +56,7 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecor
         game_root: active.install.path.clone(),
         mod_dir: PathBuf::from(&active.def.mod_dir),
         mods: deploy_mods,
+        generated: Vec::new(),
     })
 }
 
@@ -79,7 +80,7 @@ fn locations(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>)
     Ok(vec![
         location,
         Location {
-            input: DeployInput { game_root: mod_root, mod_dir: PathBuf::new(), mods },
+            input: DeployInput { game_root: mod_root, mod_dir: PathBuf::new(), mods, generated: Vec::new() },
             manifest: manifest_path(ctx, name, true),
             backups: backups.join("external-mods"),
             external: true,
@@ -130,6 +131,8 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
     let locations = locations(ctx, active, replacement)?;
     let ctx2 = ctx.clone();
     let family = active.def.family;
+    let profile = active.profile;
+    let modlist_dir = ctx.paths.temp().join(active.def.id.as_str());
     let started = Instant::now();
 
     let (summary, added, conflicts) = blocking(move || {
@@ -139,8 +142,20 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
         let mut copied = 0;
         let mut conflicts = HashMap::new();
         let mut preserved = Vec::new();
-        for location in locations {
+        for mut location in locations {
             let previous = location.manifest.is_file().then(|| Manifest::load(&location.manifest)).transpose()?;
+            if family == GameFamily::RedEngine && !location.external
+                && let Some(file) = crate::cyberpunk::modlist_file(
+                    &ctx2,
+                    profile,
+                    &location.input.game_root,
+                    &modlist_dir,
+                    &location.input.mods,
+                    previous.as_ref(),
+                )?
+            {
+                location.input.generated.push(file);
+            }
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
                 && !hearth_deploy::has_state(&location.backups)
@@ -215,6 +230,9 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
     }
 
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
+    if active.def.family == GameFamily::RedEngine {
+        ctx.emit("plugins-changed", ());
+    }
     if replacement.is_none() {
         let c = ctx.clone();
         tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });

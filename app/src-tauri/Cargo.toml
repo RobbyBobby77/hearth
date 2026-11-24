@@ -22,6 +22,7 @@ hearth-download = { path = "../../crates/hearth-download" }
 hearth-install = { path = "../../crates/hearth-install" }
 hearth-deploy = { path = "../../crates/hearth-deploy" }
 hearth-plugins = { path = "../../crates/hearth-plugins" }
+hearth-redarchive = { path = "../../crates/hearth-redarchive" }
 hearth-collections = { path = "../../crates/hearth-collections" }
 hearth-health = { path = "../../crates/hearth-health" }
 
