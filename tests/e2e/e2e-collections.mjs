@@ -256,7 +256,7 @@ await fetch(`${MOCK}/__set?updates=1&collectionUpdate=1`);
 await hearth(() => (window.__hearth.view = "mods"));
 await page.getByRole("button", { name: "Check for updates" }).click();
 await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
-const updatesTab = page.getByRole("tab", { name: "Updates (1)" });
+const updatesTab = page.getByRole("button", { name: "Updates (1)" });
 await updatesTab.click();
 const newerArmor = page.getByRole("button", { name: "Newer version for Better Armor" });
 check(await newerArmor.isVisible() && await page.getByText("In collections", { exact: true }).isVisible(),

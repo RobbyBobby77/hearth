@@ -63,9 +63,10 @@ const tabs = await text('nav[aria-label="Main"] button');
 const nav = page.getByRole("navigation", { name: "Main" });
 check(["Games", "Mods", "Collections", "Load order", "Downloads"].every((t) => tabs.includes(t)) || (await nav.getByRole("button").count()) === 6,
   "top bar shows the navigation once a game is set up");
-await page.locator('nav[aria-label="Main"] button[title="Downloads"]').click();
+await nav.getByRole("button", { name: /^Downloads\b/ }).click();
 check(await hearth(() => window.__hearth.view === "downloads"), "top bar tabs switch pages");
-check(await nav.getByRole("button").first().getAttribute("title") === "Games", "Games is the first tab");
+check(await nav.getByRole("button").first().and(nav.getByRole("button", { name: "Games", exact: true })).count() === 1,
+  "Games is the first tab");
 await nav.getByRole("button", { name: "Games" }).click();
 const tile = page.getByRole("article", { name: "Skyrim Special Edition" });
 check(await tile.getByText("Active", { exact: true }).isVisible(), "Games shows the managed game as active");
@@ -73,7 +74,7 @@ await tile.getByText("0 of 0 mods enabled").waitFor();
 check(await tile.getByText("Never deployed").isVisible(), "Games shows the new game's mod and deployment details");
 await tile.getByRole("button", { name: "Mods", exact: true }).click();
 await page.waitForFunction(() => window.__hearth.view === "mods");
-check(await nav.getByRole("button", { name: "Mods", exact: true }).getAttribute("aria-current") === "page",
+check(await nav.getByRole("button", { name: /^Mods\b/ }).getAttribute("aria-current") === "page",
   "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
@@ -204,13 +205,13 @@ await hearth(() => {
 });
 await waitIdle();
 const before = await updateMods();
-await nav.getByRole("button", { name: "Mods", exact: true }).click();
+await nav.getByRole("button", { name: /^Mods\b/ }).click();
 const checkUpdates = async () => {
   await page.getByRole("button", { name: "Check for updates" }).click();
   await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
 };
 await checkUpdates();
-await page.getByRole("tab", { name: "Updates (0)" }).waitFor();
+await page.getByRole("button", { name: "Updates (0)" }).waitFor();
 const filesRoute = "/v1/games/skyrimspecialedition/mods/4444/files.json";
 const feedRoute = "/v1/games/skyrimspecialedition/mods/updated.json";
 const beforeCheck = await fetch(`${mock}/__requests`).then((r) => r.json());
@@ -222,11 +223,12 @@ check(afterCheck[filesRoute] === beforeCheck[filesRoute] && afterCheck[feedRoute
 await fetch(`${mock}/__set?updates=1`);
 await checkUpdates();
 await page.getByRole("button", { name: "Update Woven Banners" }).waitFor();
-const updatesTab = page.getByRole("tab", { name: "Updates (2)" });
+const updatesTab = page.getByRole("button", { name: "Updates (2)" });
 check(await updatesTab.isVisible(), "the Mods list shows two available Nexus updates");
 await shot("08-mod-updates");
 await updatesTab.click();
-check(await page.getByRole("option").count() === 2, "the Updates filter shows only mods with an update");
+check(await page.getByRole("group", { name: "Installed mods" }).getByRole("group").count() === 2,
+  "the Updates filter shows only mods with an update");
 await shot("08b-mod-updates-filtered");
 await fetch(`${mock}/__set?broken=1`);
 await page.getByRole("button", { name: "Update Woven Banners" }).click();

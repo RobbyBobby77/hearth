@@ -1,0 +1,192 @@
+// From the repository root, after npm ci in app and tests/e2e:
+// node tests/e2e/node_modules/playwright-core/cli.js install chromium
+// node tests/a11y/run.mjs
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromium } from "../e2e/node_modules/playwright-core/index.mjs";
+
+const require = createRequire(new URL("../e2e/package.json", import.meta.url));
+const axe = require.resolve("axe-core/axe.min.js");
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const temp = await mkdtemp(join(tmpdir(), "hearth-a11y-"));
+const buildArg = process.argv.find((arg) => arg.startsWith("--build="));
+const build = buildArg ? buildArg.slice("--build=".length) : join(temp, "build");
+const themes = ["ember", "frost", "moss", "dusk", "midnight", "light"];
+const views = {
+  mods: ["mods", "Mods"],
+  games: ["games", "Games"],
+  downloads: ["downloads", "Downloads"],
+  welcome: ["mods", "Welcome to Hearth", "window.__HEARTH_FIRST_RUN=true"],
+};
+
+let browser;
+try {
+  if (!buildArg) {
+    execFileSync(process.execPath, [join(repo, "app/node_modules/vite/bin/vite.js"), "build", "--outDir", build], {
+      cwd: join(repo, "app"),
+      env: { ...process.env, HEARTH_PREVIEW: "1" },
+      stdio: "inherit",
+    });
+  }
+  for (const [name, [view, , extra]] of Object.entries(views)) {
+    execFileSync(process.execPath, [join(repo, "tools/ui-preview/inline.mjs"), build, join(temp, name + ".html"), view, extra ?? ""]);
+  }
+
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
+  let pageError;
+  page.on("pageerror", (error) => { pageError ??= error; });
+  // Preview art is decorative and loaded from a CDN. Keep the test offline.
+  await page.route(/^https?:\/\//, (route) => route.abort());
+  const openView = async (name) => {
+    await page.goto(pathToFileURL(join(temp, name + ".html")).href);
+    await page.getByRole("heading", { name: views[name][1], exact: true }).waitFor({ timeout: 8000 }).catch((error) => {
+      throw pageError ?? error;
+    });
+  };
+  const focusIs = (locator) => locator.and(page.locator(":focus")).waitFor({ timeout: 5000 }).catch(async (error) => {
+    const active = await page.evaluate(() => {
+      const node = document.activeElement;
+      return [node?.tagName, node?.id, node?.getAttribute("aria-label")].filter(Boolean).join(" ");
+    });
+    throw new Error(`Expected focus on ${locator}. Active element: ${active}.`, { cause: pageError ?? error });
+  });
+  const press = (key) => page.keyboard.press(key);
+  let failures = 0;
+
+  for (const name of Object.keys(views)) {
+    await openView(name);
+    await page.addScriptTag({ path: axe });
+    for (const theme of themes) {
+      const violations = await page.evaluate(async (theme) => {
+        document.documentElement.dataset.theme = theme;
+        return (await window.axe.run()).violations.map(({ id, impact, nodes }) => ({
+          id, impact, targets: nodes.map((node) => node.target.join(" ")),
+        }));
+      }, theme);
+      const serious = violations.filter(({ impact }) => impact === "serious" || impact === "critical");
+      failures += serious.reduce((count, { targets }) => count + targets.length, 0);
+      const summary = violations.map(({ id, impact, targets }) => `${id} (${impact}, ${targets.length})`);
+      console.log(`${name}/${theme}: ${summary.join(", ") || "no violations"}`);
+      if (process.argv.includes("--verbose")) {
+        for (const { id, targets } of violations) console.log(`  ${id}: ${targets.join(", ")}`);
+      }
+    }
+  }
+  console.log(`Serious or critical element findings: ${failures}`);
+  if (failures) process.exitCode = 1;
+  if (!process.argv.includes("--audit-only")) {
+    await keyboardWalk();
+    console.log("Keyboard flows passed");
+  }
+
+  async function keyboardWalk() {
+    await openView("mods");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const mods = nav.getByRole("button", { name: /^Mods\b/ });
+    await mods.focus();
+    await press("ArrowLeft");
+    await focusIs(nav.getByRole("button", { name: "Games", exact: true }));
+    assert.equal(await mods.getAttribute("tabindex"), "-1");
+    await press("Enter");
+    await page.getByRole("heading", { name: "Games", exact: true }).waitFor();
+    await press("Control+6");
+    await page.getByRole("heading", { name: "Downloads", exact: true }).waitFor();
+    await focusIs(nav.getByRole("button", { name: /^Downloads\b/ }));
+    await press("Control+f");
+    const search = page.getByRole("textbox", { name: "Search mods" });
+    await focusIs(search);
+    await press("Control+2");
+    await focusIs(mods);
+    for (const theme of themes) {
+      assert.equal(await mods.evaluate((button, theme) => {
+        document.documentElement.dataset.theme = theme;
+        const styles = getComputedStyle(button);
+        return styles.outlineStyle === "solid" && styles.outlineWidth === "2px";
+      }, theme), true, `Keyboard focus outline in ${theme}`);
+    }
+    const game = page.locator('button[title="Switch game or profile"]');
+    await game.focus();
+    await press("Space");
+    const gameMenu = page.getByRole("menu", { name: "Games and profiles" });
+    await focusIs(gameMenu.getByRole("menuitem").first());
+    assert.deepEqual(await gameMenu.evaluate((menu) => {
+      const style = getComputedStyle(menu.parentElement);
+      return [style.animationName, style.transitionProperty];
+    }), ["none", "none"]);
+    await press("ArrowDown");
+    await focusIs(gameMenu.getByRole("menuitem").nth(1));
+    await press("Escape");
+    await gameMenu.waitFor({ state: "hidden" });
+    await focusIs(game);
+    await press("Enter");
+    await press("End");
+    await focusIs(gameMenu.getByRole("menuitem", { name: "New profile" }));
+    await press("Enter");
+    await focusIs(page.getByRole("textbox", { name: "Profile name" }));
+    await press("Escape");
+    await gameMenu.waitFor({ state: "hidden" });
+    await focusIs(game);
+
+    const rows = page.locator("[data-reorder-row]");
+    const id = await rows.first().getAttribute("id");
+    const first = page.locator(`#${id}`);
+    const toggle = first.getByRole("switch");
+    await first.focus();
+    await press("Tab");
+    await focusIs(toggle);
+    const checked = await toggle.getAttribute("aria-checked");
+    await press("Space");
+    await press("Alt+ArrowDown");
+    await page.locator("[data-reorder-row]").nth(1).and(first).waitFor();
+    await page.getByRole("status").filter({ hasText: /moved to position 2 of/ }).waitFor();
+    // The preview's void IPC response is undefined. Reordering re-reads the
+    // in-memory backend, so the switch state here confirms the toggle saved.
+    assert.notEqual(await toggle.getAttribute("aria-checked"), checked);
+    await focusIs(toggle);
+    await press("Alt+ArrowUp");
+    await page.locator("[data-reorder-row]").first().and(first).waitFor();
+    await page.getByRole("status").filter({ hasText: /moved to position 1 of/ }).waitFor();
+
+    const actions = first.getByRole("button", { name: /^Actions for / });
+    await actions.focus();
+    await press("Enter");
+    const menu = page.getByRole("menu", { name: /^Actions for / });
+    await focusIs(menu.getByRole("menuitem", { name: "Open folder" }));
+    await press("ArrowDown");
+    await focusIs(menu.getByRole("menuitem", { name: "Rename" }));
+    await press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Rename mod" });
+    const input = dialog.getByRole("textbox", { name: "Mod name" });
+    const save = dialog.getByRole("button", { name: "Save" });
+    await focusIs(input);
+    await press("Shift+Tab");
+    await focusIs(save);
+    await press("Tab");
+    await focusIs(input);
+    await press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await focusIs(actions);
+
+    await press("Control+1");
+    await page.getByRole("heading", { name: "Games", exact: true }).waitFor();
+    const options = page.getByRole("button", { name: /^More options for / }).first();
+    await options.focus();
+    await press("Space");
+    const optionsMenu = page.getByRole("menu", { name: /^More options for / });
+    await focusIs(optionsMenu.getByRole("menuitem", { name: "Open game folder" }));
+    await press("ArrowUp");
+    await focusIs(optionsMenu.getByRole("menuitem", { name: "Game settings" }));
+    await press("Escape");
+    await optionsMenu.waitFor({ state: "hidden" });
+    await focusIs(options);
+  }
+} finally {
+  await browser?.close();
+  await rm(temp, { recursive: true, force: true });
+}
