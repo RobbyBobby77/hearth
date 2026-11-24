@@ -2,7 +2,7 @@
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
 import { connectDesktop } from "./desktop.mjs";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -266,6 +266,71 @@ check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed
 const leftovers = fs.readdirSync(data).sort();
 check(JSON.stringify(leftovers) === JSON.stringify(["Dawnguard.esm", "Dragonborn.esm", "HearthFires.esm", "Skyrim.esm", "Update.esm", "textures"].sort()), `Data folder back to original contents (${leftovers})`);
 await shot("07-settings");
+
+// 11. Problem report: a redacted zip in the sandbox.
+check(await page.getByRole("button", { name: "Report a problem" }).isVisible(), "settings offers Report a problem");
+await page.getByRole("button", { name: "Report a problem" }).click();
+const reportDialog = page.getByRole("dialog", { name: "Report a problem" });
+await reportDialog.waitFor();
+check(
+  await page.getByText("Nothing personal is included: your Windows user name, folders and keys are removed.").isVisible(),
+  "report preview says personal details are removed",
+);
+check(await hearth(() => window.__hearth.modalOpen === true), "report preview hides the native browser");
+check(await reportDialog.getByRole("button", { name: "Save report" }).isVisible(), "report preview can save");
+await reportDialog.getByRole("button", { name: "Cancel" }).click();
+await page.waitForFunction(() => window.__hearth.report === null);
+
+const reportDir = path.join(fixture, "problem-report");
+fs.mkdirSync(reportDir, { recursive: true });
+const saved = await page.evaluate(async (directory) => {
+  return window.__TAURI_INTERNALS__.invoke("report_save", { directory, reveal: false });
+}, reportDir);
+const reportZip = saved?.path && fs.existsSync(saved.path) ? saved.path : "";
+check(reportZip.length > 0, "problem report zip exists");
+check(
+  reportZip.length > 0 && path.resolve(reportZip).toLowerCase().startsWith(path.resolve(reportDir).toLowerCase()),
+  "problem report zip is in the sandbox folder",
+);
+const unzipped = path.join(reportDir, "unzipped");
+fs.mkdirSync(unzipped, { recursive: true });
+if (reportZip) execFileSync("tar", ["-xf", reportZip, "-C", unzipped], { stdio: "pipe" });
+const readTree = (dir) => {
+  let names = [];
+  let text = "";
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = readTree(child);
+      names = names.concat(nested.names);
+      text += nested.text;
+    } else {
+      names.push(entry.name);
+      text += fs.readFileSync(child, "utf8");
+    }
+  }
+  return { names, text };
+};
+const report = readTree(unzipped);
+const version = await hearth(() => window.__hearth.state.version);
+check(report.text.includes(version), "report contains the Hearth version");
+check(
+  !report.names.some((name) => name.toLowerCase() === "downloads.json" || name.toLowerCase().endsWith(".db")),
+  "report leaves out downloads and the database",
+);
+const profile = (process.env.USERPROFILE ?? "").replace(/[\\/]+$/, "");
+const profileForms = [profile, profile.replaceAll("\\", "/"), encodeURIComponent(profile)].filter((form) => form.length > 3);
+const reportBlob = report.text.toLowerCase();
+check(
+  profileForms.every((form) => !reportBlob.includes(form.toLowerCase())),
+  "report omits the user profile path",
+);
+for (const [name, value] of Object.entries(process.env)) {
+  if (!name.startsWith("HEARTH_") || !value || value.length < 8) continue;
+  if (!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|KEYRING|API/i.test(name)) continue;
+  check(!report.text.includes(value), `report omits ${name}`);
+}
+
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_logout"));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
