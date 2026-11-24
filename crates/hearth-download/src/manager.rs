@@ -1,0 +1,1012 @@
+use crate::error::DownloadError;
+use crate::filename::choose_filename;
+use md5::{Digest, Md5};
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
+
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+const EVENT_BUFFER: usize = 256;
+
+/// Handle returned by [`DownloadManager::enqueue`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DownloadId(pub u64);
+
+impl std::fmt::Display for DownloadId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// What to fetch. `urls` are tried in order; later entries are mirrors.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DownloadRequest {
+    pub urls: Vec<String>,
+    pub dest_dir: PathBuf,
+    /// Used when the response has no `Content-Disposition` and the URL has no file name.
+    pub filename_hint: Option<String>,
+    /// Opaque metadata forwarded on [`DownloadInfo`] for the UI.
+    pub meta: serde_json::Value,
+}
+
+impl DownloadRequest {
+    pub fn new(urls: impl Into<Vec<String>>, dest_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            urls: urls.into(),
+            dest_dir: dest_dir.into(),
+            filename_hint: None,
+            meta: serde_json::Value::Null,
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.filename_hint = Some(hint.into());
+        self
+    }
+
+    pub fn meta(mut self, meta: serde_json::Value) -> Self {
+        self.meta = meta;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadState {
+    Queued,
+    Running,
+    Paused,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+/// Snapshot returned by [`DownloadManager::list`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DownloadInfo {
+    pub id: DownloadId,
+    pub urls: Vec<String>,
+    pub dest_dir: PathBuf,
+    pub filename: Option<String>,
+    pub state: DownloadState,
+    pub bytes_downloaded: u64,
+    pub total_bytes: Option<u64>,
+    /// Lowercase hex MD5 of the completed file. `None` until it finishes.
+    pub md5: Option<String>,
+    pub error: Option<String>,
+    pub meta: serde_json::Value,
+}
+
+/// Broadcast while a download moves. Progress is limited to about 5 events
+/// per second per download; the other variants are sent as they happen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DownloadEvent {
+    Queued {
+        id: DownloadId,
+    },
+    Started {
+        id: DownloadId,
+        filename: String,
+        total_bytes: Option<u64>,
+    },
+    Progress {
+        id: DownloadId,
+        bytes_downloaded: u64,
+        total_bytes: Option<u64>,
+    },
+    Paused {
+        id: DownloadId,
+        bytes_downloaded: u64,
+    },
+    Resumed {
+        id: DownloadId,
+        bytes_downloaded: u64,
+        total_bytes: Option<u64>,
+    },
+    Completed {
+        id: DownloadId,
+        path: PathBuf,
+        md5: String,
+        bytes: u64,
+    },
+    Failed {
+        id: DownloadId,
+        error: String,
+    },
+    Cancelled {
+        id: DownloadId,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Run,
+    Pause,
+    Cancel,
+}
+
+struct Item {
+    info: DownloadInfo,
+    command: watch::Sender<Command>,
+    part_path: Option<PathBuf>,
+}
+
+struct Inner {
+    client: reqwest::Client,
+    sem: Arc<Semaphore>,
+    next_id: AtomicU64,
+    items: Mutex<HashMap<DownloadId, Item>>,
+    events: broadcast::Sender<DownloadEvent>,
+}
+
+/// Concurrent HTTP downloader.
+///
+/// `enqueue` returns immediately and runs on the current tokio runtime.
+/// Bytes land in `<name>.part` and are renamed when the body is complete.
+/// Pause keeps the partial file; resume sends `Range` and continues.
+/// A server that answers `200` instead of `206` is treated as ignoring
+/// `Range`: the partial file is discarded and the body is written from the
+/// start. Cancel deletes the partial file. The MD5 is hashed as bytes are
+/// written (and the existing partial is hashed again on resume).
+///
+/// `max_concurrent` of `0` is treated as `1`.
+#[derive(Clone)]
+pub struct DownloadManager {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for DownloadManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let count = lock(&self.inner.items).len();
+        f.debug_struct("DownloadManager")
+            .field("downloads", &count)
+            .finish()
+    }
+}
+
+impl DownloadManager {
+    pub fn new(client: reqwest::Client, max_concurrent: usize) -> Self {
+        let slots = max_concurrent.max(1);
+        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        Self {
+            inner: Arc::new(Inner {
+                client,
+                sem: Arc::new(Semaphore::new(slots)),
+                next_id: AtomicU64::new(1),
+                items: Mutex::new(HashMap::new()),
+                events,
+            }),
+        }
+    }
+
+    /// Queue a download. Subscribe first if the `queued` event must be seen.
+    pub fn enqueue(&self, req: DownloadRequest) -> DownloadId {
+        let id = DownloadId(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+        let (command, watch_rx) = watch::channel(Command::Run);
+        let info = DownloadInfo {
+            id,
+            urls: req.urls.clone(),
+            dest_dir: req.dest_dir.clone(),
+            filename: None,
+            state: DownloadState::Queued,
+            bytes_downloaded: 0,
+            total_bytes: None,
+            md5: None,
+            error: None,
+            meta: req.meta.clone(),
+        };
+        lock(&self.inner.items).insert(
+            id,
+            Item {
+                info,
+                command,
+                part_path: None,
+            },
+        );
+        self.inner.emit(DownloadEvent::Queued { id });
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(async move {
+            worker(inner, id, req, watch_rx).await;
+        });
+        id
+    }
+
+    pub fn pause(&self, id: DownloadId) {
+        self.set_command(id, Command::Pause);
+    }
+
+    pub fn resume(&self, id: DownloadId) {
+        self.set_command(id, Command::Run);
+    }
+
+    pub fn cancel(&self, id: DownloadId) {
+        self.set_command(id, Command::Cancel);
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<DownloadEvent> {
+        self.inner.events.subscribe()
+    }
+
+    pub fn list(&self) -> Vec<DownloadInfo> {
+        let map = lock(&self.inner.items);
+        let mut infos: Vec<_> = map.values().map(|item| item.info.clone()).collect();
+        infos.sort_by_key(|info| info.id.0);
+        infos
+    }
+
+    fn set_command(&self, id: DownloadId, command: Command) {
+        let map = lock(&self.inner.items);
+        match map.get(&id) {
+            Some(item) => {
+                let _ = item.command.send_if_modified(|current| {
+                    if *current == command {
+                        false
+                    } else {
+                        *current = command;
+                        true
+                    }
+                });
+            }
+            None => tracing::debug!(%id, "download id not found"),
+        }
+    }
+}
+
+impl Inner {
+    fn emit(&self, event: DownloadEvent) {
+        if let Err(err) = self.events.send(event) {
+            tracing::trace!(%err, "download event had no listeners");
+        }
+    }
+
+    fn update(&self, id: DownloadId, f: impl FnOnce(&mut Item)) {
+        if let Some(item) = lock(&self.items).get_mut(&id) {
+            f(item);
+        }
+    }
+
+    fn bytes(&self, id: DownloadId) -> (u64, Option<u64>) {
+        lock(&self.items)
+            .get(&id)
+            .map(|item| (item.info.bytes_downloaded, item.info.total_bytes))
+            .unwrap_or((0, None))
+    }
+}
+
+async fn worker(
+    inner: Arc<Inner>,
+    id: DownloadId,
+    req: DownloadRequest,
+    mut cmd: watch::Receiver<Command>,
+) {
+    let mut owns_part = false;
+    let mut announced = false;
+    loop {
+        if wait_until_run(&mut cmd).await.is_err() {
+            finish_cancel(&inner, id).await;
+            return;
+        }
+
+        let permit = match acquire_or_interrupt(&inner.sem, &mut cmd).await {
+            Err(()) => {
+                finish_cancel(&inner, id).await;
+                return;
+            }
+            Ok(None) => {
+                mark_paused(&inner, id);
+                continue;
+            }
+            Ok(Some(permit)) => permit,
+        };
+
+        let command = *cmd.borrow();
+        match command {
+            Command::Cancel => {
+                drop(permit);
+                finish_cancel(&inner, id).await;
+                return;
+            }
+            Command::Pause => {
+                drop(permit);
+                mark_paused(&inner, id);
+                continue;
+            }
+            Command::Run => {}
+        }
+
+        let outcome = {
+            let _permit: OwnedSemaphorePermit = permit;
+            drive(&inner, id, &req, &mut cmd, &mut owns_part, &mut announced).await
+        };
+
+        match outcome {
+            Outcome::Completed { path, md5, bytes } => {
+                inner.update(id, |item| {
+                    item.info.state = DownloadState::Completed;
+                    item.info.bytes_downloaded = bytes;
+                    item.info.md5 = Some(md5.clone());
+                    item.info.error = None;
+                    item.part_path = None;
+                });
+                inner.emit(DownloadEvent::Completed {
+                    id,
+                    path,
+                    md5,
+                    bytes,
+                });
+                return;
+            }
+            Outcome::Paused { bytes } => {
+                inner.update(id, |item| {
+                    item.info.bytes_downloaded = bytes;
+                    if matches!(
+                        item.info.state,
+                        DownloadState::Queued | DownloadState::Running
+                    ) {
+                        item.info.state = DownloadState::Paused;
+                    }
+                });
+                inner.emit(DownloadEvent::Paused {
+                    id,
+                    bytes_downloaded: bytes,
+                });
+            }
+            Outcome::Cancelled => {
+                finish_cancel(&inner, id).await;
+                return;
+            }
+            Outcome::Failed(error) => {
+                tracing::warn!(%id, %error, "download failed");
+                inner.update(id, |item| {
+                    item.info.state = DownloadState::Failed;
+                    item.info.error = Some(error.clone());
+                    // Park the command on Pause so a later resume() changes it
+                    // and wakes us. The visible state stays Failed.
+                    let _ = item.command.send_if_modified(|current| {
+                        if *current == Command::Run {
+                            *current = Command::Pause;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                });
+                inner.emit(DownloadEvent::Failed { id, error });
+            }
+        }
+    }
+}
+
+async fn wait_until_run(cmd: &mut watch::Receiver<Command>) -> Result<(), ()> {
+    loop {
+        let command = *cmd.borrow_and_update();
+        match command {
+            Command::Run => return Ok(()),
+            Command::Cancel => return Err(()),
+            Command::Pause => {
+                if cmd.changed().await.is_err() {
+                    return Err(());
+                }
+            }
+        }
+    }
+}
+
+async fn acquire_or_interrupt(
+    sem: &Arc<Semaphore>,
+    cmd: &mut watch::Receiver<Command>,
+) -> Result<Option<OwnedSemaphorePermit>, ()> {
+    loop {
+        match *cmd.borrow() {
+            Command::Cancel => return Err(()),
+            Command::Pause => return Ok(None),
+            Command::Run => {}
+        }
+        let sem = Arc::clone(sem);
+        tokio::select! {
+            biased;
+            changed = cmd.changed() => {
+                if changed.is_err() {
+                    return Err(());
+                }
+            }
+            permit = sem.acquire_owned() => {
+                return Ok(permit.ok());
+            }
+        }
+    }
+}
+
+fn mark_paused(inner: &Inner, id: DownloadId) {
+    let mut bytes = 0;
+    let mut emit = false;
+    inner.update(id, |item| {
+        bytes = item.info.bytes_downloaded;
+        if matches!(
+            item.info.state,
+            DownloadState::Queued | DownloadState::Running
+        ) {
+            item.info.state = DownloadState::Paused;
+            emit = true;
+        }
+    });
+    if emit {
+        inner.emit(DownloadEvent::Paused {
+            id,
+            bytes_downloaded: bytes,
+        });
+    }
+}
+
+async fn finish_cancel(inner: &Inner, id: DownloadId) {
+    let part = {
+        let map = lock(&inner.items);
+        map.get(&id).and_then(|item| item.part_path.clone())
+    };
+    if let Some(path) = part {
+        match tokio::fs::remove_file(&path).await {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(%id, %err, "could not delete partial download"),
+        }
+    }
+    inner.update(id, |item| {
+        item.info.state = DownloadState::Cancelled;
+        item.part_path = None;
+    });
+    inner.emit(DownloadEvent::Cancelled { id });
+}
+
+enum Outcome {
+    Completed {
+        path: PathBuf,
+        md5: String,
+        bytes: u64,
+    },
+    Paused {
+        bytes: u64,
+    },
+    Cancelled,
+    Failed(String),
+}
+
+enum Step {
+    Completed {
+        path: PathBuf,
+        md5: String,
+        bytes: u64,
+    },
+    Paused {
+        bytes: u64,
+    },
+    Cancelled,
+    MirrorFailed(String),
+    Fatal(String),
+}
+
+async fn drive(
+    inner: &Inner,
+    id: DownloadId,
+    req: &DownloadRequest,
+    cmd: &mut watch::Receiver<Command>,
+    owns_part: &mut bool,
+    announced: &mut bool,
+) -> Outcome {
+    if req.urls.iter().all(|url| url.trim().is_empty()) {
+        return Outcome::Failed(DownloadError::NoUrl.to_string());
+    }
+    if req.dest_dir.as_os_str().is_empty() {
+        return Outcome::Failed("destination directory is empty".into());
+    }
+    if let Err(err) = tokio::fs::create_dir_all(&req.dest_dir).await {
+        return Outcome::Failed(DownloadError::io(&req.dest_dir, err).to_string());
+    }
+
+    inner.update(id, |item| {
+        item.info.state = DownloadState::Running;
+        item.info.error = None;
+    });
+    if *announced {
+        let (bytes, total) = inner.bytes(id);
+        inner.emit(DownloadEvent::Resumed {
+            id,
+            bytes_downloaded: bytes,
+            total_bytes: total,
+        });
+    }
+
+    let mut errors = Vec::new();
+    for url in req.urls.iter().filter(|url| !url.trim().is_empty()) {
+        let command = *cmd.borrow();
+        match command {
+            Command::Cancel => return Outcome::Cancelled,
+            Command::Pause => {
+                return Outcome::Paused {
+                    bytes: inner.bytes(id).0,
+                };
+            }
+            Command::Run => {}
+        }
+        match attempt(inner, id, req, url, cmd, owns_part, announced).await {
+            Step::Completed { path, md5, bytes } => {
+                return Outcome::Completed { path, md5, bytes };
+            }
+            Step::Paused { bytes } => return Outcome::Paused { bytes },
+            Step::Cancelled => return Outcome::Cancelled,
+            Step::Fatal(error) => return Outcome::Failed(error),
+            Step::MirrorFailed(error) => {
+                tracing::warn!(%id, %url, %error, "mirror failed");
+                errors.push(format!("{url}: {error}"));
+            }
+        }
+    }
+    let error = if errors.is_empty() {
+        DownloadError::NoUrl.to_string()
+    } else {
+        errors.join("; ")
+    };
+    Outcome::Failed(error)
+}
+
+struct ContentRange {
+    start: Option<u64>,
+    total: Option<u64>,
+}
+
+async fn attempt(
+    inner: &Inner,
+    id: DownloadId,
+    req: &DownloadRequest,
+    url: &str,
+    cmd: &mut watch::Receiver<Command>,
+    owns_part: &mut bool,
+    announced: &mut bool,
+) -> Step {
+    let existing = if *owns_part {
+        current_part_len(inner, id).await
+    } else {
+        0
+    };
+    let response = match send(inner, url, existing).await {
+        Ok(response) => response,
+        Err(err) => return Step::MirrorFailed(err),
+    };
+    consume_response(
+        inner, id, req, url, cmd, owns_part, announced, response, existing,
+    )
+    .await
+}
+
+async fn send(inner: &Inner, url: &str, existing: u64) -> Result<reqwest::Response, String> {
+    let mut request = inner.client.get(url);
+    if existing > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
+    }
+    request.send().await.map_err(|err| err.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn consume_response(
+    inner: &Inner,
+    id: DownloadId,
+    req: &DownloadRequest,
+    url: &str,
+    cmd: &mut watch::Receiver<Command>,
+    owns_part: &mut bool,
+    announced: &mut bool,
+    mut response: reqwest::Response,
+    mut existing: u64,
+) -> Step {
+    let mut status = response.status();
+    if status == StatusCode::RANGE_NOT_SATISFIABLE {
+        if let Some(total) = content_range(header_str(&response, "content-range").as_deref())
+            .and_then(|range| range.total)
+            && existing > 0
+            && existing == total
+        {
+            return finish_existing(inner, id, req).await;
+        }
+        if existing > 0 {
+            match send(inner, url, 0).await {
+                Ok(again) => {
+                    response = again;
+                    status = response.status();
+                    existing = 0;
+                }
+                Err(err) => return Step::MirrorFailed(err),
+            }
+        }
+    }
+
+    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
+        return Step::MirrorFailed(format!("HTTP {status}"));
+    }
+
+    let mut restart = !*owns_part || existing == 0 || status == StatusCode::OK;
+    if status == StatusCode::PARTIAL_CONTENT && existing > 0 {
+        let start = content_range(header_str(&response, "content-range").as_deref())
+            .and_then(|range| range.start)
+            .unwrap_or(existing);
+        if start != existing {
+            match send(inner, url, 0).await {
+                Ok(again) => {
+                    response = again;
+                    status = response.status();
+                    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
+                        return Step::MirrorFailed(format!("HTTP {status}"));
+                    }
+                    restart = true;
+                    existing = 0;
+                }
+                Err(err) => return Step::MirrorFailed(err),
+            }
+        } else {
+            restart = false;
+        }
+    }
+
+    let filename = match stored_filename(inner, id) {
+        Some(name) => name,
+        None => choose_filename(
+            header_str(&response, "content-disposition").as_deref(),
+            url,
+            req.filename_hint.as_deref(),
+        ),
+    };
+    let part_path = req.dest_dir.join(format!("{filename}.part"));
+    let final_path = req.dest_dir.join(&filename);
+    inner.update(id, |item| {
+        item.info.filename = Some(filename.clone());
+        item.part_path = Some(part_path.clone());
+    });
+
+    let total = total_len(status, &response, existing, restart);
+    let (mut file, mut hasher, mut bytes) = if restart {
+        let file = match open_truncated(&part_path).await {
+            Ok(file) => file,
+            Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
+        };
+        *owns_part = true;
+        (file, Md5::new(), 0)
+    } else {
+        let (hasher, len) = match hash_file(&part_path).await {
+            Ok(pair) => pair,
+            Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
+        };
+        let file = match open_append(&part_path).await {
+            Ok(file) => file,
+            Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
+        };
+        *owns_part = true;
+        (file, hasher, len)
+    };
+
+    inner.update(id, |item| {
+        item.info.bytes_downloaded = bytes;
+        item.info.total_bytes = total.or(item.info.total_bytes);
+    });
+    if !*announced {
+        inner.emit(DownloadEvent::Started {
+            id,
+            filename: filename.clone(),
+            total_bytes: total,
+        });
+        *announced = true;
+    }
+
+    let mut gate = EmitGate::new(PROGRESS_INTERVAL);
+    let mut last_emitted = None;
+    let _ = cmd.borrow_and_update();
+    loop {
+        // `changed()` borrows `cmd` for its whole life, so the command is
+        // copied only after that future has been dropped.
+        enum Wake<C> {
+            Command,
+            Closed,
+            Chunk(C),
+        }
+        let wake = tokio::select! {
+            biased;
+            changed = cmd.changed() => {
+                if changed.is_err() { Wake::Closed } else { Wake::Command }
+            }
+            chunk = response.chunk() => Wake::Chunk(chunk),
+        };
+        match wake {
+            Wake::Closed => {
+                let _ = file.flush().await;
+                return Step::Cancelled;
+            }
+            Wake::Command => {
+                let command = *cmd.borrow();
+                match command {
+                    Command::Pause => {
+                        if let Err(err) = file.flush().await {
+                            return Step::Fatal(DownloadError::io(&part_path, err).to_string());
+                        }
+                        inner.update(id, |item| item.info.bytes_downloaded = bytes);
+                        return Step::Paused { bytes };
+                    }
+                    Command::Cancel => {
+                        let _ = file.flush().await;
+                        return Step::Cancelled;
+                    }
+                    Command::Run => {}
+                }
+            }
+            Wake::Chunk(Ok(Some(chunk))) => {
+                if let Err(err) = file.write_all(&chunk).await {
+                    return Step::Fatal(DownloadError::io(&part_path, err).to_string());
+                }
+                hasher.update(&chunk);
+                bytes += chunk.len() as u64;
+                inner.update(id, |item| item.info.bytes_downloaded = bytes);
+                if gate.allow(Instant::now()) {
+                    inner.emit(DownloadEvent::Progress {
+                        id,
+                        bytes_downloaded: bytes,
+                        total_bytes: total,
+                    });
+                    last_emitted = Some(bytes);
+                }
+            }
+            Wake::Chunk(Ok(None)) => {
+                if let Some(total) = total
+                    && bytes < total
+                {
+                    let _ = file.flush().await;
+                    return Step::MirrorFailed(format!(
+                        "connection closed at {bytes} of {total} bytes"
+                    ));
+                }
+                if last_emitted != Some(bytes) {
+                    inner.emit(DownloadEvent::Progress {
+                        id,
+                        bytes_downloaded: bytes,
+                        total_bytes: total,
+                    });
+                }
+                return seal(file, hasher, bytes, &part_path, &final_path).await;
+            }
+            Wake::Chunk(Err(err)) => {
+                let _ = file.flush().await;
+                inner.update(id, |item| item.info.bytes_downloaded = bytes);
+                return Step::MirrorFailed(err.to_string());
+            }
+        }
+    }
+}
+
+async fn finish_existing(inner: &Inner, id: DownloadId, req: &DownloadRequest) -> Step {
+    let Some(filename) = stored_filename(inner, id) else {
+        return Step::MirrorFailed("range was rejected before a file name was known".into());
+    };
+    let part_path = req.dest_dir.join(format!("{filename}.part"));
+    let final_path = req.dest_dir.join(&filename);
+    let (hasher, bytes) = match hash_file(&part_path).await {
+        Ok(pair) => pair,
+        Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
+    };
+    seal_hashed(hasher, bytes, &part_path, &final_path).await
+}
+
+async fn seal(
+    mut file: tokio::fs::File,
+    hasher: Md5,
+    bytes: u64,
+    part_path: &Path,
+    final_path: &Path,
+) -> Step {
+    if let Err(err) = file.flush().await {
+        return Step::Fatal(DownloadError::io(part_path, err).to_string());
+    }
+    if let Err(err) = file.sync_all().await {
+        return Step::Fatal(DownloadError::io(part_path, err).to_string());
+    }
+    drop(file);
+    seal_hashed(hasher, bytes, part_path, final_path).await
+}
+
+async fn seal_hashed(hasher: Md5, bytes: u64, part_path: &Path, final_path: &Path) -> Step {
+    let md5 = hex_encode(&hasher.finalize());
+    if final_path.exists()
+        && let Err(err) = tokio::fs::remove_file(final_path).await
+    {
+        return Step::Fatal(DownloadError::io(final_path, err).to_string());
+    }
+    if let Err(err) = tokio::fs::rename(part_path, final_path).await {
+        return Step::Fatal(DownloadError::io(part_path, err).to_string());
+    }
+    Step::Completed {
+        path: final_path.to_path_buf(),
+        md5,
+        bytes,
+    }
+}
+
+fn stored_filename(inner: &Inner, id: DownloadId) -> Option<String> {
+    lock(&inner.items)
+        .get(&id)
+        .and_then(|item| item.info.filename.clone())
+}
+
+async fn current_part_len(inner: &Inner, id: DownloadId) -> u64 {
+    let path = lock(&inner.items)
+        .get(&id)
+        .and_then(|item| item.part_path.clone());
+    match path {
+        Some(path) => file_len(&path).await.unwrap_or(0),
+        None => 0,
+    }
+}
+
+fn total_len(
+    status: StatusCode,
+    response: &reqwest::Response,
+    existing: u64,
+    restart: bool,
+) -> Option<u64> {
+    if let Some(range) = content_range(header_str(response, "content-range").as_deref())
+        && let Some(total) = range.total
+    {
+        return Some(total);
+    }
+    let len = header_str(response, "content-length").and_then(|value| value.parse().ok());
+    if status == StatusCode::OK || restart {
+        return len;
+    }
+    len.map(|len| existing.saturating_add(len))
+}
+
+fn content_range(value: Option<&str>) -> Option<ContentRange> {
+    let value = value?.trim().strip_prefix("bytes")?;
+    let (range, total) = value.trim().split_once('/')?;
+    let total = match total.trim() {
+        "*" => None,
+        text => Some(text.parse().ok()?),
+    };
+    let range = range.trim();
+    if range == "*" {
+        return Some(ContentRange { start: None, total });
+    }
+    let (start, _) = range.split_once('-')?;
+    let start = if start.is_empty() {
+        None
+    } else {
+        Some(start.parse().ok()?)
+    };
+    Some(ContentRange { start, total })
+}
+
+fn header_str(response: &reqwest::Response, name: &str) -> Option<String> {
+    let value = response.headers().get(name)?;
+    let text = String::from_utf8_lossy(value.as_bytes());
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+async fn hash_file(path: &Path) -> std::io::Result<(Md5, u64)> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Md5::new();
+    let mut buf = vec![0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let read = file.read(&mut buf).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        total += read as u64;
+    }
+    Ok((hasher, total))
+}
+
+async fn file_len(path: &Path) -> Option<u64> {
+    tokio::fs::metadata(path).await.ok().map(|meta| meta.len())
+}
+
+async fn open_truncated(path: &Path) -> std::io::Result<tokio::fs::File> {
+    tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .await
+}
+
+async fn open_append(path: &Path) -> std::io::Result<tokio::fs::File> {
+    tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(true)
+        .open(path)
+        .await
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+struct EmitGate {
+    last: Option<Instant>,
+    interval: Duration,
+}
+
+impl EmitGate {
+    fn new(interval: Duration) -> Self {
+        Self {
+            last: None,
+            interval,
+        }
+    }
+
+    fn allow(&mut self, now: Instant) -> bool {
+        match self.last {
+            Some(previous) if now.saturating_duration_since(previous) < self.interval => false,
+            _ => {
+                self.last = Some(now);
+                true
+            }
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_content_range() {
+        let range = content_range(Some("bytes 10-25/26")).unwrap();
+        assert_eq!(range.start, Some(10));
+        assert_eq!(range.total, Some(26));
+        let unknown = content_range(Some("bytes 0-9/*")).unwrap();
+        assert_eq!(unknown.start, Some(0));
+        assert_eq!(unknown.total, None);
+        let size_only = content_range(Some("bytes */100")).unwrap();
+        assert_eq!(size_only.start, None);
+        assert_eq!(size_only.total, Some(100));
+        assert!(content_range(Some("not-a-range")).is_none());
+    }
+
+    #[test]
+    fn progress_gate_allows_about_five_per_second() {
+        let start = Instant::now();
+        let mut gate = EmitGate::new(PROGRESS_INTERVAL);
+        assert!(gate.allow(start));
+        assert!(!gate.allow(start + Duration::from_millis(199)));
+        assert!(gate.allow(start + Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn md5_of_the_alphabet() {
+        let mut hasher = Md5::new();
+        hasher.update(b"abcdefghijklmnopqrstuvwxyz");
+        assert_eq!(
+            hex_encode(&hasher.finalize()),
+            "c3fcd3d76192e4007dfb496cca67e13b"
+        );
+    }
+}

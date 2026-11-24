@@ -1,0 +1,17 @@
+[package]
+name = "hearth-core"
+description = "Shared domain types, persistence and paths for Hearth Mod Manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+json5 = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+dirs = "6"
+
+[dev-dependencies]
+tempfile = "3"

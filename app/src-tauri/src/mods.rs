@@ -1,0 +1,194 @@
+//! Installed mods within the active profile.
+
+use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, blocking, lock};
+use crate::dto::{ModView, NexusLinkView};
+use crate::error::{CmdError, CmdResult};
+use hearth_core::{ModId, ModRecord, ModSource, ProfileId, ProfileMod};
+use rayon::prelude::*;
+use std::collections::HashMap;
+use std::path::Path;
+use tauri::State;
+use tauri_plugin_opener::OpenerExt;
+
+/// Counts files and bytes under a staging folder.
+pub fn measure(dir: &Path) -> ModStats {
+    let mut s = ModStats::default();
+    for entry in walkdir::WalkDir::new(dir).follow_links(false).into_iter().flatten() {
+        if entry.file_type().is_file() {
+            s.files += 1;
+            s.bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    s
+}
+
+/// Makes sure every mod of the game has a row in `profile`; mods installed
+/// while another profile was active join at the bottom, disabled.
+fn ensure_profile_rows(ctx: &AppCtx, profile: ProfileId, mods: &[ModRecord]) -> CmdResult<Vec<ProfileMod>> {
+    let store = ctx.store();
+    let mut rows = store.profile_mods(profile)?;
+    let mut next = store.next_priority(profile)?;
+    for m in mods {
+        if !rows.iter().any(|r| r.mod_id == m.id) {
+            let row = ProfileMod { profile, mod_id: m.id, enabled: false, priority: next };
+            store.set_profile_mod(&row)?;
+            rows.push(row);
+            next += 1;
+        }
+    }
+    Ok(rows)
+}
+
+pub fn view(m: &ModRecord, row: &ProfileMod, stats: ModStats, conflicts: ConflictStats) -> ModView {
+    ModView {
+        id: m.id,
+        name: m.name.clone(),
+        version: m.version.clone(),
+        author: m.author.clone(),
+        enabled: row.enabled,
+        priority: row.priority,
+        target: m.target,
+        installed_at: m.installed_at,
+        nexus: match &m.source {
+            Some(ModSource::Nexus(n)) => Some(NexusLinkView {
+                domain: n.domain.clone(),
+                mod_id: n.mod_id,
+                file_id: n.file_id,
+            }),
+            _ => None,
+        },
+        file_count: stats.files,
+        size_bytes: stats.bytes,
+        overwrites: conflicts.overwrites,
+        overwritten_by: conflicts.overwritten_by,
+    }
+}
+
+#[tauri::command]
+pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
+    let ctx = ctx.inner().clone();
+    let active = match ctx.active() {
+        Ok(a) => a,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mods = ctx.store().mods_for_game(&active.def.id)?;
+    let rows = ensure_profile_rows(&ctx, active.profile, &mods)?;
+
+    // Measure any mods we haven't seen yet, in parallel, off the async runtime.
+    let missing: Vec<(ModId, std::path::PathBuf)> = {
+        let stats = lock(&ctx.stats);
+        mods.iter()
+            .filter(|m| !stats.contains_key(&m.id))
+            .map(|m| (m.id, m.staging_dir.clone()))
+            .collect()
+    };
+    if !missing.is_empty() {
+        let measured: Vec<(ModId, ModStats)> =
+            blocking(move || Ok(missing.par_iter().map(|(id, dir)| (*id, measure(dir))).collect())).await?;
+        lock(&ctx.stats).extend(measured);
+    }
+
+    let by_id: HashMap<ModId, &ModRecord> = mods.iter().map(|m| (m.id, m)).collect();
+    let stats = lock(&ctx.stats);
+    let conflicts = lock(&ctx.conflicts);
+    let mut out: Vec<ModView> = rows
+        .iter()
+        .filter_map(|row| {
+            let m = by_id.get(&row.mod_id)?;
+            Some(view(
+                m,
+                row,
+                stats.get(&m.id).copied().unwrap_or_default(),
+                conflicts.get(&m.id).copied().unwrap_or_default(),
+            ))
+        })
+        .collect();
+    out.sort_by_key(|m| m.priority);
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn set_mod_enabled(ctx: State<'_, Ctx>, mod_id: ModId, enabled: bool) -> CmdResult<()> {
+    let active = ctx.active()?;
+    let store = ctx.store();
+    let mut row = store
+        .profile_mods(active.profile)?
+        .into_iter()
+        .find(|r| r.mod_id == mod_id)
+        .ok_or_else(|| CmdError::user("That mod isn't in this profile."))?;
+    row.enabled = enabled;
+    store.set_profile_mod(&row)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn reorder_mods(ctx: State<'_, Ctx>, order: Vec<ModId>) -> CmdResult<()> {
+    let active = ctx.active()?;
+    let mut store = ctx.store();
+    let known: Vec<ModId> = store.profile_mods(active.profile)?.iter().map(|r| r.mod_id).collect();
+    if order.len() != known.len() || !known.iter().all(|id| order.contains(id)) {
+        return Err(CmdError::user("The mod list changed. Refresh and try again."));
+    }
+    store.reorder_profile(active.profile, &order)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_mod(ctx: State<'_, Ctx>, mod_id: ModId, name: String) -> CmdResult<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CmdError::user("Name can't be empty."));
+    }
+    let store = ctx.store();
+    let mut m = store.mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
+    m.name = name.to_string();
+    store.update_mod(&m)?;
+    Ok(())
+}
+
+/// Removes a mod: purge-safe because the UI redeploys right after, and the
+/// deployer only removes files it can prove are still its own links.
+#[tauri::command]
+pub async fn remove_mod(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
+    let ctx = ctx.inner().clone();
+    let active = ctx.active()?;
+    let m = ctx.store().mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
+    if m.game != active.def.id {
+        return Err(CmdError::user("That mod belongs to another game."));
+    }
+    // Disable everywhere and redeploy first so nothing in the game folder still
+    // links into the staging folder we're about to delete.
+    {
+        let store = ctx.store();
+        for p in store.profiles(&m.game)? {
+            if let Some(mut row) = store.profile_mods(p.id)?.into_iter().find(|r| r.mod_id == mod_id) {
+                row.enabled = false;
+                store.set_profile_mod(&row)?;
+            }
+        }
+    }
+    crate::deploy::run(ctx.clone()).await?;
+    ctx.store().delete_mod(mod_id)?;
+    lock(&ctx.stats).remove(&mod_id);
+    lock(&ctx.conflicts).remove(&mod_id);
+    crate::health::forget_mod(&ctx, mod_id);
+    let dir = m.staging_dir.clone();
+    let root = active.staging_root.clone();
+    blocking(move || {
+        // Only ever delete inside this game's staging root.
+        if dir.starts_with(&root) && dir != root && dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_mod_folder(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
+    let m = ctx.store().mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
+    ctx.app
+        .opener()
+        .open_path(m.staging_dir.display().to_string(), None::<&str>)
+        .map_err(|e| CmdError::user(e.to_string()))
+}

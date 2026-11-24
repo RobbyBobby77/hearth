@@ -1,0 +1,52 @@
+[package]
+name = "hearth-app"
+description = "Hearth Mod Manager desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.89"
+
+[lib]
+name = "hearth_app_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+hearth-core.workspace = true
+hearth-games = { path = "../../crates/hearth-games" }
+hearth-bg3 = { path = "../../crates/hearth-bg3" }
+hearth-nexus = { path = "../../crates/hearth-nexus" }
+hearth-download = { path = "../../crates/hearth-download" }
+hearth-install = { path = "../../crates/hearth-install" }
+hearth-deploy = { path = "../../crates/hearth-deploy" }
+hearth-plugins = { path = "../../crates/hearth-plugins" }
+hearth-collections = { path = "../../crates/hearth-collections" }
+hearth-health = { path = "../../crates/hearth-health" }
+
+# `unstable` enables child webviews (embedded Nexus Mods browser).
+tauri = { version = "2", features = ["unstable", "protocol-asset"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+rayon = "1.10"
+walkdir = "2"
+regex = "1"
+url = "2"
+keyring = { version = "3", features = ["windows-native"] }
+arboard = { version = "3", default-features = false }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.5"

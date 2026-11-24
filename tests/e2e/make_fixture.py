@@ -1,0 +1,201 @@
+"""Builds a fake Skyrim SE install + test mod archives for Hearth end-to-end tests.
+
+Usage: python -I make_fixture.py <empty output dir>
+"""
+import struct
+import sys
+import zipfile
+from pathlib import Path
+
+
+def plugin(masters=(), master_flag=False, light=False):
+    """Minimal valid Skyrim SE plugin: a TES4 record with HEDR (+ MAST/DATA pairs)."""
+    sub = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fII", 1.71, 0, 0x800)
+    for m in masters:
+        name = m.encode("cp1252") + b"\0"
+        sub += b"MAST" + struct.pack("<H", len(name)) + name
+        sub += b"DATA" + struct.pack("<H", 8) + struct.pack("<Q", 0)
+    flags = (0x1 if master_flag else 0) | (0x200 if light else 0)
+    header = b"TES4" + struct.pack("<IIIIHH", len(sub), flags, 0, 0, 44, 0)
+    return header + sub
+
+
+def write_zip(path: Path, files: dict):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+MODULE_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Lighting Overhaul</moduleName>
+  <requiredInstallFiles>
+    <folder source="Core" destination="" />
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Main">
+      <optionalFileGroups order="Explicit">
+        <group name="Brightness" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Standard">
+              <description>Balanced interior lighting.</description>
+              <image path="images\\standard.png" />
+              <files><folder source="Standard" destination="" /></files>
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+            <plugin name="Dark">
+              <description>Darker dungeons. Bring a torch.</description>
+              <files><folder source="Dark" destination="" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Extras" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Candle smoke">
+              <description>Adds smoke to candles.</description>
+              <files><file source="Extras\\smoke.nif" destination="meshes\\fx\\smoke.nif" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>
+"""
+
+# 1x1 PNG so the FOMOD image path resolves to a real image.
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360f8cfc0f01f0005010201a5a9"
+    "c1e60000000049454e44ae426082"
+)
+
+
+def main():
+    out = Path(sys.argv[1])
+    game = out / "game" / "Skyrim Special Edition"
+    data = game / "Data"
+    (data / "textures" / "sky").mkdir(parents=True)
+    (game / "SkyrimSE.exe").write_bytes(b"MZ fake skyrim executable")
+    for name in ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"]:
+        masters = [] if name == "Skyrim.esm" else ["Skyrim.esm"]
+        (data / name).write_bytes(plugin(masters, master_flag=True))
+    # An original game file a mod will overwrite (tests backup/restore on purge).
+    (data / "textures" / "sky" / "cloud.dds").write_bytes(b"ORIGINAL CLOUD TEXTURE")
+
+    (out / "localappdata").mkdir()
+    arch = out / "archives"
+    arch.mkdir()
+
+    write_zip(arch / "Better Armor-1234-1-0-1700000000.zip", {
+        "BetterArmor.esp": plugin(["Skyrim.esm"]),
+        "textures/armor/iron.dds": b"better iron",
+        "textures/sky/cloud.dds": b"BETTER CLOUD",
+    })
+    write_zip(arch / "Wrapped Mod.zip", {
+        "Wrapped Mod v2/Data/Wrapped.esp": plugin(["Skyrim.esm", "Update.esm"]),
+        "Wrapped Mod v2/Data/meshes/wrapped/rock.nif": b"rock mesh",
+        "Wrapped Mod v2/readme.txt": b"read me",
+    })
+    write_zip(arch / "Lighting FOMOD.zip", {
+        "fomod/ModuleConfig.xml": MODULE_CONFIG.encode("utf-8"),
+        "fomod/info.xml": b"<fomod><Name>Lighting Overhaul</Name><Author>Tester</Author><Version>2.0</Version></fomod>",
+        "images/standard.png": PNG,
+        "Core/LightingCore.esm": plugin(["Skyrim.esm"], master_flag=True),
+        "Standard/Lighting.esp": plugin(["Skyrim.esm", "LightingCore.esm"]),
+        "Standard/textures/light/glow.dds": b"standard glow",
+        "Dark/Lighting.esp": plugin(["Skyrim.esm", "LightingCore.esm"]),
+        "Dark/textures/light/glow.dds": b"dark glow",
+        "Extras/smoke.nif": b"smoke",
+    })
+    write_zip(arch / "Iron Retexture-5678-2-1-1700000001.zip", {
+        "textures/armor/iron.dds": b"retextured iron (should win over Better Armor)",
+    })
+    write_zip(arch / "Addon Needs Master.zip", {
+        "Addon.esp": plugin(["Skyrim.esm", "MissingMaster.esp"]),
+    })
+    make_collection(out, arch)
+    make_cyberpunk(out)
+    print(out)
+
+
+def make_cyberpunk(out: Path):
+    """A fake Cyberpunk 2077 install plus one archive per common mod type."""
+    game = out / "game" / "Cyberpunk 2077"
+    (game / "bin" / "x64").mkdir(parents=True)
+    (game / "bin" / "x64" / "Cyberpunk2077.exe").write_bytes(b"MZ fake cyberpunk")
+    cp = out / "archives" / "cyberpunk"
+    cp.mkdir(parents=True)
+    write_zip(cp / "Better Lights-1234-1-0-1700000002.zip", {"BetterLights.archive": b"RDAR archive"})
+    write_zip(cp / "Hotkeys CET.zip", {
+        "HotkeysMod/init.lua": b"print('hotkeys')",
+        "HotkeysMod/config.json": b"{}",
+    })
+    write_zip(cp / "Fast Travel Script.zip", {"FastTravel.reds": b"// redscript"})
+    write_zip(cp / "Cyber Engine Tweaks.zip", {
+        "bin/x64/plugins/cyber_engine_tweaks.asi": b"CET loader",
+        "bin/x64/plugins/cyber_engine_tweaks/scripts/autoexec.lua": b"-- cet",
+    })
+
+
+def make_collection(out: Path, arch: Path):
+    """Files served by the mock Nexus server, plus a collection archive."""
+    import hashlib
+    import json
+    import shutil
+
+    files = out / "nexusfiles"
+    files.mkdir()
+    for name in ["Better Armor-1234-1-0-1700000000.zip", "Lighting FOMOD.zip"]:
+        shutil.copy(arch / name, files / name)
+    write_zip(files / "Optional Snow.zip", {"textures/snow/snow.dds": b"snow"})
+
+    def meta(name):
+        data = (files / name).read_bytes()
+        return hashlib.md5(data).hexdigest(), len(data)
+
+    armor_md5, armor_size = meta("Better Armor-1234-1-0-1700000000.zip")
+    light_md5, light_size = meta("Lighting FOMOD.zip")
+    snow_md5, snow_size = meta("Optional Snow.zip")
+    nexus = lambda mod, file, md5, size, logical: {
+        "type": "nexus", "modId": mod, "fileId": file, "md5": md5, "fileSize": size,
+        "logicalFilename": logical, "updatePolicy": "exact",
+    }
+    manifest = {
+        "info": {"author": "Tester", "authorUrl": "", "name": "Test Collection", "description": "A test.",
+                 "installInstructions": "", "domainName": "skyrimspecialedition", "gameVersions": []},
+        "mods": [
+            {"name": "Better Armor", "version": "1.0", "optional": False, "domainName": "skyrimspecialedition",
+             "source": nexus(1234, 11, armor_md5, armor_size, "Better Armor"), "author": "Armorer", "phase": 0},
+            {"name": "Lighting Overhaul", "version": "2.0", "optional": False, "domainName": "skyrimspecialedition",
+             "source": nexus(2222, 22, light_md5, light_size, "Lighting Overhaul"), "author": "Tester", "phase": 1,
+             "choices": {"type": "fomod", "options": [{"name": "Main", "groups": [
+                 {"name": "Brightness", "choices": [{"name": "Dark", "idx": 1}]},
+                 {"name": "Extras", "choices": [{"name": "Candle smoke", "idx": 0}]}]}]}},
+            {"name": "Bundled Tweaks", "version": "1", "optional": False, "domainName": "skyrimspecialedition",
+             "source": {"type": "bundle", "fileExpression": "BundledTweaks.zip"}, "phase": 0},
+            {"name": "Optional Snow", "version": "1.1", "optional": True, "domainName": "skyrimspecialedition",
+             "source": nexus(3333, 33, snow_md5, snow_size, "Optional Snow"), "author": "Snowy", "phase": 0},
+            {"name": "ENB Binaries", "version": "0.5", "optional": False, "domainName": "skyrimspecialedition",
+             "source": {"type": "browse", "url": "https://enbdev.com/",
+                        "instructions": "Download the latest ENB and copy d3d11.dll into the game folder."}, "phase": 0},
+        ],
+        # Better Armor loads after (overrides) Lighting Overhaul.
+        "modRules": [{"type": "after",
+                      "source": {"logicalFileName": "Better Armor", "versionMatch": "*"},
+                      "reference": {"logicalFileName": "Lighting Overhaul", "versionMatch": "*"}}],
+        "plugins": [{"name": "BetterArmor.esp", "enabled": True}, {"name": "Lighting.esp", "enabled": False}],
+        "pluginRules": {"plugins": [], "groups": []},
+    }
+    bundled = {}
+    tmp = out / "bundled.zip"
+    write_zip(tmp, {"Tweaks.esp": plugin(["Skyrim.esm"]), "textures/tweaks/t.dds": b"tweak"})
+    bundled["bundled/BundledTweaks.zip"] = tmp.read_bytes()
+    tmp.unlink()
+    write_zip(files / "collection.zip", {"collection.json": json.dumps(manifest, indent=2).encode("utf-8"), **bundled})
+
+
+if __name__ == "__main__":
+    main()

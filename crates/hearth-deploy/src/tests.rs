@@ -1,0 +1,731 @@
+use super::*;
+use hearth_core::noop_sink;
+use std::sync::Arc;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    root: PathBuf,
+    backup: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Game");
+        fs::create_dir_all(root.join("Data")).unwrap();
+        let backup = temp.path().join("Backup");
+        Self { temp, root, backup }
+    }
+
+    fn staged(&self, id: ModId, files: &[(&str, &str)]) -> DeployMod {
+        let staging_dir = self.temp.path().join(format!("mod-{id}"));
+        for (path, bytes) in files {
+            write(&staging_dir.join(path), bytes);
+        }
+        DeployMod {
+            id,
+            name: format!("Mod {id}"),
+            staging_dir,
+            target: DeployTarget::ModDir,
+        }
+    }
+
+    fn plan(&self, mods: Vec<DeployMod>) -> DeployPlan {
+        plan(&DeployInput {
+            game_root: self.root.clone(),
+            mod_dir: "Data".into(),
+            mods,
+        })
+        .unwrap()
+    }
+
+    fn deploy(&self, plan: &DeployPlan, previous: Option<&Manifest>) -> Manifest {
+        deploy(plan, previous, &self.backup, noop_sink()).unwrap()
+    }
+
+    fn purge(&self, manifest: &Manifest) -> PurgeReport {
+        purge(manifest, &self.backup, noop_sink()).unwrap()
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+
+fn tree(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    walkdir::WalkDir::new(path)
+        .min_depth(1)
+        .into_iter()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let bytes = entry
+                .file_type()
+                .is_file()
+                .then(|| fs::read(entry.path()).unwrap());
+            (entry.path().strip_prefix(path).unwrap().into(), bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn basic_deploy_and_atomic_manifest_round_trip() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("Meshes/Example.nif", "mod"), ("Extra.esp", "plugin")]);
+    let mut root = f.staged(2, &[("loader.dll", "loader")]);
+    root.target = DeployTarget::GameRoot;
+    let manifest = f.deploy(&f.plan(vec![a, root]), None);
+    assert_eq!(manifest.files().count(), 3);
+    assert!(
+        manifest
+            .files()
+            .all(|file| file.method == DeployMethod::Hardlink)
+    );
+    assert_eq!(read(&f.root.join("Data/Meshes/Example.nif")), "mod");
+    assert_eq!(read(&f.root.join("loader.dll")), "loader");
+    let saved = f.temp.path().join("test.json");
+    manifest.save(&saved).unwrap();
+    manifest.save(&saved).unwrap();
+    assert_eq!(Manifest::load(&saved).unwrap(), manifest);
+    let report = f.purge(&manifest);
+    assert_eq!(report.removed.len(), 3);
+    assert!(f.root.join("Data").exists());
+    assert!(!f.root.join("Data/Meshes").exists());
+}
+
+#[test]
+fn manager_redating_keeps_ownership_but_content_edits_are_preserved() {
+    let f = Fixture::new();
+    let mod_files = f.staged(1, &[("Ordered.esp", "original"), ("Changed.esp", "before")]);
+    let manifest = f.deploy(&f.plan(vec![mod_files]), None);
+    let ordered = f.root.join("Data/Ordered.esp");
+    let changed = f.root.join("Data/Changed.esp");
+    record_plugin_timestamps(&f.root, Path::new("Data"), &f.backup, || {
+        set_modified(&ordered, 1);
+        write(&changed, "edited");
+        set_modified(&changed, 2);
+    })
+    .unwrap();
+    let report = f.purge(&manifest);
+    assert_eq!(report.removed.len(), 1);
+    assert!(!ordered.exists());
+    assert_eq!(read(&changed), "edited");
+    assert_eq!(report.preserved.len(), 1);
+}
+
+#[test]
+fn conflicts_are_case_insensitive_and_later_mods_win() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("Textures/Test.dds", "first")]);
+    let b = f.staged(2, &[("textures/TEST.dds", "second")]);
+    let c = f.staged(
+        3,
+        &[("TEXTURES/test.dds", "third"), ("textures2/other", "other")],
+    );
+    let plan = f.plan(vec![a, b, c]);
+    assert_eq!(plan.winners().len(), 2);
+    assert_eq!(
+        plan.conflicts(),
+        &[ConflictWinner {
+            path: "textures/test.dds".into(),
+            winner: 3,
+            losers: vec![1, 2],
+        }]
+    );
+    f.deploy(&plan, None);
+    assert_eq!(read(&f.root.join("Data/TEXTURES/test.dds")), "third");
+}
+
+#[test]
+fn incremental_enable_disable_and_reorder() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("Shared", "one"), ("Keep", "unchanged")]);
+    let b = f.staged(2, &[("Shared", "two"), ("Extra", "extra")]);
+    let first = f.deploy(&f.plan(vec![a.clone()]), None);
+    let keep = first
+        .files()
+        .find(|file| file.rel_path == Path::new("Keep"))
+        .unwrap()
+        .identity;
+    let second = f.deploy(&f.plan(vec![a.clone(), b.clone()]), Some(&first));
+    assert_eq!(read(&f.root.join("Data/Shared")), "two");
+    assert!(f.root.join("Data/Extra").exists());
+    let third = f.deploy(&f.plan(vec![b, a.clone()]), Some(&second));
+    assert_eq!(read(&f.root.join("Data/Shared")), "one");
+    let last = f.deploy(&f.plan(vec![a]), Some(&third));
+    assert!(!f.root.join("Data/Extra").exists());
+    assert_eq!(
+        last.files()
+            .find(|file| file.rel_path == Path::new("Keep"))
+            .unwrap()
+            .identity,
+        keep
+    );
+    assert_eq!(read(&f.root.join("Data/Shared")), "one");
+}
+
+#[test]
+fn original_files_and_preexisting_directories_survive_purge() {
+    let f = Fixture::new();
+    let original = f.root.join("Data/Meshes/Original.DAT");
+    write(&original, "game content");
+    let original_id = transaction_file_id(&original);
+    write(&f.root.join("Data/Untouched"), "untouched");
+    fs::create_dir(f.root.join("Data/Empty")).unwrap();
+    let before = tree(&f.root);
+    let a = f.staged(
+        1,
+        &[
+            ("meshes/original.dat", "mod"),
+            ("Created/Nested/new", "addition"),
+        ],
+    );
+    let manifest = f.deploy(&f.plan(vec![a]), None);
+    assert_eq!(read(&f.root.join("Data/Meshes/Original.DAT")), "mod");
+    let backup = f.backup.join("originals/Data/Meshes/Original.DAT");
+    assert_eq!(read(&backup), "game content");
+    assert_eq!(transaction_file_id(&backup), original_id);
+    let report = f.purge(&manifest);
+    assert_eq!(
+        report.restored,
+        [PathBuf::from("Data").join("Meshes").join("Original.DAT")]
+    );
+    assert_eq!(tree(&f.root), before);
+    assert_eq!(transaction_file_id(&original), original_id);
+    assert!(f.purge(&manifest).removed.is_empty());
+}
+
+#[test]
+fn edited_and_replaced_files_are_preserved() {
+    let f = Fixture::new();
+    write(&f.root.join("Data/replaced"), "original");
+    let a = f.staged(1, &[("edited", "mod"), ("replaced", "mod")]);
+    let plan = f.plan(vec![a]);
+    let initial = f.deploy(&plan, None);
+    let edited = f.root.join("Data/edited");
+    let edited_id = transaction_file_id(&edited);
+    write(&edited, "usr");
+    set_modified(&edited, 1);
+    assert_eq!(transaction_file_id(&edited), edited_id);
+    assert_eq!(read(&plan.winners()[0].source), "usr");
+    let replacement = f.root.join("Data/replaced");
+    fs::remove_file(&replacement).unwrap();
+    write(&replacement, "mod");
+    let current = f.deploy(&plan, Some(&initial));
+    assert_eq!(current.preserved().count(), 2);
+    let report = f.purge(&current);
+    assert_eq!(report.preserved.len(), 2);
+    assert_eq!(read(&f.root.join("Data/edited")), "usr");
+    assert_eq!(read(&replacement), "mod");
+    assert_eq!(read(&f.backup.join("originals/Data/replaced")), "original");
+    fs::remove_file(replacement).unwrap();
+    assert_eq!(
+        f.purge(&current).restored,
+        [PathBuf::from("Data").join("replaced")]
+    );
+    assert_eq!(read(&f.root.join("Data/replaced")), "original");
+}
+
+#[test]
+fn copy_fallback_tracks_its_own_file_and_updates_when_staging_changes() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("file", "one")]);
+    let plan = f.plan(vec![a.clone()]);
+    let deploy_copy = || {
+        deploy_with_options(
+            &plan,
+            None,
+            &f.backup,
+            noop_sink(),
+            DeployOptions { force_copy: true },
+        )
+        .unwrap()
+    };
+    let first = deploy_copy();
+    let file = first.files().next().unwrap();
+    assert_eq!(file.method, DeployMethod::Copy);
+    assert_ne!(
+        file.identity,
+        transaction_file_id(&a.staging_dir.join("file"))
+    );
+    let source = a.staging_dir.join("file");
+    fs::write(&source, "two").unwrap();
+    set_modified(&source, 2);
+    let second = deploy_copy();
+    assert_eq!(read(&f.root.join("Data/file")), "two");
+    assert_eq!(second.files().next().unwrap().method, DeployMethod::Copy);
+    assert_eq!(
+        f.purge(&second).removed,
+        [PathBuf::from("Data").join("file")]
+    );
+}
+
+#[test]
+fn unchanged_redeploy_never_copies_or_reads_file_contents() {
+    // Route preparation and execution through a single worker so the copy
+    // hook counts this deployment alone, even when tests run concurrently.
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap()
+        .install(|| {
+            for force_copy in [false, true] {
+                let f = Fixture::new();
+                let a = f.staged(1, &[("textures/keep.dds", "content")]);
+                #[cfg(windows)]
+                let source = a.staging_dir.join("textures/keep.dds");
+                let plan = f.plan(vec![a]);
+                let apply = |previous| {
+                    deploy_with_options(
+                        &plan,
+                        previous,
+                        &f.backup,
+                        noop_sink(),
+                        DeployOptions { force_copy },
+                    )
+                    .unwrap()
+                };
+                let start = filesystem::copies_on_thread();
+                let first = apply(None);
+                let copies = filesystem::copies_on_thread();
+                assert_eq!(copies - start, usize::from(force_copy));
+                #[cfg(windows)]
+                let _exclusive = {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    let deny_data_reads = |path: &Path| {
+                        let handle = fs::OpenOptions::new()
+                            .read(true)
+                            .share_mode(0)
+                            .open(path)
+                            .unwrap();
+                        assert!(fs::read(path).is_err());
+                        handle
+                    };
+                    (
+                        deny_data_reads(&source),
+                        force_copy.then(|| deny_data_reads(&f.root.join("Data/textures/keep.dds"))),
+                    )
+                };
+                assert_eq!(apply(Some(&first)), first);
+                assert_eq!(filesystem::copies_on_thread(), copies);
+            }
+        });
+}
+
+#[test]
+fn edited_copy_is_preserved_even_when_its_source_changes() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("file", "one")]);
+    let plan = f.plan(vec![a.clone()]);
+    let apply = |previous| {
+        deploy_with_options(
+            &plan,
+            previous,
+            &f.backup,
+            noop_sink(),
+            DeployOptions { force_copy: true },
+        )
+        .unwrap()
+    };
+    let first = apply(None);
+    let destination = f.root.join("Data/file");
+    write(&destination, "usr");
+    set_modified(&destination, 3);
+    write(&a.staging_dir.join("file"), "two");
+    let current = apply(Some(&first));
+    assert_eq!(current.preserved().count(), 1);
+    assert_eq!(read(&destination), "usr");
+    assert_eq!(f.purge(&current).preserved.len(), 1);
+}
+
+fn set_modified(path: &Path, seconds: u64) {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[test]
+fn unversioned_deployment_state_is_rejected() {
+    let f = Fixture::new();
+    let manifest = f.deploy(&f.plan(vec![]), None);
+    let mut value = serde_json::to_value(manifest).unwrap();
+    assert_eq!(
+        value.as_object_mut().unwrap().remove("format_version"),
+        Some(2.into())
+    );
+    let path = f.backup.join("manifest.json");
+    save_json(&path, &value).unwrap();
+    assert!(matches!(
+        Manifest::load(&path),
+        Err(DeployError::UnversionedState(_))
+    ));
+
+    let journal = f.backup.join("pending.json");
+    let mut value = serde_json::json!({
+        "game_root": f.root,
+        "root_identity": { "volume": 0, "index": 0 },
+        "game_scratch": ".hearth-deploy-old",
+        "game_scratch_id": null,
+        "backup_scratch": { "path": ".hearth-deploy-old", "identity": { "volume": 0, "index": 0 } },
+        "ready": {
+            "jobs": [{ "before": { "path": "Data/old", "protected": false } }],
+            "existing_dirs": [],
+            "new_dirs": []
+        }
+    });
+    save_json(&journal, &value).unwrap();
+    let plan = f.plan(vec![]);
+    let error = deploy(&plan, None, &f.backup, noop_sink()).unwrap_err();
+    assert!(matches!(error, DeployError::UnversionedState(_)));
+    assert!(journal.exists());
+
+    value["format_version"] = 1.into();
+    save_json(&journal, &value).unwrap();
+    let error = deploy(&plan, None, &f.backup, noop_sink()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported deployment format version 1")
+    );
+}
+
+#[test]
+#[ignore = "deploys 20,000 files"]
+fn benchmark_deploy_20k_files() {
+    const MODS: ModId = 50;
+    const FILES_PER_MOD: usize = 400;
+    let f = Fixture::new();
+    let mut mods = Vec::new();
+    for id in 1..=MODS {
+        let staging_dir = f.temp.path().join(format!("mod-{id}"));
+        let dir = staging_dir.join(format!("textures/packs/pack-{id}"));
+        fs::create_dir_all(&dir).unwrap();
+        for index in 0..FILES_PER_MOD {
+            fs::write(dir.join(format!("{index}.dds")), [0_u8; 256]).unwrap();
+        }
+        mods.push(DeployMod {
+            id,
+            name: format!("Mod {id}"),
+            staging_dir,
+            target: DeployTarget::ModDir,
+        });
+    }
+    let full = f.plan(mods.clone());
+    mods.pop();
+    let toggled = f.plan(mods);
+
+    let start = Instant::now();
+    let first = deploy(
+        &full,
+        None,
+        &f.backup,
+        Arc::new(move |event| {
+            if event.done == 0 || Some(event.done) == event.total {
+                println!(
+                    "{} {}/{} at {:.3?}",
+                    event.stage,
+                    event.done,
+                    event.total.unwrap(),
+                    start.elapsed()
+                );
+            }
+        }),
+    )
+    .unwrap();
+    let initial = start.elapsed();
+    let start = Instant::now();
+    let second = f.deploy(&full, Some(&first));
+    let unchanged = start.elapsed();
+    let start = Instant::now();
+    let third = f.deploy(&toggled, Some(&second));
+    let toggle = start.elapsed();
+    assert_eq!(first.files().count(), MODS as usize * FILES_PER_MOD);
+    assert_eq!(first, second);
+    assert_eq!(third.files().count(), (MODS as usize - 1) * FILES_PER_MOD);
+    println!(
+        "20,000 files across 50 mods: initial {initial:.3?}, unchanged {unchanged:.3?}, one mod disabled {toggle:.3?}"
+    );
+}
+
+fn transaction_file_id(path: &Path) -> FileIdentity {
+    let filesystem::Observed::File(stamp) = filesystem::observe(path).unwrap() else {
+        panic!("expected a file");
+    };
+    stamp.identity
+}
+
+#[test]
+fn retry_recovers_a_batch_interrupted_before_manifest_commit() {
+    let f = Fixture::new();
+    write(&f.root.join("Data/original"), "original");
+    let original_tree = tree(&f.root);
+    let a = f.staged(1, &[("original", "override"), ("new/extra", "new")]);
+    let plan = f.plan(vec![a]);
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy(
+            &plan,
+            None,
+            &f.backup,
+            Arc::new(|event| {
+                assert!(
+                    event.stage != "Updating game files" || event.done != 2,
+                    "simulated process interruption"
+                );
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    assert_eq!(read(&f.root.join("Data/original")), "override");
+    assert!(f.backup.join("pending.json").exists());
+    assert!(!f.backup.join("manifest.json").exists());
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(manifest.files().count(), 2);
+    assert!(!f.backup.join("pending.json").exists());
+    f.purge(&manifest);
+    assert_eq!(tree(&f.root), original_tree);
+}
+
+#[cfg(windows)]
+#[test]
+fn retry_recovers_partially_published_direct_links_and_preserves_foreign_files() {
+    let f = Fixture::new();
+    let staged = f.staged(
+        1,
+        &[("created", "mod"), ("occupied", "mod"), ("pending", "mod")],
+    );
+    let staging = staged.staging_dir.clone();
+    let plan = f.plan(vec![staged]);
+    let pending = f.backup.join("pending.json");
+    let game_data = f.root.join("Data");
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy(
+            &plan,
+            None,
+            &f.backup,
+            Arc::new({
+                let game_data = game_data.clone();
+                let pending = pending.clone();
+                move |event| {
+                    if event.stage == "Updating game files" && event.done == 0 {
+                        let journal: serde_json::Value =
+                            serde_json::from_slice(&fs::read(&pending).unwrap()).unwrap();
+                        assert_eq!(journal["format_version"], 3);
+                        let jobs = journal["ready"]["jobs"].as_array().unwrap();
+                        assert_eq!(jobs.len(), 3);
+                        assert!(jobs.iter().all(|job| job["change"]["direct"].is_string()));
+                        // Simulate a process exit after the first exclusive link.
+                        fs::hard_link(staging.join("created"), game_data.join("created")).unwrap();
+                        panic!("simulated process interruption");
+                    }
+                }
+            }),
+        );
+    }))
+    .unwrap_err();
+    assert_eq!(
+        interrupted.downcast_ref::<&str>(),
+        Some(&"simulated process interruption")
+    );
+    let foreign = game_data.join("occupied");
+    write(&foreign, "mod");
+    let foreign_id = transaction_file_id(&foreign);
+    assert!(!game_data.join("pending").exists());
+
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(manifest.files().count(), 2);
+    assert_eq!(
+        manifest.preserved().collect::<Vec<_>>(),
+        [Path::new("Data").join("occupied")]
+    );
+    assert_eq!(read(&game_data.join("pending")), "mod");
+    assert!(!pending.exists());
+    assert_eq!(f.deploy(&plan, Some(&manifest)), manifest);
+    assert_eq!(f.purge(&manifest).removed.len(), 2);
+    assert_eq!(read(&foreign), "mod");
+    assert_eq!(transaction_file_id(&foreign), foreign_id);
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_link_checks_the_journaled_source_before_publishing() {
+    let f = Fixture::new();
+    let staged = f.staged(1, &[("file", "old")]);
+    let source = staged.staging_dir.join("file");
+    let plan = f.plan(vec![staged]);
+    let result = deploy(
+        &plan,
+        None,
+        &f.backup,
+        Arc::new(move |event| {
+            if event.stage == "Updating game files" && event.done == 0 {
+                fs::rename(&source, source.with_file_name("old")).unwrap();
+                write(&source, "new");
+            }
+        }),
+    );
+    assert!(matches!(result, Err(DeployError::RecoveryFileChanged(_))));
+    let destination = f.root.join("Data/file");
+    assert!(!destination.exists());
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(manifest.files().count(), 1);
+    assert_eq!(read(&destination), "new");
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_link_refuses_a_junction_added_after_journaling() {
+    let f = Fixture::new();
+    let staged = f.staged(1, &[("assets/file", "mod")]);
+    let parent = f.root.join("Data").join("assets");
+    let outside = f.temp.path().join("outside");
+    fs::create_dir(&parent).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let plan = f.plan(vec![staged]);
+    let manifest = deploy(
+        &plan,
+        None,
+        &f.backup,
+        Arc::new({
+            let outside = outside.clone();
+            move |event| {
+                if event.stage == "Updating game files" && event.done == 0 {
+                    fs::remove_dir(&parent).unwrap();
+                    let output = std::process::Command::new("cmd")
+                        .args(["/c", "mklink", "/J"])
+                        .arg(&parent)
+                        .arg(&outside)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{output:?}");
+                }
+            }
+        }),
+    )
+    .unwrap();
+    assert_eq!(manifest.files().count(), 0);
+    assert_eq!(manifest.preserved().count(), 1);
+    assert!(!outside.join("file").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn direct_link_limit_falls_back_to_a_journaled_copy() {
+    use windows_sys::Win32::Foundation::ERROR_TOO_MANY_LINKS;
+
+    let f = Fixture::new();
+    let staged = f.staged(1, &[("file", "mod")]);
+    let source = staged.staging_dir.join("file");
+    let mut link_limit = false;
+    for index in 0..=1024 {
+        if let Err(error) = fs::hard_link(&source, f.temp.path().join(format!("link-{index}"))) {
+            assert_eq!(error.raw_os_error(), Some(ERROR_TOO_MANY_LINKS as i32));
+            link_limit = true;
+            break;
+        }
+    }
+    assert!(link_limit);
+
+    let manifest = f.deploy(&f.plan(vec![staged]), None);
+    let copy = manifest.files().next().unwrap();
+    assert_eq!(copy.method, DeployMethod::Copy);
+    assert_ne!(copy.identity, transaction_file_id(&source));
+    assert_eq!(read(&f.root.join("Data/file")), "mod");
+    assert_eq!(f.purge(&manifest).removed.len(), 1);
+    assert_eq!(read(&source), "mod");
+}
+
+#[test]
+fn retries_a_version_two_journal_with_prepared_files() {
+    let f = Fixture::new();
+    let staged = f.staged(1, &[("file", "mod")]);
+    let plan = f.plan(vec![staged]);
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy_with_options(
+            &plan,
+            None,
+            &f.backup,
+            Arc::new(|event| {
+                if event.stage == "Updating game files" && event.done == 0 {
+                    panic!("simulated process interruption");
+                }
+            }),
+            DeployOptions { force_copy: true },
+        );
+    }));
+    assert!(interrupted.is_err());
+    let pending = f.backup.join("pending.json");
+    let mut journal: serde_json::Value = load_json(&pending).unwrap();
+    assert!(
+        journal["ready"]["jobs"][0]["change"]
+            .get("direct")
+            .is_none()
+    );
+    journal["format_version"] = 2.into();
+    save_json(&pending, &journal).unwrap();
+
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(manifest.files().next().unwrap().method, DeployMethod::Copy);
+    assert_eq!(read(&f.root.join("Data/file")), "mod");
+    assert!(!pending.exists());
+}
+
+#[test]
+fn disabling_a_winner_restores_the_original() {
+    let f = Fixture::new();
+    write(&f.root.join("Data/original"), "base");
+    let a = f.staged(1, &[("original", "override")]);
+    let deployed = f.deploy(&f.plan(vec![a]), None);
+    let inactive = f.deploy(&f.plan(vec![]), Some(&deployed));
+    assert_eq!(inactive.files().count(), 0);
+    assert_eq!(read(&f.root.join("Data/original")), "base");
+}
+
+#[test]
+fn incremental_deploy_handles_file_and_directory_layout_changes() {
+    let f = Fixture::new();
+    let leaf = f.staged(1, &[("Asset", "file")]);
+    let directory = f.staged(2, &[("asset/content", "nested")]);
+    let first = f.deploy(&f.plan(vec![leaf.clone()]), None);
+    let next = f.deploy(&f.plan(vec![directory]), Some(&first));
+    let nested = next.files().next().unwrap();
+    assert_eq!(nested.mod_id, 2);
+    let last = f.deploy(&f.plan(vec![leaf]), Some(&next));
+    assert_eq!(last.files().count(), 1);
+    assert_eq!(read(&f.root.join("Data/Asset")), "file");
+}
+
+#[test]
+fn rejects_cross_target_destinations_that_alias() {
+    let f = Fixture::new();
+    let data = f.staged(1, &[("file", "data")]);
+    let mut root = f.staged(2, &[("DATA/FILE", "root")]);
+    root.target = DeployTarget::GameRoot;
+    assert!(matches!(
+        plan(&DeployInput {
+            game_root: f.root.clone(),
+            mod_dir: "Data".into(),
+            mods: vec![data, root]
+        }),
+        Err(DeployError::PathCollision(_))
+    ));
+}
+
+#[test]
+fn parallel_jobs_can_remove_links_to_the_same_file() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("first", "mod")]);
+    let first = a.staging_dir.join("first");
+    for index in 0..16 {
+        fs::hard_link(&first, a.staging_dir.join(format!("also-{index}"))).unwrap();
+    }
+    let manifest = f.deploy(&f.plan(vec![a]), None);
+    assert_eq!(f.purge(&manifest).removed.len(), 17);
+}

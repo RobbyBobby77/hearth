@@ -1,0 +1,255 @@
+//! Deploying the active profile into the game folder.
+
+use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
+use crate::dto::DeploySummary;
+use crate::error::CmdResult;
+use hearth_core::{DeployTarget, GameFamily, ModId};
+use hearth_deploy::{DeployInput, DeployMod, Manifest};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Instant;
+use tauri::State;
+
+struct Location {
+    input: DeployInput,
+    manifest: PathBuf,
+    backups: PathBuf,
+    external: bool,
+}
+
+/// Enabled mods of the active profile, lowest priority first.
+fn deploy_input(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<DeployInput> {
+    let store = ctx.store();
+    let mods: HashMap<ModId, _> =
+        store.mods_for_game(&active.def.id)?.into_iter().map(|m| (m.id, m)).collect();
+    let mut rows = store.profile_mods(active.profile)?;
+    rows.sort_by_key(|r| r.priority);
+    let deploy_mods = rows
+        .iter()
+        .filter(|r| r.enabled)
+        .filter_map(|r| mods.get(&r.mod_id))
+        .filter(|m| m.staging_dir.is_dir())
+        .map(|m| DeployMod {
+            id: m.id,
+            name: m.name.clone(),
+            staging_dir: m.staging_dir.clone(),
+            target: m.target,
+        })
+        .collect();
+    Ok(DeployInput {
+        game_root: active.install.path.clone(),
+        mod_dir: PathBuf::from(&active.def.mod_dir),
+        mods: deploy_mods,
+    })
+}
+
+fn locations(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Location>> {
+    let name = &active.def.id;
+    let backups = ctx.paths.backups(name);
+    let manifests = ctx.paths.deploy_manifests();
+    let mut location = Location {
+        input: deploy_input(ctx, active)?,
+        manifest: manifests.join(format!("{name}.json")),
+        backups: backups.clone(),
+        external: false,
+    };
+    if active.def.family != GameFamily::BaldursGate3 {
+        return Ok(vec![location]);
+    }
+    let mod_root = crate::baldurs_gate_3::directory(active)?;
+    let (mods, root_mods) = location.input.mods.into_iter().partition(|item| item.target == DeployTarget::ModDir);
+    location.input.mods = root_mods;
+    location.input.mod_dir = PathBuf::new();
+    Ok(vec![
+        location,
+        Location {
+            input: DeployInput { game_root: mod_root, mod_dir: PathBuf::new(), mods },
+            manifest: manifests.join(format!("{name}-mods.json")),
+            backups: backups.join("external-mods"),
+            external: true,
+        },
+    ])
+}
+
+fn merge_conflicts(out: &mut HashMap<ModId, ConflictStats>, plan: &hearth_deploy::DeployPlan) {
+    for c in plan.conflicts() {
+        out.entry(c.winner).or_default().overwrites += 1;
+        for loser in &c.losers {
+            out.entry(*loser).or_default().overwritten_by += 1;
+        }
+    }
+}
+
+type FileKey = (bool, String);
+
+fn file_keys(m: &Manifest) -> HashSet<FileKey> {
+    m.files()
+        .map(|f| {
+            let rel = f.rel_path.to_string_lossy().replace('\\', "/").to_lowercase();
+            (f.target == DeployTarget::ModDir, rel)
+        })
+        .collect()
+}
+
+fn is_plugin(rel: &str) -> bool {
+    !rel.contains('/')
+        && [".esp", ".esm", ".esl"].iter().any(|ext| rel.ends_with(ext))
+}
+
+/// Deploys the active profile. Serialized: concurrent callers wait their turn.
+pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let active = ctx.active()?;
+    let locations = locations(&ctx, &active)?;
+    let ctx2 = ctx.clone();
+    let family = active.def.family;
+    let started = Instant::now();
+
+    let (summary, added, conflicts) = blocking(move || {
+        let mut now = HashSet::new();
+        let mut before = HashSet::new();
+        let mut conflict_count = 0;
+        let mut copied = 0;
+        let mut conflicts = HashMap::new();
+        let mut preserved = Vec::new();
+        for location in locations {
+            let previous = location.manifest.is_file().then(|| Manifest::load(&location.manifest)).transpose()?;
+            if location.external && location.input.mods.is_empty() && previous.is_none() {
+                continue;
+            }
+            if location.external {
+                std::fs::create_dir_all(&location.input.game_root)?;
+            }
+            let plan = hearth_deploy::plan(&location.input)?;
+            let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;
+            if let Some(dir) = location.manifest.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            manifest.save(&location.manifest)?;
+            let keys = file_keys(&manifest);
+            if family == GameFamily::BaldursGate3 && location.external {
+                let names = keys.iter().map(|(_, name)| name.clone()).collect();
+                crate::baldurs_gate_3::sync(&ctx2, manifest.game_root(), &names)?;
+            }
+            now.extend(keys);
+            before.extend(previous.as_ref().map(file_keys).unwrap_or_default());
+            copied += manifest.files().filter(|file| file.method == hearth_deploy::DeployMethod::Copy).count() as u64;
+            preserved.extend(manifest.preserved().map(|path| path.display().to_string()));
+            conflict_count += plan.conflicts().len() as u64;
+            merge_conflicts(&mut conflicts, &plan);
+        }
+        let added: Vec<_> = now.difference(&before).cloned().collect();
+        let summary = DeploySummary {
+            files: now.len() as u64,
+            added: added.len() as u64,
+            removed: before.difference(&now).count() as u64,
+            copied,
+            conflicts: conflict_count,
+            duration_ms: started.elapsed().as_millis() as u64,
+            preserved,
+        };
+        Ok((summary, added, conflicts))
+    })
+    .await?;
+
+    *lock(&ctx.conflicts) = conflicts;
+
+    // Newly deployed plugins become active, like any mod manager users know.
+    if active.def.family == GameFamily::Bethesda {
+        let data_prefix = format!("{}/", active.def.mod_dir.to_ascii_lowercase());
+        let new_plugins: Vec<String> = added
+            .iter()
+            .filter_map(|(in_mod_dir, rel)| {
+                let name = if *in_mod_dir { rel } else { rel.strip_prefix(&data_prefix)? };
+                is_plugin(name).then(|| name.to_owned())
+            })
+            .collect();
+        if !new_plugins.is_empty() {
+            let active2 = active.clone();
+            let ctx2 = ctx.clone();
+            let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
+                let listed = pm.load()?;
+                for name in &new_plugins {
+                    if let Some(p) = listed.iter().find(|p| p.name.eq_ignore_ascii_case(name))
+                        && !p.active {
+                            pm.set_active(&p.name, true)?;
+                        }
+                }
+                Ok(())
+            }))
+            .await;
+            if let Err(e) = res {
+                tracing::warn!(error = %e, "couldn't activate new plugins");
+            }
+        }
+    }
+
+    tracing::info!(?summary.files, summary.duration_ms, "deployed");
+    let c = ctx.clone();
+    tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
+    Ok(summary)
+}
+
+/// Removes everything Hearth deployed for the active game and restores originals.
+pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let active = ctx.active()?;
+    let locations = locations(&ctx, &active)?;
+    let ctx2 = ctx.clone();
+    let family = active.def.family;
+    let preserved = blocking(move || {
+        let mut preserved = 0;
+        for location in locations {
+            if !location.manifest.is_file() {
+                continue;
+            }
+            let manifest = Manifest::load(&location.manifest)?;
+            let report = hearth_deploy::purge(&manifest, &location.backups, ctx2.progress_sink())?;
+            preserved += report.preserved.len();
+            if family == GameFamily::BaldursGate3 && location.external {
+                crate::baldurs_gate_3::sync(&ctx2, manifest.game_root(), &HashSet::new())?;
+            }
+            std::fs::remove_file(&location.manifest)?;
+        }
+        Ok(preserved)
+    })
+    .await?;
+    lock(&ctx.conflicts).clear();
+    if preserved > 0 {
+        ctx.toast(
+            "info",
+            format!("{preserved} changed file(s) left in place"),
+            Some("They were modified outside Hearth, so they weren't removed.".into()),
+        );
+    }
+    Ok(())
+}
+
+/// Computes conflict counts without touching the game folder (used at startup).
+pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
+    let active = ctx.active()?;
+    let locations = locations(&ctx, &active)?;
+    let stats = blocking(move || {
+        let mut combined = HashMap::new();
+        for mut location in locations {
+            if location.external && !location.input.game_root.is_dir() {
+                // With no Mods folder yet, only relative paths matter.
+                location.input.game_root = active.install.path.clone();
+            }
+            merge_conflicts(&mut combined, &hearth_deploy::plan(&location.input)?);
+        }
+        Ok(combined)
+    }).await?;
+    *lock(&ctx.conflicts) = stats;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn deploy(ctx: State<'_, Ctx>) -> CmdResult<DeploySummary> {
+    run(ctx.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn purge(ctx: State<'_, Ctx>) -> CmdResult<()> {
+    purge_all(ctx.inner().clone()).await
+}

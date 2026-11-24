@@ -1,0 +1,83 @@
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// Hearth's own id for a game, e.g. `"skyrimse"`. Not the Nexus domain and not
+/// a store id, even where the strings coincide.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GameId(pub String);
+
+impl GameId {
+    pub fn new(s: impl Into<String>) -> Self {
+        GameId(s.into())
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for GameId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Engine family; decides which installer heuristics, plugin handling and
+/// load-order rules apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameFamily {
+    /// Creation Engine games with plugins.txt (Skyrim SE/AE, Fallout 4, ...).
+    Bethesda,
+    /// Cyberpunk 2077 with game-root-relative mod layouts.
+    RedEngine,
+    /// Baldur's Gate 3 packages and the Public profile's load order.
+    BaldursGate3,
+    /// Mods are dropped into one folder; no load order.
+    Generic,
+}
+
+/// Where a game install was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameStore {
+    Steam,
+    Gog,
+    Epic,
+    Xbox,
+    Manual,
+}
+
+/// Store identifiers used to locate an install.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreIds {
+    pub steam: Vec<u32>,
+    pub gog: Vec<String>,
+    pub epic: Vec<String>,
+    pub xbox: Vec<String>,
+}
+
+/// Static description of a supported game. Data-driven so adding a game means
+/// adding a definition, not code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameDef {
+    pub id: GameId,
+    pub name: String,
+    /// Nexus Mods domain slug, e.g. `"skyrimspecialedition"`.
+    pub nexus_domain: String,
+    pub family: GameFamily,
+    pub store_ids: StoreIds,
+    /// Executable relative to the install root, used to verify a candidate path.
+    pub executable: String,
+    /// Directory mods deploy into, relative to the install root (`"Data"` for
+    /// Bethesda games, `""` for the root itself).
+    pub mod_dir: String,
+    /// Optional script-extender loader relative to the install root
+    /// (e.g. `"skse64_loader.exe"`); launched instead of `executable` if present.
+    pub script_extender: Option<String>,
+    /// Folder name under `%LOCALAPPDATA%` holding plugins.txt (Bethesda only),
+    /// e.g. `"Skyrim Special Edition"`.
+    pub local_app_data_dir: Option<String>,
+    /// Folder name under `Documents\My Games` holding INIs and saves.
+    pub my_games_dir: Option<String>,
+}

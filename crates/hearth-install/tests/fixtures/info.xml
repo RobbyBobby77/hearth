@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fomod>
+  <Name>Hearth and Home</Name>
+  <Author>Workshop</Author>
+  <Version>2.0</Version>
+  <Description>Furniture &amp; fixtures.</Description>
+  <Website>https://example.com/mod</Website>
+  <Id>123</Id>
+  <Groups><element>Furniture</element></Groups>
+</fomod>

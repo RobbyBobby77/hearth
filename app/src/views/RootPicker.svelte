@@ -1,0 +1,60 @@
+<script lang="ts">
+  import { Folder } from "@lucide/svelte";
+  import { api } from "../lib/api";
+  import Modal from "../lib/components/Modal.svelte";
+  import { app } from "../lib/state.svelte";
+
+  let chosen = $state("");
+  const r = $derived(app.rootPick);
+  const dirs = $derived(r ? r.tree.filter((p) => p.endsWith("/")) : []);
+
+  async function confirm() {
+    if (!r) return;
+    const mod = await app.guard("Install failed", () => api.installWithRoot(r.session, chosen));
+    if (mod) {
+      app.rootPick = null;
+      await app.afterInstall(mod);
+    }
+  }
+
+  async function cancel() {
+    if (r) await api.cancelInstall(r.session).catch(() => {});
+    app.rootPick = null;
+  }
+</script>
+
+<Modal open={r !== null} onclose={cancel} label="Choose mod folder" width="560px">
+  {#if r}
+    <div class="border-b border-line p-5">
+      <h2 class="font-display text-[16px] font-semibold">Which folder holds the mod?</h2>
+      <p class="mt-1 text-dim">
+        {#if app.game?.family === "red_engine"}
+          Hearth couldn't tell where every file in <b class="text-fg">{r.name}</b> belongs. Pick the folder whose contents belong in the {app.game.name} game folder. If none does, check the mod's installation instructions.
+        {:else if app.game?.family === "bethesda"}
+          Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's Data folder.
+        {:else if app.game?.family === "baldurs_gate3"}
+          Pick the folder containing the .pak files you want to install, or the folder containing DWrite.dll for Script Extender.
+        {:else}
+          Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's mod folder.
+        {/if}
+      </p>
+    </div>
+    <div class="max-h-[50vh] min-h-0 overflow-y-auto p-2" role="radiogroup" aria-label="Folders">
+      <label class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 hover:bg-hover {chosen === '' ? 'bg-hover' : ''}">
+        <input type="radio" name="root" class="accent-[var(--color-ember)]" checked={chosen === ""} onchange={() => (chosen = "")} />
+        <Folder size={14} class="text-mute" /> <span class="italic">(archive root)</span>
+      </label>
+      {#each dirs as d (d)}
+        {@const depth = d.split("/").length - 2}
+        <label class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-1.5 hover:bg-hover {chosen === d ? 'bg-hover' : ''}" style="padding-left: {12 + depth * 18}px">
+          <input type="radio" name="root" class="accent-[var(--color-ember)]" checked={chosen === d} onchange={() => (chosen = d)} />
+          <Folder size={14} class="text-mute" /> <span class="truncate">{d.split("/").at(-2)}</span>
+        </label>
+      {/each}
+    </div>
+    <div class="flex justify-end gap-2 border-t border-line p-4">
+      <button class="btn btn-ghost" onclick={cancel}>Cancel</button>
+      <button class="btn btn-primary" onclick={confirm}>Install</button>
+    </div>
+  {/if}
+</Modal>

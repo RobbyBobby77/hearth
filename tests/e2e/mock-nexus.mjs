@@ -1,0 +1,107 @@
+// A tiny fake Nexus Mods API for Hearth's collection e2e test.
+// Serves v1 REST, v2 GraphQL (collectionRevision), collection archive links and
+// the files themselves. Usage: node mock-nexus.mjs <files dir> [port]
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+
+const [filesDir, portArg] = process.argv.slice(2);
+const port = Number(portArg ?? 9444);
+const origin = `http://127.0.0.1:${port}`;
+const DOMAIN = "skyrimspecialedition";
+let premium = true;
+
+// modId -> { name, author, files: { fileId: archive file name } }
+const MODS = {
+  1234: { name: "Better Armor", author: "Armorer", version: "1.0", files: { 11: "Better Armor-1234-1-0-1700000000.zip" } },
+  2222: { name: "Lighting Overhaul", author: "Tester", version: "2.0", files: { 22: "Lighting FOMOD.zip" } },
+  3333: { name: "Optional Snow", author: "Snowy", version: "1.1", files: { 33: "Optional Snow.zip" } },
+};
+const md5 = (f) => crypto.createHash("md5").update(fs.readFileSync(path.join(filesDir, f))).digest("hex");
+const size = (f) => fs.statSync(path.join(filesDir, f)).size;
+
+const json = (res, status, body) => {
+  res.writeHead(status, { "content-type": "application/json", "x-rl-hourly-remaining": "99", "x-rl-daily-remaining": "999" });
+  res.end(JSON.stringify(body));
+};
+
+function fileInfo(modId, fileId) {
+  const m = MODS[modId];
+  const f = m.files[fileId];
+  return { file_id: Number(fileId), name: m.name, version: m.version, file_name: f, size_kb: Math.ceil(size(f) / 1024), size_in_bytes: size(f), is_primary: true, category_name: "MAIN" };
+}
+
+function revision() {
+  const modFiles = Object.entries(MODS).flatMap(([modId, m]) =>
+    Object.entries(m.files).map(([fileId, f]) => ({
+      fileId: Number(fileId),
+      optional: Number(modId) === 3333,
+      file: { fileId: Number(fileId), modId: Number(modId), name: m.name, version: m.version, size: size(f), sizeInBytes: String(size(f)), uri: f, mod: { name: m.name, author: m.author, version: m.version }, game: { domainName: DOMAIN } },
+    })),
+  );
+  return {
+    id: 1, revisionNumber: 1, adultContent: false, fileSize: size("collection.zip"),
+    downloadLink: "/v2/collections/testcol/revisions/1/download_link", status: "published", gameVersions: [],
+    collection: { id: 1, slug: "testcol", name: "Test Collection", summary: "A small collection for testing.", tileImage: { url: null }, user: { name: "Tester", memberId: 1 }, game: { domainName: DOMAIN } },
+    modFiles,
+  };
+}
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, origin);
+  const p = url.pathname;
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => {
+    console.log(req.method, p + url.search);
+    if (p === "/__set") {
+      premium = url.searchParams.get("premium") === "1";
+      return json(res, 200, { premium });
+    }
+    if (p === "/v1/users/validate.json") {
+      // Same shape as the live API, which repeats each flag with and without "?".
+      return json(res, 200, { user_id: 1, key: "k", name: "Tester", "is_premium?": premium, "is_supporter?": false, email: "", profile_url: "", is_supporter: false, is_premium: premium });
+    }
+    if (p === "/v2/graphql") {
+      const q = JSON.parse(body || "{}");
+      if (String(q.query).includes("collectionRevision")) return json(res, 200, { data: { collectionRevision: revision() } });
+      return json(res, 200, { errors: [{ message: "unsupported query in mock" }] });
+    }
+    if (p === "/v2/collections/testcol/revisions/1/download_link") {
+      return json(res, 200, { download_links: [{ name: "Mock", short_name: "mock", URI: `${origin}/files/collection.zip` }] });
+    }
+    let m;
+    if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\/files\/(\d+)\/download_link\.json$/))) {
+      const [, modId, fileId] = m;
+      if (!premium && !url.searchParams.get("key")) return json(res, 403, { message: "You don't have permission to get download links from the API without visting nexusmods.com - this is for premium users only." });
+      const f = MODS[modId]?.files[fileId];
+      if (!f) return json(res, 404, { message: "File not found" });
+      return json(res, 200, [{ name: "Mock CDN", short_name: "mock", URI: `${origin}/files/${encodeURIComponent(f)}` }]);
+    }
+    if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/md5_search\/([0-9a-f]+)\.json$/))) {
+      for (const [modId, mod] of Object.entries(MODS))
+        for (const [fileId, f] of Object.entries(mod.files))
+          if (md5(f) === m[1]) return json(res, 200, [{ mod: { mod_id: Number(modId), name: mod.name, version: mod.version, author: mod.author, domain_name: DOMAIN, contains_adult_content: false }, file_details: fileInfo(modId, fileId) }]);
+      return json(res, 404, { message: "No file found" });
+    }
+    if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\/files\.json$/))) {
+      const mod = MODS[m[1]];
+      if (!mod) return json(res, 404, { message: "Mod not found" });
+      return json(res, 200, { files: Object.keys(mod.files).map((fid) => fileInfo(m[1], fid)), file_updates: [] });
+    }
+    if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\.json$/))) {
+      const mod = MODS[m[1]];
+      if (!mod) return json(res, 404, { message: "Mod not found" });
+      return json(res, 200, { mod_id: Number(m[1]), name: mod.name, version: mod.version, author: mod.author, domain_name: DOMAIN, contains_adult_content: false, available: true });
+    }
+    if (p.startsWith("/files/")) {
+      const f = path.join(filesDir, decodeURIComponent(p.slice(7)));
+      if (!fs.existsSync(f)) return json(res, 404, { message: "no file" });
+      res.writeHead(200, { "content-type": "application/octet-stream", "content-length": fs.statSync(f).size, "content-disposition": `attachment; filename="${path.basename(f)}"` });
+      return fs.createReadStream(f).pipe(res);
+    }
+    json(res, 404, { message: `mock: no route for ${p}` });
+  });
+});
+server.listen(port, "127.0.0.1", () => console.log(`mock nexus on ${origin}`));

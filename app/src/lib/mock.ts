@@ -1,0 +1,451 @@
+// In-browser stand-in for the Rust backend, used only when the UI runs outside
+// Tauri (design work, previews). Never bundled into the app's hot path: api.ts
+// imports it lazily.
+
+import type {
+  AppState,
+  DownloadView,
+  FomodView,
+  InstallOutcome,
+  ModView,
+  PluginView,
+  Selections,
+} from "./api";
+
+const listeners = new Map<string, Set<(p: unknown) => void>>();
+
+function emit(event: string, payload: unknown) {
+  listeners.get(event)?.forEach((cb) => cb(payload));
+}
+
+export function mockListen(event: string, cb: (p: unknown) => void) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event)!.add(cb);
+  return () => listeners.get(event)!.delete(cb);
+}
+
+const state: AppState = {
+  version: "0.1.0-dev",
+  activeGame: "skyrimse",
+  nxmRegistered: true,
+  nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
+  games: [
+    {
+      id: "skyrimse",
+      name: "Skyrim Special Edition",
+      nexusDomain: "skyrimspecialedition",
+      family: "bethesda",
+      managed: true,
+      path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition",
+      store: "steam",
+      detected: [{ path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition", store: "steam" }],
+      profiles: [
+        { id: 1, name: "Default" },
+        { id: 2, name: "Survival playthrough" },
+      ],
+      activeProfile: 1,
+      hasScriptExtender: true,
+      scriptExtenderName: "SKSE",
+      stagingDir: "D:\\Hearth\\mods\\skyrimse",
+      steamAppId: 489830,
+    },
+    {
+      id: "fallout4",
+      name: "Fallout 4",
+      nexusDomain: "fallout4",
+      family: "bethesda",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [{ path: "C:\\GOG Games\\Fallout 4 GOTY", store: "gog" }],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: "F4SE",
+      stagingDir: null,
+      steamAppId: 377160,
+    },
+    {
+      id: "cyberpunk2077",
+      name: "Cyberpunk 2077",
+      nexusDomain: "cyberpunk2077",
+      family: "red_engine",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [{ path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Cyberpunk 2077", store: "steam" }],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: null,
+      stagingDir: null,
+      steamAppId: 1091500,
+    },
+    {
+      id: "falloutnv",
+      name: "Fallout: New Vegas",
+      nexusDomain: "newvegas",
+      family: "bethesda",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: "NVSE",
+      stagingDir: null,
+      steamAppId: 22380,
+    },
+  ],
+};
+
+// Design previews of the first-run screen: nothing managed yet.
+if ((globalThis as { __HEARTH_FIRST_RUN?: boolean }).__HEARTH_FIRST_RUN) {
+  // Optionally pretend only some games were found on this PC.
+  const only = (globalThis as { __HEARTH_ONLY?: string[] }).__HEARTH_ONLY;
+  for (const g of state.games) {
+    g.managed = false;
+    if (only && !only.includes(g.id)) g.detected = [];
+  }
+  state.activeGame = null;
+  state.nexus = null;
+}
+
+const names: [string, string, string, number, number][] = [
+  ["SKSE64", "Ian Patterson", "2.2.6", 0, 0],
+  ["Address Library for SKSE Plugins", "meh321", "11", 0, 0],
+  ["SkyUI", "SkyUI Team", "5.2SE", 0, 2],
+  ["Unofficial Skyrim Special Edition Patch", "Arthmoor", "4.3.2", 0, 41],
+  ["Skyrim 2020 Parallax by Pfuscher", "Pfuscher", "1.0", 312, 0],
+  ["Majestic Mountains", "Mathy79", "2.32", 0, 18],
+  ["Static Mesh Improvement Mod - SMIM", "Brumbek", "2.08", 140, 0],
+  ["Immersive Armors", "hothtrooper44", "8.1", 0, 0],
+  ["Cutting Room Floor", "Arthmoor", "3.1.9", 6, 0],
+  ["Alternate Start - Live Another Life", "Arthmoor", "4.2.3", 0, 0],
+  ["Enhanced Lights and FX", "anamorfus", "1.3", 12, 3],
+  ["Engine Fixes", "aers", "6.2.0", 0, 0],
+  ["powerofthree's Papyrus Extender", "powerofthree", "5.6.1", 0, 0],
+  ["RaceMenu", "expired6978", "0-4-19-16", 0, 0],
+  ["Lux", "Pinkfluf", "1.6", 88, 0],
+];
+
+const mods: ModView[] = names.map(([name, author, version, overwrites, overwrittenBy], i) => ({
+  id: i + 1,
+  name,
+  author,
+  version,
+  enabled: i !== 7,
+  priority: i,
+  target: i === 0 ? "game_root" : "mod_dir",
+  installedAt: 1_763_000_000 - i * 86_400,
+  nexus: { domain: "skyrimspecialedition", modId: 30000 + i, fileId: null },
+  fileCount: 12 + ((i * 97) % 900),
+  sizeBytes: (2 + ((i * 131) % 700)) * 1_048_576,
+  overwrites,
+  overwrittenBy,
+}));
+
+const pluginNames = [
+  ["Skyrim.esm", true, false, true],
+  ["Update.esm", true, false, true],
+  ["Dawnguard.esm", true, false, true],
+  ["HearthFires.esm", true, false, true],
+  ["Dragonborn.esm", true, false, true],
+  ["unofficial skyrim special edition patch.esp", true, false, false],
+  ["SkyUI_SE.esp", false, false, false],
+  ["Immersive Armors.esp", false, false, false],
+  ["Cutting Room Floor.esp", false, false, false],
+  ["Alternate Start - Live Another Life.esp", false, false, false],
+  ["ELFX - Exteriors.esp", false, true, false],
+  ["Lux - Orbis.esp", false, true, false],
+  ["RaceMenu.esp", false, false, false],
+] as const;
+
+let plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
+  name,
+  active: i !== 7,
+  isMaster,
+  isLight,
+  isMedium: false,
+  locked,
+  masters: i > 4 ? ["Skyrim.esm", "Update.esm"] : [],
+  missingMasters: name === "Lux - Orbis.esp" ? ["Lux.esp"] : [],
+  loadIndex: null,
+}));
+
+function reindex() {
+  let full = 0;
+  let light = 0;
+  for (const p of plugins) {
+    if (!p.active) p.loadIndex = null;
+    else if (p.isLight) p.loadIndex = `FE:${(light++).toString(16).toUpperCase().padStart(3, "0")}`;
+    else p.loadIndex = (full++).toString(16).toUpperCase().padStart(2, "0");
+  }
+}
+reindex();
+
+const downloads: DownloadView[] = [
+  {
+    id: 1,
+    name: "Skyland AIO 4K-3011-1-2.7z",
+    state: "downloading",
+    received: 612_000_000,
+    total: 1_480_000_000,
+    speed: 8_400_000,
+    error: null,
+    path: null,
+    nexus: { domain: "skyrimspecialedition", modId: 3011, fileId: 1 },
+    installed: false,
+  },
+  {
+    id: 2,
+    name: "Simple Activity Overlay-1250.zip",
+    state: "completed",
+    received: 4_200_000,
+    total: 4_200_000,
+    speed: 0,
+    error: null,
+    path: "D:\\Hearth\\downloads\\Simple Activity Overlay-1250.zip",
+    nexus: { domain: "skyrimspecialedition", modId: 1250, fileId: 2 },
+    installed: false,
+  },
+  {
+    id: 3,
+    name: "Obsidian Weathers and Seasons-12125.7z",
+    state: "failed",
+    received: 2_000_000,
+    total: 61_000_000,
+    speed: 0,
+    error: "Link expired. Click \"Mod Manager Download\" on the Nexus page again.",
+    path: null,
+    nexus: { domain: "skyrimspecialedition", modId: 12125, fileId: 3 },
+    installed: false,
+  },
+];
+
+setInterval(() => {
+  const d = downloads[0];
+  if (d.state !== "downloading" || !d.total) return;
+  d.received = Math.min(d.total, d.received + d.speed / 4);
+  if (d.received >= d.total) d.state = "completed";
+  emit("download", { ...d });
+}, 250);
+
+const fomod: FomodView = {
+  session: "mock-fomod",
+  modName: "Enhanced Lights and FX",
+  image: null,
+  visibleSteps: [0, 1],
+  selections: [[[0], [0, 1]], [[1]]],
+  steps: [
+    {
+      name: "Core",
+      groups: [
+        {
+          name: "Main file",
+          kind: "exactly_one",
+          options: [
+            { name: "ELFX Standard", description: "Interior and exterior lighting overhaul.", image: null, state: "recommended" },
+            { name: "ELFX Lite", description: "Interiors only. Lighter on performance.", image: null, state: "optional" },
+          ],
+        },
+        {
+          name: "Extras",
+          kind: "any",
+          options: [
+            { name: "Exteriors", description: "Adds light sources to exterior cells.", image: null, state: "optional" },
+            { name: "Hardcore", description: "Darker interiors with fewer magic lights.", image: null, state: "optional" },
+            { name: "Fixes for Dawnguard", description: "Required if Dawnguard is active.", image: null, state: "optional" },
+          ],
+        },
+      ],
+    },
+    {
+      name: "Compatibility patches",
+      groups: [
+        {
+          name: "Weather mod",
+          kind: "at_most_one",
+          options: [
+            { name: "Climates of Tamriel", description: "Patch for Climates of Tamriel.", image: null, state: "optional" },
+            { name: "Obsidian Weathers", description: "Patch for Obsidian Weathers and Seasons.", image: null, state: "recommended" },
+            { name: "Vivid Weathers", description: "Not installed.", image: null, state: "not_usable" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const instant = "__HEARTH_VIEW" in globalThis;
+const wait = (ms: number) =>
+  instant ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
+
+export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  await wait(60);
+  switch (cmd) {
+    case "app_state":
+    case "detect_games":
+    case "register_nxm":
+      return structuredClone(state);
+    case "set_active_game":
+      state.activeGame = args.game as string;
+      return structuredClone(state);
+    case "manage_game": {
+      const g = state.games.find((g) => g.id === args.game)!;
+      Object.assign(g, { managed: true, path: args.path, store: "manual", profiles: [{ id: 9, name: "Default" }], activeProfile: 9 });
+      state.activeGame = g.id;
+      return structuredClone(state);
+    }
+    case "nexus_set_api_key":
+      state.nexus = { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null };
+      return structuredClone(state);
+    case "nexus_logout":
+      state.nexus = null;
+      return structuredClone(state);
+    case "switch_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      g.activeProfile = args.profile as number;
+      return structuredClone(state);
+    }
+    case "create_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
+      g.profiles.push({ id, name: args.name as string });
+      g.activeProfile = id;
+      return structuredClone(state);
+    }
+    case "list_mods":
+      return structuredClone(mods);
+    case "set_mod_enabled":
+      mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
+      return;
+    case "reorder_mods":
+      (args.order as number[]).forEach((id, i) => (mods.find((m) => m.id === id)!.priority = i));
+      mods.sort((a, b) => a.priority - b.priority);
+      return;
+    case "rename_mod":
+      mods.find((m) => m.id === args.modId)!.name = args.name as string;
+      return;
+    case "remove_mod":
+      mods.splice(mods.findIndex((m) => m.id === args.modId), 1);
+      return;
+    case "deploy": {
+      for (let i = 0; i <= 10; i++) {
+        emit("progress", { op: "deploy", stage: "Linking files", done: i * 120, total: 1200, detail: null });
+        await wait(40);
+      }
+      return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [] };
+    }
+    case "list_plugins":
+      return structuredClone(plugins);
+    case "set_plugin_active":
+      plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
+      reindex();
+      return structuredClone(plugins);
+    case "set_plugin_order": {
+      const order = args.names as string[];
+      plugins = order.map((n) => plugins.find((p) => p.name === n)!);
+      reindex();
+      return structuredClone(plugins);
+    }
+    case "sort_plugins":
+      await wait(500);
+      return structuredClone(plugins);
+    case "list_downloads":
+      return structuredClone(downloads);
+    case "clear_installed_downloads": {
+      const keep = downloads.filter((d) => !(d.installed || d.state === "failed" || d.state === "cancelled"));
+      const count = downloads.length - keep.length;
+      downloads.splice(0, downloads.length, ...keep);
+      return { count, bytes: count * 1_000_000 };
+    }
+    case "install_archive":
+    case "install_download":
+      return { kind: "fomod", fomod: structuredClone(fomod) } satisfies InstallOutcome;
+    case "fomod_update":
+      return { ...structuredClone(fomod), selections: args.selections as Selections };
+    case "fomod_finish": {
+      const m: ModView = { ...mods[10], id: 99, name: fomod.modName, priority: mods.length };
+      return m;
+    }
+    case "collection_sessions":
+      return [];
+    case "health_issues":
+      return [
+        {
+          id: "missing-master|0|Lux - Orbis.esp",
+          severity: "error",
+          title: "Lux - Orbis.esp is missing a master",
+          detail: "It needs Lux.esp, which isn't installed or active. The game will crash at the main menu until it's fixed.",
+          modId: 15,
+          plugin: "Lux - Orbis.esp",
+          fixLabel: null,
+        },
+        {
+          id: "address-library|12|",
+          severity: "info",
+          title: "Engine Fixes may need Address Library",
+          detail: "Most SKSE plugins for Skyrim SE need Address Library for SKSE Plugins to load.",
+          modId: 12,
+          plugin: null,
+          fixLabel: "Get Address Library for SKSE Plugins",
+        },
+      ];
+    case "health_fix":
+      return;
+    case "collection_preview":
+      return {
+        slug: "qdurkx",
+        revision: 42,
+        name: "Lorerim Lite",
+        author: "Ironman",
+        summary: "A lightweight lore-friendly overhaul: lighting, weathers, UI and fixes. Runs on mid-range PCs.",
+        image: null,
+        gameId: "skyrimse",
+        gameName: "Skyrim Special Edition",
+        adult: false,
+        totalBytes: 18_400_000_000,
+        canAutoDownload: false,
+        mods: [
+          ...names.map(([name, author, version], i) => ({
+            key: `k${i}`,
+            name,
+            author,
+            version,
+            optional: false,
+            source: "nexus" as const,
+            sizeBytes: (i + 1) * 40_000_000,
+            phase: i < 2 ? 0 : 1,
+            instructions: null,
+            alreadyInstalled: i < 3,
+          })),
+          { key: "o1", name: "Skyrim Flora Overhaul", author: "vurt", version: "2.74", optional: true, source: "nexus", sizeBytes: 900_000_000, phase: 1, instructions: null, alreadyInstalled: false },
+          { key: "o2", name: "Better Dynamic Snow", author: "Mangaclub", version: "3.5", optional: true, source: "nexus", sizeBytes: 60_000_000, phase: 1, instructions: null, alreadyInstalled: false },
+          { key: "e1", name: "ENB Series binaries", author: "Boris", version: "0.503", optional: false, source: "browse", sizeBytes: null, phase: 1, instructions: "Download v0.503 from enbdev.com", alreadyInstalled: false },
+        ],
+      };
+    case "collection_install": {
+      const session = {
+        session: "mock-col",
+        name: "Lorerim Lite",
+        phase: 0,
+        phases: 2,
+        stage: "downloading",
+        items: names.map(([name], i) => ({
+          key: `k${i}`,
+          name,
+          state: i < 3 ? "installed" : i === 3 ? "downloading" : i < 6 ? "waitingUser" : "pending",
+          received: 30_000_000,
+          total: 80_000_000,
+          error: null,
+          url: i >= 4 && i < 6 ? "https://www.nexusmods.com/skyrimspecialedition/mods/1?tab=files" : null,
+        })),
+      };
+      return session;
+    }
+    default:
+      return;
+  }
+}

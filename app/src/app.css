@@ -1,0 +1,255 @@
+@import "tailwindcss";
+
+/* Design tokens. Dark is the default; light is opt-in via [data-theme="light"]. */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  --color-bg: #0d0e11;
+  --color-panel: #13151a;
+  --color-surface: #191c22;
+  --color-raised: #20242c;
+  --color-hover: #262a33;
+  --color-line: #2a2f39;
+  --color-line-soft: #20242b;
+  --color-fg: #e8eaef;
+  --color-dim: #a4aab7;
+  --color-mute: #6f7684;
+  --color-ember: #ff7a3d;
+  --color-ember-hi: #ff9a66;
+  --color-ember-lo: #3a2016;
+  --color-ok: #3ccf8e;
+  --color-ok-lo: #12301f;
+  --color-warn: #f4b740;
+  --color-warn-lo: #352a10;
+  --color-bad: #ff5c6c;
+  --color-bad-lo: #3a1419;
+  --color-info: #6aa8ff;
+  --color-info-lo: #142540;
+
+  --color-on-accent: #1a0d06;
+
+  --radius-card: 10px;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
+}
+
+/* ---- Dark accent themes: same surfaces family, different accent and tint ---- */
+[data-theme="frost"] {
+  --color-bg: #0b0e13;
+  --color-panel: #10141b;
+  --color-surface: #161b23;
+  --color-raised: #1c222c;
+  --color-hover: #222a35;
+  --color-line: #273040;
+  --color-line-soft: #1d2430;
+  --color-ember: #5aa9ff;
+  --color-ember-hi: #84c0ff;
+  --color-ember-lo: #13263d;
+}
+
+[data-theme="moss"] {
+  --color-bg: #0c0f0d;
+  --color-panel: #111512;
+  --color-surface: #171c18;
+  --color-raised: #1d231e;
+  --color-hover: #232b25;
+  --color-line: #29332b;
+  --color-line-soft: #1f2621;
+  --color-ember: #5ccf8a;
+  --color-ember-hi: #80dda4;
+  --color-ember-lo: #143222;
+}
+
+[data-theme="dusk"] {
+  --color-bg: #0e0c13;
+  --color-panel: #13111a;
+  --color-surface: #1a1722;
+  --color-raised: #211d2b;
+  --color-hover: #282334;
+  --color-line: #2f2a3d;
+  --color-line-soft: #231f2e;
+  --color-ember: #b48cff;
+  --color-ember-hi: #c9abff;
+  --color-ember-lo: #2a1f42;
+}
+
+/* Pure black for OLED screens; accent stays ember. */
+[data-theme="midnight"] {
+  --color-bg: #000000;
+  --color-panel: #070707;
+  --color-surface: #0e0e0f;
+  --color-raised: #151516;
+  --color-hover: #1c1c1e;
+  --color-line: #232325;
+  --color-line-soft: #171718;
+}
+
+/* Text on accent-colored buttons must stay readable on every accent. */
+[data-theme="frost"],
+[data-theme="moss"],
+[data-theme="dusk"] {
+  --color-on-accent: #0b0e13;
+}
+
+[data-theme="light"] {
+  --color-on-accent: #ffffff;
+  /* Darker status colors: the dark-theme values fail contrast on white. */
+  --color-ok: #1a8f5a;
+  --color-warn: #a86a00;
+  --color-bad: #d12f42;
+  --color-info: #2a66c9;
+  --color-bg: #f3f4f7;
+  --color-panel: #eceef2;
+  --color-surface: #ffffff;
+  --color-raised: #f7f8fa;
+  --color-hover: #eef0f4;
+  --color-line: #d9dde4;
+  --color-line-soft: #e6e9ee;
+  --color-fg: #16181d;
+  --color-dim: #4b5260;
+  --color-mute: #7d8492;
+  --color-ember: #e8622a;
+  --color-ember-hi: #f07a45;
+  --color-ember-lo: #fde6da;
+  --color-ok-lo: #dcf5e9;
+  --color-warn-lo: #fbf0d6;
+  --color-bad-lo: #fde0e3;
+  --color-info-lo: #e0ecff;
+  --shadow-pop: 0 12px 32px -8px rgb(20 24 32 / 0.18), 0 0 0 1px rgb(20 24 32 / 0.06);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+input,
+textarea,
+[contenteditable] {
+  user-select: text;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-ember) 35%, transparent);
+}
+
+/* Thin, unobtrusive scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ember);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: 2rem;
+  padding: 0 0.8rem;
+  border-radius: 7px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 120ms,
+    border-color 120ms,
+    color 120ms,
+    opacity 120ms;
+  &:disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+}
+
+@utility btn-primary {
+  background: var(--color-ember);
+  color: var(--color-on-accent);
+  &:hover {
+    background: var(--color-ember-hi);
+  }
+}
+
+@utility btn-ghost {
+  color: var(--color-dim);
+  &:hover {
+    background: var(--color-hover);
+    color: var(--color-fg);
+  }
+}
+
+@utility btn-outline {
+  border: 1px solid var(--color-line);
+  color: var(--color-fg);
+  background: var(--color-surface);
+  &:hover {
+    border-color: color-mix(in srgb, var(--color-fg) 22%, var(--color-line));
+    background: var(--color-raised);
+  }
+}
+
+@utility field {
+  height: 2rem;
+  padding: 0 0.7rem;
+  border-radius: 7px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  color: var(--color-fg);
+  outline: none;
+  transition: border-color 120ms;
+  &::placeholder {
+    color: var(--color-mute);
+  }
+  &:focus {
+    border-color: var(--color-ember);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -200% 0;
+  }
+  to {
+    background-position: 200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

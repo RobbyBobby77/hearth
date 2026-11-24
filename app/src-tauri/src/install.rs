@@ -1,0 +1,530 @@
+//! Installing archives: extract → analyze → (FOMOD wizard | manual root) →
+//! stage → record. Extraction happens next to the staging folder so staging is
+//! a cheap hardlink pass on the same volume.
+
+use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking, lock};
+use crate::dto::{
+    FomodGroupView, FomodOptionView, FomodStepView, FomodView, GroupKindView, InstallOutcome,
+    ModView, OptionStateView, SelectionsView,
+};
+use crate::error::{CmdError, CmdResult};
+use hearth_core::store::NewMod;
+use hearth_core::{GameFamily, GameId, ModSource, NexusRef, ProfileMod};
+use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
+use hearth_install::{Analysis, InstallPlan};
+use regex::Regex;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock};
+use tauri::{Manager, State};
+
+/// What we know about a mod before installing it (from a download, a
+/// collection manifest, or just the archive's file name).
+#[derive(Debug, Clone, Default)]
+pub struct InstallMeta {
+    pub name: String,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub source: Option<ModSource>,
+    /// The download record this came from (marked installed afterwards).
+    pub download: Option<u64>,
+    /// MD5 of the archive, for the integrity health check.
+    pub archive_md5: Option<String>,
+    /// True when `name` was only guessed from the archive's file name.
+    pub name_is_guess: bool,
+}
+
+impl InstallMeta {
+    /// Fills gaps from a FOMOD's own info (name, version, author).
+    fn enrich_from_fomod(&mut self, cfg: &ModuleConfig) {
+        let info = cfg.info.as_ref();
+        let fomod_name = info
+            .and_then(|i| i.name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .or_else(|| Some(cfg.module_name.clone()).filter(|n| !n.trim().is_empty()));
+        if self.name_is_guess
+            && let Some(n) = fomod_name {
+                self.name = n.trim().to_string();
+                self.name_is_guess = false;
+            }
+        if self.version.is_none() {
+            self.version = info.and_then(|i| i.version.clone()).filter(|v| !v.trim().is_empty());
+        }
+        if self.author.is_none() {
+            self.author = info.and_then(|i| i.author.clone()).filter(|a| !a.trim().is_empty());
+        }
+    }
+}
+
+pub enum SessionKind {
+    // Boxed: a parsed installer is large and sessions sit in a map.
+    Fomod { config: Box<ModuleConfig>, base: PathBuf, env: FomodEnv },
+    Manual,
+}
+
+pub struct InstallSession {
+    pub game: GameId,
+    /// Private working folder (deleted when the session ends).
+    pub work_dir: PathBuf,
+    pub extracted: PathBuf,
+    pub meta: InstallMeta,
+    pub kind: SessionKind,
+}
+
+static NEXUS_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    // "SkyUI_5_2_SE-12604-5-2SE-1575215512" → name, mod id, version, upload time
+    Regex::new(r"^(?P<name>.+?)-(?P<id>\d+)-(?P<ver>[0-9A-Za-z][0-9A-Za-z-]*?)-(?P<ts>\d{9,11})$").unwrap()
+});
+
+/// Best-effort metadata from an archive's file name (Nexus names encode the
+/// mod id and version).
+pub fn meta_from_filename(archive: &Path, domain: &str) -> InstallMeta {
+    let stem = archive.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(c) = NEXUS_NAME.captures(&stem) {
+        let mod_id: u64 = c["id"].parse().unwrap_or(0);
+        return InstallMeta {
+            name: c["name"].replace('_', " ").trim().to_string(),
+            version: Some(c["ver"].replace('-', ".")),
+            author: None,
+            source: (mod_id > 0).then(|| {
+                ModSource::Nexus(NexusRef { domain: domain.to_string(), mod_id, file_id: None })
+            }),
+            name_is_guess: true,
+            ..Default::default()
+        };
+    }
+    InstallMeta {
+        name: stem.replace('_', " ").trim().to_string(),
+        source: Some(ModSource::Archive { path: archive.to_path_buf() }),
+        name_is_guess: true,
+        ..Default::default()
+    }
+}
+
+/// Windows-safe folder name for a mod's staging directory.
+fn folder_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .collect();
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    let cleaned: String = cleaned.chars().take(80).collect();
+    if cleaned.is_empty() { "mod".into() } else { cleaned }
+}
+
+fn unique_dir(root: &Path, name: &str) -> PathBuf {
+    let base = folder_name(name);
+    let mut candidate = root.join(&base);
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = root.join(format!("{base} ({n})"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Facts about the current setup that FOMOD conditions can test.
+fn fomod_env(ctx: &AppCtx, active: &ActiveGame) -> FomodEnv {
+    let mut env = FomodEnv::default();
+    let manifest = ctx.paths.deploy_manifests().join(format!("{}.json", active.def.id));
+    if let Ok(m) = hearth_deploy::Manifest::load(&manifest) {
+        env.installed_files = m
+            .files()
+            .filter(|f| f.target == hearth_core::DeployTarget::ModDir)
+            .map(|f| f.rel_path.to_string_lossy().replace('\\', "/").to_lowercase())
+            .collect();
+    }
+    if active.def.family == GameFamily::Bethesda
+        && let Ok(mut pm) = crate::plugins::manager(ctx, active)
+            && let Ok(list) = pm.load() {
+                env.active_plugins =
+                    list.into_iter().filter(|p| p.active).map(|p| p.name.to_lowercase()).collect();
+            }
+    env
+}
+
+fn to_selections(dense: &SelectionsView) -> Selections {
+    let mut sel = Selections::default();
+    for (s, groups) in dense.iter().enumerate() {
+        for (g, opts) in groups.iter().enumerate() {
+            sel.set(s, g, opts.iter().copied());
+        }
+    }
+    sel
+}
+
+fn to_dense(cfg: &ModuleConfig, sel: &Selections) -> SelectionsView {
+    cfg.steps
+        .iter()
+        .enumerate()
+        .map(|(s, step)| {
+            (0..step.groups.len())
+                .map(|g| sel.group(s, g).map(|set| set.iter().copied().collect()).unwrap_or_default())
+                .collect()
+        })
+        .collect()
+}
+
+fn option_state(t: PluginType) -> OptionStateView {
+    match t {
+        PluginType::Required => OptionStateView::Required,
+        PluginType::Optional => OptionStateView::Optional,
+        PluginType::Recommended => OptionStateView::Recommended,
+        PluginType::NotUsable => OptionStateView::NotUsable,
+        PluginType::CouldBeUsable => OptionStateView::CouldBeUsable,
+    }
+}
+
+fn group_kind(t: GroupType) -> GroupKindView {
+    match t {
+        GroupType::SelectExactlyOne => GroupKindView::ExactlyOne,
+        GroupType::SelectAtMostOne => GroupKindView::AtMostOne,
+        GroupType::SelectAtLeastOne => GroupKindView::AtLeastOne,
+        GroupType::SelectAll => GroupKindView::All,
+        GroupType::SelectAny => GroupKindView::Any,
+    }
+}
+
+/// Resolves a FOMOD image path (relative to the archive) to a file we can show.
+fn image(base: &Path, rel: Option<&str>) -> Option<String> {
+    let rel = rel?.replace('\\', "/");
+    if rel.split('/').any(|p| p == "..") {
+        return None;
+    }
+    // FOMOD paths are case-insensitive; find the real casing component by component.
+    let mut path = base.to_path_buf();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        let next = std::fs::read_dir(&path)
+            .ok()?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))?
+            .path();
+        path = next;
+    }
+    path.is_file().then(|| path.display().to_string())
+}
+
+fn fomod_view(session: &str, meta: &InstallMeta, cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> FomodView {
+    let steps = cfg
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(s, step)| FomodStepView {
+            name: step.name.clone(),
+            groups: step
+                .groups
+                .iter()
+                .enumerate()
+                .map(|(g, group)| FomodGroupView {
+                    name: group.name.clone(),
+                    kind: group_kind(group.kind),
+                    options: group
+                        .plugins
+                        .iter()
+                        .enumerate()
+                        .map(|(p, plugin)| FomodOptionView {
+                            name: plugin.name.clone(),
+                            description: plugin.description.clone(),
+                            image: image(base, plugin.image.as_deref()),
+                            state: option_state(
+                                fomod::plugin_type(cfg, sel, env, s, g, p)
+                                    .unwrap_or(plugin.type_descriptor.default_type),
+                            ),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect();
+    FomodView {
+        session: session.to_string(),
+        mod_name: if cfg.module_name.trim().is_empty() { meta.name.clone() } else { cfg.module_name.clone() },
+        image: image(base, cfg.module_image.as_ref().and_then(|i| i.path.as_deref())),
+        steps,
+        visible_steps: fomod::visible_steps(cfg, sel, env),
+        selections: to_dense(cfg, sel),
+    }
+}
+
+/// Stages a resolved plan and records the mod in the active profile.
+async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: InstallMeta) -> CmdResult<ModView> {
+    if plan.files.is_empty() {
+        return Err(CmdError::user("Nothing to install: the selected options contain no files."));
+    }
+    let dir = unique_dir(&active.staging_root, &meta.name);
+    let sink = ctx.progress_sink();
+    let target = plan.target;
+    let dir2 = dir.clone();
+    let stats = blocking(move || {
+        hearth_install::apply_plan(&plan, &dir2, sink)?;
+        Ok(crate::mods::measure(&dir2))
+    })
+    .await?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (record, row) = {
+        let store = ctx.store();
+        let record = store.insert_mod(&NewMod {
+            game: active.def.id.clone(),
+            name: meta.name.clone(),
+            version: meta.version.clone(),
+            author: meta.author.clone(),
+            source: meta.source.clone(),
+            staging_dir: dir,
+            target,
+            installed_at: now,
+        })?;
+        // Enabled at the top of the active profile; present but disabled elsewhere.
+        let mut active_row = None;
+        for p in store.profiles(&active.def.id)? {
+            let row = ProfileMod {
+                profile: p.id,
+                mod_id: record.id,
+                enabled: p.id == active.profile,
+                priority: store.next_priority(p.id)?,
+            };
+            store.set_profile_mod(&row)?;
+            if p.id == active.profile {
+                active_row = Some(row);
+            }
+        }
+        (record, active_row.ok_or_else(|| CmdError::user("No active profile."))?)
+    };
+    lock(&ctx.stats).insert(record.id, stats);
+    if let Some(id) = meta.download {
+        crate::downloads::mark_installed(ctx, id);
+    }
+    // Health checks never block the install from completing.
+    let (c, a, r, md5) = (ctx.clone(), active.clone(), record.clone(), meta.archive_md5.clone());
+    tauri::async_runtime::spawn(async move {
+        crate::health::check_installed(&c, &a, &r, md5).await;
+    });
+    Ok(crate::mods::view(&record, &row, stats, Default::default()))
+}
+
+fn cleanup(work_dir: PathBuf) {
+    std::thread::spawn(move || {
+        if let Err(e) = std::fs::remove_dir_all(&work_dir) {
+            tracing::warn!(path = %work_dir.display(), error = %e, "couldn't remove work folder");
+        }
+    });
+}
+
+/// Directory choices for the manual-root picker, derived from the file list.
+fn dir_tree(files: &[String]) -> Vec<String> {
+    let mut dirs = BTreeSet::new();
+    for f in files {
+        let parts: Vec<&str> = f.split('/').collect();
+        for i in 1..parts.len() {
+            dirs.insert(format!("{}/", parts[..i].join("/")));
+        }
+    }
+    dirs.into_iter().collect()
+}
+
+/// How to handle a FOMOD when installing without the wizard.
+pub enum Unattended {
+    /// Show the wizard (normal manual install).
+    No,
+    /// Use the installer's defaults.
+    Defaults,
+    /// A collection author's choices, recorded by step/group/option name.
+    Named(hearth_collections::FomodChoices),
+}
+
+/// Maps a collection's recorded FOMOD choices (names, with the author's
+/// original indices as fallback) onto this installer. Groups the author
+/// didn't record keep the installer's defaults.
+fn selections_from_names(cfg: &ModuleConfig, choices: &hearth_collections::FomodChoices, env: &FomodEnv) -> Selections {
+    let mut sel = fomod::default_selections(cfg, env);
+    let eq = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    for (cs_pos, cstep) in choices.steps.iter().enumerate() {
+        let Some(s) = cfg.steps.iter().position(|st| eq(&st.name, &cstep.name)).or(
+            // Unnamed/renamed steps: fall back to position.
+            (cs_pos < cfg.steps.len()).then_some(cs_pos),
+        ) else {
+            continue;
+        };
+        for (cg_pos, cgroup) in cstep.groups.iter().enumerate() {
+            let groups = &cfg.steps[s].groups;
+            let Some(g) = groups.iter().position(|gr| eq(&gr.name, &cgroup.name)).or((cg_pos < groups.len()).then_some(cg_pos)) else {
+                continue;
+            };
+            let plugins = &groups[g].plugins;
+            let picked: Vec<usize> = cgroup
+                .options
+                .iter()
+                .zip(cgroup.indices.iter().chain(std::iter::repeat(&None)))
+                .filter_map(|(name, idx)| {
+                    plugins
+                        .iter()
+                        .position(|p| eq(&p.name, name))
+                        .or_else(|| idx.map(|i| i as usize).filter(|i| *i < plugins.len()))
+                })
+                .collect();
+            sel.set(s, g, picked);
+        }
+    }
+    sel
+}
+
+/// Full install pipeline used by manual installs, downloads and collections.
+pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
+    let active = ctx.active()?;
+    std::fs::create_dir_all(&active.staging_root)?;
+    let session = ctx.next_id("install");
+    let work_dir = active.staging_root.join(".hearth-tmp").join(&session);
+    let extracted = work_dir.join("x");
+    std::fs::create_dir_all(&work_dir)?;
+    // FOMOD images are shown straight from the extraction folder.
+    if let Err(e) = ctx.app.asset_protocol_scope().allow_directory(&work_dir, true) {
+        tracing::warn!(error = %e, "couldn't allow asset access to work folder");
+    }
+
+    let sink = ctx.progress_sink();
+    let def = active.def.clone();
+    let (archive2, extracted2) = (archive.clone(), extracted.clone());
+    let analysis = blocking(move || {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let report = hearth_install::extract_for_game(&archive2, &extracted2, sink, &cancel, &def)?;
+        for w in &report.warnings {
+            tracing::warn!(archive = %archive2.display(), "{w}");
+        }
+        Ok(hearth_install::analyze(&extracted2, &def)?)
+    })
+    .await;
+    let analysis = match analysis {
+        Ok(a) => a,
+        Err(e) => {
+            cleanup(work_dir);
+            return Err(e);
+        }
+    };
+
+    match analysis {
+        Analysis::Simple { plan } => {
+            let res = finalize(&ctx, &active, plan, meta).await;
+            cleanup(work_dir);
+            Ok(InstallOutcome::Installed { r#mod: res? })
+        }
+        Analysis::Fomod { config, base } => {
+            let mut meta = meta;
+            meta.enrich_from_fomod(&config);
+            let env = fomod_env(&ctx, &active);
+            let selections = match unattended {
+                Unattended::No => None,
+                Unattended::Defaults => Some(fomod::default_selections(&config, &env)),
+                Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
+            };
+            if let Some(sel) = selections {
+                let res = match fomod::resolve(&config, &base, &sel, &env) {
+                    Ok(plan) => finalize(&ctx, &active, plan, meta).await,
+                    Err(e) => Err(e.into()),
+                };
+                cleanup(work_dir);
+                return Ok(InstallOutcome::Installed { r#mod: res? });
+            }
+            let sel = fomod::default_selections(&config, &env);
+            let view = fomod_view(&session, &meta, &config, &base, &sel, &env);
+            lock(&ctx.installs).insert(
+                session,
+                InstallSession {
+                    game: active.def.id.clone(),
+                    work_dir,
+                    extracted,
+                    meta,
+                    kind: SessionKind::Fomod { config: Box::new(config), base, env },
+                },
+            );
+            Ok(InstallOutcome::Fomod { fomod: view })
+        }
+        Analysis::NeedsManual { tree } => {
+            let name = meta.name.clone();
+            lock(&ctx.installs).insert(
+                session.clone(),
+                InstallSession { game: active.def.id.clone(), work_dir, extracted, meta, kind: SessionKind::Manual },
+            );
+            Ok(InstallOutcome::NeedsRoot { session, name, tree: dir_tree(&tree) })
+        }
+    }
+}
+
+fn take_session(ctx: &AppCtx, session: &str) -> CmdResult<InstallSession> {
+    lock(&ctx.installs)
+        .remove(session)
+        .ok_or_else(|| CmdError::user("That install is no longer active."))
+}
+
+#[tauri::command]
+pub async fn install_archive(ctx: State<'_, Ctx>, path: String) -> CmdResult<InstallOutcome> {
+    let ctx = ctx.inner().clone();
+    let active = ctx.active()?;
+    let archive = PathBuf::from(path);
+    let meta = meta_from_filename(&archive, &active.def.nexus_domain);
+    install(ctx, archive, meta, Unattended::No).await
+}
+
+#[tauri::command]
+pub fn fomod_update(ctx: State<'_, Ctx>, session: String, selections: SelectionsView) -> CmdResult<FomodView> {
+    let installs = lock(&ctx.installs);
+    let s = installs.get(&session).ok_or_else(|| CmdError::user("That install is no longer active."))?;
+    let SessionKind::Fomod { config, base, env } = &s.kind else {
+        return Err(CmdError::user("Not a FOMOD install."));
+    };
+    Ok(fomod_view(&session, &s.meta, config, base, &to_selections(&selections), env))
+}
+
+#[tauri::command]
+pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: SelectionsView) -> CmdResult<ModView> {
+    let ctx = ctx.inner().clone();
+    let s = take_session(&ctx, &session)?;
+    let active = ctx.active()?;
+    if active.def.id != s.game {
+        cleanup(s.work_dir);
+        return Err(CmdError::user("The active game changed during the install."));
+    }
+    let SessionKind::Fomod { config, base, env } = s.kind else {
+        cleanup(s.work_dir);
+        return Err(CmdError::user("Not a FOMOD install."));
+    };
+    let sel = to_selections(&selections);
+    let problems = fomod::validate(&config, &sel);
+    if let Some(first) = problems.first() {
+        // Put the session back so the user can fix their choices.
+        let msg = first.clone();
+        lock(&ctx.installs).insert(
+            session,
+            InstallSession { game: s.game, work_dir: s.work_dir, extracted: s.extracted, meta: s.meta, kind: SessionKind::Fomod { config, base, env } },
+        );
+        return Err(CmdError::user(msg));
+    }
+    let res = match fomod::resolve(&config, &base, &sel, &env) {
+        Ok(plan) => finalize(&ctx, &active, plan, s.meta).await,
+        Err(e) => Err(e.into()),
+    };
+    cleanup(s.work_dir);
+    res
+}
+
+#[tauri::command]
+pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: String) -> CmdResult<ModView> {
+    let ctx = ctx.inner().clone();
+    let s = take_session(&ctx, &session)?;
+    let active = ctx.active()?;
+    let root_path = s.extracted.join(root.trim_end_matches('/'));
+    let plan = hearth_install::plan_from_root(&s.extracted, &root_path, &active.def);
+    let res = finalize(&ctx, &active, plan, s.meta).await;
+    cleanup(s.work_dir);
+    res
+}
+
+#[tauri::command]
+pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
+    if let Some(s) = lock(&ctx.installs).remove(&session) {
+        cleanup(s.work_dir);
+    }
+    Ok(())
+}

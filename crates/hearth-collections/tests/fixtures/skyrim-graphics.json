@@ -1,0 +1,141 @@
+{
+  "info": {
+    "name": "Shader Workshop",
+    "author": "Hearth Test Curator",
+    "authorUrl": "https://example.org/curator",
+    "description": "A graphics stack for Skyrim Special Edition.",
+    "installInstructions": "Start from a clean Skyrim profile.",
+    "domainName": "skyrimspecialedition",
+    "gameVersions": ["1.6.1170"]
+  },
+  "mods": [
+    {
+      "name": "Community Shaders",
+      "version": "1.4.2",
+      "domainName": "skyrimspecialedition",
+      "optional": false,
+      "phase": 2,
+      "source": {
+        "type": "nexus", "modId": 86492, "fileId": 700012,
+        "logicalFilename": "Community Shaders",
+        "md5": "0184e8b9778a412ee0252cc7bc18c33a",
+        "fileSize": 8400, "updatePolicy": "prefer"
+      },
+      "choices": {
+        "type": "fomod",
+        "options": [{
+          "name": "Rendering",
+          "groups": [
+            { "name": "Preset", "choices": [{ "name": "Balanced", "idx": 2 }] },
+            { "name": "Compatibility", "choices": [
+              { "name": "Wet Surfaces", "idx": 0 },
+              { "name": "Terrain", "idx": 3 }
+            ] }
+          ]
+        }]
+      },
+      "hashes": [
+        { "path": "SKSE/Plugins/CommunityShaders.dll", "md5": "b0f647c5bed8d1828cbbfed76c08cb59" },
+        { "path": "Shaders/Terrain.hlsl", "xxh64": "YXNkZmdoams=" }
+      ],
+      "details": { "type": "skse", "category": "Visuals" },
+      "fileOverrides": ["Shaders/Terrain.hlsl"],
+      "futureField": {}
+    },
+    {
+      "name": "Particle Patch",
+      "version": "1.0",
+      "domainName": "skyrimspecialedition",
+      "optional": false,
+      "phase": 2,
+      "source": {
+        "type": "bundle", "fileExpression": "Bundled - Particle Patch 1.0",
+        "tag": "particle-local", "fileSize": 2500
+      }
+    },
+    {
+      "name": "Address Library",
+      "version": "11",
+      "domainName": "skyrimspecialedition",
+      "optional": false,
+      "source": {
+        "type": "nexus", "modId": 32444, "fileId": 470600,
+        "logicalFilename": "All in one Address Library", "fileSize": 1400
+      }
+    },
+    {
+      "name": "External Texture Pack",
+      "version": "Summer Edition",
+      "domainName": "skyrimspecialedition",
+      "optional": false,
+      "phase": 1,
+      "source": {
+        "type": "browse", "url": "https://example.org/textures",
+        "instructions": "Choose the 2K archive.", "fileSize": 600,
+        "logicalFilename": "Texture Pack 2K", "fileExpression": "Texture-Pack-2K-Summer"
+      },
+      "instructions": "Keep the default texture format."
+    },
+    {
+      "name": "Optional Upscaler",
+      "version": "2.0.0",
+      "domainName": "skyrimspecialedition",
+      "optional": true,
+      "phase": 0,
+      "source": { "type": "nexus", "modId": 80343, "fileId": 700024, "fileSize": 800 }
+    },
+    {
+      "name": "Shader Cache",
+      "version": "1.0",
+      "domainName": "skyrimspecialedition",
+      "optional": false,
+      "phase": 2,
+      "source": {
+        "type": "direct", "url": "https://example.org/Shader-Cache.1.7z?download=1",
+        "md5": "0224270375039fec82cd633f5e74f4ab", "fileSize": 100
+      }
+    },
+    {
+      "name": "Curator Preset",
+      "version": "curator preview",
+      "domainName": "skyrimspecialedition",
+      "optional": true,
+      "phase": 8,
+      "source": { "type": "manual", "instructions": "Import the supplied preset." }
+    }
+  ],
+  "modRules": [
+    {
+      "source": { "logicalFileName": "Community Shaders", "versionMatch": ">=1.2 <2",
+                  "fileExpression": "Community Shaders-86492-1-2-0" },
+      "type": "after",
+      "reference": { "repo": { "repository": "nexus", "modId": "32444", "fileId": "470600" } }
+    },
+    {
+      "source": { "tag": "particle-local" }, "type": "after",
+      "reference": { "fileExpression": "Shader-{Cache,Data}" }
+    },
+    {
+      "source": { "logicalFileName": "Community Shaders" }, "type": "conflicts",
+      "reference": { "fileMD5": "0224270375039fec82cd633f5e74f4ab" }
+    }
+  ],
+  "plugins": [
+    { "name": "Skyrim.esm" },
+    { "name": "Particle Patch.esp", "enabled": true },
+    { "name": "Texture Test.esp", "enabled": false }
+  ],
+  "pluginRules": {
+    "plugins": [{
+      "name": "Particle Patch.esp", "group": "Shader Patches",
+      "after": [
+        "Skyrim.esm",
+        { "name": "Update.esm", "display": "Official Update", "condition": "active(\"Update.esm\")" }
+      ]
+    }],
+    "groups": [{ "name": "Shader Patches", "after": ["Lighting"] }]
+  },
+  "collectionConfig": {
+    "recommendNewProfile": true, "excludePluginRules": false, "referenceTagScheme": "v1"
+  }
+}

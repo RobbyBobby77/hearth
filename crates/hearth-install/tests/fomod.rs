@@ -1,0 +1,299 @@
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, noop_sink};
+use hearth_install::fomod::{self, FomodEnv, ModuleConfig, PluginType, Selections, TitlePosition};
+use hearth_install::{Analysis, InstallError, analyze, apply_plan};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const CONFIG: &[u8] = include_bytes!("fixtures/ModuleConfig.xml");
+const INFO: &[u8] = include_bytes!("fixtures/info.xml");
+const UTF16_CONFIG: &[u8] = include_bytes!("fixtures/ModuleConfig-utf16.xml");
+
+fn write(root: &Path, rel: &str, data: &[u8]) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, data).unwrap();
+}
+
+fn package() -> (tempfile::TempDir, PathBuf, FomodEnv) {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("Package");
+    write(&base, "FoMoD/MODULECONFIG.XML", CONFIG);
+    write(&base, "FoMoD/InFo.XmL", INFO);
+    for file in [
+        "stock/Theme.esp",
+        "stock/Meshes/Oak.nif",
+        "Manual.txt",
+        "Variants/Deluxe.esp",
+        "Variants/Patched.esp",
+        "Variants/Current.esp",
+        "Low.esp",
+        "Alpha.txt",
+        "Beta.txt",
+        "Always.txt",
+        "Usable.txt",
+    ] {
+        write(&base, file, file.as_bytes());
+    }
+    let env = FomodEnv {
+        active_plugins: ["base.esm".to_owned()].into(),
+        installed_files: ["meshes/OLD.nif".to_owned()].into(),
+        game_version: Some("1.11.0".into()),
+        script_extender_version: None,
+    };
+    (temp, base, env)
+}
+
+fn bethesda() -> GameDef {
+    GameDef {
+        id: GameId::new("fallout4"),
+        name: "Fallout 4".into(),
+        nexus_domain: "fallout4".into(),
+        family: GameFamily::Bethesda,
+        store_ids: Default::default(),
+        executable: "Fallout4.exe".into(),
+        mod_dir: "Data".into(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+#[test]
+fn nested_case_insensitive_installer_and_serializable_model() {
+    let (temp, expected_base, _) = package();
+    write(temp.path(), "Separate.esp", b"another root");
+    let Analysis::Fomod { config, base } = analyze(temp.path(), &bethesda()).unwrap() else {
+        panic!("expected a FOMOD wizard");
+    };
+    assert_eq!(base, fs::canonicalize(expected_base).unwrap());
+    assert_eq!(config.module_name, "Hearth & Home");
+    assert_eq!(config.module_name_position, TitlePosition::RightOfImage);
+    assert_eq!(config.module_name_colour, "85c9ff");
+    let image = config.module_image.as_ref().unwrap();
+    assert_eq!(image.path.as_deref(), Some("FoMoD/Cover.png"));
+    assert_eq!(image.height, 144);
+    assert!(image.show_image && !image.show_fade);
+    assert_eq!(
+        config.info.as_ref().unwrap().author.as_deref(),
+        Some("Workshop")
+    );
+    assert_eq!(config.info.as_ref().unwrap().groups, ["Furniture"]);
+    assert_eq!(
+        config
+            .steps
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Z. Core", "A. Patches"]
+    );
+    let deluxe = &config.steps[0].groups[0].plugins[0];
+    assert_eq!(deluxe.name, "Deluxe");
+    assert_eq!(deluxe.description, "Detailed version ★");
+    assert_eq!(deluxe.image.as_deref(), Some("FoMoD/Preview.png"));
+    assert_eq!(config.steps[0].groups[1].plugins[0].name, "Optional");
+    assert_eq!(config.steps[1].groups[0].plugins[0].name, "Legacy");
+    assert_eq!(
+        serde_json::from_str::<ModuleConfig>(&serde_json::to_string(&config).unwrap()).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn all_group_types_choose_defaults_and_validate_cardinality() {
+    let (_temp, base, env) = package();
+    let cfg = fomod::parse(&base).unwrap();
+    let selected = fomod::default_selections(&cfg, &env);
+    assert_eq!(selected.group(0, 0).unwrap(), &[0].into());
+    assert!(selected.group(0, 1).unwrap().is_empty());
+    assert_eq!(selected.group(0, 2).unwrap(), &[0, 1].into());
+    assert_eq!(selected.group(1, 0).unwrap(), &[1].into());
+    assert!(selected.group(1, 1).unwrap().is_empty());
+    assert!(fomod::validate(&cfg, &selected).is_empty());
+    assert_eq!(
+        serde_json::from_str::<Selections>(&serde_json::to_string(&selected).unwrap()).unwrap(),
+        selected
+    );
+
+    let mut invalid = selected;
+    invalid.set(0, 0, []);
+    invalid.set(0, 1, [0, 1]);
+    invalid.set(0, 2, [0]);
+    invalid.set(1, 0, []);
+    invalid.set(1, 1, [0]); // SelectAny has no minimum or maximum beyond valid indices.
+    let errors = fomod::validate(&cfg, &invalid);
+    assert_eq!(errors.len(), 4);
+    assert!(errors.iter().any(|e| e.contains("exactly one")));
+    assert!(errors.iter().any(|e| e.contains("at most one")));
+    assert!(errors.iter().any(|e| e.contains("at least one")));
+    assert!(errors.iter().any(|e| e.contains("all options")));
+    assert!(matches!(
+        fomod::resolve(&cfg, &base, &invalid, &env),
+        Err(InstallError::InvalidSelections(_))
+    ));
+}
+
+#[test]
+fn visible_flags_conditional_priorities_and_unselected_file_rules() {
+    let (temp, base, env) = package();
+    let cfg = fomod::parse(&base).unwrap();
+    let mut selected = fomod::default_selections(&cfg, &env);
+    assert_eq!(fomod::visible_steps(&cfg, &selected, &env), [0, 1]);
+    assert_eq!(
+        fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
+        Some(PluginType::Recommended)
+    );
+    assert_eq!(
+        fomod::plugin_type(&cfg, &selected, &env, 1, 1, 0),
+        Some(PluginType::CouldBeUsable)
+    );
+    let plan = fomod::resolve(&cfg, &base, &selected, &env).unwrap();
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    let stage = temp.path().join("stage");
+    apply_plan(&plan, &stage, noop_sink()).unwrap();
+    assert_eq!(
+        fs::read(stage.join("theme.ESP")).unwrap(),
+        b"Variants/Patched.esp"
+    );
+    assert_eq!(
+        fs::read(stage.join("Patches/Current.esp")).unwrap(),
+        b"Variants/Current.esp"
+    );
+    for path in [
+        "Meshes/Oak.nif",
+        "Alpha.txt",
+        "Beta.txt",
+        "Manual.txt",
+        "Always.txt",
+        "Usable.txt",
+    ] {
+        assert!(stage.join(path).is_file(), "{path}");
+    }
+    assert!(!stage.join("never.txt").exists());
+
+    selected.set(0, 0, [1]);
+    assert_eq!(fomod::visible_steps(&cfg, &selected, &env), [0]);
+    let plan = fomod::resolve(&cfg, &base, &selected, &env).unwrap();
+    let theme = plan
+        .files
+        .iter()
+        .find(|file| file.dst == "Theme.esp")
+        .unwrap();
+    assert_eq!(fs::read(&theme.src).unwrap(), b"stock/Theme.esp");
+    assert!(
+        !plan
+            .files
+            .iter()
+            .any(|file| file.dst.starts_with("Patches/"))
+    );
+}
+
+#[test]
+fn dependency_alternatives_and_required_plugin_validation() {
+    let (_temp, base, mut env) = package();
+    let cfg = fomod::parse(&base).unwrap();
+    assert!(fomod::module_dependencies_met(&cfg, &env));
+    env.installed_files.insert("Blocked.esp".into());
+    assert!(!fomod::module_dependencies_met(&cfg, &env));
+    let mut selected = fomod::default_selections(&cfg, &env);
+    assert!(matches!(
+        fomod::resolve(&cfg, &base, &selected, &env),
+        Err(InstallError::UnmetDependencies)
+    ));
+    env.active_plugins.insert("ALTERNATIVE.esm".into());
+    assert!(fomod::module_dependencies_met(&cfg, &env));
+    selected.set(0, 2, [1]);
+    assert!(matches!(
+        fomod::resolve(&cfg, &base, &selected, &env),
+        Err(InstallError::InvalidSelections(message)) if message.contains("First") && message.contains("required")
+    ));
+    env.game_version = Some("1.9.12".into());
+    assert!(!fomod::module_dependencies_met(&cfg, &env));
+}
+
+#[test]
+fn extender_version_controls_plugin_usability_when_known() {
+    let (_temp, base, mut env) = package();
+    let config = std::str::from_utf8(CONFIG).unwrap().replace(
+        "<gameDependency version=\"1.0\" />",
+        "<f4seDependency version=\"0.6.23.0\" />",
+    );
+    write(&base, "FoMoD/MODULECONFIG.XML", config.as_bytes());
+    let mut cfg = fomod::parse(&base).unwrap();
+    let selected = fomod::default_selections(&cfg, &env);
+    // Keep the step visible and isolate the extender-dependent type pattern.
+    cfg.steps[1].groups[0].plugins[1]
+        .type_descriptor
+        .patterns
+        .remove(0);
+    for (version, expected) in [
+        (None, PluginType::Optional),
+        (Some("0.6.9"), PluginType::NotUsable),
+        (Some(" 0.6.23 "), PluginType::Optional),
+        (Some("0.7"), PluginType::Optional),
+    ] {
+        env.script_extender_version = version.map(str::to_owned);
+        assert_eq!(
+            fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
+            Some(expected),
+            "{version:?}"
+        );
+    }
+}
+
+#[test]
+fn parses_utf8_bom_and_utf16_in_both_byte_orders() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let name = "fomod/ModuleConfig.xml";
+    let mut utf8 = vec![0xef, 0xbb, 0xbf];
+    utf8.extend_from_slice(CONFIG);
+    write(root, name, &utf8);
+    assert_eq!(fomod::parse(root).unwrap().module_name, "Hearth & Home");
+
+    write(root, name, UTF16_CONFIG);
+    assert_eq!(fomod::parse(root).unwrap().module_name, "Éditions 東京");
+    let big_endian: Vec<_> = UTF16_CONFIG
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|pair| [pair[1], pair[0]])
+        .collect();
+    write(root, name, &big_endian);
+    assert_eq!(fomod::parse(root).unwrap().module_name, "Éditions 東京");
+}
+
+#[test]
+fn rejects_csharp_scripts() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        "Wrapper/FoMoD/SCRIPT.CS",
+        b"// a C# install script",
+    );
+    assert!(matches!(
+        analyze(temp.path(), &bethesda()),
+        Err(InstallError::UnsupportedScript)
+    ));
+    assert!(matches!(
+        fomod::parse(&temp.path().join("Wrapper")),
+        Err(InstallError::UnsupportedScript)
+    ));
+}
+
+#[test]
+fn rejects_unsafe_source_and_destination_paths() {
+    let (_temp, base, env) = package();
+    let mut cfg = fomod::parse(&base).unwrap();
+    let selected = fomod::default_selections(&cfg, &env);
+    cfg.required_install_files[0].source = "../outside".into();
+    assert!(matches!(
+        fomod::resolve(&cfg, &base, &selected, &env),
+        Err(InstallError::UnsafePath(_))
+    ));
+    cfg.required_install_files[0].source = "Stock".into();
+    cfg.required_install_files[0].destination = Some("D:\\Escape".into());
+    assert!(matches!(
+        fomod::resolve(&cfg, &base, &selected, &env),
+        Err(InstallError::UnsafePath(_))
+    ));
+}

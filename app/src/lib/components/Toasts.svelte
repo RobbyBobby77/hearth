@@ -1,0 +1,31 @@
+<script lang="ts">
+  import { CircleAlert, CircleCheck, Info, X } from "@lucide/svelte";
+  import { app } from "../state.svelte";
+</script>
+
+<div class="pointer-events-none fixed right-4 bottom-10 z-50 flex w-[340px] flex-col gap-2" aria-live="polite">
+  {#each app.toasts as t (t.id)}
+    <div
+      class="pointer-events-auto flex gap-3 rounded-[10px] border border-line bg-raised p-3 shadow-[var(--shadow-pop)]"
+      style="animation: rise 180ms ease-out"
+      role={t.kind === "error" ? "alert" : "status"}
+    >
+      <div class="mt-px shrink-0">
+        {#if t.kind === "ok"}
+          <CircleCheck size={17} class="text-ok" />
+        {:else if t.kind === "error"}
+          <CircleAlert size={17} class="text-bad" />
+        {:else}
+          <Info size={17} class="text-info" />
+        {/if}
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="font-medium">{t.title}</div>
+        {#if t.body}<div class="mt-0.5 text-[12.5px] break-words text-dim">{t.body}</div>{/if}
+      </div>
+      <button class="btn-ghost -m-1 h-6 shrink-0 rounded-md px-1" aria-label="Dismiss" onclick={() => app.dismiss(t.id)}>
+        <X size={14} />
+      </button>
+    </div>
+  {/each}
+</div>

@@ -1,0 +1,41 @@
+//! Command errors. Every subsystem error becomes a human-readable message for
+//! the UI; details go to the log.
+
+use serde::{Serialize, Serializer};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CmdError {
+    #[error("{0}")]
+    User(String),
+    #[error(transparent)]
+    Core(#[from] hearth_core::Error),
+    #[error(transparent)]
+    Install(#[from] hearth_install::InstallError),
+    #[error(transparent)]
+    Deploy(#[from] hearth_deploy::DeployError),
+    #[error(transparent)]
+    Plugins(#[from] hearth_plugins::PluginError),
+    #[error(transparent)]
+    BaldursGate3(#[from] hearth_bg3::Error),
+    #[error(transparent)]
+    Collections(#[from] hearth_collections::CollectionError),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("background task failed: {0}")]
+    Join(#[from] tauri::Error),
+}
+
+impl CmdError {
+    pub fn user(msg: impl Into<String>) -> Self {
+        CmdError::User(msg.into())
+    }
+}
+
+impl Serialize for CmdError {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        tracing::warn!(error = ?self, "command failed");
+        s.serialize_str(&self.to_string())
+    }
+}
+
+pub type CmdResult<T> = Result<T, CmdError>;

@@ -1,0 +1,393 @@
+//! SQLite persistence. One small database replaces Vortex's whole-state Redux
+//! tree + LevelDB: rows are read and written individually, so nothing is ever
+//! diffed or re-serialized wholesale.
+
+use crate::game::{GameId, GameStore};
+use crate::model::{DeployTarget, ModId, ModRecord, ModSource, Profile, ProfileId, ProfileMod};
+use crate::{Error, Result};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const SCHEMA_VERSION: i64 = 1;
+
+const MIGRATION_1: &str = r#"
+CREATE TABLE game_installs (
+    game        TEXT PRIMARY KEY,
+    path        TEXT NOT NULL,
+    store       TEXT NOT NULL,
+    staging_dir TEXT,
+    active_profile INTEGER
+);
+CREATE TABLE mods (
+    id           INTEGER PRIMARY KEY,
+    game         TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    version      TEXT,
+    author       TEXT,
+    source       TEXT,
+    staging_dir  TEXT NOT NULL,
+    target       TEXT NOT NULL,
+    installed_at INTEGER NOT NULL
+);
+CREATE INDEX mods_game ON mods(game);
+CREATE TABLE profiles (
+    id   INTEGER PRIMARY KEY,
+    game TEXT NOT NULL,
+    name TEXT NOT NULL,
+    UNIQUE(game, name)
+);
+CREATE TABLE profile_mods (
+    profile  INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    mod_id   INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+    enabled  INTEGER NOT NULL,
+    priority INTEGER NOT NULL,
+    PRIMARY KEY(profile, mod_id)
+);
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#;
+
+/// A game install the user manages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameInstall {
+    pub game: GameId,
+    pub path: PathBuf,
+    pub store: GameStore,
+    /// Overrides [`crate::AppPaths::default_staging`]; must be on the game's volume
+    /// for hardlink deployment.
+    pub staging_dir: Option<PathBuf>,
+    pub active_profile: Option<ProfileId>,
+}
+
+/// Fields needed to insert a mod; the store assigns `id`.
+#[derive(Debug, Clone)]
+pub struct NewMod {
+    pub game: GameId,
+    pub name: String,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub source: Option<ModSource>,
+    pub staging_dir: PathBuf,
+    pub target: DeployTarget,
+    pub installed_at: i64,
+}
+
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;",
+        )?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 1 {
+            conn.execute_batch(MIGRATION_1)?;
+        }
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        Ok(Self { conn })
+    }
+
+    // ---- settings -------------------------------------------------------
+
+    pub fn get_setting<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Result<Option<T>> {
+        let raw: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+            .optional()?;
+        raw.map(|s| serde_json::from_str(&s).map_err(Error::from)).transpose()
+    }
+
+    pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, serde_json::to_string(value)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
+    // ---- game installs --------------------------------------------------
+
+    pub fn upsert_install(&self, g: &GameInstall) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO game_installs(game, path, store, staging_dir, active_profile)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(game) DO UPDATE SET path = excluded.path, store = excluded.store,
+               staging_dir = excluded.staging_dir, active_profile = excluded.active_profile",
+            params![
+                g.game.as_str(),
+                path_str(&g.path),
+                serde_json::to_string(&g.store)?,
+                g.staging_dir.as_deref().map(path_str),
+                g.active_profile,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn installs(&self) -> Result<Vec<GameInstall>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT game, path, store, staging_dir, active_profile FROM game_installs ORDER BY game",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (game, path, store, staging, profile) = row?;
+            out.push(GameInstall {
+                game: GameId(game),
+                path: PathBuf::from(path),
+                store: serde_json::from_str(&store)?,
+                staging_dir: staging.map(PathBuf::from),
+                active_profile: profile,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn install(&self, game: &GameId) -> Result<Option<GameInstall>> {
+        Ok(self.installs()?.into_iter().find(|g| &g.game == game))
+    }
+
+    pub fn remove_install(&self, game: &GameId) -> Result<()> {
+        self.conn.execute("DELETE FROM game_installs WHERE game = ?1", [game.as_str()])?;
+        Ok(())
+    }
+
+    // ---- mods -----------------------------------------------------------
+
+    pub fn insert_mod(&self, m: &NewMod) -> Result<ModRecord> {
+        self.conn.execute(
+            "INSERT INTO mods(game, name, version, author, source, staging_dir, target, installed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                m.game.as_str(),
+                m.name,
+                m.version,
+                m.author,
+                m.source.as_ref().map(serde_json::to_string).transpose()?,
+                path_str(&m.staging_dir),
+                serde_json::to_string(&m.target)?,
+                m.installed_at,
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.mod_by_id(id)?.ok_or_else(|| Error::NotFound(format!("mod {id}")))
+    }
+
+    pub fn update_mod(&self, m: &ModRecord) -> Result<()> {
+        self.conn.execute(
+            "UPDATE mods SET name = ?2, version = ?3, author = ?4, source = ?5,
+               staging_dir = ?6, target = ?7 WHERE id = ?1",
+            params![
+                m.id,
+                m.name,
+                m.version,
+                m.author,
+                m.source.as_ref().map(serde_json::to_string).transpose()?,
+                path_str(&m.staging_dir),
+                serde_json::to_string(&m.target)?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_mod(&self, id: ModId) -> Result<()> {
+        self.conn.execute("DELETE FROM mods WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn mod_by_id(&self, id: ModId) -> Result<Option<ModRecord>> {
+        let mut stmt = self.conn.prepare(&format!("{MOD_SELECT} WHERE id = ?1"))?;
+        let mut rows = stmt.query_map([id], map_mod_row)?;
+        rows.next().transpose()?.map(finish_mod_row).transpose()
+    }
+
+    pub fn mods_for_game(&self, game: &GameId) -> Result<Vec<ModRecord>> {
+        let mut stmt = self.conn.prepare(&format!("{MOD_SELECT} WHERE game = ?1 ORDER BY name"))?;
+        let rows = stmt.query_map([game.as_str()], map_mod_row)?;
+        rows.map(|r| finish_mod_row(r?)).collect()
+    }
+
+    // ---- profiles -------------------------------------------------------
+
+    pub fn create_profile(&self, game: &GameId, name: &str) -> Result<Profile> {
+        self.conn.execute(
+            "INSERT INTO profiles(game, name) VALUES (?1, ?2)",
+            params![game.as_str(), name],
+        )?;
+        Ok(Profile { id: self.conn.last_insert_rowid(), game: game.clone(), name: name.into() })
+    }
+
+    pub fn profiles(&self, game: &GameId) -> Result<Vec<Profile>> {
+        let mut stmt =
+            self.conn.prepare("SELECT id, name FROM profiles WHERE game = ?1 ORDER BY id")?;
+        let rows = stmt.query_map([game.as_str()], |r| {
+            Ok(Profile { id: r.get(0)?, game: game.clone(), name: r.get(1)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn rename_profile(&self, id: ProfileId, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE profiles SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    pub fn delete_profile(&self, id: ProfileId) -> Result<()> {
+        self.conn.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Mods in a profile, highest priority last (deploy order).
+    pub fn profile_mods(&self, profile: ProfileId) -> Result<Vec<ProfileMod>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT profile, mod_id, enabled, priority FROM profile_mods
+             WHERE profile = ?1 ORDER BY priority ASC",
+        )?;
+        let rows = stmt.query_map([profile], |r| {
+            Ok(ProfileMod {
+                profile: r.get(0)?,
+                mod_id: r.get(1)?,
+                enabled: r.get(2)?,
+                priority: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_profile_mod(&self, pm: &ProfileMod) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO profile_mods(profile, mod_id, enabled, priority) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(profile, mod_id) DO UPDATE SET enabled = excluded.enabled,
+               priority = excluded.priority",
+            params![pm.profile, pm.mod_id, pm.enabled, pm.priority],
+        )?;
+        Ok(())
+    }
+
+    /// Rewrites priorities so `order[0]` is lowest and `order[last]` highest.
+    pub fn reorder_profile(&mut self, profile: ProfileId, order: &[ModId]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for (i, mod_id) in order.iter().enumerate() {
+            tx.execute(
+                "UPDATE profile_mods SET priority = ?3 WHERE profile = ?1 AND mod_id = ?2",
+                params![profile, mod_id, i as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Next priority value (above all existing) for a profile.
+    pub fn next_priority(&self, profile: ProfileId) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(priority) + 1, 0) FROM profile_mods WHERE profile = ?1",
+            [profile],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+const MOD_SELECT: &str =
+    "SELECT id, game, name, version, author, source, staging_dir, target, installed_at FROM mods";
+
+type ModRow = (i64, String, String, Option<String>, Option<String>, Option<String>, String, String, i64);
+
+fn map_mod_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModRow> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+    ))
+}
+
+fn finish_mod_row(row: ModRow) -> Result<ModRecord> {
+    let (id, game, name, version, author, source, staging, target, installed_at) = row;
+    Ok(ModRecord {
+        id,
+        game: GameId(game),
+        name,
+        version,
+        author,
+        source: source.map(|s| serde_json::from_str(&s)).transpose()?,
+        staging_dir: PathBuf::from(staging),
+        target: serde_json::from_str(&target)?,
+        installed_at,
+    })
+}
+
+fn path_str(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mods_profiles_roundtrip() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let m = s
+            .insert_mod(&NewMod {
+                game: game.clone(),
+                name: "SkyUI".into(),
+                version: Some("5.2".into()),
+                author: None,
+                source: Some(ModSource::Nexus(crate::NexusRef {
+                    domain: "skyrimspecialedition".into(),
+                    mod_id: 12604,
+                    file_id: Some(1),
+                })),
+                staging_dir: "C:/mods/skyui".into(),
+                target: DeployTarget::ModDir,
+                installed_at: 1,
+            })
+            .unwrap();
+        let p = s.create_profile(&game, "Default").unwrap();
+        s.set_profile_mod(&ProfileMod { profile: p.id, mod_id: m.id, enabled: true, priority: 0 })
+            .unwrap();
+        assert_eq!(s.next_priority(p.id).unwrap(), 1);
+        s.reorder_profile(p.id, &[m.id]).unwrap();
+        assert_eq!(s.profile_mods(p.id).unwrap().len(), 1);
+        assert_eq!(s.mods_for_game(&game).unwrap()[0], m);
+        s.delete_mod(m.id).unwrap();
+        assert!(s.profile_mods(p.id).unwrap().is_empty(), "cascade");
+        s.set_setting("nexus.api_key", &"abc").unwrap();
+        assert_eq!(s.get_setting::<String>("nexus.api_key").unwrap().as_deref(), Some("abc"));
+    }
+}

@@ -1,0 +1,214 @@
+//! Plugin (load order) commands for Bethesda games.
+
+use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking};
+use crate::dto::PluginView;
+use crate::error::{CmdError, CmdResult};
+use hearth_core::GameFamily;
+use hearth_plugins::{PluginEntry, PluginManager};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+use tauri::State;
+
+pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
+    if active.def.family != GameFamily::Bethesda {
+        return Err(CmdError::user("This game doesn't use a plugin load order."));
+    }
+    let folder = hearth_games::local_app_data_dir(&active.def, active.install.store)
+        .ok_or_else(|| CmdError::user("Couldn't find this game's settings folder."))?;
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .ok_or_else(|| CmdError::user("LOCALAPPDATA isn't set."))?
+        .join(folder);
+    std::fs::create_dir_all(&local)?;
+    Ok(PluginManager::with_local_app_data(&active.def, &active.install.path, &local)?)
+}
+
+/// Must run under deploy_lock, so the ownership record and the files stay in
+/// sync even when a deployment has just activated a new plugin.
+pub(crate) fn mutate<T>(
+    ctx: &AppCtx,
+    active: &ActiveGame,
+    operation: impl FnOnce(&mut PluginManager) -> CmdResult<T>,
+) -> CmdResult<T> {
+    let mut pm = manager(ctx, active)?;
+    let backups = ctx.paths.backups(&active.def.id);
+    if pm.uses_timestamps() && backups.is_dir() {
+        return hearth_deploy::record_plugin_timestamps(
+            &active.install.path,
+            std::path::Path::new(&active.def.mod_dir),
+            &backups,
+            || operation(&mut pm),
+        )?;
+    }
+    operation(&mut pm)
+}
+
+/// Adds load indices for full, light and medium plugins.
+fn views(entries: Vec<PluginEntry>) -> Vec<PluginView> {
+    let (mut full, mut light, mut medium) = (0u32, 0u32, 0u32);
+    entries
+        .into_iter()
+        .map(|p| {
+            let load_index = if !p.active {
+                None
+            } else if p.is_light {
+                light += 1;
+                Some(format!("FE:{:03X}", light - 1))
+            } else if p.is_medium {
+                medium += 1;
+                Some(format!("FD:{:02X}", medium - 1))
+            } else {
+                full += 1;
+                Some(format!("{:02X}", full - 1))
+            };
+            PluginView {
+                key: None,
+                name: p.name,
+                active: p.active,
+                is_master: p.is_master,
+                is_light: p.is_light,
+                is_medium: p.is_medium,
+                masters: p.masters,
+                missing_masters: p.missing_masters,
+                locked: p.locked,
+                load_index,
+            }
+        })
+        .collect()
+}
+
+async fn with_manager<T, F>(ctx: Ctx, f: F) -> CmdResult<T>
+where
+    F: FnOnce(&mut PluginManager) -> CmdResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let active = ctx.active()?;
+    blocking(move || {
+        let mut pm = manager(&ctx, &active)?;
+        f(&mut pm)
+    })
+    .await
+}
+
+pub(crate) async fn with_mutation<T, F>(ctx: Ctx, f: F) -> CmdResult<T>
+where
+    F: FnOnce(&mut PluginManager) -> CmdResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let active = ctx.active()?;
+    with_game_mutation(ctx, active, f).await
+}
+
+pub(crate) async fn with_game_mutation<T, F>(ctx: Ctx, active: ActiveGame, f: F) -> CmdResult<T>
+where
+    F: FnOnce(&mut PluginManager) -> CmdResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    let _guard = ctx.deploy_lock.lock().await;
+    let ctx = ctx.clone();
+    blocking(move || mutate(&ctx, &active, f)).await
+}
+
+#[tauri::command]
+pub async fn list_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
+    let active = ctx.active()?;
+    if active.def.family == GameFamily::BaldursGate3 {
+        return blocking(move || crate::baldurs_gate_3::load(&active)).await;
+    }
+    with_manager(ctx.inner().clone(), |pm| Ok(views(pm.load()?))).await
+}
+
+#[tauri::command]
+pub async fn set_plugin_active(ctx: State<'_, Ctx>, name: String, active: bool) -> CmdResult<Vec<PluginView>> {
+    let game = ctx.active()?;
+    if game.def.family == GameFamily::BaldursGate3 {
+        let _guard = ctx.deploy_lock.lock().await;
+        let entries = blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_active(inventory, &name, active))).await?;
+        crate::health::check_setup(ctx.inner()).await;
+        return Ok(entries);
+    }
+    with_mutation(ctx.inner().clone(), move |pm| {
+        pm.set_active(&name, active)?;
+        Ok(views(pm.load()?))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_plugin_order(ctx: State<'_, Ctx>, names: Vec<String>) -> CmdResult<Vec<PluginView>> {
+    let game = ctx.active()?;
+    if game.def.family == GameFamily::BaldursGate3 {
+        let _guard = ctx.deploy_lock.lock().await;
+        return blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_order(inventory, &names))).await;
+    }
+    with_mutation(ctx.inner().clone(), move |pm| {
+        pm.set_order(&names)?;
+        Ok(views(pm.load()?))
+    })
+    .await
+}
+
+const MASTERLIST_BRANCHES: &[&str] = &["v0.29", "v0.28", "v0.27", "v0.26", "master"];
+const MASTERLIST_MAX_AGE: Duration = Duration::from_secs(3 * 24 * 3600);
+
+/// Downloads (or reuses a recent copy of) LOOT's community masterlist.
+async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
+    let path = ctx.paths.root.join("loot").join(game).join("masterlist.yaml");
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < MASTERLIST_MAX_AGE);
+    if fresh {
+        return Some(path);
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .ok()?;
+    for branch in MASTERLIST_BRANCHES {
+        let repository = if game == "enderalse" { "enderal" } else { game };
+        let url = format!("https://raw.githubusercontent.com/loot/{repository}/{branch}/masterlist.yaml");
+        let Ok(resp) = client.get(&url).send().await else { continue };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(body) = resp.bytes().await else { continue };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if std::fs::write(&path, &body).is_ok() {
+            tracing::info!(%url, "updated LOOT masterlist");
+            return Some(path);
+        }
+    }
+    // Offline: an old copy beats none.
+    path.exists().then_some(path)
+}
+
+#[tauri::command]
+pub async fn sort_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
+    sort(ctx.inner().clone()).await
+}
+
+/// Sorts the load order with LOOT (masterlist when available).
+pub async fn sort(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
+    let game = ctx.active()?.def.id.to_string();
+    let list = masterlist(&ctx, &game).await;
+    let ctx2 = ctx.clone();
+    with_mutation(ctx2, move |pm| {
+        match pm.sort(list.as_deref()) {
+            Ok(_) => {}
+            // A masterlist written for another LOOT version can fail to parse;
+            // sorting by plugin data alone is still far better than nothing.
+            Err(e) if list.is_some() => {
+                tracing::warn!(error = %e, "sort with masterlist failed; retrying without");
+                pm.sort(None)?;
+            }
+            Err(e) => return Err(e.into()),
+        }
+        Ok(views(pm.load()?))
+    })
+    .await
+}

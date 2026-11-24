@@ -1,0 +1,434 @@
+# Hearth Mod Manager: architecture
+
+A fast, small Windows mod manager for Nexus Mods games, written in Rust with a
+Tauri 2 shell and a Svelte UI. GPL-3.0-or-later. Vortex (`./vortex`, a local
+reference clone, not part of the build) is read for behaviour, never copied
+wholesale.
+
+Supported games: **Skyrim Special Edition**, **Skyrim VR**, **Skyrim Classic /
+Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
+**Fallout 3** (including GOTY), **Fallout 4**, **Fallout 4 VR**,
+**Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
+(family `baldurs_gate3`), and **Cyberpunk 2077** (family `red_engine`).
+Games are definitions in `hearth-games`; engine
+families decide install rules, plugin handling and health checks.
+
+## Principles
+
+1. **The UI thread never touches disk or network.** All I/O happens in Rust on
+   tokio tasks or `spawn_blocking`; the UI gets events.
+2. **No whole-state blobs.** State lives in SQLite rows (`hearth-core::store`).
+3. **Subsystem crates don't depend on each other.** Each depends only on
+   `hearth-core`. The app (`app/src-tauri`) wires them together.
+4. **Everything user-facing is `Serialize`** so it crosses to the UI as JSON.
+5. **Long operations take a `ProgressSink`** (`hearth-core::progress`) and are
+   cancellable where it matters.
+6. **Errors are typed** (`thiserror`), never panics on user data.
+
+## Layout
+
+```
+crates/
+  hearth-core      shared types, SQLite store, paths, progress      (lead)
+  hearth-games     game definitions + install detection             (Grok)
+  hearth-nexus     Nexus API client, nxm:// links, SSO               (Grok)
+  hearth-download  resumable download manager                       (Grok)
+  hearth-install   archive extraction, install heuristics, FOMOD    (GPT)
+  hearth-deploy    hardlink deployment, conflicts, purge            (GPT)
+  hearth-plugins   plugins.txt / load order / LOOT sort            (GPT)
+  hearth-bg3       package metadata and modsettings.lsx
+  hearth-collections collection.json parsing + install planning    (GPT)
+  hearth-health    plain-language install/setup health checks       (GPT)
+app/
+  (root)           Svelte 5 + Vite + Tailwind 4 UI                  (lead)
+  src-tauri        Tauri 2 app: commands, events, wiring            (lead)
+tests/e2e          end-to-end tests driving the real app            (lead)
+```
+
+Cargo uses its default target directory. For a checkout in a synced folder,
+set `CARGO_TARGET_DIR` or use a local `.cargo/config.toml` to put build
+output elsewhere.
+
+## Crate contracts
+
+Signatures below are the contract the app codes against. Crate owners may add
+anything, but must keep these shapes (or report the change).
+
+### hearth-games
+
+```rust
+pub fn builtin_games() -> Vec<GameDef>;                 // skyrimse, fallout4 at least
+pub fn find_game(id: &GameId) -> Option<GameDef>;
+pub struct DetectedInstall { pub game: GameId, pub path: PathBuf, pub store: GameStore }
+pub fn detect_installs(defs: &[GameDef]) -> Vec<DetectedInstall>;   // never fails; logs
+pub fn verify_install(def: &GameDef, path: &Path) -> bool;          // executable exists
+pub fn launch(def: &GameDef, install: &Path, use_script_extender: bool) -> Result<u32, GameError>; // pid
+```
+Detection: Steam (registry `HKCU\Software\Valve\Steam\SteamPath` →
+`steamapps/libraryfolders.vdf` → `appmanifest_<id>.acf` → `installdir`), GOG
+(`HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\<id>` `path`), Epic
+(`%ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item` JSON,
+`AppName`/`CatalogItemId` → `InstallLocation`), Xbox (best effort: `XboxGames`
+folders / `ModifiableWindowsApps`). Reference:
+`vortex/extensions/games/game-skyrimse`, `game-fallout4`,
+`vortex/src/renderer/src/util/{Steam,GOG,EpicGamesLauncher}*`.
+
+### hearth-nexus
+
+```rust
+pub struct NexusClient;  // reqwest, rate-limit aware (reads x-rl-* headers)
+impl NexusClient {
+  pub fn new(api_key: String, app_name: &str, app_version: &str) -> Self;
+  pub async fn validate(&self) -> Result<User, NexusError>;  // name, user_id, is_premium, profile_url
+  pub async fn mod_info(&self, domain: &str, mod_id: u64) -> Result<ModInfo, NexusError>;
+  pub async fn mod_files(&self, domain: &str, mod_id: u64) -> Result<Vec<FileInfo>, NexusError>;
+  pub async fn download_links(&self, domain: &str, mod_id: u64, file_id: u64,
+                              key: Option<&NxmKey>) -> Result<Vec<DownloadLink>, NexusError>;
+  pub async fn file_by_md5(&self, domain: &str, md5: &str) -> Result<Vec<Md5Match>, NexusError>;
+  pub async fn rate_limits(&self) -> RateLimits;
+}
+pub struct NxmLink { domain, mod_id, file_id, key: Option<NxmKey>, user_id: Option<u64> }
+impl FromStr for NxmLink;  // nxm://skyrimspecialedition/mods/12604/files/35407?key=..&expires=..&user_id=..
+pub fn register_nxm_handler(exe: &Path) -> Result<(), NexusError>; // HKCU\Software\Classes\nxm
+pub mod sso { pub async fn login(app_slug: &str, open_url: impl Fn(&str)) -> Result<String /*api key*/, NexusError>; }
+```
+API v1 base `https://api.nexusmods.com/v1`, header `apikey`. Free accounts can
+only download via `nxm://` links (key + expires); premium can request links
+directly. SSO is `wss://sso.nexusmods.com` and needs an app slug registered
+with Nexus. API-key paste is the always-available fallback. Never impersonate
+Vortex's slug or user agent.
+
+### hearth-download
+
+```rust
+pub struct DownloadManager;  // Clone (Arc inside)
+impl DownloadManager {
+  pub fn new(client: reqwest::Client, max_concurrent: usize) -> Self;
+  pub fn enqueue(&self, req: DownloadRequest) -> DownloadId;   // url(s), dest dir, filename hint, meta json
+  pub fn pause(&self, id: DownloadId); pub fn resume(&self, id: DownloadId); pub fn cancel(&self, id: DownloadId);
+  pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<DownloadEvent>;
+  pub fn list(&self) -> Vec<DownloadInfo>;
+}
+```
+HTTP Range resume, `.part` files renamed on completion, filename from
+`Content-Disposition` when present, falls back across mirror URLs, events
+throttled to ~5/s per download, final MD5 computed for Nexus lookup.
+
+### hearth-install
+
+```rust
+pub fn extract(archive: &Path, dest: &Path, progress: ProgressSink, cancel: &AtomicBool) -> Result<(), InstallError>; // zip, 7z, rar
+pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallError>;
+pub enum Analysis {
+  Fomod { config: fomod::ModuleConfig, base: PathBuf },
+  Simple { plan: InstallPlan },          // data root found heuristically
+  NeedsManual { tree: Vec<String> },     // UI lets the user pick the root
+}
+pub struct InstallPlan { pub files: Vec<PlannedFile>, pub target: DeployTarget }  // src abs → dst rel
+pub fn plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> InstallPlan;
+pub mod fomod {
+  pub fn parse(base: &Path) -> Result<ModuleConfig, InstallError>;  // ModuleConfig.xml (+ info.xml), UTF-16/UTF-8/BOM tolerant
+  pub struct FomodEnv { pub installed_files: HashSet<String>, pub active_plugins: HashSet<String>, pub game_version: Option<String> }
+  pub fn visible_steps(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Vec<usize>;
+  pub fn default_selections(cfg: &ModuleConfig, env: &FomodEnv) -> Selections;
+  pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String>;  // group-type violations
+  pub fn resolve(cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> Result<InstallPlan, InstallError>;
+}
+pub fn apply_plan(plan: &InstallPlan, staging_dir: &Path, progress: ProgressSink) -> Result<(), InstallError>;
+```
+Data-root heuristics for Bethesda: the folder containing `*.esp|esm|esl|bsa|ba2`
+or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
+means "root is parent". Script extender / ENB / `*.dll` loaders target
+`GameRoot`. Reference: `vortex/src/renderer/src/extensions/installer_fomod_*`,
+`mod_management/InstallManager.ts`, `extensions/common-interpreters`.
+
+### hearth-deploy
+
+```rust
+pub struct DeployMod { pub id: ModId, pub name: String, pub staging_dir: PathBuf, pub target: DeployTarget }
+pub struct DeployInput { pub game_root: PathBuf, pub mod_dir: PathBuf, pub mods: Vec<DeployMod> /* low → high priority */ }
+pub fn plan(input: &DeployInput) -> Result<DeployPlan, DeployError>;   // winners, ConflictWinner list
+pub fn deploy(plan: &DeployPlan, previous: Option<&Manifest>, backup_dir: &Path, progress: ProgressSink) -> Result<Manifest, DeployError>;
+pub fn purge(manifest: &Manifest, backup_dir: &Path, progress: ProgressSink) -> Result<PurgeReport, DeployError>;
+pub fn check_same_volume(a: &Path, b: &Path) -> bool;
+pub struct Manifest { /* serde; per file: rel path, target, mod id, size, file index/inode */ }
+```
+Hardlinks by default, copy fallback across volumes, case-insensitive paths.
+Incremental: only add/remove the diff vs `previous`. Never delete a file it
+didn't create: verify a deployed file is still our link (same file index)
+before removing; anything a user/game changed is left and reported. Original
+game files that get overwritten are moved to `backup_dir` and restored on purge.
+Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activator`,
+`mod_management/util/deploy*`.
+
+### hearth-plugins
+
+```rust
+pub struct PluginEntry { pub name: String, pub active: bool, pub is_master: bool, pub is_light: bool, pub is_medium: bool,
+                         pub masters: Vec<String>, pub missing_masters: Vec<String>, pub locked: bool /* implicitly active */ }
+pub struct PluginManager;
+impl PluginManager {
+  pub fn new(game: &GameDef, install: &Path) -> Result<Self, PluginError>;
+  pub fn load(&mut self) -> Result<Vec<PluginEntry>, PluginError>;
+  pub fn set_order(&mut self, names: &[String]) -> Result<(), PluginError>;
+  pub fn set_active(&mut self, name: &str, active: bool) -> Result<(), PluginError>;
+  pub fn sort(&mut self, masterlist: Option<&Path>) -> Result<SortResult, PluginError>; // LOOT if available
+}
+```
+Uses Ortham's `loadorder` and `esplugin` crates and sorts with `libloot`.
+For timestamp-based games, load-order writes update the durable deploy
+manifest only for files whose contents and identity still match, so the next
+deploy or purge recognizes files Hearth redated.
+Reference: `vortex/src/renderer/src/extensions/gamebryo_plugin_management`.
+
+### hearth-collections
+
+One-click install of Nexus Mods collections. Pure logic, no network or disk
+writes except reading the extracted collection archive: the app drives
+downloads/installs/deploys from the plan this crate produces.
+
+```rust
+pub fn parse_manifest(collection_json: &[u8]) -> Result<Manifest, CollectionError>; // collection.json
+pub struct InstallPlan { pub phases: Vec<Phase> /* ascending; optional mods last */, pub mod_order: Vec<ModKey>,
+                         pub plugin_order: Option<Vec<String>>, pub plugin_rules: Vec<PluginRule> }
+pub fn plan(manifest: &Manifest, include_optional: &HashSet<ModKey>) -> Result<InstallPlan, CollectionError>;
+pub struct Phase { pub index: u32, pub mods: Vec<PlannedMod> }
+pub struct PlannedMod { pub key: ModKey, pub name: String, pub source: Source /* nexus{mod_id,file_id,md5,size} | bundle{path} | browse{url,instructions} | direct{url} | manual{..} */,
+                        pub fomod_choices: Option<FomodChoices> /* by step/group/option NAME */, pub optional: bool,
+                        pub hashes: Vec<FileHash>, pub instructions: Option<String> }
+pub fn match_existing(plan: &InstallPlan, installed: &[InstalledModInfo]) -> Vec<(ModKey, ModId)>; // md5 / nexus file id / logicalFilename
+pub fn order_mods(manifest: &Manifest, keys: &[ModKey]) -> Result<Vec<ModKey>, CollectionError>;  // from modRules before/after; cycles reported, not fatal
+```
+Flow (app): GraphQL `collectionRevision` → revision download link (premium:
+direct; free: user clicks per mod on the site, each arriving as an `nxm://`
+link matched to the plan by mod/file id) → extract archive → `parse_manifest` →
+`plan` → per phase: download, install (FOMOD choices applied without UI;
+`bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
+order and plugin order/rules. Reference: `vortex/src/renderer/src/extensions/collections/`.
+
+## App (`app/src-tauri`)
+
+Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands
+are thin; events: `progress`, `download`, `mods-changed`, `nxm`. Single-instance
+plugin forwards `nxm://` argv to the running app. Deploy runs automatically
+(debounced) after enable/disable/reorder.
+
+### Embedded Nexus Mods browser
+
+The Browse view hosts nexusmods.com in a native child webview (Tauri
+`Window::add_child`, `unstable` feature) laid over a placeholder the UI
+measures (`browser_show/set_bounds/hide/navigate/go`). The child webview's
+`on_navigation` hook intercepts `nxm://` URLs (Mod Manager Download, collection
+download buttons) and cancels the navigation, so downloads and collection
+previews start in-app without any system protocol handler. Remote pages get no
+IPC: capabilities target only the `main` webview. During a free-account
+collection install the app navigates this browser to each pending mod's files
+page and emits `browser-guide` so the UI shows "download N of M"; the captured
+`nxm://` link is matched to the pending item by mod/file id. Native views draw
+above HTML, so the UI hides the browser while a modal is open.
+
+### hearth-health
+
+Plain-language health checks, run by the app after every install and every
+deploy. Pure analysis: reads files, never modifies anything. Every issue says
+what is wrong, why it matters, and (when possible) offers a one-click fix.
+
+```rust
+pub enum Severity { Info, Warning, Error }
+pub struct Issue {
+    pub code: String,            // stable id, e.g. "missing-master", "skse-version-mismatch"
+    pub severity: Severity,
+    pub title: String,           // short, user-facing: "SkyUI needs SKSE"
+    pub detail: String,          // one or two sentences, no jargon without explanation
+    pub mod_id: Option<ModId>,
+    pub plugin: Option<String>,
+    pub fix: Option<Fix>,
+}
+pub enum Fix { EnablePlugin { name: String }, EnableMod { mod_id: ModId }, SortPlugins, Redeploy,
+               OpenNexusMod { domain: String, mod_id: u64, name: String }, OpenUrl { url: String } }
+
+pub struct ModCheck<'a> { pub game: &'a GameDef, pub store: GameStore, pub my_games: Option<&'a Path>,
+                          pub game_root: &'a Path, pub mod_id: ModId, pub mod_name: &'a str,
+                          pub staging_dir: &'a Path, pub target: DeployTarget,
+                          pub archive_md5: Option<&'a str>, pub expected_md5: Option<&'a str>,
+                          pub available_plugins: &'a [String] /* every plugin in Data + enabled mods */ }
+pub fn check_mod(input: &ModCheck) -> Vec<Issue>;
+
+pub struct PluginState { pub name: String, pub active: bool, pub is_master: bool, pub is_light: bool, pub is_medium: bool,
+                         pub masters: Vec<String>, pub missing_masters: Vec<String> }
+pub struct SetupCheck<'a> { pub game: &'a GameDef, pub game_root: &'a Path, pub mod_dir: &'a Path, pub plugins: &'a [PluginState] }
+pub fn check_setup(input: &SetupCheck) -> Vec<Issue>;
+```
+All types `Serialize` (camelCase not required; the app maps to DTOs).
+
+### Fallout 3 and Game of the Year Edition
+
+[Vortex's Fallout 3 extension](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-fallout3)
+looks for both Steam releases and defaults to the English subfolder on Epic and
+Xbox. [LOOT](https://loot.github.io/docs/loot/stable/usage/initialisation.html)
+also handles side-by-side localizations, and
+[MO2](https://github.com/ModOrganizer2/modorganizer-game_bethesda/tree/master/src/games/fallout3)
+models Fallout 3 as a Gamebryo game with profile-local activation. The
+[Nexus Mods App](https://github.com/Nexus-Mods/NexusMods.App) has no Fallout 3
+implementation to reuse. [An issue in Limo](https://github.com/limo-app/limo/issues/109)
+documents what happens if a manager writes only the text list for a game that
+orders plugins by file date. Hearth prefers English where the store installs
+several copies, falls back to another valid localization, and uses libloadorder
+to apply timestamps and the active-only `plugins.txt`. The game supports
+`.esp` and `.esm`. Both releases use Nexus domain `fallout3`.
+
+### Oblivion (classic)
+
+[Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-oblivion)
+discovers Steam, GOG and Xbox, defaults to the English Xbox subfolder, and
+can start its executable directly. [MO2's Oblivion instructions](https://github.com/ModOrganizer2/modorganizer/wiki/Running-Oblivion-OBSE-with-MO2)
+need extra setup for its virtual filesystem. With deployed files, Hearth can
+follow [xOBSE's instructions](https://github.com/llde/xOBSE) and use Oblivion
+itself with the Steam loader, or `obse_loader.exe` for the standalone loader.
+Hearth uses libloadorder for timestamps, `Plugins.txt`, and the portable INI
+setting. As with Fallout 3, a text-only order is [insufficient](https://github.com/limo-app/limo/issues/109).
+[SkyBSA's research](https://github.com/DavidJCobb/oblivion-SkyBSA) documents
+why some loose texture replacements still need the framework. The Nexus Mods
+App has no classic Oblivion implementation.
+
+### Starfield
+
+[Vortex's Starfield extension](https://github.com/Nexus-Mods/game-starfield)
+can link the Documents and game Data folders, and documents
+[OneDrive problems with folder junctions](https://modding.wiki/en/vortex/users/starfield-folder-junction-issues).
+[MO2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2)
+virtualizes the two paths and recognizes small and medium masters since the
+Creations update. The Nexus Mods App has no Starfield implementation.
+[LOOT's Blueprint issue](https://github.com/loot/loot/issues/2198) records
+that the game removes Blueprint entries from `plugins.txt`. Hearth deploys
+into game Data, keeps the extra search path known to libloadorder, and warns
+when loose assets need an INI setting. Libloadorder handles activation and
+official Creations, and Hearth shows medium masters separately and leaves
+Blueprint activation to the game. Since the Creations update the game supports
+`plugins.txt` on its own. [SFSE](https://sfse.silverlock.org/) is Steam-only.
+
+### Skyrim Legendary Edition
+
+[Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-skyrim)
+uses the original Skyrim install and 32-bit SKSE. Legendary Edition is the
+Steam game with its DLC, using the same executable and Skyrim Nexus domain.
+[MO2](https://github.com/ModOrganizer2/modorganizer/releases?after=v2.4.2)
+stopped creating `loadorder.txt` in its virtual profiles. For on-disk use,
+[BOSS's format notes](https://github.com/boss-developers/boss/blob/master/Docs/BOSS%20API%20Readme.html)
+describe keeping `loadorder.txt` and the active list in sync. [LOOT's
+changelog](https://github.com/loot/loot/blob/master/docs/app/changelog.rst)
+records a failure on Windows-1252 `loadorder.txt`. Hearth uses libloadorder
+to read and write both files and selects this game's LOOT masterlist. The
+Nexus Mods App's Skyrim implementation targets Special Edition. A classic
+SKSE or SkyUI archive stays on the original Skyrim Nexus domain.
+
+### Enderal Special Edition
+
+[The Vortex extension](https://www.nexusmods.com/site/mods/218) covers the
+standalone Steam game and a conversion installed over Skyrim SE. Hearth
+supports standalone installs with independent plugin lists.
+[MO2's GOG support issue](https://github.com/ModOrganizer2/modorganizer/issues/1878)
+documents the separate `Enderal Special Edition GOG` settings folder.
+[MO2's game plugin](https://github.com/ModOrganizer2/modorganizer-game_bethesda/tree/master/src/games/enderalse)
+keeps the Enderal and SkyUI plugins active and exposes the bundled SKSE and
+Enderal launchers. Hearth follows those choices and uses the [Enderal LOOT
+masterlist](https://github.com/loot/enderal) with the Skyrim SE parser.
+The Nexus Mods App has no Enderal implementation. A missing or incompatible
+SKSE copy points users to the standalone Enderal distribution for repair.
+
+### Baldur's Gate 3
+
+[Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-baldursgate3)
+uses LSLib to inspect packages and supports the Patch 7 and Patch 8 variations
+of `modsettings.lsx`. The [Nexus Mods App](https://github.com/Nexus-Mods/NexusMods.App/blob/main/docs/developers/games/0003-BaldursGate3.md)
+reads the package index itself and reports dependencies from `meta.lsx`.
+[BG3 Mod Manager](https://github.com/LaughingLeader/BG3ModManager) exports
+to the Public profile and uses LSLib as well. Its
+[load-order reset issue](https://github.com/LaughingLeader/BG3ModManager/issues/355)
+shows how invalid UUIDs can clear the game's mod list. Hearth reads bounded
+metadata from local PAKs, uses UUIDs as the load-order keys, and edits the
+existing profile document so the campaign and externally installed entries
+survive. PAKs go directly in LocalAppData's flat `Mods` directory, and
+[Norbyte's extender](https://github.com/Norbyte/bg3se) goes in the game's
+`bin` directory. The native package reader follows the file format documented
+by [LSLib](https://github.com/Norbyte/lslib), which is MIT licensed. The Nexus
+Mods App and Vortex are GPL-3.0. Hearth uses its own implementation.
+
+The app deploys Mods and the game directory through separate manifests and
+uses the package UUIDs to track which entries it enabled. `hearth-bg3` owns
+the load-order contract. `Inventory::scan` reads local packages,
+`LoadOrder::read` opens the Public profile, `set_active` and `set_order` edit
+it, `sync` reconciles deployed UUIDs, and `save` replaces the profile file
+atomically. A package without module metadata can provide assets and appears
+as always loaded. An unreadable or duplicate package gets a health issue.
+
+### Stardew Valley
+
+[Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-stardewvalley)
+installs SMAPI separately and locates mod folder roots by `manifest.json`.
+The [Nexus Mods App](https://github.com/Nexus-Mods/NexusMods.App/blob/main/docs/developers/games/0001-StardewValley.md)
+also checks manifests and explains the different Xbox setup. The
+[SMAPI release notes](https://github.com/Pathoschild/SMAPI/blob/develop/docs/release-notes-archived.md)
+describe bugs in older versions involving content pack dependencies and
+duplicate bundled mods. Hearth flattens packaging wrappers while keeping
+each manifest with its files, checks required dependencies and content-pack
+frameworks, and launches the installed SMAPI when available. Users follow
+the [SMAPI installer instructions](https://stardewvalleywiki.com/Modding:Installing_SMAPI_on_Windows)
+for their store so SMAPI can configure the game and its bundled files.
+
+### The Witcher 3
+
+[MO2's basic game plugin](https://github.com/ModOrganizer2/modorganizer-basic_games/blob/master/games/game_witcher3.py)
+maps mods to the Mods folder. [Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-witcher3)
+also handles paired Mods and DLC trees, supports DirectX 12-only releases, and
+manages `mods.settings`. Its [troubleshooting guide](https://github.com/Nexus-Mods/Vortex/wiki/MODDINGWIKI-Users-GameGuides-Modding-The-Witcher-3-with-Vortex)
+describes script merge and priority problems for manual mods. The Nexus Mods
+App has no Witcher 3 implementation. Hearth keeps the names of folders under
+`mods` and `dlc`, detects both game executables, and identifies potential
+script conflicts so the user can resolve them with Script Merger. The game
+or a separate tool manages script merges and explicit in-game priorities.
+
+### Cyberpunk 2077 (`red_engine`)
+
+`mod_dir` is `""`, so `DeployTarget::ModDir` means the game root. The installer
+maps each mod type to its folder: loose `.archive`/`.xl` → `archive/pc/mod`,
+CET (`init.lua`) → `bin/x64/plugins/cyber_engine_tweaks/mods/<mod>`, redscript
+→ `r6/scripts/<mod>`, RED4ext DLLs → `red4ext/plugins/<mod>`, TweakXL →
+`r6/tweaks/<mod>`, ASI → `bin/x64/plugins`; already-rooted layouts and REDmod
+(`mods/<name>/info.json`) are kept. Anything ambiguous goes to the manual
+folder picker, never a guess. `hearth-health` warns when a mod needs CET,
+redscript, RED4ext, ArchiveXL or TweakXL; `ModCheck::other_enabled_staging`
+counts frameworks installed in Hearth but not yet deployed.
+
+## How the app runs things
+
+- **Installs** extract next to the staging folder (same volume, so staging is
+  a hardlink pass), then: simple → staged; FOMOD → wizard (or, for
+  collections, the author's choices mapped by name); unclear → folder picker.
+  When the mod name was only guessed from the file name, FOMOD info wins.
+- **Health**: per-mod checks run after each install; after every deploy the
+  setup check runs and per-mod checks re-run for enabled mods, so framework
+  warnings clear or appear as mods change. Issues are de-duplicated per plugin
+  and fixes are applied by issue id (`health_fix`).
+- **Collections** (`app/src-tauri/src/collections.rs`): preview downloads and
+  parses the collection archive; install walks phases (optional mods last).
+  Premium downloads start automatically; free accounts are guided to each
+  file's page in the Browse tab and the resulting `nxm://` link is claimed by
+  the waiting item. Each phase deploys before the next; finally the author's
+  mod order is applied (after the user's own mods), LOOT sorts, and the
+  author's plugin on/off choices are applied.
+- **Secrets**: the Nexus API key lives in Windows Credential Manager
+  (`keyring`), never in the database.
+
+## Testing
+
+- `cargo test --workspace`: unit and integration tests per crate.
+- `powershell -File tests/e2e/run.ps1`: launches the real app (`tauri dev
+  --no-watch`) against a fake game install and a fake Nexus API
+  (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
+  and checks results on disk and on screen. Suites: Bethesda installs, deploy,
+  load order, health and purge; Cyberpunk placement and framework checks;
+  collections on premium and free accounts. Test-only switches
+  (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep
+  tests away from real data and accounts; dev builds expose UI state as
+  `window.__hearth` for the driver.

@@ -1,0 +1,331 @@
+use super::*;
+use hearth_core::{GameFamily, StoreIds};
+use std::fs;
+
+struct Fixture {
+    temp: tempfile::TempDir,
+    install: PathBuf,
+    local: PathBuf,
+    manager: PluginManager,
+}
+
+#[test]
+fn fallout_3_orders_plugins_by_timestamp_and_ignores_esl() {
+    let mut fixture = Fixture::new("fallout3");
+    fixture.plugin("Fallout3.esm", 1, &[]);
+    fixture.plugin("First.esp", 0x200, &[]);
+    fixture.plugin("Second.esp", 0, &[]);
+    fixture.plugin("Ignored.esl", 0x201, &[]);
+    fixture.plugins_txt("Fallout3.esm\nFirst.esp\nSecond.esp\nIgnored.esl\n");
+    fixture
+        .manager
+        .set_order(&["Second.esp".into(), "First.esp".into()])
+        .unwrap();
+    let entries = fixture.manager.load().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Fallout3.esm", "Second.esp", "First.esp"]
+    );
+    assert!(entries.iter().all(|entry| entry.active && !entry.is_light));
+    let time = |name| {
+        fs::metadata(fixture.install.join("Data").join(name))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    assert!(time("Second.esp") < time("First.esp"));
+    fixture.manager.set_active("First.esp", false).unwrap();
+    assert!(!fixture.manager.load().unwrap()[2].active);
+}
+
+impl Fixture {
+    fn new(id: &str) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let install = temp.path().join("Game");
+        let local = temp.path().join("LocalAppData").join(id);
+        fs::create_dir_all(install.join("Data")).unwrap();
+        fs::create_dir_all(&local).unwrap();
+        let game = GameDef {
+            id: hearth_core::GameId::new(id),
+            name: id.into(),
+            nexus_domain: id.into(),
+            family: GameFamily::Bethesda,
+            store_ids: StoreIds::default(),
+            executable: "game.exe".into(),
+            mod_dir: "Data".into(),
+            script_extender: None,
+            local_app_data_dir: Some(id.into()),
+            my_games_dir: None,
+        };
+        let manager = PluginManager::with_local_app_data(&game, &install, &local).unwrap();
+        Self {
+            temp,
+            install,
+            local,
+            manager,
+        }
+    }
+
+    fn plugin(&self, name: &str, flags: u32, masters: &[&str]) {
+        fn subrecord(data: &mut Vec<u8>, tag: &[u8; 4], value: &[u8]) {
+            data.extend(tag);
+            data.extend((value.len() as u16).to_le_bytes());
+            data.extend(value);
+        }
+        let mut data = Vec::new();
+        let mut hedr = Vec::new();
+        hedr.extend(1.7_f32.to_le_bytes());
+        hedr.extend(0_u32.to_le_bytes());
+        hedr.extend(0x800_u32.to_le_bytes());
+        subrecord(&mut data, b"HEDR", &hedr);
+        for master in masters {
+            let mut name = master.as_bytes().to_vec();
+            name.push(0);
+            subrecord(&mut data, b"MAST", &name);
+            subrecord(&mut data, b"DATA", &[0; 8]);
+        }
+        let mut record = b"TES4".to_vec();
+        record.extend((data.len() as u32).to_le_bytes());
+        record.extend(flags.to_le_bytes());
+        record.extend([0; 8]);
+        if self.manager.settings.id() != GameId::Oblivion {
+            record.extend(44_u16.to_le_bytes());
+            record.extend([0; 2]);
+        }
+        record.extend(data);
+        fs::write(self.install.join("Data").join(name), record).unwrap();
+    }
+
+    fn plugins_txt(&self, contents: &str) {
+        fs::write(self.local.join("plugins.txt"), contents).unwrap();
+    }
+}
+
+#[test]
+fn oblivion_uses_timestamps_even_when_the_active_file_lists_another_order() {
+    let mut fixture = Fixture::new("oblivion");
+    fixture.plugin("Oblivion.esm", 1, &[]);
+    fixture.plugin("First.esp", 0x200, &["Oblivion.esm"]);
+    fixture.plugin("Second.esp", 0, &["Oblivion.esm"]);
+    fixture.plugin("Ignored.esl", 0x201, &[]);
+    fs::write(
+        fixture.local.join("Plugins.txt"),
+        "Oblivion.esm\nSecond.esp\nFirst.esp\nIgnored.esl\n",
+    )
+    .unwrap();
+    fixture
+        .manager
+        .set_order(&["First.esp".into(), "Second.esp".into()])
+        .unwrap();
+    let entries = fixture.manager.load().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Oblivion.esm", "First.esp", "Second.esp"]
+    );
+    assert!(entries.iter().all(|entry| entry.active && !entry.is_light));
+    let time = |name| {
+        fs::metadata(fixture.install.join("Data").join(name))
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    assert!(time("First.esp") < time("Second.esp"));
+}
+
+#[test]
+fn starfield_uses_asterisks_and_distinguishes_small_and_medium_masters() {
+    let mut fixture = Fixture::new("starfield");
+    fixture.plugin("Starfield.esm", 1, &[]);
+    fixture.plugin("Small.esl", 0x101, &["Starfield.esm"]);
+    fixture.plugin("Medium.esm", 0x401, &["Starfield.esm"]);
+    fixture.plugin("Ship.esm", 0x801, &["Starfield.esm"]);
+    fixture.plugins_txt("*Medium.esm\nSmall.esl\n");
+    let entries = fixture.manager.load().unwrap();
+    assert!(entries[0].locked && entries[0].active);
+    assert!(entries[1].is_medium && entries[1].active && !entries[1].is_light);
+    assert!(entries[2].is_light && !entries[2].active);
+    assert!(
+        entries
+            .iter()
+            .find(|p| p.name == "Ship.esm")
+            .unwrap()
+            .locked
+    );
+    fixture.manager.set_active("Small.esl", true).unwrap();
+    let contents = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    assert!(contents.lines().any(|line| line == "*Small.esl"));
+    assert!(!contents.contains("Ship.esm"));
+}
+
+#[test]
+fn classic_skyrim_keeps_the_order_and_activation_files_in_sync() {
+    let mut fixture = Fixture::new("skyrim");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Second.esp", 0, &["Skyrim.esm"]);
+    fixture.plugin("First.esp", 0, &["Skyrim.esm"]);
+    fixture.plugins_txt("First.esp\n");
+    fs::write(
+        fixture.local.join("loadorder.txt"),
+        "Skyrim.esm\nSecond.esp\nFirst.esp\n",
+    )
+    .unwrap();
+    fixture
+        .manager
+        .set_order(&["First.esp".into(), "Second.esp".into()])
+        .unwrap();
+    fixture.manager.set_active("Second.esp", true).unwrap();
+    let load_order = fs::read_to_string(fixture.local.join("loadorder.txt")).unwrap();
+    assert_eq!(
+        load_order
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect::<Vec<_>>(),
+        ["Skyrim.esm", "First.esp", "Second.esp"]
+    );
+    let active = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    assert!(active.contains("First.esp") && active.contains("Second.esp"));
+    assert!(!active.contains("*First.esp"));
+}
+
+#[test]
+fn enderal_keeps_bundled_plugins_enabled_when_writing() {
+    let mut fixture = Fixture::new("enderalse");
+    fs::write(fixture.install.join("Enderal Launcher.exe"), []).unwrap();
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Enderal - Forgotten Stories.esm", 1, &["Skyrim.esm"]);
+    fixture.plugin("SkyUI_SE.esp", 0, &["Enderal - Forgotten Stories.esm"]);
+    fixture.plugin("Mod.esp", 0, &["Enderal - Forgotten Stories.esm"]);
+    fixture.plugins_txt("Mod.esp\n");
+    let entries = fixture.manager.load().unwrap();
+    for name in ENDERAL_PRIMARY {
+        assert!(
+            entries
+                .iter()
+                .any(|p| p.name == *name && p.active && p.locked)
+        );
+    }
+    assert!(fixture.manager.set_active("SkyUI_SE.esp", false).is_err());
+    fixture.manager.set_active("Mod.esp", true).unwrap();
+    let active = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    assert!(
+        active.contains("*Enderal - Forgotten Stories.esm") && active.contains("*SkyUI_SE.esp")
+    );
+}
+
+#[test]
+fn reads_asterisk_order_and_plugin_headers() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Patch.esl", 0x201, &["sKYRIM.esm", "Removed.esm"]);
+    fixture.plugin("Optional.esp", 0, &[]);
+    fixture.plugins_txt("*Patch.esl\nOptional.esp\n");
+    let entries = fixture.manager.load().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Skyrim.esm", "Patch.esl", "Optional.esp"]
+    );
+    assert!(entries[0].active && entries[0].locked && entries[0].is_master);
+    assert!(entries[1].active && entries[1].is_light && entries[1].is_master);
+    assert_eq!(entries[1].masters, ["sKYRIM.esm", "Removed.esm"]);
+    assert_eq!(entries[1].missing_masters, ["Removed.esm"]);
+    assert!(!entries[2].active);
+    assert!(fixture.manager.set_active("Skyrim.esm", false).is_err());
+}
+
+#[test]
+fn writes_reordered_plugins_and_activation() {
+    let mut fixture = Fixture::new("fallout4");
+    fixture.plugin("Fallout4.esm", 1, &[]);
+    fixture.plugin("Second.esp", 0, &[]);
+    fixture.plugin("First.esp", 0, &[]);
+    fixture.plugins_txt("*Second.esp\nFirst.esp\n");
+    fixture.manager.set_active("first.esp", true).unwrap();
+    fixture.manager.set_active("Second.esp", false).unwrap();
+    fixture
+        .manager
+        .set_order(&["First.esp".into(), "Second.esp".into()])
+        .unwrap();
+    let written = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    let lines: Vec<_> = written
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    assert_eq!(lines, ["*First.esp", "Second.esp"]);
+    let entries = fixture.manager.load().unwrap();
+    assert!(entries[1].active);
+    assert!(!entries[2].active);
+}
+
+#[test]
+fn active_plugins_report_disabled_masters() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Installed.esm", 1, &[]);
+    fixture.plugin("Active.esp", 0, &["Installed.esm"]);
+    fixture.plugin("Inactive.esp", 0, &["Installed.esm"]);
+    fixture.plugins_txt("Installed.esm\n*Active.esp\nInactive.esp\n");
+    let entries = fixture.manager.load().unwrap();
+    let active = entries
+        .iter()
+        .find(|entry| entry.name == "Active.esp")
+        .unwrap();
+    let inactive = entries
+        .iter()
+        .find(|entry| entry.name == "Inactive.esp")
+        .unwrap();
+    assert_eq!(active.missing_masters, ["Installed.esm"]);
+    assert!(inactive.missing_masters.is_empty());
+}
+
+#[test]
+fn creation_club_plugins_are_locked() {
+    let mut fixture = Fixture::new("fallout4");
+    fixture.plugin("Fallout4.esm", 1, &[]);
+    fixture.plugin("ccTest.esl", 0x201, &[]);
+    fs::write(fixture.install.join("Fallout4.ccc"), "ccTest.esl\n").unwrap();
+    fixture.plugins_txt("");
+    let entries = fixture.manager.load().unwrap();
+    let cc = entries
+        .iter()
+        .find(|entry| entry.name == "ccTest.esl")
+        .unwrap();
+    assert!(cc.active && cc.locked && cc.is_light);
+}
+
+#[test]
+fn loot_sorts_dependencies_and_masterlist_rules() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Child.esp", 0, &["Parent.esp"]);
+    fixture.plugin("Parent.esp", 0, &[]);
+    fixture.plugin("Last.esp", 0, &[]);
+    fixture.plugins_txt("*Last.esp\n*Child.esp\nParent.esp\n");
+    let masterlist = fixture.temp.path().join("masterlist.yaml");
+    fs::write(
+        &masterlist,
+        "plugins:\n  - name: 'Last.esp'\n    after: ['Child.esp']\n",
+    )
+    .unwrap();
+    let sorted = fixture.manager.sort(Some(&masterlist)).unwrap();
+    assert_eq!(
+        sorted.order,
+        ["Skyrim.esm", "Parent.esp", "Child.esp", "Last.esp"]
+    );
+    let entries = fixture.manager.load().unwrap();
+    assert_eq!(
+        entries
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect::<Vec<_>>(),
+        sorted.order
+    );
+}

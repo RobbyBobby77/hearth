@@ -1,0 +1,291 @@
+<script lang="ts">
+  import {
+    CircleAlert,
+    CircleCheck,
+    CircleDashed,
+    Download,
+    ExternalLink,
+    Compass,
+    LibraryBig,
+    LoaderCircle,
+    MousePointerClick,
+    Package,
+    X,
+  } from "@lucide/svelte";
+  import {
+    api,
+    type CollectionItemProgress,
+    type CollectionProgress,
+  } from "../lib/api";
+  import Modal from "../lib/components/Modal.svelte";
+  import Progress from "../lib/components/Progress.svelte";
+  import { app, formatBytes } from "../lib/state.svelte";
+
+  let input = $state("");
+  let optional = $state<Set<string>>(new Set());
+  let starting = $state(false);
+
+  // The preview lives in app state so links caught in the embedded browser can open it.
+  const preview = $derived(app.collectionPreview);
+  const loading = $derived(app.collectionLoading);
+
+  $effect(() => {
+    const p = app.collectionPreview;
+    optional = new Set(p ? p.mods.filter((m) => m.optional && !m.alreadyInstalled).map((m) => m.key) : []);
+  });
+
+  async function load() {
+    if (input.trim()) await app.previewCollection(input.trim());
+  }
+
+  async function install() {
+    starting = true;
+    await app.installCollection([...optional]);
+    starting = false;
+    if (!app.collectionPreview) input = "";
+  }
+
+  /** Nexus pages open in the Browse tab (downloads are caught there); other sites in the system browser. */
+  function openItemPage(url: string) {
+    let host = "";
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      return;
+    }
+    if (host === "nexusmods.com" || host.endsWith(".nexusmods.com")) {
+      app.browserTarget = url;
+      app.view = "browse";
+    } else {
+      api.openUrl(url);
+    }
+  }
+
+  function browseCollections() {
+    app.browserTarget = app.game
+      ? `https://www.nexusmods.com/games/${app.game.nexusDomain}/collections`
+      : "https://www.nexusmods.com/collections";
+    app.view = "browse";
+  }
+
+  const required = $derived(preview?.mods.filter((m) => !m.optional) ?? []);
+  const optionals = $derived(preview?.mods.filter((m) => m.optional) ?? []);
+  const external = $derived(
+    preview?.mods.filter((m) => m.source === "browse" || m.source === "manual" || m.source === "direct") ?? [],
+  );
+  const toClick = $derived(
+    preview && !preview.canAutoDownload
+      ? preview.mods.filter(
+          (m) => m.source === "nexus" && !m.alreadyInstalled && (!m.optional || optional.has(m.key)),
+        ).length
+      : 0,
+  );
+
+  function overall(c: CollectionProgress) {
+    const done = c.items.filter((i) => i.state === "installed" || i.state === "skipped").length;
+    return { done, total: c.items.length };
+  }
+
+  const stageText: Record<CollectionProgress["stage"], string> = {
+    downloading: "Downloading",
+    deploying: "Deploying",
+    ordering: "Applying load order",
+    done: "Installed",
+    failed: "Stopped",
+    cancelled: "Cancelled",
+  };
+
+  function waiting(c: CollectionProgress): CollectionItemProgress[] {
+    return c.items.filter((i) => i.state === "waitingUser");
+  }
+</script>
+
+<section class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+  <header class="px-6 pt-5 pb-4">
+    <h1 class="font-display text-[22px] leading-tight font-semibold">Collections</h1>
+    <p class="mt-0.5 text-[12.5px] text-mute">
+      Install a whole curated mod list, with its options, mod order and load order, in one go.
+    </p>
+  </header>
+
+  <form class="mx-6 flex gap-2" onsubmit={(e) => { e.preventDefault(); load(); }}>
+    <div class="relative flex-1">
+      <LibraryBig size={15} class="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-mute" />
+      <input
+        class="field h-10 w-full pl-9"
+        placeholder="Paste a collection link, e.g. nexusmods.com/games/skyrimspecialedition/collections/abc123"
+        bind:value={input}
+        aria-label="Collection link"
+      />
+    </div>
+    <button class="btn btn-primary h-10" disabled={loading || !input.trim()}>
+      {#if loading}<LoaderCircle size={15} class="animate-spin" />{/if}
+      Preview
+    </button>
+  </form>
+  <div class="mx-6 mt-3 flex items-center gap-3">
+    <button class="btn btn-outline" onclick={browseCollections}>
+      <Compass size={15} class="text-ember" /> Browse collections on Nexus Mods
+    </button>
+    <span class="text-[12px] text-mute">Click the download button on any collection there and it opens here.</span>
+  </div>
+
+  <div class="mx-6 mt-6 mb-6 flex flex-col gap-4">
+    {#each app.collections as c (c.session)}
+      {@const o = overall(c)}
+      {@const w = waiting(c)}
+      {@const live = c.stage !== "done" && c.stage !== "failed" && c.stage !== "cancelled"}
+      <article class="rounded-[12px] border border-line bg-surface" style="animation: rise 160ms ease-out">
+        <div class="flex items-center gap-3 p-4">
+          <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg {c.stage === 'done' ? 'bg-ok-lo text-ok' : c.stage === 'failed' ? 'bg-bad-lo text-bad' : 'bg-ember-lo text-ember'}">
+            {#if c.stage === "done"}<CircleCheck size={19} />{:else if c.stage === "failed"}<CircleAlert size={19} />{:else}<Package size={19} />{/if}
+          </div>
+          <div class="min-w-0 flex-1">
+            <div class="truncate font-display text-[15px] font-semibold">{c.name}</div>
+            <div class="text-[12px] text-mute">
+              {stageText[c.stage]}{#if live && c.phases > 1} · phase {c.phase + 1} of {c.phases}{/if} · {o.done}/{o.total} mods
+            </div>
+          </div>
+          {#if live && w.length}
+            <button class="btn btn-primary" onclick={() => api.collectionOpenNext(c.session)}>
+              <MousePointerClick size={15} /> Open next download ({w.length})
+            </button>
+          {/if}
+          {#if live}
+            <button class="btn btn-ghost" onclick={() => app.guard("Couldn't cancel", () => api.collectionCancel(c.session))}>Cancel</button>
+          {/if}
+        </div>
+        <div class="px-4 pb-3"><Progress value={o.done} total={o.total} tone={c.stage === "failed" ? "bad" : c.stage === "done" ? "ok" : "ember"} /></div>
+        {#if live && w.length}
+          <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info">
+            Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.
+          </p>
+        {/if}
+        <ul class="max-h-64 overflow-y-auto border-t border-line-soft">
+          {#each c.items as item (item.key)}
+            <li class="flex items-center gap-3 px-4 py-1.5 text-[12.5px]">
+              <span class="grid w-4 shrink-0 place-items-center">
+                {#if item.state === "installed"}<CircleCheck size={14} class="text-ok" />
+                {:else if item.state === "failed"}<CircleAlert size={14} class="text-bad" />
+                {:else if item.state === "downloading" || item.state === "installing"}<LoaderCircle size={14} class="animate-spin text-ember" />
+                {:else if item.state === "waitingUser"}<MousePointerClick size={14} class="text-info" />
+                {:else if item.state === "skipped"}<X size={14} class="text-mute" />
+                {:else}<CircleDashed size={14} class="text-mute/60" />{/if}
+              </span>
+              <span class="min-w-0 flex-1 truncate {item.state === 'installed' || item.state === 'skipped' ? 'text-mute' : ''}">{item.name}</span>
+              {#if item.state === "downloading"}
+                <span class="w-40"><Progress value={item.received} total={item.total} size="xs" /></span>
+              {:else if item.state === "waitingUser"}
+                {#if item.error}<span class="max-w-[40%] truncate text-mute" title={item.error}>{item.error}</span>{/if}
+                {#if item.url}
+                  <button class="flex shrink-0 items-center gap-1 text-info hover:underline" onclick={() => openItemPage(item.url!)}>
+                    Open page <ExternalLink size={12} />
+                  </button>
+                {/if}
+                {#if live}
+                  <button class="shrink-0 text-mute hover:text-fg hover:underline" onclick={() => app.guard("Couldn't skip", () => api.collectionSkip(c.session, item.key))}>Skip</button>
+                {/if}
+              {:else if item.error}
+                <span class="max-w-[50%] truncate text-bad" title={item.error}>{item.error}</span>
+                {#if live && item.state === "failed"}
+                  <button class="shrink-0 text-mute hover:text-fg hover:underline" onclick={() => app.guard("Couldn't skip", () => api.collectionSkip(c.session, item.key))}>Skip</button>
+                {/if}
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </article>
+    {:else}
+      <div class="grid place-items-center rounded-[14px] border border-dashed border-line py-16 text-center">
+        <div class="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-ember-lo text-ember"><LibraryBig size={22} /></div>
+        <div class="font-display text-[15px] font-semibold">No collections installing</div>
+        <p class="mt-1 max-w-sm text-dim">Browse collections on Nexus Mods, or paste a link above. You'll see everything a collection contains before anything installs.</p>
+      </div>
+    {/each}
+  </div>
+</section>
+
+<Modal open={preview !== null} onclose={() => (app.collectionPreview = null)} label="Collection preview" width="640px">
+  {#if preview}
+    <div class="relative shrink-0 border-b border-line">
+      {#if preview.image}
+        <img src={preview.image} alt="" class="h-36 w-full object-cover opacity-80" />
+        <div class="absolute inset-0 bg-gradient-to-t from-panel via-panel/40 to-transparent"></div>
+      {/if}
+      <div class="relative p-5 {preview.image ? '-mt-16' : ''}">
+        <div class="text-[11.5px] font-semibold tracking-wider text-ember uppercase">{preview.gameName} · Collection</div>
+        <h2 class="mt-1 font-display text-[20px] font-semibold">{preview.name}</h2>
+        <div class="mt-0.5 text-[12.5px] text-dim">by {preview.author} · revision {preview.revision}</div>
+      </div>
+    </div>
+
+    <div class="min-h-0 flex-1 overflow-y-auto p-5">
+      {#if preview.summary}<p class="mb-4 text-dim">{preview.summary}</p>{/if}
+
+      <div class="grid grid-cols-3 gap-2">
+        <div class="rounded-lg bg-surface p-3"><div class="text-[11px] text-mute uppercase">Mods</div><div class="mt-0.5 font-display text-[18px] font-semibold tabular">{required.length}</div></div>
+        <div class="rounded-lg bg-surface p-3"><div class="text-[11px] text-mute uppercase">Optional</div><div class="mt-0.5 font-display text-[18px] font-semibold tabular">{optionals.length}</div></div>
+        <div class="rounded-lg bg-surface p-3"><div class="text-[11px] text-mute uppercase">Download</div><div class="mt-0.5 font-display text-[18px] font-semibold tabular">{formatBytes(preview.totalBytes)}</div></div>
+      </div>
+
+      {#if toClick > 0}
+        <div class="mt-4 flex gap-2.5 rounded-lg border border-info/30 bg-info-lo p-3 text-[12.5px]">
+          <MousePointerClick size={16} class="mt-px shrink-0 text-info" />
+          <div>
+            <div class="font-medium text-fg">{toClick} downloads need a click on Nexus Mods</div>
+            <div class="mt-0.5 text-dim">Free accounts can't download automatically. Hearth opens each page in turn and continues on its own once you click <b>Slow download</b>. Everything after that is automatic. Nexus Premium downloads everything unattended.</div>
+          </div>
+        </div>
+      {/if}
+
+      {#if external.length}
+        <div class="mt-3 flex gap-2.5 rounded-lg border border-warn/30 bg-warn-lo p-3 text-[12.5px]">
+          <CircleAlert size={16} class="mt-px shrink-0 text-warn" />
+          <div>
+            <div class="font-medium text-fg">{external.length} mod(s) come from outside Nexus Mods</div>
+            <div class="mt-0.5 text-dim">{external.map((m) => m.name).join(", ")}. You'll get instructions for these during the install.</div>
+          </div>
+        </div>
+      {/if}
+
+      {#if optionals.length}
+        <div class="mt-5 mb-2 flex items-center">
+          <h3 class="flex-1 text-[12px] font-semibold tracking-wider text-mute uppercase">Optional mods</h3>
+          <button class="text-[12px] text-dim hover:text-fg" onclick={() => (optional = optional.size === optionals.length ? new Set() : new Set(optionals.map((m) => m.key)))}>
+            {optional.size === optionals.length ? "Select none" : "Select all"}
+          </button>
+        </div>
+        <div class="flex flex-col gap-px overflow-hidden rounded-lg border border-line">
+          {#each optionals as m (m.key)}
+            <label class="flex cursor-pointer items-center gap-3 bg-surface px-3 py-2 hover:bg-hover">
+              <input
+                type="checkbox"
+                class="h-4 w-4 accent-[var(--color-ember)]"
+                checked={optional.has(m.key)}
+                disabled={m.alreadyInstalled}
+                onchange={(e) => {
+                  const next = new Set(optional);
+                  if (e.currentTarget.checked) next.add(m.key);
+                  else next.delete(m.key);
+                  optional = next;
+                }}
+              />
+              <span class="min-w-0 flex-1 truncate">{m.name}</span>
+              {#if m.alreadyInstalled}<span class="text-[11.5px] text-ok">Installed</span>
+              {:else if m.sizeBytes}<span class="text-[11.5px] text-mute tabular">{formatBytes(m.sizeBytes)}</span>{/if}
+            </label>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <div class="flex shrink-0 items-center gap-2 border-t border-line p-4">
+      {#if preview.adult}<span class="rounded bg-bad-lo px-2 py-0.5 text-[11px] font-semibold text-bad">18+</span>{/if}
+      <div class="flex-1"></div>
+      <button class="btn btn-ghost" onclick={() => (app.collectionPreview = null)}>Cancel</button>
+      <button class="btn btn-primary" disabled={starting} onclick={install}>
+        <Download size={15} /> Install collection
+      </button>
+    </div>
+  {/if}
+</Modal>

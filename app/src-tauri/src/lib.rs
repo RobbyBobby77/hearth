@@ -1,0 +1,162 @@
+//! Hearth desktop app: wires the subsystem crates to the UI.
+
+mod baldurs_gate_3;
+mod browser;
+mod collections;
+mod ctx;
+mod deploy;
+mod downloads;
+mod dto;
+mod error;
+mod games;
+mod health;
+mod install;
+mod mods;
+mod nexus;
+mod nxm;
+mod plugins;
+
+use ctx::{AppCtx, Ctx, lock};
+use hearth_core::AppPaths;
+use hearth_core::store::Store;
+use std::sync::Arc;
+use tauri::Manager;
+
+fn init_logging(paths: &AppPaths) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    use tracing_subscriber::{EnvFilter, fmt, prelude::*};
+    std::fs::create_dir_all(paths.logs()).ok()?;
+    let file = tracing_appender::rolling::daily(paths.logs(), "hearth.log");
+    let (writer, guard) = tracing_appender::non_blocking(file);
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,hearth=debug"));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt::layer().with_writer(writer).with_ansi(false))
+        .with(fmt::layer().with_writer(std::io::stderr))
+        .try_init()
+        .ok()?;
+    Some(guard)
+}
+
+fn nxm_args(argv: &[String]) -> Vec<String> {
+    argv.iter().filter(|a| a.to_ascii_lowercase().starts_with("nxm://")).cloned().collect()
+}
+
+pub fn run() {
+    // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
+    let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => AppPaths::at(dir),
+        None => AppPaths::default_root().expect("no application data folder"),
+    };
+    for dir in [paths.root.clone(), paths.logs(), paths.deploy_manifests(), paths.temp()] {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _log_guard = init_logging(&paths);
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Hearth");
+
+    tauri::Builder::default()
+        // Must be first: a second launch (e.g. from an nxm:// link) hands its
+        // arguments to the running app and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            for link in nxm_args(&argv) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move { nxm::handle(&app, &link).await });
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(nxm::PendingLinks::default())
+        .manage(browser::BrowserState::default())
+        .manage(nexus::NexusState::default())
+        .manage(health::Health::default())
+        .manage(collections::Collections::default())
+        .setup(move |app| {
+            let store = Store::open(&paths.database())?;
+            let downloads = downloads::Downloads::new(paths.root.join("downloads.json"));
+            let ctx: Ctx = Arc::new(AppCtx::new(app.handle().clone(), paths.clone(), store));
+            app.manage(ctx.clone());
+            app.manage(downloads);
+
+            // A cold start from an nxm:// link: deliver once the UI is listening.
+            let links = nxm_args(&std::env::args().collect::<Vec<_>>());
+            lock(&app.state::<nxm::PendingLinks>().0).extend(links);
+
+            // Background startup work; the window is already usable.
+            let c = ctx.clone();
+            tauri::async_runtime::spawn(async move {
+                let defs = c.games.clone();
+                if let Ok(found) =
+                    tauri::async_runtime::spawn_blocking(move || hearth_games::detect_installs(&defs)).await
+                {
+                    *lock(&c.detected) = found;
+                    c.emit("state-changed", games::build_state(&c).ok());
+                }
+                let nexus = c.app.state::<nexus::NexusState>();
+                nexus.restore(&c).await;
+                if deploy::refresh_conflicts(c.clone()).await.is_ok() {
+                    c.emit("mods-changed", ());
+                }
+                health::check_setup(&c).await;
+            });
+            tauri::async_runtime::spawn(downloads::Downloads::pump(ctx));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            games::app_state,
+            games::detect_games,
+            games::manage_game,
+            games::unmanage_game,
+            games::set_active_game,
+            games::create_profile,
+            games::switch_profile,
+            games::launch_game,
+            games::open_url,
+            mods::list_mods,
+            mods::set_mod_enabled,
+            mods::reorder_mods,
+            mods::rename_mod,
+            mods::remove_mod,
+            mods::open_mod_folder,
+            install::install_archive,
+            install::fomod_update,
+            install::fomod_finish,
+            install::install_with_root,
+            install::cancel_install,
+            deploy::deploy,
+            deploy::purge,
+            plugins::list_plugins,
+            plugins::set_plugin_active,
+            plugins::set_plugin_order,
+            plugins::sort_plugins,
+            downloads::list_downloads,
+            downloads::pause_download,
+            downloads::resume_download,
+            downloads::cancel_download,
+            downloads::remove_download,
+            downloads::clear_installed_downloads,
+            downloads::install_download,
+            nexus::nexus_set_api_key,
+            nexus::nexus_connect_from_clipboard,
+            nexus::nexus_logout,
+            nxm::register_nxm,
+            nxm::take_pending_links,
+            browser::browser_show,
+            browser::browser_set_bounds,
+            browser::browser_hide,
+            browser::browser_navigate,
+            browser::browser_go,
+            collections::collection_sessions,
+            collections::collection_preview,
+            collections::collection_install,
+            collections::collection_open_next,
+            collections::collection_skip,
+            collections::collection_cancel,
+            health::health_issues,
+            health::health_fix,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Hearth");
+}

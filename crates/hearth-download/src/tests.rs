@@ -1,0 +1,421 @@
+use crate::{DownloadEvent, DownloadManager, DownloadRequest, DownloadState, choose_filename};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
+
+const BODY: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+const BODY_MD5: &str = "c3fcd3d76192e4007dfb496cca67e13b";
+
+struct Hit {
+    path: String,
+    range: Option<String>,
+}
+
+struct Cfg {
+    body: Vec<u8>,
+    honor_range: AtomicBool,
+    /// Send this many bytes of a non-range response, then wait.
+    stall_after: AtomicUsize,
+    disposition: Mutex<Option<String>>,
+    hits: Mutex<Vec<Hit>>,
+    release: Notify,
+    shutdown: watch::Sender<bool>,
+}
+
+struct TestServer {
+    base: String,
+    cfg: Arc<Cfg>,
+    accept: JoinHandle<()>,
+}
+
+impl TestServer {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (shutdown, _) = watch::channel(false);
+        let cfg = Arc::new(Cfg {
+            body: BODY.to_vec(),
+            honor_range: AtomicBool::new(true),
+            stall_after: AtomicUsize::new(usize::MAX),
+            disposition: Mutex::new(None),
+            hits: Mutex::new(Vec::new()),
+            release: Notify::new(),
+            shutdown,
+        });
+        let cfg_task = Arc::clone(&cfg);
+        let accept = tokio::spawn(async move {
+            let mut shutdown = cfg_task.shutdown.subscribe();
+            loop {
+                tokio::select! {
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                    }
+                    accepted = listener.accept() => {
+                        let Ok((sock, _)) = accepted else { break };
+                        let cfg = Arc::clone(&cfg_task);
+                        tokio::spawn(async move {
+                            if let Err(err) = handle(sock, cfg).await {
+                                tracing::debug!(%err, "test connection closed");
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        Self {
+            base: format!("http://{addr}"),
+            cfg,
+            accept,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    fn hits(&self) -> Vec<Hit> {
+        self.cfg.hits.lock().unwrap().drain(..).collect()
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = self.cfg.shutdown.send(true);
+        self.accept.abort();
+    }
+}
+
+async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
+    let _ = sock.set_nodelay(true);
+    let Some((path, headers)) = read_request(&mut sock).await else {
+        return Ok(());
+    };
+    let range = headers
+        .iter()
+        .find(|(name, _)| name == "range")
+        .map(|(_, value)| value.clone());
+    cfg.hits.lock().unwrap().push(Hit {
+        path: path.clone(),
+        range: range.clone(),
+    });
+
+    if path.contains("/fail") {
+        let body = b"nope";
+        let head = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(body).await?;
+        return Ok(());
+    }
+
+    let full = cfg.body.clone();
+    let (status, slice_start, honor) = if let Some(header) = &range {
+        if cfg.honor_range.load(Ordering::SeqCst) {
+            let start = range_start(header).unwrap_or(0);
+            let start_at = usize::try_from(start).unwrap_or(usize::MAX);
+            if start_at > full.len() {
+                let head = format!(
+                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    full.len()
+                );
+                sock.write_all(head.as_bytes()).await?;
+                return Ok(());
+            }
+            (206, start_at, true)
+        } else {
+            (200, 0, false)
+        }
+    } else {
+        (200, 0, false)
+    };
+    let slice = &full[slice_start..];
+    let reason = if status == 206 {
+        "Partial Content"
+    } else {
+        "OK"
+    };
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
+        slice.len()
+    );
+    if honor {
+        head.push_str(&format!(
+            "Content-Range: bytes {}-{}/{}\r\n",
+            slice_start,
+            full.len().saturating_sub(1),
+            full.len()
+        ));
+    }
+    if let Some(disposition) = cfg.disposition.lock().unwrap().clone() {
+        head.push_str(&format!("Content-Disposition: {disposition}\r\n"));
+    }
+    head.push_str("\r\n");
+    sock.write_all(head.as_bytes()).await?;
+
+    let stall = cfg.stall_after.load(Ordering::SeqCst);
+    if range.is_none() && stall < slice.len() {
+        sock.write_all(&slice[..stall]).await?;
+        sock.flush().await?;
+        let mut shutdown = cfg.shutdown.subscribe();
+        let release = cfg.release.notified();
+        tokio::pin!(release);
+        let mut buf = [0_u8; 8];
+        tokio::select! {
+            _ = &mut release => {
+                sock.write_all(&slice[stall..]).await?;
+            }
+            _ = sock.read(&mut buf) => {}
+            _ = shutdown.changed() => {}
+        }
+    } else {
+        sock.write_all(slice).await?;
+    }
+    let _ = sock.shutdown().await;
+    Ok(())
+}
+
+async fn read_request(sock: &mut TcpStream) -> Option<(String, Vec<(String, String)>)> {
+    let mut buf = Vec::new();
+    let mut tmp = [0_u8; 1024];
+    let header_end = loop {
+        if buf.len() > 64 * 1024 {
+            return None;
+        }
+        let read = sock.read(&mut tmp).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..read]);
+        if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let text = String::from_utf8_lossy(&buf[..header_end]);
+    let mut lines = text.split("\r\n");
+    let request = lines.next()?.to_owned();
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
+        }
+    }
+    let path = request
+        .split_whitespace()
+        .nth(1)?
+        .split('?')
+        .next()?
+        .to_owned();
+    Some((path, headers))
+}
+
+fn range_start(value: &str) -> Option<u64> {
+    let value = value.trim().strip_prefix("bytes=")?;
+    let start = value.split('-').next()?;
+    if start.is_empty() {
+        None
+    } else {
+        start.parse().ok()
+    }
+}
+
+fn temp_dir() -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "hearth-dl-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn manager() -> DownloadManager {
+    let client = reqwest::Client::builder().build().unwrap();
+    DownloadManager::new(client, 2)
+}
+
+async fn wait_info(
+    mgr: &DownloadManager,
+    id: crate::DownloadId,
+    pred: impl Fn(&crate::DownloadInfo) -> bool,
+) -> crate::DownloadInfo {
+    let start = Instant::now();
+    loop {
+        if let Some(info) = mgr.list().into_iter().find(|info| info.id == id) {
+            if pred(&info) {
+                return info;
+            }
+            if start.elapsed() > Duration::from_secs(5) {
+                panic!("timed out: {info:?}");
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_download_uses_content_disposition_and_md5() {
+    let server = TestServer::start().await;
+    *server.cfg.disposition.lock().unwrap() =
+        Some("attachment; filename=\"naive.zip\"; filename*=UTF-8''na%C3%AFve.zip".into());
+    let dir = temp_dir();
+    let mgr = manager();
+    let mut events = mgr.subscribe();
+    let id = mgr.enqueue(
+        DownloadRequest::new(vec![server.url("/files/ignored.bin")], &dir).hint("hint.zip"),
+    );
+    let info = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(info.filename.as_deref(), Some("naïve.zip"));
+    assert_eq!(info.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(info.bytes_downloaded, BODY.len() as u64);
+    let saved = std::fs::read(dir.join("naïve.zip")).unwrap();
+    assert_eq!(saved, BODY);
+    assert!(!dir.join("naïve.zip.part").exists());
+
+    let mut saw_completed = false;
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        match events.try_recv() {
+            Ok(DownloadEvent::Completed {
+                id: event_id,
+                md5,
+                bytes,
+                ..
+            }) => {
+                assert_eq!(event_id, id);
+                assert_eq!(md5, BODY_MD5);
+                assert_eq!(bytes, BODY.len() as u64);
+                saw_completed = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    }
+    assert!(saw_completed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pause_then_resume_continues_with_range() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/alpha.bin")], &dir));
+    let running = wait_info(&mgr, id, |info| info.bytes_downloaded >= 10).await;
+    assert_eq!(running.state, DownloadState::Running);
+    mgr.pause(id);
+    let paused = wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
+    let part = dir.join("alpha.bin.part");
+    let on_disk = std::fs::read(&part).unwrap();
+    assert_eq!(on_disk.len() as u64, paused.bytes_downloaded);
+    assert_eq!(on_disk, &BODY[..on_disk.len()]);
+
+    mgr.resume(id);
+    let done = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(std::fs::read(dir.join("alpha.bin")).unwrap(), BODY);
+    assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
+    assert!(!part.exists());
+    let hits = server.hits();
+    assert!(
+        hits.iter().any(|hit| hit
+            .range
+            .as_deref()
+            .is_some_and(|range| range.starts_with("bytes="))),
+        "{:?}",
+        hits.iter()
+            .map(|hit| format!("{} {:?}", hit.path, hit.range))
+            .collect::<Vec<_>>()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn range_ignored_restarts_from_zero() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/alpha.bin")], &dir));
+    wait_info(&mgr, id, |info| info.bytes_downloaded >= 10).await;
+    server.cfg.honor_range.store(false, Ordering::SeqCst);
+    mgr.pause(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
+    mgr.resume(id);
+    let done = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let saved = std::fs::read(dir.join("alpha.bin")).unwrap();
+    assert_eq!(
+        saved, BODY,
+        "ignored range must not append the full body onto the partial"
+    );
+    assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(done.bytes_downloaded, BODY.len() as u64);
+    let hits = server.hits();
+    assert!(
+        hits.iter().any(|hit| hit.range.is_some()),
+        "client should still have asked for a range"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_deletes_the_partial_file() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(8, Ordering::SeqCst);
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/alpha.bin")], &dir));
+    wait_info(&mgr, id, |info| info.bytes_downloaded >= 8).await;
+    let part = dir.join("alpha.bin.part");
+    assert!(part.exists());
+    mgr.cancel(id);
+    let info = wait_info(&mgr, id, |info| info.state == DownloadState::Cancelled).await;
+    assert!(info.md5.is_none());
+    assert!(!part.exists());
+    assert!(!dir.join("alpha.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn falls_back_to_the_next_mirror() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![server.url("/fail"), server.url("/ok.bin")],
+        &dir,
+    ));
+    let done = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Completed | DownloadState::Failed)
+    })
+    .await;
+    assert_eq!(done.state, DownloadState::Completed, "{done:?}");
+    assert_eq!(std::fs::read(dir.join("ok.bin")).unwrap(), BODY);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn content_disposition_parsing_prefers_filename_star() {
+    let header = "attachment; filename=\"naive.zip\"; filename*=UTF-8''na%C3%AFve.zip";
+    assert_eq!(
+        choose_filename(
+            Some(header),
+            "http://cdn.example/other.zip",
+            Some("hint.zip")
+        ),
+        "naïve.zip"
+    );
+}

@@ -1,0 +1,297 @@
+//! Data sent to the UI. Mirrors `app/src/lib/api.ts` exactly (camelCase JSON);
+//! change both together.
+
+use hearth_core::{DeployTarget, GameFamily, GameStore};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedInstallView {
+    pub path: String,
+    pub store: GameStore,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileView {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameView {
+    pub id: String,
+    pub name: String,
+    pub nexus_domain: String,
+    pub family: GameFamily,
+    pub managed: bool,
+    pub path: Option<String>,
+    pub store: Option<GameStore>,
+    pub detected: Vec<DetectedInstallView>,
+    pub profiles: Vec<ProfileView>,
+    pub active_profile: Option<i64>,
+    pub has_script_extender: bool,
+    pub script_extender_name: Option<String>,
+    pub staging_dir: Option<String>,
+    /// For artwork (Steam's public header image); `None` when not sold on Steam.
+    pub steam_app_id: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusUserView {
+    pub name: String,
+    pub user_id: u64,
+    pub is_premium: bool,
+    pub avatar: Option<String>,
+    pub profile_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStateView {
+    pub version: String,
+    pub games: Vec<GameView>,
+    pub active_game: Option<String>,
+    pub nexus: Option<NexusUserView>,
+    pub nxm_registered: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusLinkView {
+    pub domain: String,
+    pub mod_id: u64,
+    pub file_id: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModView {
+    pub id: i64,
+    pub name: String,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub enabled: bool,
+    pub priority: i64,
+    pub target: DeployTarget,
+    pub installed_at: i64,
+    pub nexus: Option<NexusLinkView>,
+    pub file_count: u64,
+    pub size_bytes: u64,
+    pub overwrites: u64,
+    pub overwritten_by: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub name: String,
+    pub active: bool,
+    pub is_master: bool,
+    pub is_light: bool,
+    pub is_medium: bool,
+    pub masters: Vec<String>,
+    pub missing_masters: Vec<String>,
+    pub locked: bool,
+    pub load_index: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadStateView {
+    Queued,
+    Downloading,
+    Paused,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadView {
+    pub id: u64,
+    pub name: String,
+    pub state: DownloadStateView,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub speed: u64,
+    pub error: Option<String>,
+    pub path: Option<String>,
+    pub nexus: Option<NexusLinkView>,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploySummary {
+    pub files: u64,
+    pub added: u64,
+    pub removed: u64,
+    pub copied: u64,
+    pub conflicts: u64,
+    pub duration_ms: u64,
+    pub preserved: Vec<String>,
+}
+
+// ---- FOMOD -------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OptionStateView {
+    Required,
+    Optional,
+    Recommended,
+    NotUsable,
+    CouldBeUsable,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKindView {
+    ExactlyOne,
+    AtMostOne,
+    AtLeastOne,
+    All,
+    Any,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodOptionView {
+    pub name: String,
+    pub description: String,
+    pub image: Option<String>,
+    pub state: OptionStateView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodGroupView {
+    pub name: String,
+    pub kind: GroupKindView,
+    pub options: Vec<FomodOptionView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodStepView {
+    pub name: String,
+    pub groups: Vec<FomodGroupView>,
+}
+
+/// `selections[step][group]` = chosen option indices (dense arrays).
+pub type SelectionsView = Vec<Vec<Vec<usize>>>;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodView {
+    pub session: String,
+    pub mod_name: String,
+    pub image: Option<String>,
+    pub steps: Vec<FomodStepView>,
+    pub visible_steps: Vec<usize>,
+    pub selections: SelectionsView,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum InstallOutcome {
+    Installed { r#mod: ModView },
+    Fomod { fomod: FomodView },
+    NeedsRoot { session: String, name: String, tree: Vec<String> },
+}
+
+// ---- Collections -------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollectionSourceKindView {
+    Nexus,
+    Bundle,
+    Browse,
+    Direct,
+    Manual,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionModView {
+    pub key: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub author: Option<String>,
+    pub optional: bool,
+    pub source: CollectionSourceKindView,
+    pub size_bytes: Option<u64>,
+    pub phase: u32,
+    pub instructions: Option<String>,
+    pub already_installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionPreview {
+    pub slug: String,
+    pub revision: u64,
+    pub name: String,
+    pub author: String,
+    pub summary: String,
+    pub image: Option<String>,
+    pub game_id: String,
+    pub game_name: String,
+    pub adult: bool,
+    pub total_bytes: u64,
+    pub mods: Vec<CollectionModView>,
+    pub can_auto_download: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollectionItemState {
+    Pending,
+    WaitingUser,
+    Downloading,
+    Installing,
+    Installed,
+    Skipped,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionItemProgress {
+    pub key: String,
+    pub name: String,
+    pub state: CollectionItemState,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub error: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CollectionStage {
+    Downloading,
+    Deploying,
+    Ordering,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionProgress {
+    pub session: String,
+    pub name: String,
+    pub phase: u32,
+    pub phases: u32,
+    pub stage: CollectionStage,
+    pub items: Vec<CollectionItemProgress>,
+}

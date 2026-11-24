@@ -1,0 +1,286 @@
+use crate::{Analysis, InstallError, InstallPlan, fomod, paths, red_engine};
+use hearth_core::{DeployTarget, GameDef, GameFamily};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallError> {
+    let extracted = canonical(extracted)?;
+    if game.family == GameFamily::BaldursGate3 {
+        return if let Some(plan) = crate::baldurs_gate_3::plan(&extracted)? {
+            Ok(Analysis::Simple { plan })
+        } else {
+            manual(&extracted)
+        };
+    }
+    let mut candidate = extracted.clone();
+    loop {
+        let (dirs, names) = contents(&candidate)?;
+        if let Some(base) = fomod_base(&candidate, &dirs)? {
+            return Ok(Analysis::Fomod {
+                config: fomod::parse(&base)?,
+                base,
+            });
+        }
+        if game.family == GameFamily::RedEngine {
+            if let [wrapper] = dirs.as_slice()
+                && !red_engine::root_directory(basename(wrapper))
+                && names
+                    .iter()
+                    .all(|name| red_engine::is_top_level_extra(name))
+            {
+                candidate = wrapper.clone();
+                continue;
+            }
+            return red_engine::analyze(&extracted, &candidate);
+        }
+        if game.family == GameFamily::Generic {
+            return analyze_plan(&extracted, &extracted, game);
+        }
+        if names
+            .iter()
+            .any(|name| data_file(name) || root_file(name, game))
+            || dirs.iter().any(|path| {
+                let name = basename(path).to_ascii_lowercase();
+                name.eq_ignore_ascii_case(&game.mod_dir)
+                    || data_directory(&name)
+                    || name == "enbseries"
+            })
+        {
+            return analyze_plan(&extracted, &candidate, game);
+        }
+        // A README or other text documentation can sit next to the wrapper.
+        if dirs.len() != 1 || names.iter().any(|name| !documentation(name)) {
+            break;
+        }
+        candidate = dirs[0].clone();
+    }
+    manual(&extracted)
+}
+
+fn manual(extracted: &Path) -> Result<Analysis, InstallError> {
+    let tree = paths::files(extracted)?
+        .into_iter()
+        .map(|file| file.dst)
+        .collect();
+    Ok(Analysis::NeedsManual { tree })
+}
+
+fn analyze_plan(extracted: &Path, root: &Path, game: &GameDef) -> Result<Analysis, InstallError> {
+    let plan = build_plan(root, game)?;
+    if let [file] = plan.files.as_slice()
+        && matches!(
+            extension(&file.dst.to_ascii_lowercase()),
+            "zip" | "7z" | "rar"
+        )
+        && let Ok(relative) = file.src.strip_prefix(extracted)
+    {
+        return Ok(Analysis::NeedsManual {
+            tree: vec![relative.to_string_lossy().replace('\\', "/")],
+        });
+    }
+    Ok(Analysis::Simple { plan })
+}
+
+/// Plans the chosen directory, accepting an absolute root or a path relative
+/// to the extraction directory. An inaccessible or out-of-tree root yields
+/// an empty plan because the public manual-planning contract is infallible.
+pub fn plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> InstallPlan {
+    let build = || {
+        let base = canonical(extracted)?;
+        let chosen = if root.is_absolute() {
+            canonical(root)?
+        } else {
+            let text = root
+                .to_str()
+                .ok_or_else(|| InstallError::UnsafePath(root.into()))?;
+            let relative = paths::relative_or_empty(text)?;
+            paths::find(&base, &relative)?
+        };
+        if !chosen.starts_with(&base) {
+            return Err(InstallError::UnsafePath(chosen));
+        }
+        build_plan(&chosen, game)
+    };
+    build().unwrap_or_else(|_| InstallPlan {
+        files: Vec::new(),
+        target: DeployTarget::ModDir,
+    })
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, InstallError> {
+    fs::canonicalize(path).map_err(|e| InstallError::io(path, e))
+}
+
+fn fomod_base(dir: &Path, children: &[PathBuf]) -> Result<Option<PathBuf>, InstallError> {
+    for base in std::iter::once(dir).chain(children.iter().map(PathBuf::as_path)) {
+        let Some(folder) = paths::child(base, "fomod")?.filter(|path| path.is_dir()) else {
+            continue;
+        };
+        if paths::child(&folder, "moduleconfig.xml")?.is_some_and(|path| path.is_file())
+            || paths::child(&folder, "script.cs")?.is_some_and(|path| path.is_file())
+        {
+            return Ok(Some(base.to_path_buf()));
+        }
+    }
+    Ok(None)
+}
+
+fn contents(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), InstallError> {
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in paths::entries(root)? {
+        let path = entry.path();
+        let name = basename(&path);
+        if paths::is_junk(name) {
+            continue;
+        }
+        let metadata = fs::symlink_metadata(&path).map_err(|e| InstallError::io(&path, e))?;
+        if paths::is_link(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            dirs.push(path);
+        } else if metadata.is_file() {
+            files.push(name.to_ascii_lowercase());
+        }
+    }
+    Ok((dirs, files))
+}
+
+fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> {
+    if game.family == GameFamily::BaldursGate3 {
+        return Ok(crate::baldurs_gate_3::plan(root)?.unwrap_or(InstallPlan {
+            files: Vec::new(),
+            target: DeployTarget::ModDir,
+        }));
+    }
+    let mut files = paths::files(root)?;
+    let mut target = DeployTarget::ModDir;
+    if game.family == GameFamily::RedEngine {
+        files.retain(|file| !red_engine::is_top_level_extra(&file.dst));
+    }
+    if game.family == GameFamily::Bethesda {
+        let data = if game.mod_dir.is_empty() {
+            "Data"
+        } else {
+            &game.mod_dir
+        };
+        let is_data_root = basename(root).eq_ignore_ascii_case(data);
+        let has_root_files = files.iter().any(|file| {
+            let dst = file.dst.to_ascii_lowercase();
+            dst.split_once('/')
+                .map_or_else(|| root_file(&dst, game), |(dir, _)| dir == "enbseries")
+        });
+        let data_folder = paths::child(root, data)?.filter(|path| path.is_dir());
+        if !is_data_root && data_folder.is_some() {
+            // An explicit Data tree takes precedence if rewriting a loose
+            // entry would give it the same destination.
+            files.sort_by_key(|file| {
+                !file
+                    .dst
+                    .split_once('/')
+                    .is_some_and(|(top, _)| top.eq_ignore_ascii_case(data))
+            });
+        }
+        if !is_data_root && has_root_files {
+            target = DeployTarget::GameRoot;
+            for file in &mut files {
+                let (top, rest) = file.dst.split_once('/').unwrap_or((&file.dst, ""));
+                if top.eq_ignore_ascii_case(data) && !rest.is_empty() {
+                    file.dst = paths::join(data, rest);
+                } else if (rest.is_empty() && data_file(top))
+                    || data_directory(&top.to_ascii_lowercase())
+                {
+                    file.dst = paths::join(data, &file.dst);
+                }
+            }
+        } else if !is_data_root && data_folder.is_some() {
+            files.retain_mut(|file| {
+                if let Some((top, rest)) = file.dst.split_once('/') {
+                    if top.eq_ignore_ascii_case(data) {
+                        file.dst = rest.to_owned();
+                        return true;
+                    }
+                    return data_directory(&top.to_ascii_lowercase());
+                }
+                documentation(&file.dst) || data_file(&file.dst)
+            });
+        }
+    }
+    let mut destinations = HashSet::new();
+    files.retain(|file| destinations.insert(file.dst.to_lowercase()));
+    files.sort_by(|left, right| left.dst.cmp(&right.dst));
+    Ok(InstallPlan { files, target })
+}
+
+fn basename(path: &Path) -> &str {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+}
+
+pub(crate) fn extension(name: &str) -> &str {
+    name.rsplit_once('.').map_or("", |(_, ext)| ext)
+}
+
+pub(crate) fn documentation(name: &str) -> bool {
+    matches!(
+        extension(&name.to_ascii_lowercase()),
+        "txt" | "md" | "rtf" | "pdf"
+    )
+}
+
+fn data_file(name: &str) -> bool {
+    matches!(
+        extension(&name.to_ascii_lowercase()),
+        "esp" | "esm" | "esl" | "bsa" | "ba2"
+    )
+}
+
+fn data_directory(name: &str) -> bool {
+    matches!(
+        name,
+        "meshes"
+            | "textures"
+            | "scripts"
+            | "interface"
+            | "sound"
+            | "music"
+            | "skse"
+            | "f4se"
+            | "obse"
+            | "nvse"
+            | "fose"
+            | "sfse"
+            | "geometries"
+            | "strings"
+            | "seq"
+            | "video"
+            | "shaders"
+            | "materials"
+            | "lodsettings"
+            | "grass"
+            | "terrain"
+            | "source"
+            | "mcm"
+            | "calientetools"
+            | "f4se_plugins"
+            | "scriptdragon"
+    )
+}
+
+fn root_file(name: &str, game: &GameDef) -> bool {
+    let name = name.to_ascii_lowercase();
+    extension(&name) == "dll"
+        || name.ends_with("_loader.exe")
+        || (extension(&name) == "exe"
+            && ["skse", "f4se", "obse", "nvse", "fose", "sfse"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix)))
+        || matches!(name.as_str(), "enbseries.ini" | "enblocal.ini")
+        || game
+            .script_extender
+            .as_deref()
+            .is_some_and(|loader| name.eq_ignore_ascii_case(loader))
+}

@@ -1,0 +1,286 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use hearth_core::{GameDef, GameStore};
+
+use crate::GameError;
+
+/// True when `path/executable` is a file.
+pub fn verify_install(def: &GameDef, path: &Path) -> bool {
+    if def.executable.is_empty() {
+        return false;
+    }
+    if matches!(def.id.as_str(), "enderalse" | "skyrimse") {
+        let enderal = path.join("Data/Enderal - Forgotten Stories.esm").is_file();
+        if enderal != (def.id.as_str() == "enderalse") {
+            return false;
+        }
+    }
+    game_executable(def, path).is_file()
+}
+
+fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
+    // The German no-gore build can ship Fallout3ng.exe instead.
+    if def.id.as_str() == "fallout3" && install.join("Fallout3ng.exe").is_file() {
+        return install.join("Fallout3ng.exe");
+    }
+    if def.id.as_str() == "witcher3" {
+        // https://github.com/Nexus-Mods/Vortex/blob/master/extensions/games/game-witcher3/src/edition.ts
+        let dx12 = install.join("bin/x64_dx12/witcher3.exe");
+        if dx12.is_file() {
+            return dx12;
+        }
+    }
+    install.join(&def.executable)
+}
+
+/// Spawn the script extender when `use_script_extender` is set and that loader
+/// is in the install, otherwise the game executable. The working directory is
+/// the install. Returns the process id.
+pub fn launch(def: &GameDef, install: &Path, use_script_extender: bool) -> Result<u32, GameError> {
+    launch_for_store(def, install, GameStore::Manual, use_script_extender)
+}
+
+/// Start the game or its store launcher and return the spawned process ID.
+pub fn launch_for_store(
+    def: &GameDef,
+    install: &Path,
+    store: GameStore,
+    use_script_extender: bool,
+) -> Result<u32, GameError> {
+    #[cfg(windows)]
+    if let Some(target) = store_target(def, install, store) {
+        let explorer = system_executable("explorer.exe");
+        return spawn(&explorer, Command::new(&explorer).arg(target));
+    }
+    let use_script_extender = use_script_extender
+        && !(store == GameStore::Xbox && matches!(def.id.as_str(), "fallout3" | "starfield" | "stardewvalley"));
+    let executable = launch_executable(def, install, use_script_extender)?;
+    spawn(&executable, Command::new(&executable).current_dir(install))
+}
+
+fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
+    match command.spawn() {
+        Ok(child) => Ok(child.id()),
+        Err(err) => Err(GameError::Launch {
+            path: executable.to_path_buf(),
+            message: err.to_string(),
+        }),
+    }
+}
+
+#[cfg(windows)]
+fn system_executable(path: &str) -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join(path)
+}
+
+#[cfg(windows)]
+fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<String> {
+    match (def.id.as_str(), store) {
+        ("fallout3", GameStore::Epic) if !fallout_3_patched(def, install) => {
+            // vortex/src/renderer/src/util/EpicGamesLauncher.ts
+            let id = def.store_ids.epic.first()?;
+            Some(format!(
+                "com.epicgames.launcher://apps/{id}?action=launch&silent=true"
+            ))
+        }
+        ("fallout3" | "starfield", GameStore::Xbox) => {
+            use std::os::windows::process::CommandExt;
+            // The apps use the Game entry in their registered package. Query
+            // Windows for the publisher suffix rather than hardcoding it.
+            // vortex/src/renderer/src/util/xbox/XboxLauncher.ts
+            let shell = system_executable("System32/WindowsPowerShell/v1.0/powershell.exe");
+            let output = Command::new(shell)
+                .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-StartApps | Select-Object -ExpandProperty AppID",
+                ])
+                .output()
+                .ok()?;
+            let app_ids = String::from_utf8_lossy(&output.stdout);
+            let app = registered_game_app(&def.store_ids.xbox, &app_ids)?;
+            Some(format!(r"shell:AppsFolder\{app}"))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn registered_game_app<'a>(packages: &[String], app_ids: &'a str) -> Option<&'a str> {
+    app_ids.lines().map(str::trim).find(|line| {
+        let Some((family, entry)) = line.split_once('!') else {
+            return false;
+        };
+        let Some((package, publisher)) = family.rsplit_once('_') else {
+            return false;
+        };
+        entry.eq_ignore_ascii_case("Game")
+            && publisher.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            && packages.iter().any(|id| id.eq_ignore_ascii_case(package))
+    })
+}
+
+pub(crate) fn launch_executable(
+    def: &GameDef,
+    install: &Path,
+    use_script_extender: bool,
+) -> Result<PathBuf, GameError> {
+    if !install.is_dir() {
+        return Err(GameError::InstallNotFound {
+            path: install.to_path_buf(),
+        });
+    }
+    if let Some(loader_path) = script_extender_if_present(def, install, use_script_extender) {
+        return Ok(loader_path);
+    }
+    if def.id.as_str() == "enderalse" && install.join("Enderal Launcher.exe").is_file() {
+        return Ok(install.join("Enderal Launcher.exe"));
+    }
+    let executable = game_executable(def, install);
+    if executable.is_file() {
+        Ok(executable)
+    } else {
+        Err(GameError::ExecutableNotFound { path: executable })
+    }
+}
+
+fn script_extender_if_present(
+    def: &GameDef,
+    install: &Path,
+    use_script_extender: bool,
+) -> Option<PathBuf> {
+    if !use_script_extender {
+        return None;
+    }
+    if def.id.as_str() == "oblivion" && install.join("obse_steam_loader.dll").is_file() {
+        // On Steam xOBSE loads when Oblivion.exe starts.
+        // https://github.com/llde/xOBSE#installation
+        return None;
+    }
+    if def.id.as_str() == "fallout3" && fallout_3_patched(def, install) {
+        // The Anniversary Patcher creates this backup. Its patched game
+        // executable loads FOSE directly.
+        // https://github.com/c6-dev/FalloutAnniversaryPatcher/blob/master/code/Patcher.cpp
+        return None;
+    }
+    let loader = def
+        .script_extender
+        .as_deref()
+        .filter(|loader| !loader.is_empty())?;
+    let loader_path = install.join(loader);
+    loader_path.is_file().then_some(loader_path)
+}
+
+fn fallout_3_patched(def: &GameDef, install: &Path) -> bool {
+    game_executable(def, install)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| install.join(format!("{stem}_backup.exe")).is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::find_game;
+    use hearth_core::GameId;
+
+    fn skyrim() -> GameDef {
+        find_game(&GameId::new("skyrimse")).unwrap()
+    }
+
+    #[test]
+    fn does_not_confuse_enderal_and_skyrim_se_installs() {
+        let temp = tempfile::tempdir().unwrap();
+        let def = find_game(&GameId::new("enderalse")).unwrap();
+        std::fs::write(temp.path().join("SkyrimSE.exe"), []).unwrap();
+        assert!(!verify_install(&def, temp.path()));
+        std::fs::create_dir(temp.path().join("Data")).unwrap();
+        std::fs::write(temp.path().join("Data/Enderal - Forgotten Stories.esm"), []).unwrap();
+        std::fs::write(temp.path().join("Enderal Launcher.exe"), []).unwrap();
+        assert!(verify_install(&def, temp.path()));
+        assert!(!verify_install(&skyrim(), temp.path()));
+        assert!(
+            launch_executable(&def, temp.path(), false)
+                .unwrap()
+                .ends_with("Enderal Launcher.exe")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn finds_the_registered_xbox_game_entry() {
+        let ids = vec!["BethesdaSoftworks.ProjectGold".into()];
+        let listing = "BethesdaSoftworks.ProjectGold_3275kfvn8vcwc!Tools\r\nOther!Game\r\nBethesdaSoftworks.ProjectGold_3275kfvn8vcwc!Game\r\n";
+        assert_eq!(
+            registered_game_app(&ids, listing),
+            Some("BethesdaSoftworks.ProjectGold_3275kfvn8vcwc!Game")
+        );
+    }
+
+    #[test]
+    fn fallout_3_launches_nogore_and_uses_the_patched_executable_when_available() {
+        let tmp = tempfile::tempdir().unwrap();
+        let def = find_game(&GameId::new("fallout3")).unwrap();
+        std::fs::write(tmp.path().join("Fallout3ng.exe"), []).unwrap();
+        std::fs::write(tmp.path().join("fose_loader.exe"), []).unwrap();
+        assert!(verify_install(&def, tmp.path()));
+        assert!(
+            launch_executable(&def, tmp.path(), true)
+                .unwrap()
+                .ends_with("fose_loader.exe")
+        );
+        std::fs::write(tmp.path().join("Fallout3ng_backup.exe"), []).unwrap();
+        assert!(
+            launch_executable(&def, tmp.path(), true)
+                .unwrap()
+                .ends_with("Fallout3ng.exe")
+        );
+    }
+
+    #[test]
+    fn verify_and_launch_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let def = skyrim();
+        assert!(!verify_install(&def, tmp.path()));
+        std::fs::write(tmp.path().join("SkyrimSE.exe"), b"not a pe").unwrap();
+        assert!(verify_install(&def, tmp.path()));
+
+        let plain = launch_executable(&def, tmp.path(), true).unwrap();
+        assert_eq!(plain.file_name().unwrap(), "SkyrimSE.exe");
+
+        std::fs::write(tmp.path().join("skse64_loader.exe"), b"not a pe").unwrap();
+        let loader = launch_executable(&def, tmp.path(), true).unwrap();
+        assert_eq!(loader.file_name().unwrap(), "skse64_loader.exe");
+        let forced = launch_executable(&def, tmp.path(), false).unwrap();
+        assert_eq!(forced.file_name().unwrap(), "SkyrimSE.exe");
+    }
+
+    #[test]
+    fn missing_install_and_executable() {
+        let def = skyrim();
+        let missing = Path::new("C:/no/such/hearth-games-install");
+        assert!(matches!(
+            launch_executable(&def, missing, false),
+            Err(GameError::InstallNotFound { .. })
+        ));
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            launch_executable(&def, tmp.path(), true),
+            Err(GameError::ExecutableNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn launch_reports_a_spawn_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let def = skyrim();
+        std::fs::write(tmp.path().join("SkyrimSE.exe"), b"not a pe").unwrap();
+        let err = launch(&def, tmp.path(), false).unwrap_err();
+        assert!(matches!(err, GameError::Launch { .. }));
+        let back: GameError = serde_json::from_str(&serde_json::to_string(&err).unwrap()).unwrap();
+        assert_eq!(err, back);
+    }
+}

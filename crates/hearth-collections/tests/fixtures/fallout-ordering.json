@@ -1,0 +1,51 @@
+{
+  "info": {
+    "name": "Commonwealth Workshop",
+    "author": "Hearth Test Curator",
+    "domainName": "fallout4"
+  },
+  "mods": [
+    { "name": "Settlement Compatibility", "version": "1.0", "source": {
+      "type": "bundle", "fileExpression": "Bundled - Settlement Compatibility", "tag": "patch"
+    }},
+    { "name": "Settlement Framework", "version": "v02.3", "source": {
+      "type": "nexus", "modId": 35004, "fileId": 360001, "logicalFilename": "Workshop Framework"
+    }},
+    { "name": "Settlement Assets", "version": "3.1.0-beta.1", "source": {
+      "type": "nexus", "modId": 35004, "fileId": 360003, "logicalFilename": "Settlement Assets"
+    }},
+    { "name": "Settlement Layout", "version": "Preview 4", "source": {
+      "type": "manual", "logicalFilename": "Settlement Layout"
+    }},
+    { "name": "Sound Replacer", "version": "2.0", "source": {
+      "type": "nexus", "modId": 52616, "fileId": 360007, "logicalFilename": "Sound Replacer"
+    }}
+  ],
+  "modRules": [
+    {
+      "source": { "logicalFileName": "Workshop Framework", "versionMatch": "2.3.0" },
+      "type": "before",
+      "reference": { "logicalFileName": "Settlement Assets", "versionMatch": "^3.0 || 5.x" }
+    },
+    {
+      "source": { "logicalFileName": "Settlement Layout", "versionMatch": "Preview 4" },
+      "type": "after",
+      "reference": { "logicalFileName": "Settlement Assets" }
+    },
+    {
+      "source": { "logicalFileName": "Settlement Layout" },
+      "type": "before",
+      "reference": { "logicalFileName": "Workshop Framework" }
+    },
+    {
+      "source": { "tag": "patch" },
+      "type": "after",
+      "reference": { "logicalFileName": "Settlement Layout" }
+    },
+    {
+      "source": { "logicalFileName": "Sound Replacer" },
+      "type": "requires",
+      "reference": { "logicalFileName": "Settlement Layout" }
+    }
+  ]
+}

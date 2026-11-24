@@ -1,0 +1,214 @@
+<script lang="ts">
+  import { CircleCheck, FolderSearch, KeyRound, Link2, LogOut, RefreshCw } from "@lucide/svelte";
+  import { api, isTauri, type GameView } from "../lib/api";
+  import Modal from "../lib/components/Modal.svelte";
+  import { app, initials } from "../lib/state.svelte";
+  import { loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
+
+  let theme = $state<ThemeChoice>(loadChoice());
+  function pickTheme(t: ThemeChoice) {
+    theme = t;
+    saveChoice(t);
+  }
+
+  let apiKey = $state("");
+  let savingKey = $state(false);
+  let detecting = $state(false);
+  let purgeOpen = $state(false);
+
+  const storeLabel = { steam: "Steam", gog: "GOG", epic: "Epic Games", xbox: "Xbox", manual: "Manual" };
+
+  async function saveKey() {
+    savingKey = true;
+    const s = await app.guard("That API key didn't work", () => api.nexusSetApiKey(apiKey.trim()));
+    savingKey = false;
+    if (s) {
+      app.state = s;
+      apiKey = "";
+      app.toast("ok", `Connected as ${s.nexus?.name}`);
+    }
+  }
+
+  async function detect() {
+    detecting = true;
+    const s = await app.guard("Detection failed", () => api.detectGames());
+    detecting = false;
+    if (s) app.state = s;
+  }
+
+  async function browse(g: GameView) {
+    if (!isTauri) return app.manageGame(g.id, "C:\\Games\\" + g.name);
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const dir = await open({ directory: true, title: `Where is ${g.name} installed?` });
+    if (typeof dir === "string") await app.manageGame(g.id, dir);
+  }
+
+  async function registerNxm() {
+    const s = await app.guard("Couldn't register link handler", () => api.registerNxm());
+    if (s) {
+      app.state = s;
+      app.toast("ok", "Hearth now handles Nexus Mods download buttons");
+    }
+  }
+</script>
+
+<section class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+  <header class="px-6 pt-5 pb-4">
+    <h1 class="font-display text-[22px] leading-tight font-semibold">Settings</h1>
+  </header>
+
+  <div class="flex max-w-3xl flex-col gap-5 px-6 pb-8">
+    <!-- Appearance -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-look">
+      <div class="flex items-center">
+        <h2 id="s-look" class="flex-1 font-display text-[15px] font-semibold">Appearance</h2>
+        <label class="flex cursor-pointer items-center gap-2 text-[12.5px] text-dim">
+          <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : "ember")} />
+          Match Windows light/dark
+        </label>
+      </div>
+      <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
+        {#each THEMES as t (t.id)}
+          {@const on = theme === t.id}
+          <button
+            role="radio"
+            aria-checked={on}
+            disabled={theme === "system"}
+            class="group overflow-hidden rounded-[10px] border text-left transition-colors disabled:opacity-50
+              {on ? 'border-ember ring-1 ring-ember' : 'border-line hover:border-mute/50'}"
+            onclick={() => pickTheme(t.id)}
+          >
+            <!-- Miniature of the app in this theme -->
+            <div class="flex h-16 gap-1.5 p-2" style="background: {t.swatch[0]}">
+              <div class="w-6 rounded" style="background: {t.swatch[1]}"></div>
+              <div class="flex flex-1 flex-col gap-1.5 rounded p-1.5" style="background: {t.swatch[1]}">
+                <div class="h-1.5 w-3/4 rounded-full opacity-40" style="background: {t.id === 'light' ? '#16181d' : '#e8eaef'}"></div>
+                <div class="h-1.5 w-1/2 rounded-full opacity-25" style="background: {t.id === 'light' ? '#16181d' : '#e8eaef'}"></div>
+                <div class="mt-auto h-2.5 w-8 rounded-sm" style="background: {t.swatch[2]}"></div>
+              </div>
+            </div>
+            <div class="px-3 py-2">
+              <div class="flex items-center gap-1.5 text-[13px] font-medium">
+                {t.name}
+                {#if on}<CircleCheck size={13} class="text-ember" />{/if}
+              </div>
+              <div class="text-[11.5px] text-mute">{t.description}</div>
+            </div>
+          </button>
+        {/each}
+      </div>
+    </section>
+
+    <!-- Nexus account -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-nexus">
+      <h2 id="s-nexus" class="font-display text-[15px] font-semibold">Nexus Mods</h2>
+      {#if app.state?.nexus}
+        <div class="mt-3 flex items-center gap-3">
+          <CircleCheck size={18} class="text-ok" />
+          <div class="flex-1">
+            Connected as <b>{app.state.nexus.name}</b>
+            <span class="ml-1 rounded px-1.5 py-px text-[11px] font-semibold {app.state.nexus.isPremium ? 'bg-ember-lo text-ember' : 'bg-raised text-dim'}">
+              {app.state.nexus.isPremium ? "Premium" : "Free"}
+            </span>
+          </div>
+          <button class="btn btn-ghost" onclick={async () => { const s = await app.guard("Couldn't log out", () => api.nexusLogout()); if (s) app.state = s; }}>
+            <LogOut size={14} /> Disconnect
+          </button>
+        </div>
+      {:else}
+        <p class="mt-1 text-dim">Connect your account to download mods and collections. It takes two clicks: Hearth opens your key page and walks you through it.</p>
+        <button class="btn btn-primary mt-3" onclick={() => app.connectNexus()}>
+          <KeyRound size={15} /> Connect Nexus Mods
+        </button>
+        <details class="mt-3 text-[12.5px]">
+          <summary class="cursor-pointer text-mute hover:text-fg">I already have my API key</summary>
+          <form class="mt-2 flex gap-2" onsubmit={(e) => { e.preventDefault(); saveKey(); }}>
+            <input class="field w-full font-mono text-[12px]" type="password" placeholder="Paste API key" bind:value={apiKey} aria-label="Nexus Mods API key" autocomplete="off" />
+            <button class="btn btn-outline" disabled={!apiKey.trim() || savingKey}>Connect</button>
+          </form>
+        </details>
+      {/if}
+
+      <div class="mt-4 flex items-center gap-3 border-t border-line-soft pt-4">
+        <Link2 size={16} class="text-mute" />
+        <div class="flex-1">
+          <div class="font-medium">Mod Manager Download links</div>
+          <div class="text-[12.5px] text-mute">{app.state?.nxmRegistered ? "Hearth opens nxm:// links from your browser." : "Another app (or none) handles nxm:// links right now."}</div>
+        </div>
+        {#if !app.state?.nxmRegistered}
+          <button class="btn btn-outline" onclick={registerNxm}>Use Hearth</button>
+        {:else}
+          <span class="text-[12.5px] text-ok">Active</span>
+        {/if}
+      </div>
+    </section>
+
+    <!-- Games -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-games">
+      <div class="flex items-center">
+        <h2 id="s-games" class="flex-1 font-display text-[15px] font-semibold">Games</h2>
+        <button class="btn btn-ghost" disabled={detecting} onclick={detect}>
+          <RefreshCw size={14} class={detecting ? "animate-spin" : ""} /> Scan again
+        </button>
+      </div>
+      <div class="mt-3 flex flex-col divide-y divide-line-soft">
+        {#each app.state?.games ?? [] as g (g.id)}
+          <div class="flex items-center gap-3 py-3">
+            <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg font-display text-[12px] font-bold {g.managed ? 'bg-ember-lo text-ember' : 'bg-raised text-mute'}">
+              {initials(g.name)}
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="font-medium">{g.name}</div>
+              <div class="truncate text-[12px] text-mute" title={g.path ?? g.detected[0]?.path}>
+                {#if g.managed}
+                  {g.store ? storeLabel[g.store] : ""} · {g.path}
+                {:else if g.detected.length}
+                  Found on {storeLabel[g.detected[0].store]} · {g.detected[0].path}
+                {:else}
+                  Not found
+                {/if}
+              </div>
+            </div>
+            {#if g.managed}
+              <span class="text-[12.5px] text-ok">Managed</span>
+            {:else if g.detected.length}
+              <button class="btn btn-primary" onclick={() => app.manageGame(g.id, g.detected[0].path)}>Manage</button>
+              <button class="btn btn-ghost px-2" aria-label="Choose folder for {g.name}" onclick={() => browse(g)}><FolderSearch size={15} /></button>
+            {:else}
+              <button class="btn btn-outline" onclick={() => browse(g)}><FolderSearch size={14} /> Locate…</button>
+            {/if}
+          </div>
+        {/each}
+      </div>
+    </section>
+
+    <!-- Deployment -->
+    {#if app.game}
+      <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-deploy">
+        <h2 id="s-deploy" class="font-display text-[15px] font-semibold">Deployment · {app.game.name}</h2>
+        <p class="mt-1 text-dim">
+          Mods are kept in <span class="font-mono text-[12px] text-fg">{app.game.stagingDir}</span> and hard-linked into the game, so they take no extra disk space and your game folder stays clean.
+        </p>
+        <div class="mt-4 flex gap-2">
+          <button class="btn btn-outline" disabled={app.deploying} onclick={() => app.deploy()}>Deploy now</button>
+          <button class="btn btn-ghost text-bad hover:bg-bad-lo hover:text-bad" onclick={() => (purgeOpen = true)}>Remove all mods from game folder</button>
+        </div>
+      </section>
+    {/if}
+
+    <section class="px-1 text-[12px] text-mute">
+      Hearth {app.state?.version} · Free software under the GNU GPL v3. Not affiliated with Nexus Mods.
+    </section>
+  </div>
+</section>
+
+<Modal open={purgeOpen} onclose={() => (purgeOpen = false)} label="Purge deployment" width="460px">
+  <div class="p-5">
+    <h2 class="font-display text-[16px] font-semibold">Remove all mods from the game folder?</h2>
+    <p class="mt-2 text-dim">Hearth removes every file it deployed and restores any original game files it replaced. Your installed mods stay in Hearth; deploy again to put them back.</p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={() => (purgeOpen = false)}>Cancel</button>
+      <button class="btn bg-bad text-white hover:brightness-110" onclick={async () => { purgeOpen = false; await app.guard("Purge failed", () => api.purge()); app.toast("ok", "Game folder restored"); }}>Remove</button>
+    </div>
+  </div>
+</Modal>

@@ -1,0 +1,17 @@
+[package]
+name = "hearth-bg3"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+flate2 = "1"
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
+quick-xml = "0.41"
+serde.workspace = true
+thiserror.workspace = true
+tempfile = "3"
+uuid = { version = "1", features = ["serde"] }
+xmltree = "0.11"
+zstd = "0.13"

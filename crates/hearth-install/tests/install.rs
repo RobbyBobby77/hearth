@@ -1,0 +1,602 @@
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ProgressSink, noop_sink};
+use hearth_install::{
+    Analysis, InstallError, InstallPlan, PlannedFile, analyze, apply_plan, plan_from_root,
+};
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+fn game(family: GameFamily) -> GameDef {
+    GameDef {
+        id: GameId::new("skyrimse"),
+        name: "Skyrim Special Edition".into(),
+        nexus_domain: "skyrimspecialedition".into(),
+        family,
+        store_ids: Default::default(),
+        executable: "SkyrimSE.exe".into(),
+        mod_dir: "Data".into(),
+        script_extender: Some("skse64_loader.exe".into()),
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn write(root: &Path, files: &[&str]) {
+    for rel in files {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, rel).unwrap();
+    }
+}
+
+fn plan(root: &Path, family: GameFamily) -> InstallPlan {
+    let Analysis::Simple { plan } = analyze(root, &game(family)).unwrap() else {
+        panic!("expected simple plan");
+    };
+    plan
+}
+
+fn destinations(plan: &InstallPlan) -> Vec<&str> {
+    assert!(plan.files.iter().all(|file| file.src.is_absolute()));
+    plan.files.iter().map(|file| file.dst.as_str()).collect()
+}
+
+#[test]
+fn baldurs_gate_3_flattens_paks_and_installs_the_extender_in_bin() {
+    let game = hearth_games::find_game(&GameId::new("baldursgate3")).unwrap();
+    for (layout, target, expected) in [
+        ("Wrapper/Mods/Camera.pak", DeployTarget::ModDir, "Camera.pak"),
+        ("Script Extender/bin/DWrite.dll", DeployTarget::GameRoot, "bin/DWrite.dll"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        write(tmp.path(), &[layout, "Readme.txt"]);
+        let Analysis::Simple { plan } = analyze(tmp.path(), &game).unwrap() else {
+            panic!("expected {layout} to install automatically");
+        };
+        assert_eq!(plan.target, target);
+        assert_eq!(destinations(&plan), [expected]);
+    }
+}
+
+#[test]
+fn fallout_3_places_data_and_fose_files() {
+    let game = hearth_games::find_game(&GameId::new("fallout3")).unwrap();
+    let layouts: &[(&[&str], DeployTarget, &[&str])] = &[
+        (
+            &["Wrapper/Data/Megaton.esp", "Wrapper/Data/Megaton.bsa"],
+            DeployTarget::ModDir,
+            &["Megaton.bsa", "Megaton.esp"],
+        ),
+        (
+            &[
+                "fose/Plugins/CommandExtender.dll",
+                "fose/Plugins/options.ini",
+            ],
+            DeployTarget::ModDir,
+            &[
+                "fose/Plugins/CommandExtender.dll",
+                "fose/Plugins/options.ini",
+            ],
+        ),
+        (
+            &["FOSE release/fose_loader.exe", "FOSE release/fose_1_7.dll"],
+            DeployTarget::GameRoot,
+            &["fose_1_7.dll", "fose_loader.exe"],
+        ),
+    ];
+    for (files, target, expected) in layouts {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), files);
+        let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+            panic!("Fallout 3 should install {files:?} automatically");
+        };
+        assert_eq!(plan.target, *target);
+        assert_eq!(destinations(&plan), *expected);
+    }
+}
+
+#[test]
+fn oblivion_places_bsa_loose_assets_and_xobse_files() {
+    let game = hearth_games::find_game(&GameId::new("oblivion")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "xOBSE/obse_steam_loader.dll",
+            "xOBSE/Data/OBSE/Plugins/SkyBSA.dll",
+            "xOBSE/Data/Textures/landscape/grass.dds",
+            "xOBSE/Data/Fixes.bsa",
+            "xOBSE/Data/Fixes.esp",
+        ],
+    );
+    let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+        panic!("expected the mixed xOBSE and Data layout to install automatically");
+    };
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Data/Fixes.bsa",
+            "Data/Fixes.esp",
+            "Data/OBSE/Plugins/SkyBSA.dll",
+            "Data/Textures/landscape/grass.dds",
+            "obse_steam_loader.dll",
+        ]
+    );
+}
+
+#[test]
+fn starfield_places_geometry_archives_and_sfse_files() {
+    let game = hearth_games::find_game(&GameId::new("starfield")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "Starfield/sfse_loader.exe",
+            "Starfield/sfse_1_16_244.dll",
+            "Starfield/Data/SFSE/Plugins/versionlib-1-16-244-0.bin",
+            "Starfield/Geometries/Mesh.mesh",
+            "Starfield/Ships - Main.ba2",
+            "Starfield/Ships.esm",
+        ],
+    );
+    let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+        panic!("expected the Starfield mod files to install automatically");
+    };
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Data/Geometries/Mesh.mesh",
+            "Data/SFSE/Plugins/versionlib-1-16-244-0.bin",
+            "Data/Ships - Main.ba2",
+            "Data/Ships.esm",
+            "sfse_1_16_244.dll",
+            "sfse_loader.exe",
+        ]
+    );
+}
+
+#[test]
+fn classic_skyrim_and_enderal_place_script_and_plugin_archives() {
+    for (id, files, expected) in [
+        (
+            "skyrim",
+            ["SkyUI/Data/SkyUI.esp", "SkyUI/Data/SkyUI.bsa"],
+            ["SkyUI.bsa", "SkyUI.esp"],
+        ),
+        (
+            "enderalse",
+            ["Wrapper/Scripts/Patch.pex", "Wrapper/EnderalFix.esp"],
+            ["EnderalFix.esp", "Scripts/Patch.pex"],
+        ),
+    ] {
+        let game = hearth_games::find_game(&GameId::new(id)).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &files);
+        let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+            panic!("expected {id} mod files to install automatically");
+        };
+        assert_eq!(plan.target, DeployTarget::ModDir);
+        assert_eq!(destinations(&plan), expected);
+    }
+}
+
+fn cyberpunk() -> GameDef {
+    GameDef {
+        id: GameId::new("cyberpunk2077"),
+        name: "Cyberpunk 2077".into(),
+        nexus_domain: "cyberpunk2077".into(),
+        executable: "bin/x64/Cyberpunk2077.exe".into(),
+        mod_dir: String::new(),
+        script_extender: None,
+        ..game(GameFamily::RedEngine)
+    }
+}
+
+fn assert_cyberpunk_layout(files: &[&str], expected: &[&str]) {
+    for prefix in ["", "Wrapper/Nested/"] {
+        let temp = tempfile::tempdir().unwrap();
+        let inputs: Vec<_> = files.iter().map(|file| format!("{prefix}{file}")).collect();
+        let inputs: Vec<_> = inputs.iter().map(String::as_str).collect();
+        write(temp.path(), &inputs);
+        write(temp.path(), &["Readme.txt", "Preview.PNG"]);
+        let result = analyze(temp.path(), &cyberpunk()).unwrap();
+        let Analysis::Simple { plan } = result else {
+            panic!("expected a simple plan for {inputs:?}, got {result:?}");
+        };
+        assert_eq!(plan.target, DeployTarget::ModDir);
+        assert_eq!(destinations(&plan), expected, "{inputs:?}");
+    }
+}
+
+#[test]
+fn cyberpunk_preserves_rooted_layouts_and_associated_files() {
+    let files = [
+        "Archive/PC/MOD/car.archive",
+        "bin/x64/plugins/cyber_engine_tweaks/mods/menu/init.lua",
+        "bin/x64/version.dll",
+        "bin/x64/winmm.dll",
+        "engine/config/base/scripts.ini",
+        "engine/tools/scc.exe",
+        "engine/tools/scc_lib.dll",
+        "mods/NewVehicle/archives/car.archive",
+        "mods/NewVehicle/info.json",
+        "r6/config/cybercmd/scc.toml",
+        "r6/scripts/Main.reds",
+        "r6/tweaks/car.yaml",
+        "red4ext/LICENSE.txt",
+        "red4ext/RED4ext.dll",
+        "red4ext/plugins/ArchiveXL/ArchiveXL.dll",
+    ];
+    for file in files.iter().filter(|file| !file.starts_with("mods/")) {
+        assert_cyberpunk_layout(&[file], &[file]);
+    }
+    assert_cyberpunk_layout(&files[7..9], &files[7..9]);
+    assert_cyberpunk_layout(&files, &files);
+}
+
+/// Layouts from real collection mods that used to fall back to a manual
+/// install: Input Loader key bindings, Codeware storages, Audioware sounds.
+#[test]
+fn cyberpunk_accepts_every_r6_subfolder() {
+    let files = [
+        "archive/pc/mod/TrueFlashlight.archive",
+        "r6/audioware/pb1/pb1.yml",
+        "r6/audioware/pb1/pship.wav",
+        "r6/input/CompactAbilities/CompactAbilities.xml",
+        "r6/input/TrueFlashlight.xml",
+        "r6/scripts/TrueFlashlight/TF_Core.reds",
+        "r6/storages/RedscriptConfigFramework/TrueFlashlight.card.json",
+        "r6/storages/TrueFlashlight/true_flashlight.json",
+        "red4ext/plugins/RedFunctions/RedFunctions.dll",
+    ];
+    assert_cyberpunk_layout(&files, &files);
+}
+
+#[test]
+fn cyberpunk_places_loose_and_named_mods() {
+    assert_cyberpunk_layout(
+        &["car.archive", "car.archive.xl"],
+        &[
+            "archive/pc/mod/car.archive",
+            "archive/pc/mod/car.archive.xl",
+        ],
+    );
+    assert_cyberpunk_layout(
+        &[
+            "MyMenu/init.lua",
+            "MyMenu/logo.png",
+            "MyMenu/lib/custom.lua",
+        ],
+        &[
+            "bin/x64/plugins/cyber_engine_tweaks/mods/MyMenu/init.lua",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/MyMenu/lib/custom.lua",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/MyMenu/logo.png",
+        ],
+    );
+    assert_cyberpunk_layout(&["freecam.asi"], &["bin/x64/plugins/freecam.asi"]);
+    assert_cyberpunk_layout(&["MyScript/main.reds"], &["r6/scripts/MyScript/main.reds"]);
+    assert_cyberpunk_layout(
+        &["MyPlugin/main.dll"],
+        &["red4ext/plugins/MyPlugin/main.dll"],
+    );
+    assert_cyberpunk_layout(
+        &["MyTweaks/stats.tweak"],
+        &["r6/tweaks/MyTweaks/stats.tweak"],
+    );
+    assert_cyberpunk_layout(
+        &["İnterface/init.lua", "İnterface/icon.png", "car.archive"],
+        &[
+            "archive/pc/mod/car.archive",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/İnterface/icon.png",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/İnterface/init.lua",
+        ],
+    );
+}
+
+#[test]
+fn cyberpunk_places_mixed_archives_per_file() {
+    assert_cyberpunk_layout(
+        &[
+            "car.archive",
+            "car.xl",
+            "gadget.ASI",
+            "logic.reds",
+            "plugin.dll",
+            "stats.YML",
+            "stats.yaml",
+            "stats.tweak",
+            "Menu/init.lua",
+            "Menu/config.json",
+            "r6/scripts/Extra/main.reds",
+        ],
+        &[
+            "archive/pc/mod/car.archive",
+            "archive/pc/mod/car.xl",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/Menu/config.json",
+            "bin/x64/plugins/cyber_engine_tweaks/mods/Menu/init.lua",
+            "bin/x64/plugins/gadget.ASI",
+            "r6/scripts/Extra/main.reds",
+            "r6/scripts/logic/logic.reds",
+            "r6/tweaks/stats/stats.YML",
+            "r6/tweaks/stats/stats.tweak",
+            "r6/tweaks/stats/stats.yaml",
+            "red4ext/plugins/plugin/plugin.dll",
+        ],
+    );
+}
+
+#[test]
+fn cyberpunk_leaves_unknown_or_colliding_layouts_for_manual_review() {
+    for files in [
+        ["Wrapped/car.archive", "Wrapped/unknown.json"],
+        ["Main/car.archive", "Alternate/car.archive"],
+        [
+            "mods/Unidentified/car.archive",
+            "mods/Unidentified/data.script",
+        ],
+        ["bin/winmm.dll", "car.archive"],
+        ["....reds", "car.archive"],
+        // A file loose in r6/ itself isn't a known layout.
+        ["r6/stray.json", "car.archive"],
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &files);
+        let result = analyze(temp.path(), &cyberpunk()).unwrap();
+        let Analysis::NeedsManual { tree } = result else {
+            panic!("expected manual review for {files:?}, got {result:?}");
+        };
+        assert_eq!(tree.len(), files.len());
+        assert!(
+            files
+                .iter()
+                .all(|file| tree.iter().any(|path| path == file))
+        );
+    }
+}
+
+#[test]
+fn cyberpunk_manual_and_fomod_plans_keep_game_root_destinations() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &["Package/r6/scripts/main.reds", "Package/README.txt"],
+    );
+    let plan = plan_from_root(temp.path(), Path::new("Package"), &cyberpunk());
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(destinations(&plan), ["r6/scripts/main.reds"]);
+
+    let config = temp.path().join("Package/fomod/ModuleConfig.xml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(
+        config,
+        r#"<config><moduleName>Cyberpunk mod</moduleName><requiredInstallFiles><file source="r6/scripts/main.reds" destination="r6/scripts/main.reds"/></requiredInstallFiles></config>"#,
+    )
+    .unwrap();
+    let Analysis::Fomod { config, base } = analyze(temp.path(), &cyberpunk()).unwrap() else {
+        panic!("expected the FOMOD wizard to take precedence");
+    };
+    let plan =
+        hearth_install::fomod::resolve(&config, &base, &Default::default(), &Default::default())
+            .unwrap();
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(destinations(&plan), ["r6/scripts/main.reds"]);
+}
+
+#[test]
+fn wrapped_data_root_strips_data_and_junk() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "Package/Wrapper/dAtA/Meshes/model.nif",
+            "Package/Wrapper/dAtA/Music/track.wav",
+            "Package/Wrapper/dAtA/Thumbs.db",
+            "Package/Wrapper/dAtA/.DS_Store",
+            "Package/Wrapper/README.txt",
+            "Package/Wrapper/FOMOD/info.xml",
+            "__MACOSX/foo",
+            "Instructions.txt",
+        ],
+    );
+    let plan = plan(temp.path(), GameFamily::Bethesda);
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(
+        destinations(&plan),
+        ["Meshes/model.nif", "Music/track.wav", "README.txt"]
+    );
+}
+
+#[test]
+fn loose_esp_and_skse_plugin_use_mod_dir() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Fix.ESP", "SKSE/Plugins/example.dll"]);
+    let plan = plan(temp.path(), GameFamily::Bethesda);
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(destinations(&plan), ["Fix.ESP", "SKSE/Plugins/example.dll"]);
+}
+
+#[test]
+fn script_extender_and_enb_mixed_packages_use_game_root() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "wrapper/skse64_loader.exe",
+            "wrapper/skse64_1_6_1170.dll",
+            "wrapper/d3d11.dll",
+            "wrapper/enbseries/effect.fx",
+            "wrapper/dxgi.dll",
+            "wrapper/data/Scripts/skse.pex",
+            "wrapper/Fix.esp",
+            "wrapper/SKSE/Plugins/example.dll",
+        ],
+    );
+    let plan = plan(temp.path(), GameFamily::Bethesda);
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Data/Fix.esp",
+            "Data/SKSE/Plugins/example.dll",
+            "Data/Scripts/skse.pex",
+            "d3d11.dll",
+            "dxgi.dll",
+            "enbseries/effect.fx",
+            "skse64_1_6_1170.dll",
+            "skse64_loader.exe",
+        ]
+    );
+}
+
+#[test]
+fn generic_preserves_wrappers_and_dlls_in_mod_dir() {
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &["Wrapper/bin/runtime.dll", "Wrapper/Thumbs.db"],
+    );
+    let plan = plan(temp.path(), GameFamily::Generic);
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(destinations(&plan), ["Wrapper/bin/runtime.dll"]);
+}
+
+#[test]
+fn simple_and_manual_plans_prefer_explicit_data_when_destinations_collide() {
+    for (loader, target, expected) in [
+        (false, DeployTarget::ModDir, "Textures/Shared.dds"),
+        (true, DeployTarget::GameRoot, "Data/Textures/Shared.dds"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let extracted = temp.path().join("extracted");
+        write(
+            &extracted,
+            &["Data/Textures/Shared.dds", "textures/shared.dds"],
+        );
+        if loader {
+            write(&extracted, &["skse64_loader.exe"]);
+        }
+        let game = game(GameFamily::Bethesda);
+        let Analysis::Simple { plan } = analyze(&extracted, &game).unwrap() else {
+            panic!("expected a simple plan");
+        };
+        assert_eq!(plan, plan_from_root(&extracted, Path::new("."), &game));
+        assert_eq!(plan.target, target);
+        assert_eq!(plan.files.len(), if loader { 2 } else { 1 });
+        let stage = temp.path().join("staging");
+        apply_plan(&plan, &stage, noop_sink()).unwrap();
+        assert_eq!(
+            fs::read(stage.join(expected)).unwrap(),
+            b"Data/Textures/Shared.dds"
+        );
+    }
+}
+
+#[test]
+fn a_single_nested_archive_needs_manual_installation() {
+    for path in ["the-mod.ZIP", "Wrapper/the-mod.7z", "Data/the-mod.rar"] {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &[path]);
+        for family in [GameFamily::Bethesda, GameFamily::Generic] {
+            assert_eq!(
+                analyze(temp.path(), &game(family)).unwrap(),
+                Analysis::NeedsManual {
+                    tree: vec![path.into()],
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn manual_plan_accepts_an_in_tree_root_and_rejects_escape() {
+    let temp = tempfile::tempdir().unwrap();
+    let extracted = temp.path().join("extracted");
+    write(
+        &extracted,
+        &[
+            "Arbitrary/profile/content.bin",
+            "docs/guide.pdf",
+            "Thumbs.db",
+        ],
+    );
+    write(temp.path(), &["outside/Outside.esp"]);
+    let game = game(GameFamily::Bethesda);
+    assert_eq!(
+        analyze(&extracted, &game).unwrap(),
+        Analysis::NeedsManual {
+            tree: vec![
+                "Arbitrary/profile/content.bin".into(),
+                "docs/guide.pdf".into()
+            ],
+        }
+    );
+    assert_eq!(
+        destinations(&plan_from_root(&extracted, Path::new("arbitrary"), &game)),
+        ["profile/content.bin"]
+    );
+    assert!(
+        plan_from_root(&extracted, Path::new("../outside"), &game)
+            .files
+            .is_empty()
+    );
+    assert!(
+        plan_from_root(&extracted, &temp.path().join("outside"), &game)
+            .files
+            .is_empty()
+    );
+}
+
+#[test]
+fn apply_plan_publishes_files_and_reports_completion() {
+    let temp = tempfile::tempdir().unwrap();
+    let extracted = temp.path().join("extracted");
+    write(&extracted, &["Data/Scripts/mod.pex", "Data/Mod.esp"]);
+    let staging = temp.path().join("mods/mod");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let progress: ProgressSink = Arc::new(move |event| captured.lock().unwrap().push(event));
+    apply_plan(&plan(&extracted, GameFamily::Bethesda), &staging, progress).unwrap();
+    assert_eq!(
+        fs::read_to_string(staging.join("Scripts/mod.pex")).unwrap(),
+        "Data/Scripts/mod.pex"
+    );
+    assert_eq!(events.lock().unwrap().last().unwrap().total, Some(2));
+    assert_eq!(fs::read_dir(staging.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn apply_plan_rolls_back_and_preserves_populated_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("source.txt");
+    fs::write(&src, b"contents").unwrap();
+    let stage = temp.path().join("stage");
+    let mut plan = InstallPlan {
+        target: DeployTarget::ModDir,
+        files: vec![
+            PlannedFile {
+                src: src.clone(),
+                dst: "data.txt".into(),
+            },
+            PlannedFile {
+                src,
+                dst: "dir/../../escape.txt".into(),
+            },
+        ],
+    };
+    assert!(matches!(
+        apply_plan(&plan, &stage, noop_sink()),
+        Err(InstallError::UnsafePath(_))
+    ));
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    plan.files.pop();
+    write(&stage, &["existing.txt"]);
+    assert!(matches!(
+        apply_plan(&plan, &stage, noop_sink()),
+        Err(InstallError::DestinationExists(_))
+    ));
+    assert_eq!(fs::read_dir(&stage).unwrap().count(), 1);
+    assert!(stage.join("existing.txt").exists());
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}

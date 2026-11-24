@@ -1,0 +1,437 @@
+// App-wide reactive state (Svelte 5 runes). Views read from `app` and call its
+// methods; the backend pushes changes through events, so nothing polls.
+
+import {
+  api,
+  errorText,
+  listen,
+  type AppState,
+  type BrowserGuide,
+  type CollectionPreview,
+  type CollectionProgress,
+  type DeploySummary,
+  type DownloadView,
+  type FomodView,
+  type GameView,
+  type InstallOutcome,
+  type IssueView,
+  type ModView,
+  type PluginView,
+  type ProgressEvent,
+} from "./api";
+
+export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
+
+export type View = "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
+
+export interface Toast {
+  id: number;
+  kind: "ok" | "error" | "info";
+  title: string;
+  body?: string;
+}
+
+type RootPick = { session: string; name: string; tree: string[] };
+
+class App {
+  ready = $state(false);
+  state = $state<AppState | null>(null);
+  view = $state<View>("mods");
+  mods = $state<ModView[]>([]);
+  plugins = $state<PluginView[]>([]);
+  downloads = $state<DownloadView[]>([]);
+  collections = $state<CollectionProgress[]>([]);
+  progress = $state<Record<string, ProgressEvent>>({});
+  toasts = $state<Toast[]>([]);
+  fomod = $state<FomodView | null>(null);
+  rootPick = $state<RootPick | null>(null);
+  deploying = $state(false);
+  lastDeploy = $state<DeploySummary | null>(null);
+  deployDirty = $state(false);
+  health = $state<IssueView[]>([]);
+  healthOpen = $state(false);
+  /** Set while a collection install waits for a click in the embedded browser. */
+  browserGuide = $state<BrowserGuide | null>(null);
+  /** URL the Browse view should open next time it shows. */
+  browserTarget = $state<string | null>(null);
+  /** True while guiding the user through copying their Nexus API key. */
+  nexusGuide = $state(false);
+  #viewBeforeGuide: View = "mods";
+  collectionPreview = $state<CollectionPreview | null>(null);
+  collectionLoading = $state(false);
+  /** A top-bar dropdown is open over the page (also hides the native browser view). */
+  menuOpen = $state(false);
+  /** True while any modal is open; the native browser view must hide under it. */
+  modalOpen = $derived(
+    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.healthOpen || this.menuOpen,
+  );
+
+  game: GameView | null = $derived(
+    this.state?.games.find((g) => g.id === this.state?.activeGame && g.managed) ?? null,
+  );
+  activeDownloads = $derived(
+    this.downloads.filter((d) => d.state === "downloading" || d.state === "queued").length,
+  );
+
+  #toastSeq = 0;
+  #deployTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async init() {
+    const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
+    if (previewView) this.view = previewView;
+    try {
+      this.state = await api.appState();
+      await listen<ProgressEvent>("progress", (p) => {
+        if (p.total !== null && p.done >= p.total) {
+          const { [p.op]: _, ...rest } = this.progress;
+          this.progress = rest;
+        } else {
+          this.progress = { ...this.progress, [p.op]: p };
+        }
+      });
+      await listen<DownloadView>("download", (d) => this.#upsertDownload(d));
+      await listen<null>("mods-changed", () => this.refreshMods());
+      await listen<null>("health-changed", () => this.refreshHealth());
+      await listen<null>("plugins-changed", () => this.refreshPlugins());
+      await listen<{ url: string }>("open-browser", (o) => {
+        this.healthOpen = false;
+        this.browserTarget = o.url;
+        this.view = "browse";
+      });
+      // A finished download installed itself (or needs the FOMOD wizard / a root pick).
+      await listen<InstallOutcome>("install-outcome", (o) => this.handleOutcome(o));
+      await listen<CollectionProgress>("collection", (c) => {
+        const i = this.collections.findIndex((x) => x.session === c.session);
+        if (i === -1) this.collections = [c, ...this.collections];
+        else this.collections[i] = c;
+      });
+      await listen<{ view: View }>("navigate", (n) => (this.view = n.view));
+      // A collection link clicked in the embedded browser (or an external nxm:// link).
+      await listen<{ input: string }>("collection-link", (c) => {
+        this.view = "collections";
+        this.previewCollection(c.input);
+      });
+      await listen<BrowserGuide | null>("browser-guide", (g) => {
+        this.browserGuide = g;
+        if (g) this.view = "browse";
+      });
+      await listen<AppState>("state-changed", (s) => (this.state = s));
+      await listen<{ title: string; body?: string; kind?: Toast["kind"] }>("toast", (t) =>
+        this.toast(t.kind ?? "info", t.title, t.body),
+      );
+      await this.refreshAll();
+      await api.takePendingLinks();
+    } catch (e) {
+      this.toast("error", "Couldn't start", errorText(e));
+    } finally {
+      this.ready = true;
+    }
+  }
+
+  async refreshAll() {
+    await Promise.all([
+      this.refreshMods(),
+      this.refreshPlugins(),
+      this.refreshDownloads(),
+      api.collectionSessions().then((c) => (this.collections = c)),
+      this.refreshHealth(),
+    ]);
+  }
+
+  async refreshMods() {
+    this.mods = this.game ? await api.listMods() : [];
+  }
+
+  async refreshPlugins() {
+    if (!this.game || !["bethesda", "baldurs_gate3"].includes(this.game.family)) {
+      this.plugins = [];
+      return;
+    }
+    try {
+      this.plugins = await api.listPlugins();
+    } catch (e) {
+      this.plugins = [];
+      this.toast("error", "Couldn't read plugins", errorText(e));
+    }
+  }
+
+  async refreshHealth() {
+    this.health = await api.healthIssues().catch(() => []);
+  }
+
+  async fixIssue(issue: IssueView) {
+    const ok = await this.guard("Couldn't apply the fix", () => api.healthFix(issue.id));
+    if (ok !== undefined) {
+      await Promise.all([this.refreshHealth(), this.refreshMods(), this.refreshPlugins()]);
+      if (!this.health.some((i) => i.id === issue.id)) this.toast("ok", "Fixed", issue.title);
+    }
+  }
+
+  async refreshDownloads() {
+    this.downloads = await api.listDownloads();
+  }
+
+  #upsertDownload(d: DownloadView) {
+    const i = this.downloads.findIndex((x) => x.id === d.id);
+    if (i === -1) this.downloads = [d, ...this.downloads];
+    else this.downloads[i] = d;
+  }
+
+  toast(kind: Toast["kind"], title: string, body?: string) {
+    const id = ++this.#toastSeq;
+    this.toasts = [...this.toasts, { id, kind, title, body }].slice(-3);
+    setTimeout(() => this.dismiss(id), kind === "error" ? 9000 : 4500);
+  }
+
+  dismiss(id: number) {
+    this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  /** Runs `fn`, turning a thrown error into a toast. Returns undefined on failure. */
+  async guard<T>(title: string, fn: () => Promise<T>): Promise<T | undefined> {
+    try {
+      return await fn();
+    } catch (e) {
+      this.toast("error", title, errorText(e));
+      return undefined;
+    }
+  }
+
+  // ---- games & profiles ------------------------------------------------
+
+  async setGame(id: string) {
+    const s = await this.guard("Couldn't switch game", () => api.setActiveGame(id));
+    if (s) {
+      this.state = s;
+      await this.refreshAll();
+    }
+  }
+
+  async manageGame(id: string, path: string) {
+    const s = await this.guard("Couldn't add game", () => api.manageGame(id, path));
+    if (s) {
+      this.state = s;
+      await this.refreshAll();
+      this.toast("ok", "Game added", s.games.find((g) => g.id === id)?.name);
+    }
+  }
+
+  async switchProfile(id: number) {
+    const s = await this.guard("Couldn't switch profile", () => api.switchProfile(id));
+    if (s) {
+      this.state = s;
+      await this.refreshAll();
+      this.scheduleDeploy(0);
+    }
+  }
+
+  async createProfile(name: string) {
+    const s = await this.guard("Couldn't create profile", () => api.createProfile(name));
+    if (s) {
+      this.state = s;
+      await this.refreshAll();
+    }
+  }
+
+  // ---- mods --------------------------------------------------------------
+
+  async setEnabled(mod: ModView, enabled: boolean) {
+    mod.enabled = enabled;
+    const ok = await this.guard("Couldn't update mod", () => api.setModEnabled(mod.id, enabled));
+    if (ok === undefined) mod.enabled = !enabled;
+    else this.scheduleDeploy();
+  }
+
+  async reorder(ids: number[]) {
+    const byId = new Map(this.mods.map((m) => [m.id, m]));
+    this.mods = ids.map((id, i) => ({ ...byId.get(id)!, priority: i }));
+    await this.guard("Couldn't reorder", () => api.reorderMods(ids));
+    this.scheduleDeploy();
+    await this.refreshMods();
+  }
+
+  async removeMod(mod: ModView) {
+    await this.guard("Couldn't remove mod", () => api.removeMod(mod.id));
+    await this.refreshMods();
+    this.scheduleDeploy(0);
+  }
+
+  async renameMod(mod: ModView, name: string) {
+    mod.name = name;
+    await this.guard("Couldn't rename", () => api.renameMod(mod.id, name));
+  }
+
+  /** Deploy shortly after the last change so rapid toggles batch into one pass. */
+  scheduleDeploy(delay = 700) {
+    this.deployDirty = true;
+    clearTimeout(this.#deployTimer);
+    this.#deployTimer = setTimeout(() => this.deploy(), delay);
+  }
+
+  async deploy() {
+    if (this.deploying) {
+      this.scheduleDeploy();
+      return;
+    }
+    this.deploying = true;
+    try {
+      const r = await api.deploy();
+      this.lastDeploy = r;
+      this.deployDirty = false;
+      if (r.preserved.length)
+        this.toast(
+          "info",
+          `${r.preserved.length} changed file(s) left in place`,
+          "They were edited outside Hearth, so they weren't overwritten.",
+        );
+      await Promise.all([this.refreshPlugins(), this.refreshMods()]);
+    } catch (e) {
+      this.toast("error", "Deployment failed", errorText(e));
+    } finally {
+      this.deploying = false;
+    }
+  }
+
+  // ---- install -----------------------------------------------------------
+
+  async handleOutcome(o: InstallOutcome | undefined) {
+    if (!o) return;
+    if (o.kind === "installed") {
+      await this.afterInstall(o.mod);
+    } else if (o.kind === "fomod") {
+      this.fomod = o.fomod;
+    } else {
+      this.rootPick = { session: o.session, name: o.name, tree: o.tree };
+    }
+  }
+
+  /** Toast, refresh and deploy after any install, mentioning problems found. */
+  async afterInstall(mod: ModView) {
+    // Mark the deploy pending first, synchronously: until it runs, the game
+    // folder doesn't have this mod yet (Play waits on this flag).
+    this.scheduleDeploy(0);
+    await this.refreshMods();
+    // Per-mod checks run right after the install; give them a moment.
+    await new Promise((r) => setTimeout(r, 400));
+    await this.refreshHealth();
+    const found = this.health.filter((i) => i.modId === mod.id);
+    if (found.length === 0) this.toast("ok", "Installed", mod.name);
+    else
+      this.toast(
+        found.some((i) => i.severity === "error") ? "error" : "info",
+        `Installed ${mod.name}`,
+        found.length === 1 ? found[0].title : `${found.length} things to check. Open Health in the bottom bar.`,
+      );
+  }
+
+  async installFiles(paths: string[]) {
+    for (const p of paths) {
+      await this.handleOutcome(await this.guard("Install failed", () => api.installArchive(p)));
+    }
+  }
+
+  async installDownload(id: number) {
+    await this.handleOutcome(await this.guard("Install failed", () => api.installDownload(id)));
+    await this.refreshDownloads();
+  }
+
+  // ---- Nexus account -----------------------------------------------------
+
+  /** Opens the API key page inside Hearth with step-by-step help. */
+  connectNexus() {
+    this.#viewBeforeGuide = this.view === "browse" ? "mods" : this.view;
+    this.nexusGuide = true;
+    this.browserTarget = NEXUS_API_KEYS_URL;
+    this.view = "browse";
+  }
+
+  /** "Paste & connect": uses the key the user just copied. */
+  async pasteNexusKey() {
+    const s = await this.guard("Couldn't connect", () => api.nexusConnectFromClipboard());
+    if (!s) return;
+    this.state = s;
+    this.nexusGuide = false;
+    this.view = this.state.games.some((g) => g.managed) ? this.#viewBeforeGuide : "settings";
+    this.toast("ok", `Connected as ${s.nexus?.name}`, s.nexus?.isPremium ? "Premium: downloads run on their own." : undefined);
+  }
+
+  cancelNexusGuide() {
+    this.nexusGuide = false;
+  }
+
+  // ---- collections -------------------------------------------------------
+
+  async previewCollection(input: string) {
+    this.collectionLoading = true;
+    const p = await this.guard("Couldn't load collection", () => api.collectionPreview(input));
+    this.collectionLoading = false;
+    if (p) this.collectionPreview = p;
+    return p;
+  }
+
+  async installCollection(optional: string[]) {
+    const p = this.collectionPreview;
+    if (!p) return;
+    const s = await this.guard("Couldn't start install", () =>
+      api.collectionInstall(p.slug, p.revision, optional),
+    );
+    if (s) {
+      this.collectionPreview = null;
+      if (!this.collections.some((c) => c.session === s.session)) this.collections = [s, ...this.collections];
+    }
+  }
+
+  // ---- plugins -----------------------------------------------------------
+
+  async setPluginActive(name: string, active: boolean) {
+    const r = await this.guard("Couldn't update plugin", () => api.setPluginActive(name, active));
+    if (r) this.plugins = r;
+  }
+
+  async setPluginOrder(names: string[]) {
+    const previous = this.plugins;
+    const byName = new Map(previous.map((p) => [p.key ?? p.name, p]));
+    this.plugins = names.map((n) => byName.get(n)!);
+    const r = await this.guard("Couldn't reorder plugins", () => api.setPluginOrder(names));
+    this.plugins = r ?? previous;
+  }
+
+  async sortPlugins() {
+    const r = await this.guard("Sort failed", () => api.sortPlugins());
+    if (r) {
+      this.plugins = r;
+      this.toast("ok", "Load order sorted");
+    }
+  }
+}
+
+export const app = new App();
+
+/** Two-letter badge for a game: "Skyrim Special Edition" → "SS", "Cyberpunk 2077" → "Cy". */
+export function initials(name: string): string {
+  const words = name.split(/[\s:]+/).filter((w) => /^[A-Za-z]/.test(w));
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  const w = words[0] ?? name;
+  return w.slice(0, 1).toUpperCase() + w.slice(1, 2).toLowerCase();
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+export function timeAgo(unixSeconds: number): string {
+  const s = Math.max(0, Date.now() / 1000 - unixSeconds);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86_400 * 30) return `${Math.floor(s / 86_400)}d ago`;
+  return new Date(unixSeconds * 1000).toLocaleDateString();
+}

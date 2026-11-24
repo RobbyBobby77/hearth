@@ -1,0 +1,28 @@
+//! Nexus Mods API client, `nxm://` links, and single sign-on.
+//!
+//! REST calls use `https://api.nexusmods.com/v1`. Collection reads use
+//! GraphQL at `https://api.nexusmods.com/v2/graphql`. The user agent is
+//! `Hearth/<version>`. This crate does not depend on `hearth-download`; the
+//! app passes download URLs across.
+
+mod client;
+mod collections;
+mod error;
+mod nxm;
+mod registry;
+pub mod sso;
+mod types;
+
+pub use client::{NEXUS_API_BASE, NexusClient};
+pub use collections::{
+    CollectionFile, CollectionGame, CollectionGameVersion, CollectionImage, CollectionInfo,
+    CollectionMod, CollectionModFile, CollectionRef, CollectionRevision, CollectionSearch,
+    CollectionSummary, CollectionUser, parse_collection_url,
+};
+pub use error::NexusError;
+pub use nxm::{NxmKey, NxmLink};
+pub use registry::{nxm_open_command, register_nxm_handler};
+pub use types::{DownloadLink, FileInfo, Md5Match, ModInfo, RateLimits, User};
+
+#[cfg(test)]
+mod tests;

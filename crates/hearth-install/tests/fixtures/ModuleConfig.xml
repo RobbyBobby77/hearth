@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName position="RightOfImage" colour="85c9ff">Hearth &amp; Home</moduleName>
+  <moduleImage path="FoMoD\Cover.png" showFade="0" height="144" />
+  <moduleDependencies operator="And">
+    <gameDependency version="1.10" />
+    <fommDependency version="99.9" />
+    <dependencies operator="Or">
+      <fileDependency file="Alternative.esm" state="Active" />
+      <dependencies operator="And">
+        <fileDependency file="Base.ESM" state="Active" />
+        <fileDependency file="Meshes\old.nif" state="Inactive" />
+        <fileDependency file="Blocked.esp" state="Missing" />
+      </dependencies>
+    </dependencies>
+  </moduleDependencies>
+  <requiredInstallFiles>
+    <folder source="Stock" destination="" priority="-4" />
+    <file source="Manual.txt" />
+  </requiredInstallFiles>
+  <installSteps order="Descending">
+    <installStep name="A. Patches">
+      <visible operator="And">
+        <flagDependency flag="Edition" value="Deluxe" />
+        <dependencies operator="Or">
+          <fileDependency file="base.esm" state="Active" />
+          <fileDependency file="alternative.esm" state="Active" />
+        </dependencies>
+      </visible>
+      <optionalFileGroups order="Ascending">
+        <group name="Secondary" type="SelectAny">
+          <plugins>
+            <plugin name="Experimental">
+              <description>This option requires manual cleanup.</description>
+              <typeDescriptor><type name="CouldBeUsable" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Patches" type="SelectAtLeastOne">
+          <plugins order="Explicit">
+            <plugin name="Legacy">
+              <description>Legacy patch.</description>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+            <plugin name="Current">
+              <description><![CDATA[Use with the current edition.]]></description>
+              <files><file source="Variants\Current.esp" destination="Patches\" /></files>
+              <conditionFlags><flag name="Patch">Current</flag></conditionFlags>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable" />
+                  <patterns>
+                    <pattern>
+                      <dependencies><flagDependency flag="Edition" value="Deluxe" /></dependencies>
+                      <type name="Recommended" />
+                    </pattern>
+                    <pattern>
+                      <dependencies><gameDependency version="1.0" /></dependencies>
+                      <type name="Optional" />
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Z. Core">
+      <optionalFileGroups order="Explicit">
+        <group name="Edition" type="SelectExactlyOne">
+          <plugins order="Ascending">
+            <plugin name="Standard">
+              <description>Standard edition.</description>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+            <plugin name="Deluxe">
+              <description>Detailed version &#x2605;</description>
+              <image path="FoMoD\Preview.png" />
+              <files><file source="Variants\Deluxe.esp" destination="Theme.esp" priority="10" /></files>
+              <conditionFlags><flag name="Edition">Deluxe</flag></conditionFlags>
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Optional patches" type="SelectAtMostOne">
+          <plugins order="Descending">
+            <plugin name="Blocked">
+              <description>Unusable.</description>
+              <files>
+                <file source="Always.txt" destination="" alwaysInstall="true" />
+                <file source="never.txt" installIfUsable="true" />
+              </files>
+              <typeDescriptor><type name="NotUsable" /></typeDescriptor>
+            </plugin>
+            <plugin name="Optional">
+              <description>Usable, but unselected by default.</description>
+              <files><file source="Usable.txt" installIfUsable="1" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Common files" type="SelectAll">
+          <plugins>
+            <plugin name="First">
+              <description>First common option.</description>
+              <files><file source="Alpha.txt" /></files>
+              <typeDescriptor><type name="Required" /></typeDescriptor>
+            </plugin>
+            <plugin name="Second">
+              <description>Second common option.</description>
+              <files><file source="Beta.txt" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+  <conditionalFileInstalls>
+    <patterns>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="Edition" value="Deluxe" />
+          <flagDependency flag="Patch" value="Current" />
+          <flagDependency flag="Unset" value="" />
+        </dependencies>
+        <files>
+          <file source="Variants\Patched.esp" destination="theme.ESP" priority="20" />
+          <file source="Low.esp" destination="THEME.ESP" priority="2" />
+        </files>
+      </pattern>
+    </patterns>
+  </conditionalFileInstalls>
+</config>

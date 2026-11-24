@@ -1,0 +1,357 @@
+// Typed bridge to the Rust backend. Every type here mirrors a `#[serde(rename_all =
+// "camelCase")]` DTO in `app/src-tauri/src/dto.rs`; keep them in sync.
+//
+// Outside Tauri (plain `vite` in a browser) calls fall through to an in-memory
+// mock so the UI can be designed and previewed without the backend.
+
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type GameStore = "steam" | "gog" | "epic" | "xbox" | "manual";
+export type GameFamily = "bethesda" | "red_engine" | "baldurs_gate3" | "generic";
+
+export interface DetectedInstall {
+  path: string;
+  store: GameStore;
+}
+
+export interface ProfileView {
+  id: number;
+  name: string;
+}
+
+export interface GameView {
+  id: string;
+  name: string;
+  nexusDomain: string;
+  family: GameFamily;
+  managed: boolean;
+  path: string | null;
+  store: GameStore | null;
+  detected: DetectedInstall[];
+  profiles: ProfileView[];
+  activeProfile: number | null;
+  hasScriptExtender: boolean;
+  scriptExtenderName: string | null;
+  stagingDir: string | null;
+  /** For artwork; null when the game isn't sold on Steam. */
+  steamAppId: number | null;
+}
+
+export interface NexusUser {
+  name: string;
+  userId: number;
+  isPremium: boolean;
+  avatar: string | null;
+  profileUrl: string | null;
+}
+
+export interface AppState {
+  version: string;
+  games: GameView[];
+  activeGame: string | null;
+  nexus: NexusUser | null;
+  nxmRegistered: boolean;
+}
+
+export interface NexusLink {
+  domain: string;
+  modId: number;
+  fileId: number | null;
+}
+
+export interface ModView {
+  id: number;
+  name: string;
+  version: string | null;
+  author: string | null;
+  enabled: boolean;
+  priority: number;
+  target: "mod_dir" | "game_root";
+  installedAt: number;
+  nexus: NexusLink | null;
+  fileCount: number;
+  sizeBytes: number;
+  overwrites: number;
+  overwrittenBy: number;
+}
+
+export interface PluginView {
+  key?: string;
+  name: string;
+  active: boolean;
+  isMaster: boolean;
+  isLight: boolean;
+  isMedium: boolean;
+  masters: string[];
+  missingMasters: string[];
+  locked: boolean;
+  loadIndex: string | null;
+}
+
+export type DownloadState =
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface DownloadView {
+  id: number;
+  name: string;
+  state: DownloadState;
+  received: number;
+  total: number | null;
+  speed: number;
+  error: string | null;
+  path: string | null;
+  nexus: NexusLink | null;
+  installed: boolean;
+}
+
+export interface DeploySummary {
+  files: number;
+  added: number;
+  removed: number;
+  copied: number;
+  conflicts: number;
+  durationMs: number;
+  preserved: string[];
+}
+
+export interface ProgressEvent {
+  op: string;
+  stage: string;
+  done: number;
+  total: number | null;
+  detail: string | null;
+}
+
+export type OptionState = "required" | "optional" | "recommended" | "not_usable" | "could_be_usable";
+export type GroupKind = "exactly_one" | "at_most_one" | "at_least_one" | "all" | "any";
+
+export interface FomodOption {
+  name: string;
+  description: string;
+  image: string | null;
+  state: OptionState;
+}
+
+export interface FomodGroup {
+  name: string;
+  kind: GroupKind;
+  options: FomodOption[];
+}
+
+export interface FomodStep {
+  name: string;
+  groups: FomodGroup[];
+}
+
+export interface FomodView {
+  session: string;
+  modName: string;
+  image: string | null;
+  steps: FomodStep[];
+  visibleSteps: number[];
+  selections: Selections;
+}
+
+/** `selections[step][group]` = chosen option indices. */
+export type Selections = number[][][];
+
+export type InstallOutcome =
+  | { kind: "installed"; mod: ModView }
+  | { kind: "fomod"; fomod: FomodView }
+  | { kind: "needsRoot"; session: string; name: string; tree: string[] };
+
+export type Severity = "info" | "warning" | "error";
+
+export interface IssueView {
+  id: string;
+  severity: Severity;
+  title: string;
+  detail: string;
+  modId: number | null;
+  plugin: string | null;
+  fixLabel: string | null;
+}
+
+export type CollectionSourceKind = "nexus" | "bundle" | "browse" | "direct" | "manual";
+
+export interface CollectionModView {
+  key: string;
+  name: string;
+  version: string | null;
+  author: string | null;
+  optional: boolean;
+  source: CollectionSourceKind;
+  sizeBytes: number | null;
+  phase: number;
+  instructions: string | null;
+  alreadyInstalled: boolean;
+}
+
+export interface CollectionPreview {
+  slug: string;
+  revision: number;
+  name: string;
+  author: string;
+  summary: string;
+  image: string | null;
+  gameId: string;
+  gameName: string;
+  adult: boolean;
+  totalBytes: number;
+  mods: CollectionModView[];
+  /** Whether downloads can run unattended (Nexus Premium). */
+  canAutoDownload: boolean;
+}
+
+export type CollectionItemState =
+  | "pending"
+  | "waitingUser"
+  | "downloading"
+  | "installing"
+  | "installed"
+  | "skipped"
+  | "failed";
+
+export interface CollectionItemProgress {
+  key: string;
+  name: string;
+  state: CollectionItemState;
+  received: number;
+  total: number | null;
+  error: string | null;
+  /** Page the user must open to download (free accounts, browse sources). */
+  url: string | null;
+}
+
+export interface CollectionProgress {
+  session: string;
+  name: string;
+  phase: number;
+  phases: number;
+  stage: "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
+  items: CollectionItemProgress[];
+}
+
+export interface BrowserRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Emitted as `browser-nav` whenever the embedded browser navigates. */
+export interface BrowserNav {
+  url: string;
+  loading: boolean;
+}
+
+/**
+ * Emitted as `browser-guide` while a collection install needs the user to
+ * click download on a page (free accounts). `null` clears it.
+ */
+export interface BrowserGuide {
+  session: string;
+  index: number;
+  count: number;
+  modName: string;
+}
+
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isTauri) return tauriInvoke<T>(cmd, args);
+  const { mockInvoke } = await import("./mock");
+  return mockInvoke(cmd, args) as Promise<T>;
+}
+
+export async function listen<T>(event: string, cb: (payload: T) => void): Promise<UnlistenFn> {
+  if (isTauri) return tauriListen<T>(event, (e) => cb(e.payload));
+  const { mockListen } = await import("./mock");
+  return mockListen(event, cb as (p: unknown) => void);
+}
+
+export const api = {
+  appState: () => call<AppState>("app_state"),
+  detectGames: () => call<AppState>("detect_games"),
+  manageGame: (game: string, path: string) => call<AppState>("manage_game", { game, path }),
+  unmanageGame: (game: string) => call<AppState>("unmanage_game", { game }),
+  setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),
+  createProfile: (name: string) => call<AppState>("create_profile", { name }),
+  switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
+
+  listMods: () => call<ModView[]>("list_mods"),
+  setModEnabled: (modId: number, enabled: boolean) =>
+    call<void>("set_mod_enabled", { modId, enabled }),
+  reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),
+  renameMod: (modId: number, name: string) => call<void>("rename_mod", { modId, name }),
+  removeMod: (modId: number) => call<void>("remove_mod", { modId }),
+  openModFolder: (modId: number) => call<void>("open_mod_folder", { modId }),
+
+  installArchive: (path: string) => call<InstallOutcome>("install_archive", { path }),
+  fomodUpdate: (session: string, selections: Selections) =>
+    call<FomodView>("fomod_update", { session, selections }),
+  fomodFinish: (session: string, selections: Selections) =>
+    call<ModView>("fomod_finish", { session, selections }),
+  installWithRoot: (session: string, root: string) =>
+    call<ModView>("install_with_root", { session, root }),
+  cancelInstall: (session: string) => call<void>("cancel_install", { session }),
+
+  deploy: () => call<DeploySummary>("deploy"),
+  purge: () => call<void>("purge"),
+
+  listPlugins: () => call<PluginView[]>("list_plugins"),
+  setPluginActive: (name: string, active: boolean) =>
+    call<PluginView[]>("set_plugin_active", { name, active }),
+  setPluginOrder: (names: string[]) => call<PluginView[]>("set_plugin_order", { names }),
+  sortPlugins: () => call<PluginView[]>("sort_plugins"),
+
+  listDownloads: () => call<DownloadView[]>("list_downloads"),
+  pauseDownload: (id: number) => call<void>("pause_download", { id }),
+  resumeDownload: (id: number) => call<void>("resume_download", { id }),
+  cancelDownload: (id: number) => call<void>("cancel_download", { id }),
+  removeDownload: (id: number) => call<void>("remove_download", { id }),
+  clearInstalledDownloads: () => call<{ count: number; bytes: number }>("clear_installed_downloads"),
+  installDownload: (id: number) => call<InstallOutcome>("install_download", { id }),
+
+  collectionPreview: (input: string) => call<CollectionPreview>("collection_preview", { input }),
+  collectionInstall: (slug: string, revision: number, optional: string[]) =>
+    call<CollectionProgress>("collection_install", { slug, revision, optional }),
+  collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
+  collectionOpenNext: (session: string) => call<void>("collection_open_next", { session }),
+  collectionCancel: (session: string) => call<void>("collection_cancel", { session }),
+  collectionSkip: (session: string, key: string) => call<void>("collection_skip", { session, key }),
+
+  /** Shows the embedded Nexus Mods browser over `rect` (CSS pixels), optionally navigating. */
+  browserShow: (rect: BrowserRect, url: string | null) => call<void>("browser_show", { rect, url }),
+  browserSetBounds: (rect: BrowserRect) => call<void>("browser_set_bounds", { rect }),
+  browserHide: () => call<void>("browser_hide"),
+  browserNavigate: (url: string) => call<void>("browser_navigate", { url }),
+  browserGo: (action: "back" | "forward" | "reload") => call<void>("browser_go", { action }),
+
+  healthIssues: () => call<IssueView[]>("health_issues"),
+  healthFix: (id: string) => call<void>("health_fix", { id }),
+
+  nexusSetApiKey: (key: string) => call<AppState>("nexus_set_api_key", { key }),
+  /** Connects with the key the user just copied (read only on this explicit call). */
+  nexusConnectFromClipboard: () => call<AppState>("nexus_connect_from_clipboard"),
+  nexusLogout: () => call<AppState>("nexus_logout"),
+  registerNxm: () => call<AppState>("register_nxm"),
+  /** Delivers nxm:// links that arrived before the UI was listening. */
+  takePendingLinks: () => call<void>("take_pending_links"),
+  openUrl: (url: string) => call<void>("open_url", { url }),
+
+  launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
+};
+
+export function errorText(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  return JSON.stringify(e);
+}
