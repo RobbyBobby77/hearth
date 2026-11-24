@@ -95,18 +95,19 @@
 
   async function finish() {
     if (!f) return;
+    const session = f.session;
+    const selections = $state.snapshot(f.selections);
     busy = true;
-    const mod = await app.guard("Install failed", () => api.fomodFinish(f.session, $state.snapshot(f.selections)));
+    const mod = await app.guard("Install failed", () => api.fomodFinish(session, selections));
     busy = false;
-    if (mod) {
-      app.fomod = null;
-      await app.afterInstall(mod);
-    }
+    if (mod) await app.closeInstallDialog(session, mod);
   }
 
   async function cancel() {
-    if (f) await api.cancelInstall(f.session).catch(() => {});
-    app.fomod = null;
+    if (!f || busy) return;
+    const session = f.session;
+    await api.cancelInstall(session).catch(() => {});
+    await app.closeInstallDialog(session);
   }
 
   const stateBadge: Record<FomodOption["state"], [string, string] | null> = {

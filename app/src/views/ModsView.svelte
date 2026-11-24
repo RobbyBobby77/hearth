@@ -8,6 +8,7 @@
     MoreHorizontal,
     PackagePlus,
     Pencil,
+    RefreshCw,
     Search,
     Trash2,
     TriangleAlert,
@@ -18,7 +19,7 @@
   import { nudge, Reorder } from "../lib/reorder.svelte";
   import { app, formatBytes, timeAgo } from "../lib/state.svelte";
 
-  type Filter = "all" | "enabled" | "disabled" | "conflicts";
+  type Filter = "all" | "enabled" | "disabled" | "conflicts" | "updates";
   let filter = $state<Filter>("all");
   let query = $state("");
   let menuFor = $state<{ mod: ModView; x: number; y: number } | null>(null);
@@ -31,6 +32,7 @@
     enabled: app.mods.filter((m) => m.enabled).length,
     disabled: app.mods.filter((m) => !m.enabled).length,
     conflicts: app.mods.filter((m) => m.overwrites || m.overwrittenBy).length,
+    updates: app.currentModUpdates.size,
   });
 
   const shown = $derived.by(() => {
@@ -39,6 +41,7 @@
       if (filter === "enabled" && !m.enabled) return false;
       if (filter === "disabled" && m.enabled) return false;
       if (filter === "conflicts" && !(m.overwrites || m.overwrittenBy)) return false;
+      if (filter === "updates" && !app.currentModUpdates.has(m.id)) return false;
       return !q || m.name.toLowerCase().includes(q) || m.author?.toLowerCase().includes(q);
     });
   });
@@ -71,6 +74,7 @@
   }
 
   function onRowKey(e: KeyboardEvent, mod: ModView) {
+    if (e.target !== e.currentTarget) return;
     if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
       app.setEnabled(mod, !mod.enabled);
@@ -107,13 +111,18 @@
       <Search size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-mute" />
       <input class="field w-60 pl-8" placeholder="Search mods" bind:value={query} aria-label="Search mods" />
     </label>
+    <button class="btn btn-ghost" disabled={app.checkingModUpdates} onclick={() => app.checkModUpdates()}>
+      <RefreshCw size={15} class={app.checkingModUpdates ? "animate-spin" : ""} />
+      {app.checkingModUpdates ? "Checking…" : "Check for updates"}
+    </button>
     <button class="btn btn-primary" onclick={pickFiles}>
       <PackagePlus size={15} /> Install from file
     </button>
   </header>
 
-  <div class="flex items-center gap-1 px-6 pb-3" role="tablist" aria-label="Filter mods">
-    {#each [["all", "All"], ["enabled", "Enabled"], ["disabled", "Disabled"], ["conflicts", "Conflicts"]] as [id, label] (id)}
+  <div class="flex flex-wrap items-center gap-1 px-6 pb-3">
+    <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Filter mods">
+    {#each [["all", "All"], ["enabled", "Enabled"], ["disabled", "Disabled"], ["conflicts", "Conflicts"], ["updates", "Updates"]] as [id, label] (id)}
       <button
         role="tab"
         aria-selected={filter === id}
@@ -122,9 +131,17 @@
         onclick={() => (filter = id as Filter)}
       >
         {label}
-        <span class="tabular text-[11px] {filter === id ? 'text-dim' : 'text-mute/80'}">{counts[id as Filter]}</span>
+        <span class="tabular text-[11px] {id === 'updates' && counts.updates ? 'text-ember' : filter === id ? 'text-dim' : 'text-mute/80'}">
+          {id === "updates" ? `(${counts.updates})` : counts[id as Filter]}
+        </span>
       </button>
     {/each}
+    </div>
+    {#if counts.updates > 1 || app.modUpdateRunning}
+      <button class="btn btn-ghost ml-auto h-7 text-ember" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(null)}>
+        <ArrowDownToLine size={14} /> {app.modUpdateRunning ? "Updating…" : "Update all"}
+      </button>
+    {/if}
   </div>
 
   {#if app.mods.length === 0}
@@ -144,12 +161,13 @@
     </div>
   {:else}
     <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface">
-      <div class="grid grid-cols-[28px_44px_minmax(0,1fr)_110px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+      <div class="grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
         <span></span><span></span><span>Name</span><span>Version</span><span>Conflicts</span><span class="text-right">Size</span><span class="text-right">Installed</span><span></span>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label="Installed mods">
         {#each shown as mod, i (mod.id)}
           {@const isDragging = reorder.dragging === mod.id}
+          {@const update = app.currentModUpdates.get(mod.id)}
           <div
             id="mod-{mod.id}"
             data-reorder-row
@@ -158,7 +176,7 @@
             tabindex="0"
             oncontextmenu={(e) => openMenu(e, mod)}
             onkeydown={(e) => onRowKey(e, mod)}
-            class="group relative grid grid-cols-[28px_44px_minmax(0,1fr)_110px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
+            class="group relative grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
               {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''}"
           >
             {#if reorder.over === i && reorder.dragging !== null}
@@ -195,7 +213,17 @@
                 </button>
               {/each}
             </div>
-            <div class="truncate text-[12.5px] text-dim tabular">{mod.version ?? "—"}</div>
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular text-[12.5px] text-dim">
+              <span class="truncate">
+                {mod.version ?? "—"}{#if update?.version} <span class="text-ember">→ {update.version}</span>{/if}
+              </span>
+              {#if update}
+                <button class="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-ember-lo px-1.5 text-[11px] font-semibold text-ember hover:ring-1 hover:ring-ember/50 disabled:opacity-60"
+                  aria-label="Update {mod.name}" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(mod.id)}>
+                  <ArrowDownToLine size={11} /> Update
+                </button>
+              {/if}
+            </div>
             <div class="flex items-center gap-2.5 text-[12px] tabular">
               {#if mod.overwrites}
                 <span class="flex items-center gap-1 text-ok" title="Overrides {mod.overwrites} file(s) from mods above">

@@ -11,6 +11,7 @@ mod error;
 mod games;
 mod health;
 mod install;
+mod mod_updates;
 mod mods;
 mod nexus;
 mod nxm;
@@ -76,6 +77,7 @@ pub fn run() {
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
         .manage(collections::Collections::default())
+        .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
             let downloads = downloads::Downloads::new(paths.root.join("downloads.json"));
@@ -99,6 +101,7 @@ pub fn run() {
                 }
                 let nexus = c.app.state::<nexus::NexusState>();
                 nexus.restore(&c).await;
+                tauri::async_runtime::spawn(mod_updates::background(c.clone()));
                 if deploy::refresh_conflicts(c.clone()).await.is_ok() {
                     c.emit("mods-changed", ());
                 }
@@ -125,6 +128,10 @@ pub fn run() {
             mods::rename_mod,
             mods::remove_mod,
             mods::open_mod_folder,
+            mod_updates::list_mod_updates,
+            mod_updates::check_mod_updates,
+            mod_updates::start_mod_updates,
+            mod_updates::cancel_mod_update_guide,
             install::install_archive,
             install::fomod_update,
             install::fomod_finish,

@@ -130,6 +130,7 @@
         <div class="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-3 min-[1560px]:grid-cols-4">
           {#each managed as game (game.id)}
             {@const details = overview[game.id]}
+            {@const updates = app.modUpdates.filter((update) => update.game === game.id).length}
             {@const active = game.id === app.game?.id}
             {@const store = details?.store ?? game.store}
             <article aria-label={game.name} class="relative flex min-w-0 flex-col rounded-[14px] border bg-surface
@@ -158,6 +159,7 @@
                     <div class="flex items-center gap-2">
                       <Layers size={14} class="shrink-0 text-mute" />
                       <span class="tabular">{details.enabledCount} of {details.modCount} mods enabled</span>
+                      {#if updates}<span class="font-medium text-ember">{updates} {updates === 1 ? "update" : "updates"}</span>{/if}
                     </div>
                     <div class="flex items-center gap-2">
                       <Clock3 size={14} class="shrink-0 text-mute" />

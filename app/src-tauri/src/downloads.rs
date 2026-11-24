@@ -35,6 +35,14 @@ pub struct DlMeta {
     pub collection: Option<CollectionTag>,
     /// Install as soon as it finishes (single downloads; collections drive their own installs).
     pub auto_install: bool,
+    #[serde(default)]
+    pub mod_update: bool,
+}
+
+pub enum DownloadPurpose {
+    Install,
+    Collection(CollectionTag),
+    Update(GameId),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,6 +88,7 @@ pub struct Downloads {
     manager: DownloadManager,
     book: Mutex<Book>,
     file: PathBuf,
+    changed: tokio::sync::Notify,
 }
 
 fn view(r: &Record) -> DownloadView {
@@ -101,6 +110,7 @@ fn view(r: &Record) -> DownloadView {
         path: r.path.as_ref().map(|p| p.display().to_string()),
         nexus: r.meta.as_ref().map(|m| NexusLinkView { domain: m.domain.clone(), mod_id: m.mod_id, file_id: Some(m.file_id) }),
         installed: r.installed,
+        mod_update: r.meta.as_ref().is_some_and(|m| m.mod_update),
     }
 }
 
@@ -126,7 +136,7 @@ impl Downloads {
                 r.error = Some("The downloaded file is missing.".into());
             }
         }
-        Self { manager: DownloadManager::new(client, 3), book: Mutex::new(book), file }
+        Self { manager: DownloadManager::new(client, 3), book: Mutex::new(book), file, changed: Default::default() }
     }
 
     fn save(&self, book: &Book) {
@@ -166,8 +176,8 @@ impl Downloads {
         if let Some(n) = &file_name {
             req = req.hint(n.clone());
         }
-        let mgr_id = self.manager.enqueue(req);
         let mut book = lock(&self.book);
+        let mgr_id = self.manager.enqueue(req);
         book.next_id += 1;
         let id = book.next_id;
         let rec = Record {
@@ -281,6 +291,24 @@ impl Downloads {
                     }
                 }
             }
+            dl.changed.notify_waiters();
+        }
+    }
+
+    pub async fn wait_for_archive(&self, id: u64) -> CmdResult<()> {
+        loop {
+            let changed = self.changed.notified();
+            {
+                let book = lock(&self.book);
+                let rec = book.items.get(&id).ok_or_else(|| CmdError::user("The download was removed."))?;
+                match rec.state {
+                    RecState::Completed => return Ok(()),
+                    RecState::Cancelled => return Err(CmdError::user("The download was cancelled.")),
+                    RecState::Failed => return Err(CmdError::user("The download didn't finish. Try updating again.")),
+                    _ => {}
+                }
+            }
+            changed.await;
         }
     }
 }
@@ -321,11 +349,17 @@ pub fn install_meta(meta: &DlMeta, fallback_name: &str, download: u64) -> Instal
         archive_md5: None,
         // Only the archive name is known when Nexus details weren't fetched.
         name_is_guess: meta.mod_name.is_none(),
+        ..Default::default()
     }
 }
 
 /// Installs a completed download.
 pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
+    let (path, meta) = archive_for_install(ctx, id)?;
+    crate::install::install(ctx.clone(), path, meta, unattended).await
+}
+
+pub fn archive_for_install(ctx: &Ctx, id: u64) -> CmdResult<(PathBuf, InstallMeta)> {
     let rec = {
         let dl = ctx.app.state::<Downloads>();
         let book = lock(&dl.book);
@@ -346,7 +380,7 @@ pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdRe
         }
     };
     meta.archive_md5 = rec.md5.clone();
-    crate::install::install(ctx.clone(), path, meta, unattended).await
+    Ok((path, meta))
 }
 
 /// The newest finished download of exactly this Nexus file whose archive is
@@ -390,7 +424,7 @@ pub fn mark_installed(ctx: &Ctx, id: u64) {
 
 /// Handles a Mod Manager Download (nxm) link: resolves real URLs and starts.
 pub async fn start_nxm(ctx: Ctx, link: NxmLink) -> CmdResult<u64> {
-    start_nexus_file(&ctx, &link.domain, link.mod_id, link.file_id, link.key.as_ref(), None, true).await
+    start_nexus_file(&ctx, &link.domain, link.mod_id, link.file_id, link.key.as_ref(), DownloadPurpose::Install).await
 }
 
 /// Starts downloading one Nexus file. `key` comes from an nxm link (free
@@ -401,15 +435,15 @@ pub async fn start_nexus_file(
     mod_id: u64,
     file_id: u64,
     key: Option<&hearth_nexus::NxmKey>,
-    collection: Option<CollectionTag>,
-    auto_install: bool,
+    purpose: DownloadPurpose,
 ) -> CmdResult<u64> {
-    let game = ctx
-        .games
-        .iter()
-        .find(|g| g.nexus_domain.eq_ignore_ascii_case(domain))
-        .ok_or_else(|| CmdError::user(format!("Hearth doesn't support the game \"{domain}\" yet.")))?
-        .clone();
+    let game = match &purpose {
+        DownloadPurpose::Update(game) => ctx.game_def(game)?,
+        _ => ctx.games.iter()
+            .find(|g| g.nexus_domain.eq_ignore_ascii_case(domain))
+            .ok_or_else(|| CmdError::user(format!("Hearth doesn't support the game \"{domain}\" yet.")))?
+            .clone(),
+    };
     if ctx.store().install(&game.id)?.is_none() {
         return Err(CmdError::user(format!("Set up {} in Settings before downloading its mods.", game.name)));
     }
@@ -434,8 +468,12 @@ pub async fn start_nexus_file(
         mod_name: info.as_ref().map(|i| i.name.clone()),
         version: file.as_ref().and_then(|f| f.version.clone()).or_else(|| info.as_ref().and_then(|i| i.version.clone())),
         author: info.as_ref().and_then(|i| i.author.clone()),
-        collection,
-        auto_install,
+        auto_install: matches!(purpose, DownloadPurpose::Install),
+        mod_update: matches!(purpose, DownloadPurpose::Update(_)),
+        collection: match purpose {
+            DownloadPurpose::Collection(tag) => Some(tag),
+            _ => None,
+        },
     };
     let dest = ctx.paths.downloads(&game.id);
     std::fs::create_dir_all(&dest)?;
@@ -485,7 +523,14 @@ pub async fn resume_download(ctx: State<'_, Ctx>, dl: State<'_, Downloads>, id: 
             "Free accounts need a fresh click: use \"Mod Manager Download\" on the file's Nexus Mods page.",
         ));
     }
-    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, meta.collection.clone(), meta.auto_install).await?;
+    if meta.mod_update {
+        return Err(CmdError::user("Start this update again from the Mods page."));
+    }
+    let purpose = match meta.collection {
+        Some(tag) => DownloadPurpose::Collection(tag),
+        None => DownloadPurpose::Install,
+    };
+    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, purpose).await?;
     let mut book = lock(&dl.book);
     book.items.remove(&id);
     dl.save(&book);
@@ -513,6 +558,7 @@ pub fn remove_download(dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
             }
     }
     dl.save(&book);
+    dl.changed.notify_waiters();
     Ok(())
 }
 
@@ -558,5 +604,9 @@ pub fn clear_installed_downloads(dl: State<'_, Downloads>) -> CmdResult<ClearedD
 
 #[tauri::command]
 pub async fn install_download(ctx: State<'_, Ctx>, id: u64) -> CmdResult<crate::dto::InstallOutcome> {
+    let dl = ctx.app.state::<Downloads>();
+    if lock(&dl.book).items.get(&id).and_then(|r| r.meta.as_ref()).is_some_and(|m| m.mod_update) {
+        return Err(CmdError::user("Install this update from the Mods page."));
+    }
     install_record(ctx.inner(), id, Unattended::No).await
 }

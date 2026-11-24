@@ -153,15 +153,19 @@
         <X size={15} />
       </button>
     </div>
-  {:else if app.browserGuide}
-    {@const g = app.browserGuide}
+  {:else if app.modUpdateGuide ?? app.browserGuide}
+    {@const g = (app.modUpdateGuide ?? app.browserGuide)!}
     <div class="flex shrink-0 items-center gap-3 border-b border-info/30 bg-info-lo px-4 py-2.5">
       <MousePointerClick size={17} class="shrink-0 text-info" />
       <div class="min-w-0 flex-1 text-[12.5px]">
-        <span class="font-semibold text-fg">Collection download {g.index} of {g.count}: {g.modName}.</span>
+        <span class="font-semibold text-fg">{g.kind === "update" ? "Mod update" : "Collection download"} {g.index} of {g.count}: {g.modName}.</span>
         <span class="text-dim">Click <b>Slow download</b> (or <b>Mod Manager Download</b>) below. Hearth continues automatically.</span>
       </div>
-      <button class="btn btn-ghost h-7 text-[12px]" onclick={() => (app.view = "collections")}>View progress</button>
+      {#if g.kind === "update"}
+        <button class="btn btn-ghost h-7 text-[12px]" onclick={() => api.cancelModUpdateGuide()}>Cancel</button>
+      {:else}
+        <button class="btn btn-ghost h-7 text-[12px]" onclick={() => (app.view = "collections")}>View progress</button>
+      {/if}
     </div>
   {:else if latestToast}
     <!-- Toasts are hidden under the native page, so mirror the latest one here. -->

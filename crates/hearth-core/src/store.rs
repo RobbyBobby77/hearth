@@ -9,9 +9,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_1: &str = r#"
+BEGIN;
 CREATE TABLE game_installs (
     game        TEXT PRIMARY KEY,
     path        TEXT NOT NULL,
@@ -48,6 +49,25 @@ CREATE TABLE settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+PRAGMA user_version = 1;
+COMMIT;
+"#;
+
+const MIGRATION_2: &str = r#"
+BEGIN;
+CREATE TABLE mod_update_checks (
+    mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+    installed_file_id INTEGER NOT NULL,
+    checked_at INTEGER NOT NULL,
+    file_id INTEGER,
+    version TEXT
+);
+CREATE TABLE mod_fomod_choices (
+    mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+    choices TEXT NOT NULL
+);
+PRAGMA user_version = 2;
+COMMIT;
 "#;
 
 /// A game install the user manages.
@@ -75,6 +95,14 @@ pub struct NewMod {
     pub installed_at: i64,
 }
 
+#[derive(Debug, Clone)]
+pub struct ModUpdateCheck {
+    pub installed_file_id: u64,
+    pub checked_at: u64,
+    pub file_id: Option<u64>,
+    pub version: Option<String>,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -99,7 +127,9 @@ impl Store {
         if version < 1 {
             conn.execute_batch(MIGRATION_1)?;
         }
-        conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(MIGRATION_2)?;
+        }
         Ok(Self { conn })
     }
 
@@ -235,6 +265,64 @@ impl Store {
         let mut stmt = self.conn.prepare(&format!("{MOD_SELECT} WHERE game = ?1 ORDER BY name"))?;
         let rows = stmt.query_map([game.as_str()], map_mod_row)?;
         rows.map(|r| finish_mod_row(r?)).collect()
+    }
+
+    pub fn mod_update_check(&self, id: ModId) -> Result<Option<ModUpdateCheck>> {
+        Ok(self.conn.query_row(
+            "SELECT installed_file_id, checked_at, file_id, version FROM mod_update_checks WHERE mod_id = ?1",
+            [id],
+            |r| Ok(ModUpdateCheck {
+                installed_file_id: r.get(0)?,
+                checked_at: r.get(1)?,
+                file_id: r.get(2)?,
+                version: r.get(3)?,
+            }),
+        ).optional()?)
+    }
+
+    pub fn save_mod_update_check(&self, id: ModId, check: &ModUpdateCheck) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mod_update_checks (mod_id, installed_file_id, checked_at, file_id, version)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(mod_id) DO UPDATE SET installed_file_id = excluded.installed_file_id,
+                 checked_at = excluded.checked_at, file_id = excluded.file_id, version = excluded.version",
+            params![id, check.installed_file_id, check.checked_at, check.file_id, check.version],
+        )?;
+        Ok(())
+    }
+
+    pub fn fomod_choices<T: for<'de> Deserialize<'de>>(&self, id: ModId) -> Result<Option<T>> {
+        let choices: Option<String> = self.conn.query_row(
+            "SELECT choices FROM mod_fomod_choices WHERE mod_id = ?1", [id], |r| r.get(0),
+        ).optional()?;
+        Ok(choices.as_deref().map(serde_json::from_str).transpose()?)
+    }
+
+    pub fn save_fomod_choices<T: Serialize>(&self, id: ModId, choices: Option<&T>) -> Result<()> {
+        if let Some(choices) = choices {
+            self.conn.execute(
+                "INSERT INTO mod_fomod_choices (mod_id, choices) VALUES (?1, ?2)
+                 ON CONFLICT(mod_id) DO UPDATE SET choices = excluded.choices",
+                params![id, serde_json::to_string(choices)?],
+            )?;
+        } else {
+            self.conn.execute("DELETE FROM mod_fomod_choices WHERE mod_id = ?1", [id])?;
+        }
+        Ok(())
+    }
+
+    pub fn replace_mod<T: Serialize>(&self, m: &ModRecord, choices: Option<&T>) -> Result<()> {
+        let transaction = self.conn.unchecked_transaction()?;
+        self.update_mod(m)?;
+        self.save_fomod_choices(m.id, choices)?;
+        if let Some(ModSource::Nexus(nexus)) = &m.source {
+            self.conn.execute(
+                "UPDATE mod_update_checks SET installed_file_id = file_id, file_id = NULL, version = NULL
+                 WHERE mod_id = ?1 AND file_id = ?2",
+                params![m.id, nexus.file_id],
+            )?;
+        }
+        Ok(transaction.commit()?)
     }
 
     pub fn mod_counts(&self, game: &GameId, profile: Option<ProfileId>) -> Result<(u64, u64)> {
