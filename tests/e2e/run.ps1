@@ -33,11 +33,10 @@ function Start-App {
 `$env:LOCALAPPDATA = '$Fixture\localappdata'
 `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
 `$env:HEARTH_NEXUS_API_BASE = 'http://127.0.0.1:9444/v1'
-`$env:HEARTH_KEYRING_SERVICE = 'Hearth E2E Test'
 Set-Location '$Repo\app'
 # Own identifier: the test build never hands its links to (or shares the
 # single-instance lock with) a Hearth the user has open.
-npx tauri dev --no-watch --config '$ConfigPath'
+npx.cmd tauri dev --no-watch --config '$ConfigPath'
 "@
   $log = Join-Path $Root "app.log"
   Start-Process powershell -ArgumentList "-NoProfile", "-Command", $cmd -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
@@ -61,6 +60,7 @@ function Stop-Tree($p) {
 $failed = 0
 foreach ($suite in $Suites) {
   $name = $suite -replace '\.mjs$', ''
+  $env:HEARTH_KEYRING_SERVICE = "Hearth E2E $name $([guid]::NewGuid())"
   Write-Host "===== $name" -ForegroundColor Cyan
   Reset-Sandbox
   $mock = Start-Process node -ArgumentList "`"$Here\mock-nexus.mjs`"", "`"$Fixture\nexusfiles`"", "9444" -WindowStyle Hidden -PassThru

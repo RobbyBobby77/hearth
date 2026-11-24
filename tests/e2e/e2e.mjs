@@ -2,10 +2,13 @@
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
 import { chromium } from "playwright-core";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
-const [fixture, shots] = process.argv.slice(2);
+const [fixture, shots, appExe] = process.argv.slice(2);
+const mock = "http://127.0.0.1:9444";
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -176,6 +179,83 @@ check(await page.getByText("Addon.esp needs MissingMaster.esp").first().isVisibl
 check(!(await page.locator("footer").innerText()).includes("Healthy"), "status bar doesn't claim the setup is healthy");
 await hearth(() => (window.__hearth.healthOpen = false));
 
+// Install through the Nexus path so Hearth knows the exact installed file IDs.
+await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
+for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
+  await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
+    env: {
+      ...process.env,
+      HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
+      LOCALAPPDATA: path.join(fixture, "localappdata"),
+      HEARTH_NEXUS_API_BASE: `${mock}/v1`,
+    },
+    timeout: 20000,
+  });
+  if (fileId === 51) {
+    await page.getByText("Frost", { exact: true }).click();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+  }
+  await page.waitForFunction((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id), fileId);
+  await waitIdle();
+}
+const updateMods = () => hearth(() => window.__hearth.mods
+  .filter((m) => [4444, 5555].includes(m.nexus?.modId))
+  .map(({ id, enabled, priority, version, nexus }) => ({ id, enabled, priority, version, fileId: nexus.fileId })));
+await hearth(() => {
+  const lanterns = window.__hearth.mods.find((m) => m.nexus?.fileId === 51);
+  return window.__hearth.setEnabled(lanterns, false);
+});
+await waitIdle();
+const before = await updateMods();
+await nav.getByRole("button", { name: "Mods", exact: true }).click();
+const checkUpdates = async () => {
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
+};
+await checkUpdates();
+await page.getByRole("tab", { name: "Updates (0)" }).waitFor();
+const filesRoute = "/v1/games/skyrimspecialedition/mods/4444/files.json";
+const feedRoute = "/v1/games/skyrimspecialedition/mods/updated.json";
+const beforeCheck = await fetch(`${mock}/__requests`).then((r) => r.json());
+await checkUpdates();
+const afterCheck = await fetch(`${mock}/__requests`).then((r) => r.json());
+check(afterCheck[filesRoute] === beforeCheck[filesRoute] && afterCheck[feedRoute] > (beforeCheck[feedRoute] ?? 0),
+  "warm checks use the recent-update feed and skip unchanged mods' files");
+
+await fetch(`${mock}/__set?updates=1`);
+await checkUpdates();
+await page.getByRole("button", { name: "Update Woven Banners" }).waitFor();
+const updatesTab = page.getByRole("tab", { name: "Updates (2)" });
+check(await updatesTab.isVisible(), "the Mods list shows two available Nexus updates");
+await shot("08-mod-updates");
+await updatesTab.click();
+check(await page.getByRole("option").count() === 2, "the Updates filter shows only mods with an update");
+await shot("08b-mod-updates-filtered");
+await fetch(`${mock}/__set?broken=1`);
+await page.getByRole("button", { name: "Update Woven Banners" }).click();
+await page.getByText("Couldn't update Woven Banners", { exact: true }).waitFor();
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "old banner"
+  && JSON.stringify(await updateMods()) === JSON.stringify(before), "an invalid update archive leaves the previous version installed and deployed");
+await fetch(`${mock}/__set?broken=0`);
+await page.getByRole("button", { name: "Update all", exact: true }).click();
+await page.waitForFunction(() => [42, 52].every((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id))
+  && !window.__hearth.modUpdateRunning);
+const after = await updateMods();
+check(after.length === 2 && before.every((old) => after.some((updated) =>
+  old.id === updated.id && old.priority === updated.priority && old.enabled === updated.enabled)),
+  "premium updates replace installed rows and preserve enabled state and priority");
+check(after.some((m) => m.version === "1.3") && after.some((m) => m.version === "2.1"), "replacement versions are shown");
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "new banner"
+  && read(path.join(data, "textures", "banners", "trim.dds")) === "new trim"
+  && read(path.join(data, "textures", "banners", "retired.dds")) === null, "deployment replaces changed files, adds new files, and removes obsolete files");
+check(read(path.join(data, "textures", "lanterns", "glass.dds")) === null, "the disabled replacement stays undeployed");
+await hearth(() => {
+  const lanterns = window.__hearth.mods.find((m) => m.nexus?.fileId === 52);
+  return window.__hearth.setEnabled(lanterns, true);
+});
+await waitIdle();
+check(read(path.join(data, "textures", "lanterns", "glass.dds")) === "new frost glass", "the FOMOD update reuses the named choice after its position changes");
+
 // 10. Purge restores the original game folder.
 await hearth(() => (window.__hearth.view = "settings"));
 await settle(300);
@@ -189,6 +269,7 @@ check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed
 const leftovers = fs.readdirSync(data).sort();
 check(JSON.stringify(leftovers) === JSON.stringify(["Dawnguard.esm", "Dragonborn.esm", "HearthFires.esm", "Skyrim.esm", "Update.esm", "textures"].sort()), `Data folder back to original contents (${leftovers})`);
 await shot("07-settings");
+await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_logout"));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
 await browser.close();
