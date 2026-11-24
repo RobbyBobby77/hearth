@@ -4,6 +4,8 @@ mod extenders;
 mod plugin_header;
 mod red_engine;
 mod starfield;
+mod stardew;
+mod witcher;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, DirEntry};
@@ -189,6 +191,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     if input.game.family == GameFamily::RedEngine {
         red_engine::check(input, &mut issues);
     }
+    if input.game.id.as_str() == "stardewvalley" {
+        stardew::check_mod(input, &mut issues);
+    }
     if input.game.family == GameFamily::Bethesda {
         let plugins: Vec<_> = entries
             .iter()
@@ -372,6 +377,9 @@ fn missing_master_issue(plugin: &str, missing: &[&str], severity: Severity) -> I
 
 /// Check active plugins and the script extender after deployment.
 pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
+    if input.game.id.as_str() == "witcher3" {
+        return witcher::check_setup(input.game_root);
+    }
     if input.game.family != GameFamily::Bethesda {
         return Vec::new();
     }

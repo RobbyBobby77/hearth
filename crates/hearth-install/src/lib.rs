@@ -3,6 +3,7 @@
 mod archive;
 mod baldurs_gate_3;
 pub mod fomod;
+mod generic;
 mod paths;
 mod red_engine;
 mod simple;

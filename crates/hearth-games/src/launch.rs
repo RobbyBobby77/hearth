@@ -54,9 +54,18 @@ pub fn launch_for_store(
         return spawn(&explorer, Command::new(&explorer).arg(target));
     }
     let use_script_extender = use_script_extender
-        && !(store == GameStore::Xbox && matches!(def.id.as_str(), "fallout3" | "starfield" | "stardewvalley"));
+        && !(store == GameStore::Xbox
+            && matches!(def.id.as_str(), "fallout3" | "starfield" | "stardewvalley"));
     let executable = launch_executable(def, install, use_script_extender)?;
-    spawn(&executable, Command::new(&executable).current_dir(install))
+    let mut command = Command::new(&executable);
+    command.current_dir(install);
+    if store == GameStore::Steam
+        && matches!(def.id.as_str(), "stardewvalley" | "baldursgate3")
+        && let Some(id) = def.store_ids.steam.first()
+    {
+        command.env("SteamAppId", id.to_string());
+    }
+    spawn(&executable, &mut command)
 }
 
 fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
@@ -84,7 +93,7 @@ fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<Strin
                 "com.epicgames.launcher://apps/{id}?action=launch&silent=true"
             ))
         }
-        ("fallout3" | "starfield", GameStore::Xbox) => {
+        ("fallout3" | "starfield" | "stardewvalley", GameStore::Xbox) => {
             use std::os::windows::process::CommandExt;
             // The apps use the Game entry in their registered package. Query
             // Windows for the publisher suffix rather than hardcoding it.
@@ -110,17 +119,30 @@ fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<Strin
 
 #[cfg(windows)]
 fn registered_game_app<'a>(packages: &[String], app_ids: &'a str) -> Option<&'a str> {
-    app_ids.lines().map(str::trim).find(|line| {
-        let Some((family, entry)) = line.split_once('!') else {
-            return false;
-        };
-        let Some((package, publisher)) = family.rsplit_once('_') else {
-            return false;
-        };
-        entry.eq_ignore_ascii_case("Game")
-            && publisher.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            && packages.iter().any(|id| id.eq_ignore_ascii_case(package))
-    })
+    let mut matches = app_ids
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            let Some((family, entry)) = line.split_once('!') else {
+                return false;
+            };
+            let Some((package, publisher)) = family.rsplit_once('_') else {
+                return false;
+            };
+            !entry.is_empty()
+                && !publisher.is_empty()
+                && publisher.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                && packages.iter().any(|id| id.eq_ignore_ascii_case(package))
+        })
+        .peekable();
+    let first = matches.peek().copied()?;
+    if let Some(game) = matches.clone().find(|line| {
+        line.rsplit_once('!')
+            .is_some_and(|(_, entry)| entry.eq_ignore_ascii_case("Game"))
+    }) {
+        return Some(game);
+    }
+    matches.nth(1).is_none().then_some(first)
 }
 
 pub(crate) fn launch_executable(

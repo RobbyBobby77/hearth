@@ -66,7 +66,7 @@ impl AppCtx {
             store: Mutex::new(store),
             games: hearth_games::builtin_games()
                 .into_iter()
-                .filter(|game| !matches!(game.id.as_str(), "stardewvalley" | "witcher3"))
+                .filter(|game| game.id.as_str() != "witcher3")
                 .collect(),
             detected: Mutex::new(Vec::new()),
             installs: Mutex::new(HashMap::new()),

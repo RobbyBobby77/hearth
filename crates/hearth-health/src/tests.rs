@@ -19,6 +19,12 @@ pub(super) fn game(id: &str) -> GameDef {
         "oblivion" => ("Oblivion", "oblivion", "Oblivion.exe", "obse_loader.exe"),
         "starfield" => ("Starfield", "starfield", "Starfield.exe", "sfse_loader.exe"),
         "skyrim" => ("Skyrim", "skyrim", "TESV.exe", "skse_loader.exe"),
+        "stardewvalley" => (
+            "Stardew Valley",
+            "stardewvalley",
+            "Stardew Valley.exe",
+            "StardewModdingAPI.exe",
+        ),
         "falloutnv" => (
             "Fallout: New Vegas",
             "newvegas",
@@ -31,10 +37,18 @@ pub(super) fn game(id: &str) -> GameDef {
         id: GameId::new(id),
         name: name.into(),
         nexus_domain: nexus_domain.into(),
-        family: GameFamily::Bethesda,
+        family: if id == "stardewvalley" {
+            GameFamily::Generic
+        } else {
+            GameFamily::Bethesda
+        },
         store_ids: StoreIds::default(),
         executable: executable.into(),
-        mod_dir: "Data".into(),
+        mod_dir: if id == "stardewvalley" {
+            "Mods".into()
+        } else {
+            "Data".into()
+        },
         script_extender: Some(extender.into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -59,6 +73,49 @@ fn fallout_3_fose_plugins_link_to_fose_until_the_loader_is_present() {
             .iter()
             .any(|issue| issue.code == "script-extender-missing")
     );
+}
+
+#[test]
+fn stardew_checks_content_pack_parents_and_required_dependencies() {
+    let fixture = Fixture::new("stardewvalley");
+    write(
+        &fixture.staging,
+        "[CP] Example/manifest.json",
+        r#"{
+        // This pack has an optional feature and a required content API.
+        "UniqueID": "Author.Example",
+        "Name": "Example Pack",
+        "ContentPackFor": {"UniqueID": "Pathoschild.ContentPatcher"},
+        "Dependencies": [
+            {"UniqueID": "Example.Optional", "IsRequired": false},
+            {"UniqueID": "Example.Required"},
+        ],
+    }"#,
+    );
+    write(
+        &fixture.game_root,
+        "Mods/Required/manifest.json",
+        r#"{"UniqueID": "example.required"}"#,
+    );
+    let issues = check_mod(&fixture.check_mod());
+    for id in [2400, 1915] {
+        assert!(issues.iter().any(|i| matches!(&i.fix, Some(Fix::OpenNexusMod { domain, mod_id, .. }) if domain == "stardewvalley" && *mod_id == id)));
+    }
+    assert_eq!(issues.len(), 2);
+    write(&fixture.game_root, "StardewModdingAPI.exe", "smapi");
+    write(
+        &fixture.game_root,
+        "Mods/ContentPatcher/manifest.json",
+        r#"{"UniqueID": "Pathoschild.ContentPatcher"}"#,
+    );
+    assert!(check_mod(&fixture.check_mod()).is_empty());
+    let input = ModCheck {
+        store: GameStore::Xbox,
+        ..fixture.check_mod()
+    };
+    assert_eq!(codes(&check_mod(&input)), ["smapi-xbox-setup"]);
+    write(&fixture.game_root, "Stardew Valley.exe", "smapi");
+    assert!(check_mod(&input).is_empty());
 }
 
 #[test]
