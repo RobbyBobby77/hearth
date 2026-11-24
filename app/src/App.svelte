@@ -2,6 +2,7 @@
   import { CircleCheck, LoaderCircle, PackagePlus, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { isTauri } from "./lib/api";
+  import Modal from "./lib/components/Modal.svelte";
   import Progress from "./lib/components/Progress.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -123,6 +124,24 @@
     </div>
   </div>
 {/if}
+
+<Modal open={app.collectionUpdate !== null} onclose={() => (app.collectionUpdate = null)} label="Update a collection mod" width="460px">
+  {#if app.collectionUpdate?.update.collection}
+    {@const { name, update } = app.collectionUpdate}
+    {@const collection = app.collectionUpdate.update.collection}
+    <div class="p-5">
+      <h2 class="font-display text-[16px] font-semibold">Update a collection mod?</h2>
+      <p class="mt-2 text-dim">
+        {collection.name === "a collection" ? "A collection" : collection.name} was tested with {collection.testedVersion ?? "the version selected for the collection"}.
+        Updating {name} to {update.version ?? "the newer version"} may break the collection.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button class="btn btn-ghost" onclick={() => (app.collectionUpdate = null)}>Cancel</button>
+        <button class="btn btn-primary" disabled={app.modUpdateRunning} onclick={() => app.confirmCollectionUpdate()}>Update anyway</button>
+      </div>
+    </div>
+  {/if}
+</Modal>
 
 <FomodWizard />
 <HealthPanel />

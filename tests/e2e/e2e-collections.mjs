@@ -1,6 +1,6 @@
 // Collection install e2e against the mock Nexus server.
 // Usage: node e2e-collections.mjs <fixture dir> <screenshot dir> <hearth-app.exe> <app pid>
-import { chromium } from "playwright-core";
+import { connectDesktop, debuggerUrl } from "./desktop.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,7 +21,6 @@ const check = (ok, what) => {
 };
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
-const debuggerUrl = "http://127.0.0.1:9333";
 const checkpoint = path.join(fixture, "hearth-data", "collections.json");
 const cache = path.join(fixture, "hearth-data", "tmp", "collections", "testcol-1");
 const sandboxEnv = {
@@ -41,10 +40,7 @@ process.once("exit", () => {
 async function connect() {
   await waitUntil(async () => (await fetch(`${debuggerUrl}/json/list`).then((r) => r.json()))
     .some((target) => target.url.includes("localhost:5199")), "main webview");
-  browser = await chromium.connectOverCDP(debuggerUrl);
-  page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-  page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
-  await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30000 });
+  ({ browser, page } = await connectDesktop());
 }
 
 async function waitUntil(pred, what) {
@@ -248,6 +244,49 @@ await waitFor((s) => s.session === toCancel && s.stage === "cancelled", "the can
 await waitUntil(() => JSON.parse(fs.readFileSync(checkpoint, "utf8"))[toCancel]?.stage === "cancelled", "cancellation to persist");
 check(await page.getByRole("button", { name: "Resume", exact: true }).count() === 0, "Cancel removes the paused install from the active list");
 check(await hearth(() => window.__hearth.mods.some((m) => m.name === "Better Armor")), "cancelling a paused session keeps installed mods");
+
+// ---------- Collection updates require an explicit override ----------
+await fetch(`${MOCK}/__set?premium=1`);
+st = await invoke("nexus_set_api_key", { key: "test-key" });
+await hearth((s) => (window.__hearth.state = s), st);
+await sendNxm("nxm://skyrimspecialedition/mods/4444/files/41");
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 41)
+  && !window.__hearth.deployDirty && !window.__hearth.deploying);
+await fetch(`${MOCK}/__set?updates=1&collectionUpdate=1`);
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("button", { name: "Check for updates" }).click();
+await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
+const updatesTab = page.getByRole("tab", { name: "Updates (1)" });
+await updatesTab.click();
+const newerArmor = page.getByRole("button", { name: "Newer version for Better Armor" });
+check(await newerArmor.isVisible() && await page.getByText("In collections", { exact: true }).isVisible(),
+  "Updates groups the collection mod under In collections");
+check(await newerArmor.getAttribute("title") === "Installed by Test Collection; it was tested with 1.0",
+  "the collection update tooltip names the collection and tested version");
+check(await page.getByTitle("1 mod update", { exact: true }).isVisible(), "the Mods badge counts only the normal update");
+await hearth(() => (window.__hearth.view = "games"));
+await page.getByText("1 update", { exact: true }).waitFor();
+check(await page.getByText("2 updates", { exact: true }).count() === 0, "the Games tile counts only the normal update");
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("button", { name: "Update all", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 42)
+  && !window.__hearth.modUpdateRunning);
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "new banner", "Update all replaces the normal mod");
+check(await hearth(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 11))
+  && !(await downloadedFiles())["Better Armor 1.1.zip"], "Update all leaves the collection mod at its tested version");
+await newerArmor.click();
+const confirmation = page.getByRole("dialog", { name: "Update a collection mod" });
+const warning = "Test Collection was tested with 1.0. Updating Better Armor to 1.1 may break the collection.";
+check(await confirmation.getByText(warning, { exact: true }).isVisible()
+  && await hearth(() => window.__hearth.modalOpen), "the collection confirmation names both versions and activates modal handling");
+await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+check(!(await confirmation.isVisible()) && !(await downloadedFiles())["Better Armor 1.1.zip"],
+  "Cancel closes the confirmation without downloading the update");
+await newerArmor.click();
+await confirmation.getByRole("button", { name: "Update anyway", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 12)
+  && !window.__hearth.modUpdateRunning);
+check(read(path.join(data, "textures", "armor", "iron.dds")) === "updated iron", "Update anyway replaces the collection mod");
 
 await invoke("nexus_logout", {}); // removes the test key from the credential store
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");

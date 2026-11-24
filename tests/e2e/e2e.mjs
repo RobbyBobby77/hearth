@@ -1,7 +1,7 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
-import { chromium } from "playwright-core";
+import { connectDesktop } from "./desktop.mjs";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,9 +22,7 @@ const check = (ok, what) => {
 };
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
+const { browser, page } = await connectDesktop();
 const shot = async (name) => page.screenshot({
   path: path.join(shots, `${name}.png`),
   mask: [page.getByText(/[a-z]:[\\/]/i)],
@@ -41,7 +39,6 @@ const waitIdle = async () => {
   throw new Error("deploy never settled");
 };
 
-await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30000 });
 await settle(400);
 await shot("01-welcome");
 

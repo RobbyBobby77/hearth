@@ -13,12 +13,13 @@ const DOMAIN = "skyrimspecialedition";
 let premium = true;
 let releasedAt = null;
 let brokenUpdate = false;
+let collectionUpdate = false;
 const requests = new Map();
 const downloads = {};
 
 // modId -> { name, author, files: { fileId: archive file name } }
 const MODS = {
-  1234: { name: "Better Armor", author: "Armorer", version: "1.0", files: { 11: "Better Armor-1234-1-0-1700000000.zip" } },
+  1234: { name: "Better Armor", author: "Armorer", version: "1.0", files: { 11: "Better Armor-1234-1-0-1700000000.zip" }, successor: [12, "Better Armor 1.1.zip", "1.1"] },
   2222: { name: "Lighting Overhaul", author: "Tester", version: "2.0", files: { 22: "Lighting FOMOD.zip" } },
   3333: { name: "Optional Snow", author: "Snowy", version: "1.1", files: { 33: "Optional Snow.zip" } },
 };
@@ -27,7 +28,8 @@ const UPDATE_MODS = {
   5555: { name: "Winter Lanterns", author: "Lighter", version: "2.0", files: { 51: "Winter Lanterns.zip" }, successor: [52, "Winter Lanterns 2.1.zip", "2.1"] },
 };
 const ALL_MODS = { ...MODS, ...UPDATE_MODS };
-const fileFor = (mod, fileId) => releasedAt !== null && Number(fileId) === mod?.successor?.[0]
+const hasSuccessor = (mod) => releasedAt !== null && mod?.successor && (mod !== MODS[1234] || collectionUpdate);
+const fileFor = (mod, fileId) => hasSuccessor(mod) && Number(fileId) === mod.successor[0]
   ? mod.successor[1]
   : mod?.files[fileId];
 const md5 = (f) => crypto.createHash("md5").update(fs.readFileSync(path.join(filesDir, f))).digest("hex");
@@ -77,6 +79,7 @@ const server = http.createServer((req, res) => {
     if (p === "/__set") {
       if (url.searchParams.has("premium")) premium = url.searchParams.get("premium") === "1";
       if (url.searchParams.has("updates")) releasedAt = url.searchParams.get("updates") === "1" ? Math.floor(Date.now() / 1000) : null;
+      if (url.searchParams.has("collectionUpdate")) collectionUpdate = url.searchParams.get("collectionUpdate") === "1";
       if (url.searchParams.has("broken")) brokenUpdate = url.searchParams.get("broken") === "1";
       return json(res, 200, { premium, releasedAt });
     }
@@ -97,7 +100,7 @@ const server = http.createServer((req, res) => {
     }
     let m;
     if (p === `/v1/games/${DOMAIN}/mods/updated.json`) {
-      return json(res, 200, releasedAt === null ? [] : Object.keys(UPDATE_MODS).map((id) => ({
+      return json(res, 200, releasedAt === null ? [] : Object.keys(ALL_MODS).filter((id) => hasSuccessor(ALL_MODS[id])).map((id) => ({
         mod_id: Number(id), latest_file_update: releasedAt, latest_mod_activity: releasedAt,
       })));
     }
@@ -118,7 +121,7 @@ const server = http.createServer((req, res) => {
       const mod = ALL_MODS[m[1]];
       if (!mod) return json(res, 404, { message: "Mod not found" });
       const ids = Object.keys(mod.files);
-      if (releasedAt !== null && mod.successor) ids.push(mod.successor[0]);
+      if (hasSuccessor(mod)) ids.push(mod.successor[0]);
       const file_updates = releasedAt !== null && m[1] === "4444"
         ? [{ old_file_id: 41, new_file_id: 42, uploaded_timestamp: releasedAt }]
         : [];

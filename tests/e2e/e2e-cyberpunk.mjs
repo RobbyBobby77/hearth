@@ -1,6 +1,6 @@
 // Cyberpunk 2077 e2e: mod-type placement, framework health checks, purge.
 // Usage: node e2e-cyberpunk.mjs <fixture dir> <screenshot dir>
-import { chromium } from "playwright-core";
+import { connectDesktop } from "./desktop.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -20,9 +20,7 @@ const listAll = (dir, base = dir) =>
     e.isDirectory() ? listAll(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name)).replaceAll("\\", "/")],
   );
 
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
+const { browser, page } = await connectDesktop();
 const shot = (name) => page.screenshot({
   path: path.join(shots, `${name}.png`),
   mask: [page.getByText(/[a-z]:[\\/]/i)],
@@ -45,7 +43,6 @@ const install = async (file) => {
 };
 const health = () => hearth(() => window.__hearth.health.map((i) => `${i.severity}: ${i.title}`));
 
-await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30000 });
 await hearth((p) => window.__hearth.manageGame("cyberpunk2077", p), game);
 await settle();
 const g = await hearth(() => window.__hearth.game);

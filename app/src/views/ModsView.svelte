@@ -32,18 +32,23 @@
     enabled: app.mods.filter((m) => m.enabled).length,
     disabled: app.mods.filter((m) => !m.enabled).length,
     conflicts: app.mods.filter((m) => m.overwrites || m.overwrittenBy).length,
-    updates: app.currentModUpdates.size,
+    updates: app.bulkModUpdateCount,
   });
 
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    return app.mods.filter((m) => {
+    const matching = app.mods.filter((m) => {
       if (filter === "enabled" && !m.enabled) return false;
       if (filter === "disabled" && m.enabled) return false;
       if (filter === "conflicts" && !(m.overwrites || m.overwrittenBy)) return false;
       if (filter === "updates" && !app.currentModUpdates.has(m.id)) return false;
       return !q || m.name.toLowerCase().includes(q) || m.author?.toLowerCase().includes(q);
     });
+    if (filter !== "updates") return matching;
+    return [
+      ...matching.filter((m) => !app.currentModUpdates.get(m.id)?.collection),
+      ...matching.filter((m) => app.currentModUpdates.get(m.id)?.collection),
+    ];
   });
 
   // Reordering only makes sense on the full, unfiltered list: priority is global.
@@ -85,8 +90,10 @@
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const el = e.currentTarget as HTMLElement;
-      const sib = (e.key === "ArrowDown" ? el.nextElementSibling : el.previousElementSibling) as HTMLElement | null;
-      sib?.focus();
+      const sibling = e.key === "ArrowDown" ? "nextElementSibling" : "previousElementSibling";
+      let row = el[sibling];
+      while (row && !row.hasAttribute("data-reorder-row")) row = row[sibling];
+      if (row instanceof HTMLElement) row.focus();
     } else if (e.key === "Delete") {
       removing = mod;
     }
@@ -137,7 +144,7 @@
       </button>
     {/each}
     </div>
-    {#if counts.updates > 1 || app.modUpdateRunning}
+    {#if counts.updates > 0 || app.modUpdateRunning}
       <button class="btn btn-ghost ml-auto h-7 text-ember" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(null)}>
         <ArrowDownToLine size={14} /> {app.modUpdateRunning ? "Updating…" : "Update all"}
       </button>
@@ -168,6 +175,9 @@
         {#each shown as mod, i (mod.id)}
           {@const isDragging = reorder.dragging === mod.id}
           {@const update = app.currentModUpdates.get(mod.id)}
+          {#if filter === "updates" && update?.collection && (i === 0 || !app.currentModUpdates.get(shown[i - 1].id)?.collection)}
+            <div class="border-b border-line bg-panel px-3 py-2 text-[12px] font-semibold text-dim">In collections</div>
+          {/if}
           <div
             id="mod-{mod.id}"
             data-reorder-row
@@ -215,9 +225,15 @@
             </div>
             <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 tabular text-[12.5px] text-dim">
               <span class="truncate">
-                {mod.version ?? "—"}{#if update?.version} <span class="text-ember">→ {update.version}</span>{/if}
+                {mod.version ?? "—"}{#if update?.version} <span class={update.collection ? "text-mute" : "text-ember"}>→ {update.version}</span>{/if}
               </span>
-              {#if update}
+              {#if update?.collection}
+                <button class="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-raised px-1.5 text-[11px] font-semibold text-dim hover:text-fg hover:ring-1 hover:ring-line disabled:opacity-60"
+                  title="Installed by {update.collection.name}; it was tested with {update.collection.testedVersion ?? 'the version selected for the collection'}"
+                  aria-label="Newer version for {mod.name}" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(mod.id)}>
+                  <ArrowDownToLine size={11} /> Newer version
+                </button>
+              {:else if update}
                 <button class="inline-flex h-5 shrink-0 items-center gap-1 rounded-md bg-ember-lo px-1.5 text-[11px] font-semibold text-ember hover:ring-1 hover:ring-ember/50 disabled:opacity-60"
                   aria-label="Update {mod.name}" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(mod.id)}>
                   <ArrowDownToLine size={11} /> Update

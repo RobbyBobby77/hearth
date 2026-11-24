@@ -123,7 +123,9 @@ export interface DownloadView {
 export interface ModUpdate {
   modId: number;
   game: string;
+  fileId: number;
   version: string | null;
+  collection: { name: string; testedVersion: string | null } | null;
 }
 
 export interface DeploySummary {
@@ -307,7 +309,8 @@ export const api = {
   listMods: () => call<ModView[]>("list_mods"),
   listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
   checkModUpdates: () => call<void>("check_mod_updates"),
-  startModUpdates: (modId: number | null) => call<void>("start_mod_updates", { modId }),
+  startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
+    call<void>("start_mod_updates", { modId, confirmedFileId }),
   cancelModUpdateGuide: () => call<void>("cancel_mod_update_guide"),
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),

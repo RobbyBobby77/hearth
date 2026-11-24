@@ -44,6 +44,9 @@ class App {
   checkingModUpdates = $state(false);
   modUpdateRunning = $state(false);
   modUpdateGuide = $state<BrowserGuide | null>(null);
+  collectionUpdate = $state<{ name: string; update: ModUpdate } | null>(null);
+  bulkModUpdates = $derived(this.modUpdates.filter((update) => !update.collection));
+  bulkModUpdateCount = $derived(this.bulkModUpdates.filter((update) => update.game === this.game?.id).length);
   currentModUpdates = $derived(new Map(this.modUpdates
     .filter((update) => update.game === this.game?.id)
     .map((update) => [update.modId, update])));
@@ -76,7 +79,7 @@ class App {
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
-    this.healthOpen || this.menuOpen || this.topBarMenuOpen,
+    this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen,
   );
 
   game: GameView | null = $derived(
@@ -302,8 +305,14 @@ class App {
     try {
       await api.checkModUpdates();
       await this.refreshModUpdates();
-      const count = this.currentModUpdates.size;
-      this.toast("ok", count === 0 ? "Your mods are up to date" : `${count} mod update${count === 1 ? "" : "s"} available`);
+      const count = this.bulkModUpdateCount;
+      const inCollections = this.currentModUpdates.size - count;
+      const detail = inCollections
+        ? `${inCollections} ${inCollections === 1 ? "mod has a newer version" : "mods have newer versions"} in collections.`
+        : undefined;
+      const message = count ? `${count} mod update${count === 1 ? "" : "s"} available`
+        : inCollections ? "Update check complete" : "Your mods are up to date";
+      this.toast("ok", message, detail);
     } catch (error) {
       this.toast("error", errorText(error));
     } finally {
@@ -312,7 +321,21 @@ class App {
   }
 
   async startModUpdates(id: number | null) {
+    const update = id === null ? undefined : this.currentModUpdates.get(id);
+    const mod = update?.collection ? this.mods.find((m) => m.id === id) : undefined;
+    if (mod && update) {
+      this.collectionUpdate = { name: mod.name, update };
+      return;
+    }
     await this.guard("Couldn't start update", () => api.startModUpdates(id));
+  }
+
+  async confirmCollectionUpdate() {
+    const pending = this.collectionUpdate;
+    this.collectionUpdate = null;
+    if (!pending || pending.update.game !== this.game?.id) return;
+    const { modId, fileId } = pending.update;
+    await this.guard("Couldn't start update", () => api.startModUpdates(modId, fileId));
   }
 
   async setEnabled(mod: ModView, enabled: boolean) {

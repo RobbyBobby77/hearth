@@ -150,6 +150,10 @@ def make_collection(out: Path, arch: Path):
     files.mkdir()
     for name in ["Better Armor-1234-1-0-1700000000.zip", "Lighting FOMOD.zip"]:
         shutil.copy(arch / name, files / name)
+    write_zip(files / "Better Armor 1.1.zip", {
+        "BetterArmor.esp": plugin(["Skyrim.esm"]),
+        "textures/armor/iron.dds": b"updated iron",
+    })
     write_zip(files / "Optional Snow.zip", {"textures/snow/snow.dds": b"snow"})
     write_zip(files / "Woven Banners.zip", {
         "textures/banners/banner.dds": b"old banner",

@@ -186,9 +186,9 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
 }));
 
 let modUpdates: ModUpdate[] = [
-  { modId: 2, game: "skyrimse", version: "12" },
-  { modId: 5, game: "skyrimse", version: "1.1" },
-  { modId: 8, game: "skyrimse", version: "8.2" },
+  { modId: 2, game: "skyrimse", fileId: 41001, version: "12", collection: null },
+  { modId: 5, game: "skyrimse", fileId: 41004, version: "1.1", collection: null },
+  { modId: 8, game: "skyrimse", fileId: 41007, version: "8.2", collection: { name: "Skyrim Essentials", testedVersion: "8.1" } },
 ];
 
 const pluginNames = [
@@ -386,7 +386,10 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       await wait(500);
       return;
     case "start_mod_updates": {
-      const selected = modUpdates.filter((u) => u.game === state.activeGame && (args.modId === null || u.modId === args.modId));
+      const selected = modUpdates.filter((update) => update.game === state.activeGame
+        && (args.modId === null
+          ? !update.collection
+          : update.modId === args.modId && (!update.collection || update.fileId === args.confirmedFileId)));
       emit("mod-update-running", true);
       await wait(500);
       for (const update of selected) {
