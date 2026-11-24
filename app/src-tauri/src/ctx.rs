@@ -64,10 +64,7 @@ impl AppCtx {
             app,
             paths,
             store: Mutex::new(store),
-            games: hearth_games::builtin_games()
-                .into_iter()
-                .filter(|game| game.id.as_str() != "witcher3")
-                .collect(),
+            games: hearth_games::builtin_games(),
             detected: Mutex::new(Vec::new()),
             installs: Mutex::new(HashMap::new()),
             deploy_lock: tokio::sync::Mutex::new(()),

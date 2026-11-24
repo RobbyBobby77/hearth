@@ -25,7 +25,7 @@
 | Fallout: New Vegas | Oblivion (classic) |
 | Skyrim Classic / Legendary Edition | Skyrim Special Edition |
 | Skyrim VR | Starfield |
-| Stardew Valley | |
+| Stardew Valley | The Witcher 3: Wild Hunt |
 
 ## Screenshots
 

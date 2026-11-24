@@ -214,6 +214,17 @@ mod tests {
     }
 
     #[test]
+    fn witcher_detects_dx12_only_installs() {
+        let temp = tempfile::tempdir().unwrap();
+        let def = find_game(&GameId::new("witcher3")).unwrap();
+        let path = temp.path().join("bin/x64_dx12/witcher3.exe");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, []).unwrap();
+        assert!(verify_install(&def, temp.path()));
+        assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
     fn does_not_confuse_enderal_and_skyrim_se_installs() {
         let temp = tempfile::tempdir().unwrap();
         let def = find_game(&GameId::new("enderalse")).unwrap();

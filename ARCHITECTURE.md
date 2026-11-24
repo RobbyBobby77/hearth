@@ -9,7 +9,8 @@ Supported games: **Skyrim Special Edition**, **Skyrim VR**, **Skyrim Classic /
 Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Fallout 3** (including GOTY), **Fallout 4**, **Fallout 4 VR**,
 **Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
-(family `baldurs_gate3`), **Stardew Valley** (family `generic`), and
+(family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
+(family `generic`), and
 **Cyberpunk 2077** (family `red_engine`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.

@@ -91,6 +91,51 @@ fn stardew_keeps_each_packs_files_with_its_manifest() {
 }
 
 #[test]
+fn witcher_places_the_mod_and_dlc_tree_together() {
+    let game = hearth_games::find_game(&GameId::new("witcher3")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "Version/Mods/modExample/content/scripts/game/Example.ws",
+            "Version/dlc/dlcExample/content/bundle/Example.bundle",
+            "Version/bin/config/r4game/user_config_matrix/pc/modExample.xml",
+        ],
+    );
+    let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+        panic!("expected paired Mods and DLC files");
+    };
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "bin/config/r4game/user_config_matrix/pc/modExample.xml",
+            "dlc/dlcExample/content/bundle/Example.bundle",
+            "mods/modExample/content/scripts/game/Example.ws",
+        ]
+    );
+
+    let flat = tempfile::tempdir().unwrap();
+    write(
+        flat.path(),
+        &[
+            "modExample/content/metadata.store",
+            "dlcExample/content/metadata.store",
+        ],
+    );
+    let Analysis::Simple { plan } = analyze(flat.path(), &game).unwrap() else {
+        panic!("expected direct mod and DLC folders");
+    };
+    assert_eq!(
+        destinations(&plan),
+        [
+            "dlc/dlcExample/content/metadata.store",
+            "mods/modExample/content/metadata.store"
+        ]
+    );
+}
+
+#[test]
 fn baldurs_gate_3_flattens_paks_and_installs_the_extender_in_bin() {
     let game = hearth_games::find_game(&GameId::new("baldursgate3")).unwrap();
     for (layout, target, expected) in [

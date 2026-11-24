@@ -70,3 +70,34 @@ pub(super) fn check_setup(install: &Path) -> Vec<Issue> {
             conflicts.len(), mods.iter().cloned().collect::<Vec<_>>().join(", "), script),
     ).with_fix(fix)]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn finds_loose_script_overlaps_and_recognizes_existing_merges() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |mod_name: &str| {
+            let script = folder
+                .path()
+                .join("mods")
+                .join(mod_name)
+                .join("content/scripts/game/Test.ws");
+            fs::create_dir_all(script.parent().unwrap()).unwrap();
+            fs::write(script, mod_name).unwrap();
+        };
+        write("modOne");
+        assert!(check_setup(folder.path()).is_empty());
+        write("modTwo");
+        let issues = check_setup(folder.path());
+        assert_eq!(issues[0].code, "witcher-script-overlap");
+        assert!(matches!(
+            &issues[0].fix,
+            Some(Fix::OpenNexusMod { mod_id: 484, .. })
+        ));
+        write("mod0000_MergedFiles");
+        assert!(check_setup(folder.path()).is_empty());
+    }
+}

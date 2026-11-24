@@ -68,40 +68,12 @@ pub fn stardew(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
 pub fn witcher(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
     let mut installed = Vec::new();
     let mut destinations = HashSet::new();
+    let selected = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
     for mut file in paths::files(root)? {
-        let mut parts = file.dst.split('/').peekable();
-        let mut target = None;
-        while let Some(part) = parts.next() {
-            let lower = part.to_ascii_lowercase();
-            let remaining: Vec<_> = parts.clone().collect();
-            // https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-witcher3
-            // Keep distinct Mods and DLC trees together in one deployment.
-            if matches!(lower.as_str(), "mods" | "dlc") && remaining.len() >= 2 {
-                target = Some(format!("{lower}/{}", remaining.join("/")));
-                break;
-            }
-            if let Some(next) = parts.peek()
-                && next.eq_ignore_ascii_case("content")
-                && (lower.starts_with("mod") || lower.starts_with("dlc"))
-            {
-                let destination = if lower.starts_with("mod") {
-                    "mods"
-                } else {
-                    "dlc"
-                };
-                target = Some(format!("{destination}/{part}/{}", remaining.join("/")));
-                break;
-            }
-            if lower == "bin"
-                && remaining
-                    .first()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("config"))
-            {
-                target = Some(format!("bin/{}", remaining.join("/")));
-                break;
-            }
-        }
-        if let Some(target) = target {
+        if let Some(target) = witcher_destination(selected, &file.dst) {
             if !destinations.insert(target.to_lowercase()) {
                 return Ok(None);
             }
@@ -117,4 +89,40 @@ pub fn witcher(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
         files: installed,
         target: DeployTarget::GameRoot,
     }))
+}
+
+fn witcher_destination(selected: &str, relative: &str) -> Option<String> {
+    let segments: Vec<_> = std::iter::once(selected)
+        .chain(relative.split('/'))
+        .collect();
+    for (index, &part) in segments.iter().enumerate() {
+        let lower = part.to_ascii_lowercase();
+        let remaining = &segments[index + 1..];
+        // https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-witcher3
+        // Keep distinct Mods and DLC trees together in one deployment.
+        if matches!(lower.as_str(), "mods" | "dlc") && remaining.len() >= 2 {
+            return Some(format!("{lower}/{}", remaining.join("/")));
+        }
+        if remaining
+            .first()
+            .is_some_and(|next| next.eq_ignore_ascii_case("content"))
+        {
+            let directory = if lower.starts_with("mod") {
+                "mods"
+            } else if lower.starts_with("dlc") {
+                "dlc"
+            } else {
+                continue;
+            };
+            return Some(format!("{directory}/{part}/{}", remaining.join("/")));
+        }
+        if lower == "bin"
+            && remaining
+                .first()
+                .is_some_and(|name| name.eq_ignore_ascii_case("config"))
+        {
+            return Some(format!("bin/{}", remaining.join("/")));
+        }
+    }
+    None
 }
