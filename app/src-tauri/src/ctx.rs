@@ -95,18 +95,22 @@ impl AppCtx {
         let id = self
             .active_game_id()?
             .ok_or_else(|| CmdError::user("No game selected. Add a game in Settings."))?;
-        let def = self.game_def(&id)?;
+        self.active_for(&id)
+    }
+
+    pub fn active_for(&self, id: &GameId) -> CmdResult<ActiveGame> {
+        let def = self.game_def(id)?;
         let store = self.store();
         let mut install = store
-            .install(&id)?
+            .install(id)?
             .ok_or_else(|| CmdError::user(format!("{} isn't set up yet.", def.name)))?;
-        let profiles = store.profiles(&id)?;
+        let profiles = store.profiles(id)?;
         let profile = match install.active_profile.filter(|p| profiles.iter().any(|x| x.id == *p)) {
             Some(p) => p,
             None => {
                 let p = match profiles.first() {
                     Some(p) => p.id,
-                    None => store.create_profile(&id, "Default")?.id,
+                    None => store.create_profile(id, "Default")?.id,
                 };
                 install.active_profile = Some(p);
                 store.upsert_install(&install)?;
@@ -116,7 +120,7 @@ impl AppCtx {
         let staging_root = install
             .staging_dir
             .clone()
-            .unwrap_or_else(|| self.paths.default_staging(&id));
+            .unwrap_or_else(|| self.paths.default_staging(id));
         Ok(ActiveGame { def, install, profile, staging_root })
     }
 

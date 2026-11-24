@@ -262,7 +262,7 @@ pub struct CollectionPreview {
     pub can_auto_download: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CollectionItemState {
     Pending,
@@ -286,9 +286,10 @@ pub struct CollectionItemProgress {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CollectionStage {
+    Paused,
     Downloading,
     Deploying,
     Ordering,
@@ -305,5 +306,6 @@ pub struct CollectionProgress {
     pub phase: u32,
     pub phases: u32,
     pub stage: CollectionStage,
+    pub error: Option<String>,
     pub items: Vec<CollectionItemProgress>,
 }

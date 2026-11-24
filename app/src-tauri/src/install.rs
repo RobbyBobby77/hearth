@@ -9,7 +9,7 @@ use crate::dto::{
 };
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::NewMod;
-use hearth_core::{GameFamily, GameId, ModSource, NexusRef, ProfileMod};
+use hearth_core::{GameFamily, GameId, ModSource, NexusRef};
 use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
 use hearth_install::{Analysis, InstallPlan};
 use regex::Regex;
@@ -265,9 +265,8 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: Insta
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let (record, row) = {
-        let store = ctx.store();
-        let record = store.insert_mod(&NewMod {
+    let (record, row) = ctx.store().insert_mod_for_profiles(
+        &NewMod {
             game: active.def.id.clone(),
             name: meta.name.clone(),
             version: meta.version.clone(),
@@ -276,23 +275,9 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: Insta
             staging_dir: dir,
             target,
             installed_at: now,
-        })?;
-        // Enabled at the top of the active profile; present but disabled elsewhere.
-        let mut active_row = None;
-        for p in store.profiles(&active.def.id)? {
-            let row = ProfileMod {
-                profile: p.id,
-                mod_id: record.id,
-                enabled: p.id == active.profile,
-                priority: store.next_priority(p.id)?,
-            };
-            store.set_profile_mod(&row)?;
-            if p.id == active.profile {
-                active_row = Some(row);
-            }
-        }
-        (record, active_row.ok_or_else(|| CmdError::user("No active profile."))?)
-    };
+        },
+        active.profile,
+    )?;
     lock(&ctx.stats).insert(record.id, stats);
     if let Some(id) = meta.download {
         crate::downloads::mark_installed(ctx, id);
@@ -374,9 +359,13 @@ fn selections_from_names(cfg: &ModuleConfig, choices: &hearth_collections::Fomod
 /// Full install pipeline used by manual installs, downloads and collections.
 pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
     let active = ctx.active()?;
+    install_for(ctx, active, archive, meta, unattended).await
+}
+
+pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
     std::fs::create_dir_all(&active.staging_root)?;
     let session = ctx.next_id("install");
-    let work_dir = active.staging_root.join(".hearth-tmp").join(&session);
+    let work_dir = active.staging_root.join(".hearth-tmp").join(uuid::Uuid::new_v4().to_string());
     let extracted = work_dir.join("x");
     std::fs::create_dir_all(&work_dir)?;
     // FOMOD images are shown straight from the extraction folder.

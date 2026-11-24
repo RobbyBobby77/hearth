@@ -115,6 +115,15 @@ fn is_plugin(rel: &str) -> bool {
 pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
+    deploy_game(ctx.clone(), active).await
+}
+
+pub async fn run_for(ctx: Ctx, active: ActiveGame) -> CmdResult<DeploySummary> {
+    let _guard = ctx.deploy_lock.lock().await;
+    deploy_game(ctx.clone(), active).await
+}
+
+async fn deploy_game(ctx: Ctx, active: ActiveGame) -> CmdResult<DeploySummary> {
     let locations = locations(&ctx, &active)?;
     let ctx2 = ctx.clone();
     let family = active.def.family;

@@ -75,13 +75,15 @@ pub fn run() {
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
-        .manage(collections::Collections::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
             let downloads = downloads::Downloads::new(paths.root.join("downloads.json"));
             let ctx: Ctx = Arc::new(AppCtx::new(app.handle().clone(), paths.clone(), store));
             app.manage(ctx.clone());
             app.manage(downloads);
+            app.manage(collections::Collections::load(paths.root.join("collections.json")));
+            tauri::async_runtime::spawn(collections::Collections::save_changes(app.handle().clone()));
+            app.state::<nexus::NexusState>().load_saved_client();
 
             // A cold start from an nxm:// link: deliver once the UI is listening.
             let links = nxm_args(&std::env::args().collect::<Vec<_>>());
@@ -98,7 +100,7 @@ pub fn run() {
                     c.emit("state-changed", games::build_state(&c).ok());
                 }
                 let nexus = c.app.state::<nexus::NexusState>();
-                nexus.restore(&c).await;
+                nexus.refresh_saved_user(&c).await;
                 if deploy::refresh_conflicts(c.clone()).await.is_ok() {
                     c.emit("mods-changed", ());
                 }
@@ -156,12 +158,20 @@ pub fn run() {
             collections::collection_sessions,
             collections::collection_preview,
             collections::collection_install,
+            collections::collection_resume,
             collections::collection_open_next,
             collections::collection_skip,
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Hearth");
+        .build(tauri::generate_context!())
+        .expect("error while building Hearth")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Err(e) = app.state::<collections::Collections>().save()
+            {
+                tracing::warn!(error = %e, "couldn't save collection checkpoints on exit");
+            }
+        });
 }

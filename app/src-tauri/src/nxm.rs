@@ -52,7 +52,7 @@ pub async fn handle(app: &AppHandle, link: &str) {
                 match res {
                     Ok(id) => crate::collections::attach_download(&ctx, &tag, id),
                     Err(e) => {
-                        crate::collections::download_failed(&ctx, &tag).await;
+                        crate::collections::download_failed(&ctx, &tag, e.to_string());
                         ctx.toast("error", "Couldn't start download", Some(e.to_string()));
                     }
                 }

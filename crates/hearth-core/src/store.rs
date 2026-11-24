@@ -203,6 +203,29 @@ impl Store {
         self.mod_by_id(id)?.ok_or_else(|| Error::NotFound(format!("mod {id}")))
     }
 
+    /// An installed mod and its profile rows commit together so an interrupted
+    /// install cannot leave a mod record that the profiles can't use.
+    pub fn insert_mod_for_profiles(&self, m: &NewMod, active: ProfileId) -> Result<(ModRecord, ProfileMod)> {
+        let tx = self.conn.unchecked_transaction()?;
+        let record = self.insert_mod(m)?;
+        let mut active_row = None;
+        for profile in self.profiles(&m.game)? {
+            let row = ProfileMod {
+                profile: profile.id,
+                mod_id: record.id,
+                enabled: profile.id == active,
+                priority: self.next_priority(profile.id)?,
+            };
+            self.set_profile_mod(&row)?;
+            if row.enabled {
+                active_row = Some(row);
+            }
+        }
+        let row = active_row.ok_or_else(|| Error::NotFound(format!("profile {active}")))?;
+        tx.commit()?;
+        Ok((record, row))
+    }
+
     pub fn update_mod(&self, m: &ModRecord) -> Result<()> {
         self.conn.execute(
             "UPDATE mods SET name = ?2, version = ?3, author = ?4, source = ?5,

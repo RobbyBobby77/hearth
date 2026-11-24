@@ -2,7 +2,7 @@
 //! keeps a small persistent record per download (so finished archives survive
 //! restarts), feeds the UI, and installs archives when they finish.
 
-use crate::ctx::{Ctx, lock};
+use crate::ctx::{ActiveGame, Ctx, lock};
 use crate::dto::{DownloadStateView, DownloadView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
@@ -253,11 +253,11 @@ impl Downloads {
                 DownloadEvent::Failed { error, .. } => {
                     let rec = dl.update(&ctx, id, true, |r| {
                         r.state = RecState::Failed;
-                        r.error = Some(error);
+                        r.error = Some(error.clone());
                         r.speed = 0.0;
                     });
                     if let Some(tag) = rec.and_then(|r| r.meta.and_then(|m| m.collection)) {
-                        crate::collections::download_failed(&ctx, &tag).await;
+                        crate::collections::download_failed(&ctx, &tag, error);
                     }
                 }
                 DownloadEvent::Cancelled { .. } => {
@@ -326,6 +326,10 @@ pub fn install_meta(meta: &DlMeta, fallback_name: &str, download: u64) -> Instal
 
 /// Installs a completed download.
 pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
+    install_record_for(ctx, ctx.active()?, id, unattended).await
+}
+
+pub async fn install_record_for(ctx: &Ctx, active: ActiveGame, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
     let rec = {
         let dl = ctx.app.state::<Downloads>();
         let book = lock(&dl.book);
@@ -339,14 +343,13 @@ pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdRe
     let mut meta = match &rec.meta {
         Some(m) => install_meta(m, &rec.name, rec.id),
         None => {
-            let domain = ctx.active()?.def.nexus_domain;
-            let mut m = crate::install::meta_from_filename(&path, &domain);
+            let mut m = crate::install::meta_from_filename(&path, &active.def.nexus_domain);
             m.download = Some(rec.id);
             m
         }
     };
     meta.archive_md5 = rec.md5.clone();
-    crate::install::install(ctx.clone(), path, meta, unattended).await
+    crate::install::install_for(ctx.clone(), active, path, meta, unattended).await
 }
 
 /// The newest finished download of exactly this Nexus file whose archive is
