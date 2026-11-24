@@ -7,8 +7,22 @@ use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::{Instant, UNIX_EPOCH};
 use tauri::State;
+
+static LAST_DEPLOY: Mutex<Option<(GameId, DeploySummary)>> = Mutex::new(None);
+
+pub(crate) fn remember_deploy(game: &GameId, summary: &DeploySummary) {
+    *lock(&LAST_DEPLOY) = Some((game.clone(), summary.clone()));
+}
+
+pub(crate) fn last_summary(game: &GameId) -> Option<DeploySummary> {
+    lock(&LAST_DEPLOY)
+        .as_ref()
+        .filter(|(id, _)| id == game)
+        .map(|(_, summary)| summary.clone())
+}
 
 struct Location {
     input: DeployInput,
@@ -214,6 +228,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
         }
     }
 
+    remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
     if replacement.is_none() {
         let c = ctx.clone();

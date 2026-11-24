@@ -178,6 +178,30 @@ pub struct DeploySummary {
     pub preserved: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportItem {
+    pub name: String,
+    pub summary: String,
+}
+
+/// What the preview dialog shows before the zip is written.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPreview {
+    pub items: Vec<ReportItem>,
+    pub text: String,
+    /// Folder the save dialog opens in. Not written into the report.
+    pub default_directory: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportSaved {
+    pub path: String,
+    pub directory: String,
+}
+
 // ---- FOMOD -------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Serialize)]

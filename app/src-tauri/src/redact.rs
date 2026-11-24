@@ -1,0 +1,412 @@
+//! Scrubs personal data out of text before it is written into a problem report.
+//!
+//! One function, [`redact`], is applied to every file in the zip. Tests use
+//! invented names and paths only.
+
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// Who the running process belongs to. Built from the environment in the app,
+/// and from fake values in tests.
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub user_name: String,
+    pub profile_path: String,
+    pub computer_name: String,
+    /// Exact secret strings (credential-service names, tokens) to erase.
+    pub secrets: Vec<String>,
+}
+
+impl Identity {
+    pub fn from_env() -> Self {
+        let mut secrets = Vec::new();
+        for (key, value) in std::env::vars() {
+            if value.chars().count() >= 8 && env_name_is_secret(&key) {
+                secrets.push(value);
+            }
+        }
+        Self {
+            user_name: env_string("USERNAME"),
+            profile_path: env_string("USERPROFILE"),
+            computer_name: env_string("COMPUTERNAME"),
+            secrets,
+        }
+    }
+}
+
+fn env_string(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
+
+/// Path and directory variables are not secrets; the profile redactor covers them.
+fn env_name_is_secret(name: &str) -> bool {
+    let key = name.to_ascii_uppercase();
+    if key.contains("PATH")
+        || key.contains("DIR")
+        || matches!(key.as_str(), "USERNAME" | "COMPUTERNAME" | "USERPROFILE")
+    {
+        return false;
+    }
+    [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "CREDENTIAL",
+        "KEYRING",
+        "API",
+    ]
+    .iter()
+    .any(|marker| key.contains(marker))
+}
+
+const SEP: &str = r"(?:\\\\|\\|/|%5[Cc]|%2[Ff])";
+
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    // The local-part and TLD classes are greedy, so a match already starts and
+    // ends on an email boundary. The regex crate has no look-around.
+    Regex::new(r"(?i)[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}").unwrap()
+});
+
+static API_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(\b(?:x[-_]?api[-_]?key|api[-_]?key)\b["']?\s*[:=]\s*["']?)[^\s"'&,}]+"#)
+        .unwrap()
+});
+
+static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+\S+").unwrap());
+
+static QUERY_SECRET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)(\b(?:key|expires)\s*=\s*)[^\s&#"']+"#).unwrap());
+
+static TOKEN_RUN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_-]{32,}={0,2}").unwrap());
+
+/// Replaces the Windows profile path and user name with `<user>`, the computer
+/// name with `<pc>`, and emails, API keys, bearer tokens, `key=` / `expires=`
+/// query values, and long token-like strings with `<redacted>`.
+pub fn redact(text: &str, identity: &Identity) -> String {
+    let mut out = text.to_string();
+    out = erase_secrets(&out, &identity.secrets);
+    out = EMAIL.replace_all(&out, "<redacted>").into_owned();
+    out = API_KEY.replace_all(&out, "$1<redacted>").into_owned();
+    out = BEARER.replace_all(&out, "Bearer <redacted>").into_owned();
+    out = QUERY_SECRET.replace_all(&out, "$1<redacted>").into_owned();
+    out = TOKEN_RUN
+        .replace_all(&out, |caps: &regex::Captures<'_>| {
+            let value = &caps[0];
+            if looks_like_token(value) {
+                "<redacted>".to_string()
+            } else {
+                value.to_string()
+            }
+        })
+        .into_owned();
+    out = replace_profile(&out, &identity.profile_path);
+    out = replace_names(&out, identity);
+    out
+}
+
+fn looks_like_token(value: &str) -> bool {
+    let body = value.trim_end_matches('=');
+    // A slash can appear in base64, but several slashes are a URL path.
+    if body.chars().filter(|ch| *ch == '/').count() > 1 {
+        return false;
+    }
+    if body.chars().all(|c| c.is_ascii_hexdigit()) && body.len() >= 32 {
+        return true;
+    }
+    body.len() >= 40
+        && body.chars().any(|c| c.is_ascii_digit())
+        && body.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+fn erase_secrets(text: &str, secrets: &[String]) -> String {
+    let mut secrets: Vec<&str> = secrets
+        .iter()
+        .map(String::as_str)
+        .filter(|s| s.chars().count() >= 8)
+        .collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets.dedup();
+    let mut out = text.to_string();
+    for secret in secrets {
+        if let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(secret))) {
+            out = re.replace_all(&out, "<redacted>").into_owned();
+        }
+        let encoded = encode_component(secret);
+        if encoded != secret
+            && let Ok(re) = Regex::new(&format!("(?i){}", regex::escape(&encoded)))
+        {
+            out = re.replace_all(&out, "<redacted>").into_owned();
+        }
+    }
+    out
+}
+
+fn encode_component(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn replace_profile(text: &str, profile: &str) -> String {
+    let Some(re) = profile_regex(profile) else {
+        return text.to_string();
+    };
+    replace_bounded(text, &re, "<user>")
+}
+
+fn replace_names(text: &str, identity: &Identity) -> String {
+    let mut named = Vec::new();
+    if let Some(re) = name_regex(&identity.computer_name) {
+        named.push((identity.computer_name.len(), re, "<pc>"));
+    }
+    if let Some(re) = name_regex(&identity.user_name) {
+        named.push((identity.user_name.len(), re, "<user>"));
+    }
+    named.sort_by_key(|item| std::cmp::Reverse(item.0));
+    let mut out = text.to_string();
+    for (_, re, replacement) in named {
+        out = replace_bounded(&out, &re, replacement);
+    }
+    out
+}
+
+/// Replaces matches that are not glued to ASCII letters or digits.
+///
+/// A rejected match only advances one character, so a later overlap can still
+/// match. The `regex` crate cannot express the look-around this needs.
+fn replace_bounded(text: &str, re: &Regex, replacement: &str) -> String {
+    let mut out = String::new();
+    let mut last = 0;
+    let mut cursor = 0;
+    while cursor < text.len() {
+        let Some(found) = re.find_at(text, cursor) else {
+            break;
+        };
+        if bounded(text, found.start(), found.end()) {
+            out.push_str(&text[last..found.start()]);
+            out.push_str(replacement);
+            last = found.end();
+            cursor = found.end();
+        } else {
+            let next = text[found.start()..]
+                .chars()
+                .next()
+                .map(|ch| found.start() + ch.len_utf8())
+                .unwrap_or(text.len());
+            if next <= cursor {
+                break;
+            }
+            cursor = next;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+fn bounded(text: &str, start: usize, end: usize) -> bool {
+    let left = if start == 0 {
+        true
+    } else {
+        let starts_with_separator = text[start..]
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_ascii_alphanumeric());
+        starts_with_separator
+            || text[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| !ch.is_ascii_alphanumeric())
+    };
+    let right = end == text.len()
+        || text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_ascii_alphanumeric());
+    left && right
+}
+
+fn profile_regex(profile: &str) -> Option<Regex> {
+    let stripped = profile
+        .trim()
+        .trim_start_matches(r"\\?\")
+        .trim_start_matches(r"\?\");
+    let parts: Vec<&str> = stripped
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let rest = parts[1..]
+        .iter()
+        .map(|part| component_pattern(part))
+        .collect::<Vec<_>>()
+        .join(SEP);
+    // A leading separator covers `\Users\...` when the drive letter is absent.
+    let body = if is_drive(parts[0]) {
+        format!(
+            r"(?:(?:\\{{1,2}}\?\\)|{SEP})?(?:{}{SEP})?{rest}",
+            component_pattern(parts[0])
+        )
+    } else {
+        let whole = parts
+            .iter()
+            .map(|part| component_pattern(part))
+            .collect::<Vec<_>>()
+            .join(SEP);
+        format!(r"(?:(?:\\{{1,2}}\?\\)|{SEP})?{whole}")
+    };
+    Regex::new(&format!("(?i){body}")).ok()
+}
+
+fn name_regex(name: &str) -> Option<Regex> {
+    let name = name.trim();
+    if name.chars().count() < 3
+        || name.eq_ignore_ascii_case("user")
+        || name.eq_ignore_ascii_case("pc")
+    {
+        return None;
+    }
+    Regex::new(&format!("(?i){}", component_pattern(name))).ok()
+}
+
+fn is_drive(component: &str) -> bool {
+    let mut chars = component.chars();
+    matches!((chars.next(), chars.next(), chars.next()), (Some(c), Some(':'), None) if c.is_ascii_alphabetic())
+}
+
+fn component_pattern(component: &str) -> String {
+    if is_drive(component) {
+        let letter = component.chars().next().unwrap_or('C');
+        return format!(r"{}(?::|%3[Aa])", regex::escape(&letter.to_string()));
+    }
+    let pieces: Vec<&str> = component
+        .split_whitespace()
+        .filter(|piece| !piece.is_empty())
+        .collect();
+    if pieces.is_empty() {
+        return regex::escape(component);
+    }
+    pieces
+        .iter()
+        .map(|piece| regex::escape(piece))
+        .collect::<Vec<_>>()
+        .join(r"(?: |\+|%20)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn casey() -> Identity {
+        Identity {
+            user_name: "Casey Quinn".into(),
+            profile_path: r"C:\Users\Casey Quinn".into(),
+            computer_name: "RYZEN-BOX".into(),
+            secrets: vec!["Hearth-E2E-keyring-9f3c2a".into()],
+        }
+    }
+
+    #[test]
+    fn profile_path_variants_become_user() {
+        let id = casey();
+        let cases = [
+            (
+                r"C:\Users\Casey Quinn\Desktop\notes.txt",
+                r"<user>\Desktop\notes.txt",
+            ),
+            ("C:/Users/Casey Quinn/Desktop", "<user>/Desktop"),
+            (r"c:\users\casey quinn\desktop", r"<user>\desktop"),
+            ("c:/users/casey quinn/desktop", "<user>/desktop"),
+            (r"C:\\Users\\Casey Quinn\\mods", r"<user>\\mods"),
+            ("C%3A%5CUsers%5CCasey%20Quinn%5CDesktop", "<user>%5CDesktop"),
+            ("C%3A%2FUsers%2FCasey%20Quinn%2FDesktop", "<user>%2FDesktop"),
+            (r"\\?\C:\Users\Casey Quinn\AppData", r"<user>\AppData"),
+            (r"\Users\Casey Quinn\Documents", r"<user>\Documents"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(redact(input, &id), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn user_name_and_computer_name_variants() {
+        let id = casey();
+        assert_eq!(redact("hello Casey Quinn", &id), "hello <user>");
+        assert_eq!(redact("hello casey quinn", &id), "hello <user>");
+        assert_eq!(redact("hello Casey%20Quinn", &id), "hello <user>");
+        assert_eq!(redact("hello casey+quinn", &id), "hello <user>");
+        assert_eq!(redact(r"\\RYZEN-BOX\share", &id), r"\\<pc>\share");
+        assert_eq!(redact("machine ryzen-box done", &id), "machine <pc> done");
+        // A longer token that merely contains the name is left alone.
+        assert_eq!(redact("Casey Quinnson", &id), "Casey Quinnson");
+    }
+
+    #[test]
+    fn emails_keys_and_nxm_queries_are_removed() {
+        let id = casey();
+        let input = "\
+write to casey.quinn@example.com please
+Authorization: Bearer aaaabbbbccccddddeeeeffffgggghhhh
+apikey: h8s7d6f5g4h3j2k1l0m9n8b7v6c5x4z3a2s1d0f9
+x-api-key: abcdef0123456789abcdef0123456789
+nxm://skyrimspecialedition/mods/12604/files/35407?key=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4&expires=1893456000&user_id=42
+loose deadbeef and SkyUI 5.2
+service Hearth-E2E-keyring-9f3c2a
+";
+        let out = redact(input, &id);
+        assert!(!out.to_ascii_lowercase().contains("casey"));
+        assert!(!out.contains("example.com"));
+        assert!(!out.contains("aaaabbbbcccc"));
+        assert!(!out.contains("h8s7d6f5"));
+        assert!(!out.contains("abcdef0123456789"));
+        assert!(!out.contains("a1b2c3d4e5f6"));
+        assert!(!out.contains("1893456000"));
+        assert!(!out.contains("Hearth-E2E-keyring-9f3c2a"));
+        assert!(out.contains("Bearer <redacted>"));
+        assert!(out.contains("key=<redacted>"));
+        assert!(out.contains("expires=<redacted>"));
+        assert!(out.contains("user_id=42"));
+        assert!(out.contains("SkyUI 5.2"));
+        assert!(out.contains("deadbeef"));
+        assert!(
+            out.contains("nxm://skyrimspecialedition/mods/12604/files/35407"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn long_tokens_go_but_public_mod_facts_stay() {
+        let id = casey();
+        let input = "\
+mod SkyUI version 5.2 nexus 12604 file 35407
+hash 0123456789abcdef0123456789abcdef
+blob AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd
+game D:\\Games\\Skyrim Special Edition\\Data\\Skyrim.esm
+";
+        let out = redact(input, &id);
+        assert!(out.contains("SkyUI version 5.2 nexus 12604 file 35407"));
+        assert!(out.contains(r"D:\Games\Skyrim Special Edition\Data\Skyrim.esm"));
+        assert!(!out.contains("0123456789abcdef0123456789abcdef"));
+        assert!(!out.contains("AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd"));
+        assert!(out.contains("<redacted>"));
+    }
+
+    #[test]
+    fn json_header_forms() {
+        let id = casey();
+        let input = r#""apikey": "superdupersecretvalue1234567890", "x-api-key":"anothersecretvalue12345678901234""#;
+        let out = redact(input, &id);
+        assert!(!out.contains("superdupersecretvalue"));
+        assert!(!out.contains("anothersecretvalue"));
+        assert!(out.contains("<redacted>"));
+    }
+}

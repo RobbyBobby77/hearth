@@ -1849,6 +1849,7 @@ name = "hearth-app"
 version = "0.2.2"
 dependencies = [
  "arboard",
+ "dirs",
  "hearth-bg3",
  "hearth-collections",
  "hearth-core",
@@ -1883,6 +1884,7 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-registry",
+ "zip 7.3.0",
 ]
 
 [[package]]

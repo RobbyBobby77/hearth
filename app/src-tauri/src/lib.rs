@@ -16,6 +16,8 @@ mod mods;
 mod nexus;
 mod nxm;
 mod plugins;
+mod redact;
+mod report;
 
 use ctx::{AppCtx, Ctx, lock};
 use hearth_core::AppPaths;
@@ -172,6 +174,8 @@ pub fn run() {
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,
+            report::report_preview,
+            report::report_save,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Hearth")

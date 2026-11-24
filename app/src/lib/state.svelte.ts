@@ -4,6 +4,7 @@
 import {
   api,
   errorText,
+  isTauri,
   listen,
   type AppState,
   type BrowserGuide,
@@ -16,6 +17,7 @@ import {
   type InstallOutcome,
   type IssueView,
   type ModUpdate,
+  type ReportPreview,
   type ModView,
   type PluginView,
   type ProgressEvent,
@@ -76,10 +78,15 @@ class App {
   /** A page menu is open over the native browser view. */
   menuOpen = $state(false);
   topBarMenuOpen = $state(false);
+  /** Problem-report preview. While set, the native browser view must hide. */
+  report = $state<ReportPreview | null>(null);
+  reportBusy = $state(false);
+  reportSaving = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
-    this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen,
+    this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
+    this.report !== null,
   );
 
   game: GameView | null = $derived(
@@ -221,6 +228,44 @@ class App {
 
   dismiss(id: number) {
     this.toasts = this.toasts.filter((t) => t.id !== id);
+  }
+
+  /** Builds a redacted preview. Saving happens from the dialog that shows it. */
+  async openReport() {
+    if (this.report || this.reportBusy) return;
+    this.reportBusy = true;
+    try {
+      const preview = await this.guard("Couldn't prepare the report", () => api.reportPreview());
+      if (preview) this.report = preview;
+    } finally {
+      this.reportBusy = false;
+    }
+  }
+
+  async saveReport() {
+    const preview = this.report;
+    if (!preview || this.reportSaving) return;
+    this.reportSaving = true;
+    try {
+      let directory = preview.defaultDirectory;
+      if (isTauri) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const picked = await open({
+          directory: true,
+          title: "Save problem report",
+          defaultPath: preview.defaultDirectory || undefined,
+        });
+        if (typeof picked !== "string") return;
+        directory = picked;
+      }
+      const saved = await this.guard("Couldn't save the report", () => api.reportSave(directory));
+      if (saved) {
+        this.report = null;
+        this.toast("ok", "Report saved", "The folder with your report is open.");
+      }
+    } finally {
+      this.reportSaving = false;
+    }
   }
 
   /** Runs `fn`, turning a thrown error into a toast. Returns undefined on failure. */
