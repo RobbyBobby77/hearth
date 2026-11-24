@@ -267,14 +267,24 @@ fn all_issues(health: &Health) -> Vec<Issue> {
     out
 }
 
-#[tauri::command]
-pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
+pub fn open_issues(ctx: &AppCtx) -> Vec<IssueView> {
+    let health = ctx.app.state::<Health>();
     all_issues(&health).iter().map(view).collect()
 }
 
 #[tauri::command]
-pub async fn health_fix(ctx: State<'_, Ctx>, health: State<'_, Health>, id: String) -> CmdResult<()> {
-    let ctx = ctx.inner().clone();
+pub fn health_issues(ctx: State<'_, Ctx>) -> Vec<IssueView> {
+    open_issues(ctx.inner())
+}
+
+pub fn issue_title(ctx: &AppCtx, id: &str) -> Option<String> {
+    let health = ctx.app.state::<Health>();
+    all_issues(&health).into_iter().find(|issue| issue_id(issue) == id).map(|issue| issue.title)
+}
+
+/// Applies the one-click fix for `id`, the same action as the Health panel.
+pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
+    let health = ctx.app.state::<Health>();
     let fix = all_issues(&health)
         .into_iter()
         .find(|i| issue_id(i) == id)
@@ -316,7 +326,12 @@ pub async fn health_fix(ctx: State<'_, Ctx>, health: State<'_, Health>, id: Stri
             return Ok(());
         }
     }
-    check_setup(&ctx).await;
+    check_setup(ctx).await;
     ctx.emit("plugins-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn health_fix(ctx: State<'_, Ctx>, id: String) -> CmdResult<()> {
+    apply_fix(ctx.inner(), &id).await
 }

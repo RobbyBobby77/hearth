@@ -16,6 +16,7 @@
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { nudge, Reorder } from "../lib/reorder.svelte";
+  import { assistant } from "../lib/assistant.svelte";
   import { app, formatBytes, timeAgo } from "../lib/state.svelte";
 
   type Filter = "all" | "enabled" | "disabled" | "conflicts";
@@ -153,7 +154,7 @@
             oncontextmenu={(e) => openMenu(e, mod)}
             onkeydown={(e) => onRowKey(e, mod)}
             class="group relative grid grid-cols-[28px_44px_minmax(0,1fr)_110px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
-              {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''}"
+              {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
           >
             {#if reorder.over === i && reorder.dragging !== null}
               <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>

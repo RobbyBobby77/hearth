@@ -1,5 +1,6 @@
 //! Hearth desktop app: wires the subsystem crates to the UI.
 
+mod assistant;
 mod baldurs_gate_3;
 mod browser;
 mod collections;
@@ -75,6 +76,7 @@ pub fn run() {
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
+        .manage(assistant::AssistantGate::default())
         .manage(collections::Collections::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
@@ -159,6 +161,14 @@ pub fn run() {
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,
+            assistant::assistant_status,
+            assistant::assistant_save_key,
+            assistant::assistant_remove_key,
+            assistant::assistant_set_model,
+            assistant::assistant_load,
+            assistant::assistant_new_chat,
+            assistant::assistant_send,
+            assistant::assistant_decide,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Hearth");

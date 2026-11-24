@@ -18,12 +18,14 @@
     Plus,
     RotateCw,
     Settings,
+    Sparkles,
     Square,
     UserRound,
     X,
   } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { api, isTauri } from "../api";
+  import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import GameArt from "./GameArt.svelte";
@@ -240,6 +242,16 @@
       >
         <Play size={14} fill="currentColor" />
         {launching ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
+      </button>
+
+      <button
+        class="grid h-8 w-8 place-items-center rounded-lg transition-colors {assistant.open ? 'bg-hover text-ember' : 'text-dim hover:bg-hover hover:text-fg'}"
+        onclick={() => assistant.toggle()}
+        title="Ask Hearth"
+        aria-label="Ask Hearth"
+        aria-pressed={assistant.open}
+      >
+        <Sparkles size={16} />
       </button>
 
       <button

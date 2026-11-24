@@ -225,6 +225,19 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     Ok(())
 }
 
+/// Which mods overlap on a file. Does not write the game folder.
+pub fn planned_conflicts(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<hearth_core::ConflictWinner>> {
+    let locations = locations(ctx, active)?;
+    let mut out = Vec::new();
+    for mut location in locations {
+        if location.external && !location.input.game_root.is_dir() {
+            location.input.game_root = active.install.path.clone();
+        }
+        out.extend(hearth_deploy::plan(&location.input)?.conflicts().iter().cloned());
+    }
+    Ok(out)
+}
+
 /// Computes conflict counts without touching the game folder (used at startup).
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;

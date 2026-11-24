@@ -109,13 +109,18 @@ where
     blocking(move || mutate(&ctx, &active, f)).await
 }
 
-#[tauri::command]
-pub async fn list_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
+/// Load order for the active game. Games without one return an error the assistant can explain.
+pub async fn load(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
     let active = ctx.active()?;
     if active.def.family == GameFamily::BaldursGate3 {
         return blocking(move || crate::baldurs_gate_3::load(&active)).await;
     }
-    with_manager(ctx.inner().clone(), |pm| Ok(views(pm.load()?))).await
+    with_manager(ctx, |pm| Ok(views(pm.load()?))).await
+}
+
+#[tauri::command]
+pub async fn list_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
+    load(ctx.inner().clone()).await
 }
 
 #[tauri::command]

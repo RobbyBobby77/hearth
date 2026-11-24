@@ -347,7 +347,42 @@ export const api = {
   openUrl: (url: string) => call<void>("open_url", { url }),
 
   launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
+
+  assistantStatus: () => call<AssistantStatus>("assistant_status"),
+  assistantSaveKey: (typed: string) => call<AssistantStatus>("assistant_save_key", { typed }),
+  assistantRemoveKey: () => call<AssistantStatus>("assistant_remove_key"),
+  assistantSetModel: (model: string) => call<AssistantStatus>("assistant_set_model", { model }),
+  assistantLoad: () => call<AssistantChat>("assistant_load"),
+  assistantNewChat: () => call<AssistantChat>("assistant_new_chat"),
+  assistantSend: (text: string) => call<AssistantChat>("assistant_send", { text }),
+  assistantDecide: (toolUseId: string, approve: boolean) =>
+    call<AssistantChat>("assistant_decide", { toolUseId, approve }),
 };
+
+export interface AssistantModel {
+  id: string;
+  blurb: string;
+}
+
+export interface AssistantStatus {
+  hasKey: boolean;
+  model: string;
+  models: AssistantModel[];
+}
+
+export interface AssistantItem {
+  kind: string;
+  text: string;
+  name?: string;
+  toolUseId?: string;
+  button?: string;
+  decision?: string;
+}
+
+export interface AssistantChat {
+  transcript: AssistantItem[];
+  pending: boolean;
+}
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

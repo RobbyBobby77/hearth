@@ -1,6 +1,9 @@
 <script lang="ts">
   import { ArrowDownToLine, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
+  import { onMount } from "svelte";
   import { api, isTauri, type GameView } from "../lib/api";
+  import AssistantSetup from "../lib/components/AssistantSetup.svelte";
+  import { assistant } from "../lib/assistant.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { updates } from "../lib/updates.svelte";
@@ -12,6 +15,10 @@
     theme = t;
     saveChoice(t);
   }
+
+  onMount(() => {
+    void assistant.refresh();
+  });
 
   let apiKey = $state("");
   let savingKey = $state(false);
@@ -143,6 +150,21 @@
           <span class="text-[12.5px] text-ok">Active</span>
         {/if}
       </div>
+    </section>
+
+    <!-- Ask Hearth -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
+      <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
+      <div class="mt-3"><AssistantSetup /></div>
+      {#if assistant.hasKey}
+        <label class="mt-4 block text-[12.5px] text-dim" for="ask-model">Model</label>
+        <select id="ask-model" class="field mt-1 w-full" value={assistant.model} onchange={(e) => assistant.setModel(e.currentTarget.value)}>
+          {#each assistant.models as model (model.id)}
+            <option value={model.id}>{model.id} · {model.blurb}</option>
+          {/each}
+        </select>
+        <button class="btn btn-ghost mt-3" onclick={() => assistant.removeKey()}>Remove key</button>
+      {/if}
     </section>
 
     <!-- Games -->

@@ -47,7 +47,7 @@
       <h3 class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{g.label}</h3>
       <ul class="mb-5 flex flex-col gap-2 last:mb-0">
         {#each g.items as i (i.id)}
-          <li class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
+          <li id="issue-{i.id}" class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
             <div class="mt-0.5 shrink-0">
               {#if i.severity === "error"}<CircleAlert size={16} class="text-bad" />
               {:else if i.severity === "warning"}<TriangleAlert size={16} class="text-warn" />

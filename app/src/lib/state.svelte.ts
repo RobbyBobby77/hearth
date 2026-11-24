@@ -61,9 +61,11 @@ class App {
   collectionLoading = $state(false);
   /** A top-bar dropdown is open over the page (also hides the native browser view). */
   menuOpen = $state(false);
+  /** Ask Hearth's side panel is open (also hides the native browser view). */
+  assistantOpen = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
-    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.healthOpen || this.menuOpen,
+    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.healthOpen || this.menuOpen || this.assistantOpen,
   );
 
   game: GameView | null = $derived(

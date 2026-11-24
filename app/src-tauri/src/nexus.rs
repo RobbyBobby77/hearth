@@ -34,9 +34,12 @@ fn new_client(key: String) -> NexusClient {
     NexusClient::new(key, "Hearth", env!("CARGO_PKG_VERSION"))
 }
 
+pub(crate) fn credential_service() -> String {
+    env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string())
+}
+
 fn keyring() -> Result<keyring::Entry, CmdError> {
-    let service = env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string());
-    keyring::Entry::new(&service, KEYRING_USER)
+    keyring::Entry::new(&credential_service(), KEYRING_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 

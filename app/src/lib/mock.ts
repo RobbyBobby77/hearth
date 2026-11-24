@@ -445,7 +445,85 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       };
       return session;
     }
+    case "assistant_status":
+      return assistantStatus();
+    case "assistant_save_key": {
+      const typed = String(args.typed ?? "").trim();
+      if (!typed.startsWith("sk-ant-") || typed.length < 20 || /\s/.test(typed) || typed.includes("://")) {
+        throw new Error("That doesn't look like an Anthropic API key.");
+      }
+      assistantKey = true;
+      return assistantStatus();
+    }
+    case "assistant_remove_key":
+      assistantKey = false;
+      return assistantStatus();
+    case "assistant_set_model": {
+      const id = String(args.model ?? "");
+      if (!assistantModels.some((model) => model.id === id)) throw new Error("That model isn't available.");
+      assistantModel = id;
+      return assistantStatus();
+    }
+    case "assistant_load":
+      return { transcript: assistantTranscript, pending: assistantPending };
+    case "assistant_new_chat":
+      assistantTranscript = [];
+      assistantPending = false;
+      return { transcript: [], pending: false };
+    case "assistant_send": {
+      const text = String(args.text ?? "");
+      assistantTranscript = [
+        ...assistantTranscript,
+        { kind: "user", text },
+        { kind: "thinking", text: "Checking which mods touch the main menu." },
+        { kind: "tool", text: "Looked at your mods", name: "list_mods" },
+        {
+          kind: "text",
+          text: "SkyUI is the one to look at first.\n\n1. Open [[mod:3|SkyUI]] and check it is enabled.\n2. Read [[issue:missing-master|3|SkyUI.esp|SkyUI is missing a master]] if it is listed under health.",
+        },
+        {
+          kind: "confirm",
+          text: "Install Better Armor 1.2 from Nexus?",
+          name: "install_nexus_file",
+          toolUseId: "tool_install",
+          button: "Install",
+          decision: "pending",
+        },
+      ];
+      assistantPending = true;
+      return { transcript: assistantTranscript, pending: true };
+    }
+    case "assistant_decide": {
+      const approve = Boolean(args.approve);
+      assistantTranscript = assistantTranscript.map((item) =>
+        item.kind === "confirm" && item.toolUseId === args.toolUseId
+          ? { ...item, decision: approve ? "approved" : "declined" }
+          : item,
+      );
+      assistantPending = assistantTranscript.some((item) => item.kind === "confirm" && item.decision === "pending");
+      if (!assistantPending) {
+        assistantTranscript = [
+          ...assistantTranscript,
+          { kind: "text", text: approve ? "Download started. Hearth will show the installer if this mod has one." : "Left that mod alone." },
+        ];
+      }
+      return { transcript: assistantTranscript, pending: assistantPending };
+    }
     default:
       return;
   }
+}
+
+const assistantModels = [
+  { id: "claude-opus-5-5", blurb: "most capable" },
+  { id: "claude-sonnet-5-5", blurb: "faster, cheaper" },
+  { id: "claude-haiku-5-5", blurb: "fastest, cheapest" },
+];
+let assistantKey = false;
+let assistantModel = "claude-opus-5-5";
+let assistantPending = false;
+let assistantTranscript: { kind: string; text: string; name?: string; toolUseId?: string; button?: string; decision?: string }[] = [];
+
+function assistantStatus() {
+  return { hasKey: assistantKey, model: assistantModel, models: assistantModels };
 }
