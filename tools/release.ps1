@@ -7,8 +7,10 @@
 #
 # The build runs in a clean temporary checkout of -Ref (default HEAD), so
 # uncommitted or half-finished work in the project folder never ships. The
-# installer and latest.json go to the public RobbyBobby77/hearth-releases
-# repo; the source stays private.
+# installer, latest.json and a zip of the exact source it was built from go
+# to the public RobbyBobby77/hearth-releases repo. The source zip is what the
+# GPL asks for (Hearth links GPL libraries such as libloot); the working repo,
+# its history and unfinished work stay private.
 #
 # The signing key lives at %USERPROFILE%\.tauri\hearth-updater.key and must
 # never be committed. Back it up: installed copies only accept installers
@@ -95,8 +97,13 @@ try {
   $utf8 = New-Object Text.UTF8Encoding $false
   $latestPath = Join-Path $out "latest.json"
   [IO.File]::WriteAllText($latestPath, ($latest | ConvertTo-Json -Depth 5), $utf8)
+  $sourceName = "hearth-$Version-source.zip"
+  $sourceZip = Join-Path $out $sourceName
+  git -C $Source archive --format=zip --prefix="hearth-$Version/" -o $sourceZip $commit
+  if ($LASTEXITCODE) { Fail "Couldn't create the source archive" }
   $notesPath = Join-Path $out "notes.md"
-  [IO.File]::WriteAllText($notesPath, $Notes.Trim(), $utf8)
+  $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
+  [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
   if ($DryRun) {
     Step "Dry run: nothing published"
@@ -105,7 +112,7 @@ try {
   }
 
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
   git -C $Source tag "v$Version" $commit 2>$null
   git -C $Source push -q origin "v$Version" 2>$null
