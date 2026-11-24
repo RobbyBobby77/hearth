@@ -368,4 +368,34 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn finds_oblivion_remastered_xbox_content_and_windowsapps_package() {
+        use hearth_core::oblivion_remastered as obr;
+
+        let temp = tempfile::tempdir().unwrap();
+        let xbox = temp.path().join("XboxGames");
+        let retail = xbox.join("The Elder Scrolls IV- Oblivion Remastered/Content");
+        let other = xbox.join("Other Game/Content");
+        let windows_apps = temp.path().join("WindowsApps");
+        let package = windows_apps.join("BethesdaSoftworks.ProjectAltar_1.0.0.0_x64");
+        for install in [&retail, &package] {
+            let exe = install.join(obr::XBOX_SHIPPING);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(exe, []).unwrap();
+        }
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join(obr::XBOX_LAUNCHER), []).unwrap();
+        std::fs::write(
+            package.join("appxmanifest.xml"),
+            r#"<Package><Identity Name="BethesdaSoftworks.ProjectAltar" /></Package>"#,
+        )
+        .unwrap();
+        let def = crate::find_game(&GameId::new("oblivionremastered")).unwrap();
+        let found = scan_xbox_roots(&[xbox, windows_apps], &[def]);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].path, retail);
+        assert_eq!(found[1].path, package);
+        assert!(found.iter().all(|item| item.store == GameStore::Xbox));
+    }
 }

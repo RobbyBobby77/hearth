@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hearth_core::{GameDef, GameStore};
+use hearth_core::{GameDef, GameFamily, GameStore, oblivion_remastered as obr};
 
 use crate::GameError;
 
@@ -20,6 +20,20 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
 }
 
 fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
+    if def.family == GameFamily::OblivionRemastered {
+        // The Xbox launcher is shared by many games. Require a game-specific
+        // executable for discovery, even if we use the launcher to start it.
+        for candidate in [
+            def.executable.as_str(),
+            obr::XBOX_SHIPPING,
+            obr::STEAM_SHIPPING,
+        ] {
+            let executable = install.join(candidate);
+            if executable.is_file() {
+                return executable;
+            }
+        }
+    }
     // The German no-gore build can ship Fallout3ng.exe instead.
     if def.id.as_str() == "fallout3" && install.join("Fallout3ng.exe").is_file() {
         return install.join("Fallout3ng.exe");
@@ -55,10 +69,18 @@ pub fn launch_for_store(
     }
     let use_script_extender = use_script_extender
         && !(store == GameStore::Xbox
-            && matches!(def.id.as_str(), "fallout3" | "starfield" | "stardewvalley"));
+            && matches!(
+                def.id.as_str(),
+                "fallout3" | "oblivionremastered" | "starfield" | "stardewvalley"
+            ));
     let executable = launch_executable(def, install, use_script_extender)?;
     let mut command = Command::new(&executable);
-    command.current_dir(install);
+    let working_dir = if def.family == GameFamily::OblivionRemastered {
+        executable.parent().unwrap_or(install)
+    } else {
+        install
+    };
+    command.current_dir(working_dir);
     if store == GameStore::Steam
         && matches!(def.id.as_str(), "stardewvalley" | "baldursgate3")
         && let Some(id) = def.store_ids.steam.first()
@@ -99,7 +121,10 @@ fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<Strin
                 "com.epicgames.launcher://apps/{id}?action=launch&silent=true"
             ))
         }
-        ("fallout3" | "starfield" | "stardewvalley", GameStore::Xbox) => {
+        ("oblivionremastered", GameStore::Xbox) if install.join(obr::XBOX_LAUNCHER).is_file() => {
+            None
+        }
+        ("fallout3" | "oblivionremastered" | "starfield" | "stardewvalley", GameStore::Xbox) => {
             use std::os::windows::process::CommandExt;
             // The apps use the Game entry in their registered package. Query
             // Windows for the publisher suffix rather than hardcoding it.
@@ -164,6 +189,12 @@ pub(crate) fn launch_executable(
     if let Some(loader_path) = script_extender_if_present(def, install, use_script_extender) {
         return Ok(loader_path);
     }
+    if def.family == GameFamily::OblivionRemastered && obr::is_xbox(install) {
+        let launcher = install.join(obr::XBOX_LAUNCHER);
+        if verify_install(def, install) && launcher.is_file() {
+            return Ok(launcher);
+        }
+    }
     if def.id.as_str() == "enderalse" && install.join("Enderal Launcher.exe").is_file() {
         return Ok(install.join("Enderal Launcher.exe"));
     }
@@ -181,6 +212,10 @@ fn script_extender_if_present(
     use_script_extender: bool,
 ) -> Option<PathBuf> {
     if !use_script_extender {
+        return None;
+    }
+    // https://github.com/ianpatt/obse64#runtime-support
+    if def.family == GameFamily::OblivionRemastered && obr::is_xbox(install) {
         return None;
     }
     if def.id.as_str() == "oblivion" && install.join("obse_steam_loader.dll").is_file() {
@@ -228,6 +263,47 @@ mod tests {
         std::fs::write(&path, []).unwrap();
         assert!(verify_install(&def, temp.path()));
         assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
+    fn remaster_selects_steam_shipping_root_launcher_and_obse64() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let def = find_game(&GameId::new("oblivionremastered")).unwrap();
+        let shipping = root.join(obr::STEAM_SHIPPING);
+        std::fs::create_dir_all(shipping.parent().unwrap()).unwrap();
+        std::fs::write(&shipping, []).unwrap();
+        assert!(verify_install(&def, root));
+        assert_eq!(launch_executable(&def, root, false).unwrap(), shipping);
+
+        let launcher = root.join(&def.executable);
+        let loader = root.join(obr::OBSE_LOADER);
+        std::fs::write(&launcher, []).unwrap();
+        std::fs::write(&loader, []).unwrap();
+        assert_eq!(launch_executable(&def, root, false).unwrap(), launcher);
+        assert_eq!(launch_executable(&def, root, true).unwrap(), loader);
+    }
+
+    #[test]
+    fn remaster_uses_xbox_launcher_only_in_a_verified_install() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let def = find_game(&GameId::new("oblivionremastered")).unwrap();
+        let launcher = root.join(obr::XBOX_LAUNCHER);
+        std::fs::write(&launcher, []).unwrap();
+        assert!(!verify_install(&def, root));
+
+        let shipping = root.join(obr::XBOX_SHIPPING);
+        std::fs::create_dir_all(shipping.parent().unwrap()).unwrap();
+        std::fs::write(&shipping, []).unwrap();
+        let loader = root.join(obr::OBSE_LOADER);
+        std::fs::create_dir_all(loader.parent().unwrap()).unwrap();
+        std::fs::write(&loader, []).unwrap();
+        assert!(verify_install(&def, root));
+        assert_eq!(launch_executable(&def, root, true).unwrap(), launcher);
+
+        std::fs::remove_file(&launcher).unwrap();
+        assert_eq!(launch_executable(&def, root, true).unwrap(), shipping);
     }
 
     #[test]

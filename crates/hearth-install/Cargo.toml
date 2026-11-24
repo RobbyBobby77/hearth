@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 hearth-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 quick-xml = "0.41"
 sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["bzip2", "deflate", "ppmd", "zstd"] }
@@ -18,5 +19,4 @@ zip = { version = "7.2", default-features = false, features = ["bzip2", "deflate
 
 [dev-dependencies]
 hearth-games = { path = "../hearth-games" }
-serde_json.workspace = true
 sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["compress"] }

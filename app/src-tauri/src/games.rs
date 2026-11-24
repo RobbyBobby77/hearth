@@ -18,6 +18,9 @@ fn extender_name(def: &GameDef) -> Option<String> {
     if def.id.as_str() == "stardewvalley" {
         return Some("SMAPI".into());
     }
+    if def.family == hearth_core::GameFamily::OblivionRemastered {
+        return Some("OBSE64".into());
+    }
     let exe = def.script_extender.as_deref()?;
     let stem = Path::new(exe).file_stem()?.to_string_lossy().to_lowercase();
     let base = stem.trim_end_matches("_loader").trim_end_matches("64").to_uppercase();
@@ -178,8 +181,20 @@ fn default_staging(ctx: &AppCtx, game: &GameId, game_path: &Path) -> PathBuf {
 pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult<AppStateView> {
     let id = GameId::new(game);
     let def = ctx.game_def(&id)?;
-    let path = PathBuf::from(path);
+    let mut path = PathBuf::from(path);
+    if def.family == hearth_core::GameFamily::OblivionRemastered
+        && !hearth_games::verify_install(&def, &path)
+        && hearth_games::verify_install(&def, &path.join("Content"))
+    {
+        path.push("Content");
+    }
     if !hearth_games::verify_install(&def, &path) {
+        if def.family == hearth_core::GameFamily::OblivionRemastered {
+            return Err(CmdError::user(format!(
+                "{} wasn't found in that folder. Choose the Steam game folder or the Xbox game folder containing Content.",
+                def.name
+            )));
+        }
         return Err(CmdError::user(format!(
             "{} wasn't found in that folder. Choose the folder that contains {}.",
             def.name, def.executable
@@ -189,7 +204,15 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
         .iter()
         .find(|d| d.game == id && same_path(&d.path, &path))
         .map(|d| d.store)
-        .unwrap_or(GameStore::Manual);
+        .unwrap_or_else(|| {
+            if def.family == hearth_core::GameFamily::OblivionRemastered
+                && hearth_core::oblivion_remastered::is_xbox(&path)
+            {
+                GameStore::Xbox
+            } else {
+                GameStore::Manual
+            }
+        });
     let external_mods = hearth_games::external_mod_directory(&def);
     let staging = default_staging(&ctx, &id, external_mods.as_deref().unwrap_or(&path));
     {

@@ -770,6 +770,7 @@ fn context_note(ctx: &AppCtx, active: &crate::ctx::ActiveGame) -> String {
 fn family_note(family: GameFamily) -> &'static str {
     match family {
         GameFamily::Bethesda => "Bethesda plugins (esp, esm, esl)",
+        GameFamily::OblivionRemastered => "Oblivion Remastered plugins (esp, esm) and Unreal mods",
         GameFamily::BaldursGate3 => "Baldur's Gate 3 pak load order",
         GameFamily::RedEngine => "Cyberpunk archive load order",
         GameFamily::Sims4 => "packages and scripts, no plugin list",

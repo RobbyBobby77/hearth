@@ -8,6 +8,21 @@ pub use resolve::{
 };
 pub use xml::parse;
 
+pub fn resolve_for_game(
+    cfg: &ModuleConfig,
+    base: &std::path::Path,
+    selections: &Selections,
+    env: &FomodEnv,
+    game: &hearth_core::GameDef,
+) -> Result<crate::InstallPlan, crate::InstallError> {
+    let plan = resolve(cfg, base, selections, env)?;
+    if game.family == hearth_core::GameFamily::OblivionRemastered {
+        crate::oblivion_remastered::route_fomod(plan)
+    } else {
+        Ok(plan)
+    }
+}
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 

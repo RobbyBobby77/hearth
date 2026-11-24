@@ -29,6 +29,8 @@ impl fmt::Display for GameId {
 pub enum GameFamily {
     /// Creation Engine games with plugins.txt (Skyrim SE/AE, Fallout 4, ...).
     Bethesda,
+    /// Oblivion's Gamebryo plugins alongside Unreal Engine mods.
+    OblivionRemastered,
     /// Cyberpunk 2077 with game-root-relative mod layouts.
     RedEngine,
     /// Baldur's Gate 3 packages and the Public profile's load order.
@@ -38,6 +40,12 @@ pub enum GameFamily {
     Sims4,
     /// Mods are dropped into one folder; no load order.
     Generic,
+}
+
+impl GameFamily {
+    pub fn uses_bethesda_plugins(self) -> bool {
+        matches!(self, Self::Bethesda | Self::OblivionRemastered)
+    }
 }
 
 /// Where a game install was found.

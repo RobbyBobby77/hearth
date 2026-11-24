@@ -30,6 +30,8 @@
       <p class="mt-1 text-dim">
         {#if app.game?.family === "red_engine"}
           Hearth couldn't tell where every file in <b class="text-fg">{r.name}</b> belongs. Pick the folder whose contents belong in the {app.game.name} game folder. If none does, check the mod's installation instructions.
+        {:else if app.game?.family === "oblivion_remastered"}
+          Pick the folder with the plugin, Unreal pak, or loader files you want from <b class="text-fg">{r.name}</b>. Keep folders such as OBSE, UE4SS, and MagicLoader inside the selection so Hearth knows where their files belong.
         {:else if app.game?.family === "bethesda"}
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's Data folder.
         {:else if app.game?.family === "baldurs_gate3"}

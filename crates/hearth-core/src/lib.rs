@@ -9,6 +9,7 @@
 pub mod error;
 pub mod game;
 pub mod model;
+pub mod oblivion_remastered;
 pub mod paths;
 pub mod progress;
 pub mod stardew;

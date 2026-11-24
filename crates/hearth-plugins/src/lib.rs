@@ -1,6 +1,6 @@
 //! Bethesda plugin metadata, activation, load order, and LOOT sorting.
 
-use hearth_core::GameDef;
+use hearth_core::{GameDef, GameFamily};
 use libloot::{Game, GameType};
 use loadorder::{GameId, GameSettings, WritableLoadOrder};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,12 @@ impl PluginManager {
 
     pub fn new(game: &GameDef, install: &Path) -> Result<Self, PluginError> {
         game_type(game)?;
+        if game.family == GameFamily::OblivionRemastered {
+            // libloadorder and libloot resolve both lists inside the game Data
+            // directory. This game has no per-user load-order directory.
+            // https://github.com/Ortham/libloadorder/blob/18.8.2/src/game_settings.rs
+            return Self::with_local_app_data(game, install, Path::new(""));
+        }
         let folder = game
             .local_app_data_dir
             .as_deref()
@@ -140,7 +146,7 @@ impl PluginManager {
                     // Starfield removes Blueprint entries from plugins.txt.
                     // https://github.com/loot/loot/issues/2198
                     locked: settings.is_implicitly_active(name)
-                        || self.enderal && is_enderal_primary(name)
+                        || self.required(name)
                         || (settings.id() == GameId::Starfield
                             && (plugin.is_blueprint_plugin()
                                 || name.to_ascii_lowercase().starts_with("blueprintships-"))),
@@ -178,11 +184,18 @@ impl PluginManager {
                 name.to_owned()
             })
             .collect();
+        if let Some(name) = names
+            .iter()
+            .skip(1)
+            .find(|name| self.is_remaster_base(name))
+        {
+            return Err(PluginError::RequiredPlugin(name.clone()));
+        }
         save_order(order.as_mut(), &names)
     }
 
     pub fn set_active(&mut self, name: &str, active: bool) -> Result<(), PluginError> {
-        if self.enderal && is_enderal_primary(name) && !active {
+        if self.required(name) && !active {
             return Err(PluginError::RequiredPlugin(name.to_owned()));
         }
         let mut order = self.read_order()?;
@@ -215,9 +228,12 @@ impl PluginManager {
         let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
         loot.load_plugins(&paths)
             .map_err(|error| loot_error("loading plugins", error))?;
-        let sorted = loot
+        let mut sorted = loot
             .sort_plugins(&names)
             .map_err(|error| loot_error("sorting plugins", error))?;
+        if let Some(index) = sorted.iter().position(|name| self.is_remaster_base(name)) {
+            sorted[..=index].rotate_right(1);
+        }
         if names.iter().copied().ne(sorted.iter().map(String::as_str)) {
             save_order(order.as_mut(), &sorted)?;
         }
@@ -229,6 +245,19 @@ impl PluginManager {
         settings.refresh_implicitly_active_plugins()?;
         let mut order = settings.into_load_order();
         order.load()?;
+        // The list is honored literally. The main master has to load first
+        // for the game to start a new game or load a save.
+        // https://github.com/loot/loot/issues/2084
+        if self.game == GameType::OblivionRemastered
+            && let Some(index) = order.index_of("Oblivion.esm")
+        {
+            if index != 0 {
+                order.set_plugin_index("Oblivion.esm", 0)?;
+            }
+            if !order.is_active("Oblivion.esm") {
+                order.activate("Oblivion.esm")?;
+            }
+        }
         if self.enderal {
             // The launcher and MO2 keep these bundled plugins enabled.
             // https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/master/src/games/enderalse/enderalsegameplugins.cpp
@@ -239,6 +268,30 @@ impl PluginManager {
             }
         }
         Ok(order)
+    }
+
+    fn is_remaster_base(&self, name: &str) -> bool {
+        self.game == GameType::OblivionRemastered && name.eq_ignore_ascii_case("Oblivion.esm")
+    }
+
+    fn required(&self, name: &str) -> bool {
+        self.is_remaster_base(name) || self.enderal && is_enderal_primary(name)
+    }
+
+    /// Update the remaster's on-disk lists after managed plugins were removed.
+    /// Libloadorder drops missing files when reading the current order.
+    pub fn prune_removed(&mut self, names: &[String]) -> Result<(), PluginError> {
+        if self.game != GameType::OblivionRemastered
+            || !self.settings.active_plugins_file().is_file()
+            || names.is_empty()
+        {
+            return Ok(());
+        }
+        let mut order = self.read_order()?;
+        if names.iter().any(|name| order.index_of(name).is_none()) {
+            order.save()?;
+        }
+        Ok(())
     }
 }
 
@@ -268,6 +321,7 @@ fn game_type(game: &GameDef) -> Result<(GameId, GameType), PluginError> {
         // controls activation, and neither the game nor esplugin uses ESLs.
         "fallout3" => Ok((GameId::Fallout3, GameType::Fallout3)),
         "oblivion" => Ok((GameId::Oblivion, GameType::Oblivion)),
+        "oblivionremastered" => Ok((GameId::OblivionRemastered, GameType::OblivionRemastered)),
         "starfield" => Ok((GameId::Starfield, GameType::Starfield)),
         "skyrim" => Ok((GameId::Skyrim, GameType::Skyrim)),
         id => Err(PluginError::UnsupportedGame(id.to_owned())),

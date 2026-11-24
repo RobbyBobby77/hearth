@@ -91,10 +91,18 @@ fn available_plugins(ctx: &AppCtx, active: &ActiveGame, extra: &Path) -> Vec<Str
     let rows: Vec<ProfileMod> = store.profile_mods(active.profile).unwrap_or_default();
     for row in rows.iter().filter(|r| r.enabled) {
         if let Ok(Some(m)) = store.mod_by_id(row.mod_id) {
-            names.extend(plugins_in(&m.staging_dir));
+            let dir = if m.target == hearth_core::DeployTarget::GameRoot {
+                m.staging_dir.join(&active.def.mod_dir)
+            } else {
+                m.staging_dir
+            };
+            names.extend(plugins_in(&dir));
         }
     }
     names.extend(plugins_in(extra));
+    if active.def.family == GameFamily::OblivionRemastered {
+        names.extend(plugins_in(&extra.join(&active.def.mod_dir)));
+    }
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     names
@@ -231,7 +239,7 @@ pub async fn check_setup(ctx: &Ctx) {
         if active.def.family == GameFamily::BaldursGate3 {
             return crate::baldurs_gate_3::check(&active);
         }
-        let plugins: Vec<PluginState> = if active.def.family == GameFamily::Bethesda {
+        let plugins: Vec<PluginState> = if active.def.family.uses_bethesda_plugins() {
             crate::plugins::manager(&ctx2, &active)?
                 .load()?
                 .into_iter()

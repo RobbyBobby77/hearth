@@ -162,6 +162,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_oblivion_remastered_by_steam_app_id() {
+        use hearth_core::oblivion_remastered as obr;
+
+        let steam = tempfile::tempdir().unwrap();
+        let root = steam.path();
+        let install = root.join("steamapps/common/Oblivion Remastered");
+        let exe = install.join(obr::STEAM_SHIPPING);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(exe, []).unwrap();
+        std::fs::write(
+            root.join("steamapps/appmanifest_2623190.acf"),
+            r#""AppState" { "appid" "2623190" "installdir" "Oblivion Remastered" }"#,
+        )
+        .unwrap();
+        let def = crate::find_game(&GameId::new("oblivionremastered")).unwrap();
+        let found = scan_steam_root(root, &[def]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].game, GameId::new("oblivionremastered"));
+        assert_eq!(found[0].path, install);
+    }
+
+    #[test]
     fn scans_two_libraries_and_skips_a_bad_manifest() {
         let tmp = tempfile::tempdir().unwrap();
         let steam = tmp.path().join("Steam");

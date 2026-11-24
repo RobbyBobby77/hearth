@@ -45,7 +45,9 @@ pub fn extract_for_game(
         .to_ascii_lowercase();
     let raw = matches!(
         (game.id.as_str(), extension.as_str()),
-        ("baldursgate3", "pak") | ("thesims4", "package" | "ts4script")
+        ("baldursgate3", "pak")
+            | ("thesims4", "package" | "ts4script")
+            | ("oblivionremastered", "esp" | "esm" | "bsa" | "pak" | "ucas" | "utoc")
     );
     extract_inner(archive, dest, progress, cancel, raw)
 }

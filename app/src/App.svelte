@@ -37,7 +37,8 @@
           dropping = false;
           const files = e.payload.paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)
             || (app.game?.family === "baldurs_gate3" && /\.pak$/i.test(p))
-            || (app.game?.family === "sims4" && /\.(package|ts4script)$/i.test(p)));
+            || (app.game?.family === "sims4" && /\.(package|ts4script)$/i.test(p))
+            || (app.game?.family === "oblivion_remastered" && /\.(esp|esm|bsa|pak|ucas|utoc)$/i.test(p)));
           if (app.game && files.length) {
             app.view = "mods";
             app.installFiles(files);
@@ -45,6 +46,7 @@
             app.toast("error", "Unsupported mod file", app.game?.family === "baldurs_gate3"
               ? "Drop a .pak file or a .zip, .7z or .rar archive."
               : app.game?.family === "sims4" ? "Drop a .package or .ts4script file, or a .zip, .7z or .rar archive."
+              : app.game?.family === "oblivion_remastered" ? "Drop a plugin, Unreal container, or .zip, .7z or .rar archive."
               : "Drop a .zip, .7z or .rar archive.");
           }
         }
