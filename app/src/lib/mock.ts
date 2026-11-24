@@ -10,6 +10,7 @@ import type {
   GameOverview,
   InstallOutcome,
   ModUpdate,
+  ReportPreview,
   ModView,
   PluginView,
   Selections,
@@ -489,6 +490,55 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       ];
     case "health_fix":
       return;
+    case "report_preview": {
+      const preview: ReportPreview = {
+        defaultDirectory: "D:\\Reports",
+        items: [
+          { name: "system.txt", summary: "Hearth 0.1.0-dev on Windows 11. Active game: skyrimse (steam)." },
+          { name: "mods.txt", summary: "12 mods, 11 enabled. Names, versions and Nexus ids." },
+          { name: "health.txt", summary: "2 current health issues." },
+          { name: "deploy.json", summary: "Last deploy: 4182 files, 37 added, 2 removed, 6 conflicts." },
+          { name: "settings.json", summary: "4 settings. 1 secret entry left out." },
+          { name: "logs/hearth.log", summary: "18 lines from the newest logs." },
+        ],
+        text: [
+          "===== system.txt =====",
+          "Hearth 0.1.0-dev",
+          "Windows 11 Pro",
+          "Active game: skyrimse",
+          "Store: steam",
+          "",
+          "===== mods.txt =====",
+          "Mods: 12",
+          "Enabled: 11",
+          "",
+          "- SkyUI 5.2 (nexus 12604 file 35407) enabled",
+          "",
+          "===== health.txt =====",
+          "[error] Lux - Orbis.esp is missing a master",
+          "It needs Lux.esp, which isn't installed or active.",
+          "",
+          "===== deploy.json =====",
+          "{",
+          '  "files": 4182,',
+          '  "preserved": ["<user>\\\\Documents\\\\Skyrim\\\\plugins.txt"]',
+          "}",
+          "",
+          "===== settings.json =====",
+          "{",
+          '  "active_game": "skyrimse"',
+          "}",
+          "",
+          "===== logs/hearth.log =====",
+          "opened <user>\\AppData\\Roaming\\Hearth\\logs\\hearth.log on <pc>",
+          "nxm://skyrimspecialedition/mods/12604/files/35407?key=<redacted>&expires=<redacted>",
+          "Bearer <redacted>",
+        ].join("\n"),
+      };
+      return preview;
+    }
+    case "report_save":
+      return { path: "D:\\Reports\\hearth-report-2026-11-24.zip", directory: "D:\\Reports" };
     case "collection_preview":
       return {
         slug: "qdurkx",

@@ -138,6 +138,22 @@ export interface DeploySummary {
   preserved: string[];
 }
 
+export interface ReportItem {
+  name: string;
+  summary: string;
+}
+
+export interface ReportPreview {
+  items: ReportItem[];
+  text: string;
+  defaultDirectory: string;
+}
+
+export interface ReportSaved {
+  path: string;
+  directory: string;
+}
+
 export interface ProgressEvent {
   op: string;
   stage: string;
@@ -363,6 +379,9 @@ export const api = {
 
   healthIssues: () => call<IssueView[]>("health_issues"),
   healthFix: (id: string) => call<void>("health_fix", { id }),
+
+  reportPreview: () => call<ReportPreview>("report_preview"),
+  reportSave: (directory: string) => call<ReportSaved>("report_save", { directory }),
 
   nexusSetApiKey: (key: string) => call<AppState>("nexus_set_api_key", { key }),
   /** Connects with the key the user just copied (read only on this explicit call). */

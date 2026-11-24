@@ -4,6 +4,7 @@
   import { isTauri } from "./lib/api";
   import Modal from "./lib/components/Modal.svelte";
   import Progress from "./lib/components/Progress.svelte";
+  import ReportDialog from "./lib/components/ReportDialog.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import { app } from "./lib/state.svelte";
@@ -146,4 +147,5 @@
 <FomodWizard />
 <HealthPanel />
 <RootPicker />
+<ReportDialog />
 <Toasts />

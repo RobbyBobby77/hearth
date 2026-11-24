@@ -22,6 +22,11 @@
       <div class="min-w-0 flex-1">
         <div class="font-medium">{t.title}</div>
         {#if t.body}<div class="mt-0.5 text-[12.5px] break-words text-dim">{t.body}</div>{/if}
+        {#if t.kind === "error"}
+          <button type="button" class="mt-1 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => app.openReport()}>
+            Report
+          </button>
+        {/if}
       </div>
       <button class="btn-ghost -m-1 h-6 shrink-0 rounded-md px-1" aria-label="Dismiss" onclick={() => app.dismiss(t.id)}>
         <X size={14} />
