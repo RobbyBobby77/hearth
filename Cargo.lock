@@ -1849,6 +1849,7 @@ name = "hearth-app"
 version = "0.2.0"
 dependencies = [
  "arboard",
+ "hearth-assistant",
  "hearth-bg3",
  "hearth-collections",
  "hearth-core",
@@ -1880,6 +1881,20 @@ dependencies = [
  "url",
  "walkdir",
  "windows-registry",
+]
+
+[[package]]
+name = "hearth-assistant"
+version = "0.2.0"
+dependencies = [
+ "futures-util",
+ "httpdate",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wiremock",
 ]
 
 [[package]]
