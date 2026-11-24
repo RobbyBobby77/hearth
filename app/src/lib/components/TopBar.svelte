@@ -176,7 +176,7 @@
             <span class="absolute inset-x-1 inset-y-2 -z-10 rounded-md transition-colors {active ? '' : 'group-hover:bg-hover/70'}"></span>
             <item.icon size={16} class={active ? "text-ember" : ""} />
             <!-- Narrow windows show icons only, except for the page you're on. -->
-            <span class="font-medium {active ? '' : 'hidden min-[1400px]:inline'}">{item.label}</span>
+            <span class="font-medium {active ? '' : 'hidden min-[1280px]:inline'}">{item.label}</span>
             {#if item.id === "mods" && enabledMods}
               <span class="tabular text-[11px] text-mute">{enabledMods}</span>
             {:else if item.id === "downloads" && app.activeDownloads}
@@ -202,8 +202,8 @@
             aria-expanded={updateMenu}
           >
             <RotateCw size={13} class={updates.stage === "installing" ? "animate-spin" : ""} />
-            <span class="hidden min-[1100px]:inline">Restart to update</span>
-            <span class="min-[1100px]:hidden">Update</span>
+            <span class="hidden min-[1440px]:inline">Restart to update</span>
+            <span class="min-[1440px]:hidden">Update</span>
           </button>
           {#if updateMenu}
             <div class="absolute top-[calc(100%+8px)] right-0 z-30 w-[320px] rounded-[12px] border border-line bg-raised p-4 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out">
