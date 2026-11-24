@@ -16,6 +16,7 @@
     Minus,
     Play,
     Plus,
+    RotateCw,
     Settings,
     Square,
     UserRound,
@@ -24,11 +25,13 @@
   import { onMount } from "svelte";
   import { api, isTauri } from "../api";
   import { app, initials, type View } from "../state.svelte";
+  import { updates } from "../updates.svelte";
   import GameArt from "./GameArt.svelte";
 
   let { setup = false }: { setup?: boolean } = $props();
 
   let gameMenu = $state(false);
+  let updateMenu = $state(false);
   let newProfile = $state<string | null>(null);
   let maximized = $state(false);
   let launching = $state(false);
@@ -73,15 +76,16 @@
   // The Nexus page is a native view drawn above everything; hide it while the
   // menu is open so the menu isn't covered.
   $effect(() => {
-    app.menuOpen = gameMenu;
+    app.menuOpen = gameMenu || updateMenu;
   });
 
   function onWindowClick(e: MouseEvent) {
     if (gameMenu && !(e.target as HTMLElement).closest("[data-game-menu]")) gameMenu = false;
+    if (updateMenu && !(e.target as HTMLElement).closest("[data-update-menu]")) updateMenu = false;
   }
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (gameMenu = false)} />
+<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (gameMenu = updateMenu = false)} />
 
 <header class="relative z-20 flex h-12 shrink-0 items-stretch border-b border-line-soft bg-panel" data-tauri-drag-region>
   <!-- Brand -->
@@ -194,6 +198,40 @@
 
   {#if !setup}
     <div class="flex items-center gap-1.5 pr-2">
+      {#if updates.stage === "ready" || updates.stage === "installing"}
+        <!-- A new version is downloaded and waiting for a restart. -->
+        <div class="relative" data-update-menu>
+          <button
+            class="flex h-8 items-center gap-1.5 rounded-full border border-ok/40 bg-ok-lo px-3 text-[12.5px] font-semibold text-ok transition-colors hover:border-ok"
+            onclick={() => (updateMenu = !updateMenu)}
+            aria-expanded={updateMenu}
+          >
+            <RotateCw size={13} class={updates.stage === "installing" ? "animate-spin" : ""} />
+            <span class="hidden min-[1100px]:inline">Restart to update</span>
+            <span class="min-[1100px]:hidden">Update</span>
+          </button>
+          {#if updateMenu}
+            <div class="absolute top-[calc(100%+8px)] right-0 z-30 w-[320px] rounded-[12px] border border-line bg-raised p-4 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out">
+              <div class="font-display text-[15px] font-semibold">Hearth {updates.version} is ready</div>
+              {#if updates.notes}
+                <p class="mt-1.5 max-h-40 overflow-y-auto text-[12.5px] whitespace-pre-line text-dim">{updates.notes}</p>
+              {:else}
+                <p class="mt-1.5 text-[12.5px] text-dim">It installs in a few seconds and Hearth reopens by itself. Your mods and settings stay as they are.</p>
+              {/if}
+              {#if updates.busyReason}
+                <p class="mt-2 rounded-lg bg-warn-lo px-2.5 py-1.5 text-[12px] text-warn">{updates.busyReason} Restarting now stops it.</p>
+              {/if}
+              <div class="mt-3 flex justify-end gap-2">
+                <button class="btn btn-ghost h-8" onclick={() => (updateMenu = false)}>Later</button>
+                <button class="btn btn-primary h-8" disabled={updates.stage === "installing"} onclick={() => updates.install()}>
+                  {updates.stage === "installing" ? "Restarting…" : "Restart now"}
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       <button
         class="btn btn-primary h-8 px-4 font-semibold"
         disabled={!app.game || launching}

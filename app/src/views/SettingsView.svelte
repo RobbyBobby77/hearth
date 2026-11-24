@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { CircleCheck, FolderSearch, KeyRound, Link2, LogOut, RefreshCw } from "@lucide/svelte";
+  import { ArrowDownToLine, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
   import { api, isTauri, type GameView } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
+  import Toggle from "../lib/components/Toggle.svelte";
+  import { updates } from "../lib/updates.svelte";
   import { app, initials } from "../lib/state.svelte";
   import { loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
 
@@ -195,6 +197,48 @@
         </div>
       </section>
     {/if}
+
+    <!-- Updates -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-updates">
+      <div class="flex items-center gap-3">
+        <h2 id="s-updates" class="flex-1 font-display text-[15px] font-semibold">Updates</h2>
+        <span class="text-[12px] text-mute tabular">Hearth {app.state?.version}</span>
+      </div>
+      <div class="mt-3 flex items-center gap-3">
+        <div class="min-w-0 flex-1 text-dim">
+          {#if updates.stage === "checking"}
+            Checking for a new version…
+          {:else if updates.stage === "downloading"}
+            Downloading Hearth {updates.version}{updates.total ? ` · ${Math.round((updates.received / updates.total) * 100)}%` : "…"}
+          {:else if updates.stage === "ready" || updates.stage === "installing"}
+            <span class="text-fg">Hearth {updates.version} is ready.</span> It installs in a few seconds and Hearth reopens by itself.
+          {:else if updates.stage === "error"}
+            Couldn't reach the update server{updates.lastChecked ? "" : " yet"}. Hearth will try again later.
+          {:else if updates.lastChecked}
+            You're up to date. Last checked {updates.lastChecked.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
+          {:else}
+            Hearth checks for new versions by itself and gets them ready in the background.
+          {/if}
+        </div>
+        {#if updates.stage === "ready" || updates.stage === "installing"}
+          <button class="btn btn-primary shrink-0" disabled={updates.stage === "installing"} onclick={() => updates.install()}>
+            {#if updates.stage === "installing"}<LoaderCircle size={15} class="animate-spin" /> Restarting…{:else}<RotateCw size={15} /> Restart to update{/if}
+          </button>
+        {:else}
+          <button class="btn btn-outline shrink-0" disabled={updates.stage === "checking" || updates.stage === "downloading"} onclick={() => updates.check(true)}>
+            {#if updates.stage === "checking" || updates.stage === "downloading"}<LoaderCircle size={15} class="animate-spin" />{:else}<ArrowDownToLine size={15} />{/if}
+            Check for updates
+          </button>
+        {/if}
+      </div>
+      <div class="mt-4 flex items-center gap-3 border-t border-line-soft pt-4">
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">Get updates automatically</div>
+          <div class="text-[12.5px] text-mute">Downloads new versions in the background. Nothing installs until you click Restart.</div>
+        </div>
+        <Toggle checked={updates.auto} label="Get updates automatically" onchange={(v) => updates.setAuto(v)} />
+      </div>
+    </section>
 
     <section class="px-1 text-[12px] text-mute">
       Hearth {app.state?.version} · Free software under the GNU GPL v3. Not affiliated with Nexus Mods.

@@ -6,6 +6,7 @@
   import Toasts from "./lib/components/Toasts.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import { app } from "./lib/state.svelte";
+  import { updates } from "./lib/updates.svelte";
   import BrowseView from "./views/BrowseView.svelte";
   import CollectionsView from "./views/CollectionsView.svelte";
   import DownloadsView from "./views/DownloadsView.svelte";
@@ -20,7 +21,7 @@
   let dropping = $state(false);
 
   onMount(() => {
-    app.init();
+    app.init().then(() => updates.start());
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
