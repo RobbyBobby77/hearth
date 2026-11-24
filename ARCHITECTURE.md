@@ -39,6 +39,7 @@ crates/
   hearth-bg3       package metadata and modsettings.lsx
   hearth-collections collection.json parsing + install planning    (GPT)
   hearth-health    plain-language install/setup health checks       (GPT)
+  hearth-assistant Anthropic Messages client and tool loop          (Grok)
 app/
   (root)           Svelte 5 + Vite + Tailwind 4 UI                  (lead)
   src-tauri        Tauri 2 app: commands, events, wiring            (lead)
@@ -420,6 +421,37 @@ counts frameworks installed in Hearth but not yet deployed.
 - **Secrets**: the Nexus API key lives in Windows Credential Manager
   (`keyring`), never in the database.
 
+## Ask Hearth
+
+Ask Hearth triages mod problems inside the app. It stays off until the user
+saves their own Anthropic API key, and the rest of Hearth works without it.
+There is no Hearth server and no proxy. The app calls Anthropic over HTTPS
+with `reqwest`.
+
+- **Key.** Windows Credential Manager, service `Hearth Mod Manager`, account
+  `anthropic-api-key` (`keyring`). Tests override the service with
+  `HEARTH_KEYRING_SERVICE`, the same switch as the Nexus key. The clipboard is
+  read only when the user clicks Paste & save, and only a plausible key is
+  kept. The key is never written to SQLite, logs, or the UI after that.
+- **Model.** Setting `assistant.model`: `claude-opus-5-5` (default),
+  `claude-sonnet-5-5`, or `claude-haiku-5-5`.
+- **Protocol.** `crates/hearth-assistant` owns the streaming Messages call and
+  the tool loop. The request uses `anthropic-version: 2026-10-21`, adaptive
+  summarized thinking, effort `medium`, an ephemeral prompt cache, and
+  server-side fallbacks (`fallbacks: default` plus beta
+  `server-side-fallback-2026-07-01`). `HEARTH_ANTHROPIC_API_BASE` points tests
+  at a fake server. Tests never call the real API.
+- **Tools.** `app/src-tauri/src/assistant.rs` runs read-only tools immediately.
+  Installing a Nexus file, enabling or disabling a mod, moving priority,
+  sorting with LOOT, and applying a health fix pause for a confirmation card.
+  Nothing deletes files. The game folder changes only through the normal deploy.
+- **Chat.** One JSON file per game, `assistant/<game-id>.json`, under the app
+  data folder. New chat deletes that file. Thinking blocks go back to the
+  model with their signatures.
+- **UI.** A side panel over the current page. While it is open the embedded
+  Nexus browser is hidden, the same way other modals hide it. A mentioned mod
+  or health issue is a chip that jumps to that row.
+
 ## Testing
 
 - `cargo test --workspace`: unit and integration tests per crate.
@@ -428,7 +460,11 @@ counts frameworks installed in Hearth but not yet deployed.
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Cyberpunk placement and framework checks;
-  collections on premium and free accounts. Test-only switches
-  (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep
-  tests away from real data and accounts; dev builds expose UI state as
-  `window.__hearth` for the driver.
+  collections on premium and free accounts; Ask Hearth against a fake
+  Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that replays a
+  read-only tool call, a confirmation, a decline, and an approve. Test-only
+  switches (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`,
+  `HEARTH_ANTHROPIC_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from
+  real data and accounts; dev builds expose UI state as `window.__hearth` and
+  `window.__assistant` for the driver. `-Exe` selects the app binary. The
+  default is the shared debug build.

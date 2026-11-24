@@ -6,14 +6,18 @@
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
 #
 # First run: `npm install` in tests/e2e (playwright-core only).
-param([string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections"))
+param(
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-assistant"),
+  [string]$Exe = ""
+)
 $ErrorActionPreference = "Stop"
 $Here = $PSScriptRoot
 $Repo = (Resolve-Path "$Here\..\..").Path
 $Root = if ($env:HEARTH_E2E_DIR) { $env:HEARTH_E2E_DIR } else { Join-Path $env:LOCALAPPDATA "hearth-build\e2e-sandbox" }
 $Fixture = Join-Path $Root "e2e"
 $Shots = Join-Path $Root "shots"
-$Exe = Join-Path $env:LOCALAPPDATA "hearth-build\target\debug\hearth-app.exe"
+if (-not $Exe) { $Exe = Join-Path $env:LOCALAPPDATA "hearth-build\target\debug\hearth-app.exe" }
+$CargoTarget = Split-Path (Split-Path $Exe)
 $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 New-Item -ItemType Directory -Force $Shots | Out-Null
 
@@ -23,16 +27,19 @@ function Reset-Sandbox {
   python -I "$Here\make_fixture.py" $Fixture | Out-Null
 }
 
-function Start-App {
+function Start-App([string]$AnthropicBase) {
   # Forward slashes: a backslash-t in the path was read as a tab on the way to the CLI.
   $ConfigPath = (Join-Path $Here "tauri.e2e.conf.json") -replace "\\", "/"
+  $AnthropicLine = if ($AnthropicBase) { "`$env:HEARTH_ANTHROPIC_API_BASE = '$AnthropicBase'" } else { "" }
   # Child process gets the sandbox environment; this script's stays untouched.
   $cmd = @"
 `$env:HEARTH_DATA_DIR = '$Fixture\hearth-data'
 `$env:LOCALAPPDATA = '$Fixture\localappdata'
+`$env:CARGO_TARGET_DIR = '$CargoTarget'
 `$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'
 `$env:HEARTH_NEXUS_API_BASE = 'http://127.0.0.1:9444/v1'
 `$env:HEARTH_KEYRING_SERVICE = 'Hearth E2E Test'
+$AnthropicLine
 Set-Location '$Repo\app'
 # Own identifier: the test build never hands its links to (or shares the
 # single-instance lock with) a Hearth the user has open.
@@ -61,20 +68,52 @@ function Stop-Tree($p) {
   Start-Sleep 2
 }
 
+function Test-PortBusy([int]$Port) {
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $client.Connect("127.0.0.1", $Port)
+    return $true
+  } catch {
+    return $false
+  } finally {
+    $client.Close()
+  }
+}
+
+$ports = @(9333, 9444)
+if ($Suites -match "e2e-assistant") { $ports += 9555 }
+foreach ($port in $ports) {
+  if (Test-PortBusy $port) { throw "Port $port is already in use. Not starting e2e." }
+}
+
 $failed = 0
 foreach ($suite in $Suites) {
   $name = $suite -replace '\.mjs$', ''
   Write-Host "===== $name" -ForegroundColor Cyan
   Reset-Sandbox
   $mock = Start-Process node -ArgumentList "`"$Here\mock-nexus.mjs`"", "`"$Fixture\nexusfiles`"", "9444" -WindowStyle Hidden -PassThru
-  $app = Start-App
+  $anthropic = $null
+  $anthropicBase = ""
+  if ($name -eq "e2e-assistant") {
+    $anthropic = Start-Process node -ArgumentList "`"$Here\mock-anthropic.mjs`"", "9555" -WindowStyle Hidden -PassThru
+    $anthropicBase = "http://127.0.0.1:9555"
+  }
+  $app = Start-App $anthropicBase
   try {
     Wait-Debugger
-    node "$Here\$name.mjs" $Fixture $Shots $Exe 2>&1 | Where-Object { $_ -notmatch '^\s+at ' } | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { $failed++ }
+    $suiteLog = Join-Path $Root "$name.log"
+    # cmd keeps Node's stderr in the log. PowerShell would otherwise stop on it.
+    $argLine = 'node "{0}" "{1}" "{2}" "{3}" > "{4}" 2>&1' -f "$Here\$name.mjs", $Fixture, $Shots, $Exe, $suiteLog
+    cmd /c $argLine
+    $suiteExit = $LASTEXITCODE
+    if (Test-Path $suiteLog) {
+      Get-Content $suiteLog | Where-Object { $_ -notmatch '^\s+at ' } | ForEach-Object { Write-Host $_ }
+    }
+    if ($suiteExit -ne 0) { $failed++ }
   } finally {
     Stop-Tree $app
     Stop-Tree $mock
+    if ($anthropic) { Stop-Tree $anthropic }
   }
 }
 Write-Host ""
