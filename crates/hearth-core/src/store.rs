@@ -237,6 +237,17 @@ impl Store {
         rows.map(|r| finish_mod_row(r?)).collect()
     }
 
+    pub fn mod_counts(&self, game: &GameId, profile: Option<ProfileId>) -> Result<(u64, u64)> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*), COUNT(pm.mod_id)
+             FROM mods m
+             LEFT JOIN profile_mods pm ON pm.mod_id = m.id AND pm.profile = ?2 AND pm.enabled = 1
+             WHERE m.game = ?1",
+            params![game.as_str(), profile],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+
     // ---- profiles -------------------------------------------------------
 
     pub fn create_profile(&self, game: &GameId, name: &str) -> Result<Profile> {

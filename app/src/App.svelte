@@ -11,6 +11,7 @@
   import CollectionsView from "./views/CollectionsView.svelte";
   import DownloadsView from "./views/DownloadsView.svelte";
   import FomodWizard from "./views/FomodWizard.svelte";
+  import GamesView from "./views/GamesView.svelte";
   import HealthPanel from "./views/HealthPanel.svelte";
   import ModsView from "./views/ModsView.svelte";
   import PluginsView from "./views/PluginsView.svelte";
@@ -65,6 +66,7 @@
   {:else}
     <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
       {#if app.view === "browse"}<BrowseView />
+      {:else if app.view === "games"}<GamesView />
       {:else if app.view === "mods"}<ModsView />
       {:else if app.view === "collections"}<CollectionsView />
       {:else if app.view === "plugins"}<PluginsView />

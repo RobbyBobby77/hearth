@@ -22,7 +22,11 @@ const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
 const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
 page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
-const shot = async (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+const shot = async (name) => page.screenshot({
+  path: path.join(shots, `${name}.png`),
+  mask: [page.getByText(/[a-z]:[\\/]/i)],
+  maskColor: "#30343a",
+});
 const hearth = (fn, arg) => page.evaluate(fn, arg);
 const settle = (ms = 600) => page.waitForTimeout(ms);
 const waitIdle = async () => {
@@ -56,11 +60,21 @@ await settle();
 const managed = await hearth(() => window.__hearth.game?.id);
 check(managed === "skyrimse", "game is managed and active");
 const tabs = await text('nav[aria-label="Main"] button');
-check(["Mods", "Collections", "Load order", "Downloads"].every((t) => tabs.includes(t)) || (await page.locator('nav[aria-label="Main"] button').count()) >= 5,
+const nav = page.getByRole("navigation", { name: "Main" });
+check(["Games", "Mods", "Collections", "Load order", "Downloads"].every((t) => tabs.includes(t)) || (await nav.getByRole("button").count()) === 6,
   "top bar shows the navigation once a game is set up");
 await page.locator('nav[aria-label="Main"] button[title="Downloads"]').click();
 check(await hearth(() => window.__hearth.view === "downloads"), "top bar tabs switch pages");
-await hearth(() => (window.__hearth.view = "mods"));
+check(await nav.getByRole("button").first().getAttribute("title") === "Games", "Games is the first tab");
+await nav.getByRole("button", { name: "Games" }).click();
+const tile = page.getByRole("article", { name: "Skyrim Special Edition" });
+check(await tile.getByText("Active", { exact: true }).isVisible(), "Games shows the managed game as active");
+await tile.getByText("0 of 0 mods enabled").waitFor();
+check(await tile.getByText("Never deployed").isVisible(), "Games shows the new game's mod and deployment details");
+await tile.getByRole("button", { name: "Mods", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.view === "mods");
+check(await nav.getByRole("button", { name: "Mods", exact: true }).getAttribute("aria-current") === "page",
+  "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
 // 2. Simple install (archive name carries Nexus id + version).
@@ -71,6 +85,10 @@ check(mods.some((m) => m.name === "Better Armor" && m.version === "1.0" && m.ena
 check(read(path.join(data, "BetterArmor.esp")) !== null, "plugin deployed into Data");
 check(read(path.join(data, "textures", "sky", "cloud.dds")) === "BETTER CLOUD", "mod file replaced original game file");
 check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "new plugin auto-activated in plugins.txt");
+await nav.getByRole("button", { name: "Games" }).click();
+await tile.getByText("1 of 1 mods enabled").waitFor();
+check(await tile.getByText("Deployed just now").isVisible(), "Games shows the installed mod and latest deployment");
+await tile.getByRole("button", { name: "Mods", exact: true }).click();
 
 // 3. Wrapped archive with an inner Data/ folder.
 await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Wrapped Mod.zip"));

@@ -10,6 +10,7 @@
     Compass,
     Copy,
     Download,
+    Gamepad2,
     Layers,
     LibraryBig,
     ListOrdered,
@@ -23,7 +24,7 @@
     X,
   } from "@lucide/svelte";
   import { onMount } from "svelte";
-  import { api, isTauri } from "../api";
+  import { isTauri } from "../api";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import GameArt from "./GameArt.svelte";
@@ -34,11 +35,11 @@
   let updateMenu = $state(false);
   let newProfile = $state<string | null>(null);
   let maximized = $state(false);
-  let launching = $state(false);
 
   // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3).
   const LOAD_ORDER_FAMILIES = ["bethesda", "baldurs_gate3"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
+    { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },
     { id: "collections", label: "Collections", icon: LibraryBig },
     { id: "browse", label: "Browse Nexus", icon: Compass },
@@ -65,18 +66,10 @@
     return () => unlisten?.();
   });
 
-  async function play() {
-    if (!app.game) return;
-    launching = true;
-    if (app.deployDirty || app.deploying) await app.deploy();
-    await app.guard("Couldn't launch", () => api.launchGame(app.game!.hasScriptExtender));
-    setTimeout(() => (launching = false), 2500);
-  }
-
   // The Nexus page is a native view drawn above everything; hide it while the
   // menu is open so the menu isn't covered.
   $effect(() => {
-    app.menuOpen = gameMenu || updateMenu;
+    app.topBarMenuOpen = gameMenu || updateMenu;
   });
 
   function onWindowClick(e: MouseEvent) {
@@ -115,6 +108,7 @@
         onclick={() => (gameMenu = !gameMenu)}
         aria-expanded={gameMenu}
         aria-haspopup="menu"
+        disabled={app.switchingGame || app.launchingGame !== null}
         title="Switch game or profile"
       >
         {#if app.game}
@@ -137,7 +131,7 @@
               {#if g.id === app.game?.id}<Check size={14} class="text-ember" />{/if}
             </button>
           {/each}
-          <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" onclick={() => { gameMenu = false; app.view = "settings"; }}>
+          <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" onclick={() => { gameMenu = false; app.view = "games"; }}>
             <Plus size={14} /> Add a game
           </button>
 
@@ -173,15 +167,16 @@
         {#if !item.show || item.show()}
           {@const active = app.view === item.id}
           <button
-            class="group relative isolate flex items-center gap-2 px-3 transition-colors {active ? 'text-fg' : 'text-dim hover:text-fg'}"
+            class="group relative isolate flex items-center gap-2 px-2 transition-colors min-[1100px]:px-3 {active ? 'text-fg' : 'text-dim hover:text-fg'}"
             aria-current={active ? "page" : undefined}
+            aria-label={item.label}
             title={item.label}
             onclick={() => (app.view = item.id)}
           >
             <span class="absolute inset-x-1 inset-y-2 -z-10 rounded-md transition-colors {active ? '' : 'group-hover:bg-hover/70'}"></span>
             <item.icon size={16} class={active ? "text-ember" : ""} />
             <!-- Narrow windows show icons only, except for the page you're on. -->
-            <span class="font-medium {active ? '' : 'hidden min-[1180px]:inline'}">{item.label}</span>
+            <span class="font-medium {active ? '' : 'hidden min-[1400px]:inline'}">{item.label}</span>
             {#if item.id === "mods" && enabledMods}
               <span class="tabular text-[11px] text-mute">{enabledMods}</span>
             {:else if item.id === "downloads" && app.activeDownloads}
@@ -234,12 +229,12 @@
 
       <button
         class="btn btn-primary h-8 px-4 font-semibold"
-        disabled={!app.game || launching}
-        onclick={play}
+        disabled={!app.game || app.switchingGame || app.launchingGame !== null}
+        onclick={() => app.playGame()}
         title={app.game?.hasScriptExtender ? `Launches through ${app.game.scriptExtenderName}` : "Deploys any changes, then starts the game"}
       >
         <Play size={14} fill="currentColor" />
-        {launching ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
+        {app.launchingGame ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
       </button>
 
       <button

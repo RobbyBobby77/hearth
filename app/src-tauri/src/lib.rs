@@ -110,6 +110,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             games::app_state,
             games::detect_games,
+            games::games_overview,
+            games::open_game_folder,
             games::manage_game,
             games::unmanage_game,
             games::set_active_game,

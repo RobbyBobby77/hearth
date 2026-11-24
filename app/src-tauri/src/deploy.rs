@@ -3,11 +3,11 @@
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
 use crate::dto::DeploySummary;
 use crate::error::CmdResult;
-use hearth_core::{DeployTarget, GameFamily, ModId};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Instant, UNIX_EPOCH};
 use tauri::State;
 
 struct Location {
@@ -15,6 +15,21 @@ struct Location {
     manifest: PathBuf,
     backups: PathBuf,
     external: bool,
+}
+
+fn manifest_path(ctx: &AppCtx, game: &GameId, external: bool) -> PathBuf {
+    let suffix = if external { "-mods.json" } else { ".json" };
+    ctx.paths.deploy_manifests().join(format!("{game}{suffix}"))
+}
+
+pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
+    [false, true]
+        .into_iter()
+        .filter(|external| !external || def.family == GameFamily::BaldursGate3)
+        .filter_map(|external| manifest_path(ctx, &def.id, external).metadata().ok()?.modified().ok())
+        .max()
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|age| age.as_secs())
 }
 
 /// Enabled mods of the active profile, lowest priority first.
@@ -46,10 +61,9 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<DeployInput> {
 fn locations(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Location>> {
     let name = &active.def.id;
     let backups = ctx.paths.backups(name);
-    let manifests = ctx.paths.deploy_manifests();
     let mut location = Location {
         input: deploy_input(ctx, active)?,
-        manifest: manifests.join(format!("{name}.json")),
+        manifest: manifest_path(ctx, name, false),
         backups: backups.clone(),
         external: false,
     };
@@ -65,7 +79,7 @@ fn locations(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Location>> {
         location,
         Location {
             input: DeployInput { game_root: mod_root, mod_dir: PathBuf::new(), mods },
-            manifest: manifests.join(format!("{name}-mods.json")),
+            manifest: manifest_path(ctx, name, true),
             backups: backups.join("external-mods"),
             external: true,
         },
