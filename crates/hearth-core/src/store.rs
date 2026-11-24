@@ -180,6 +180,13 @@ impl Store {
         Ok(())
     }
 
+    /// Every settings row, raw JSON values included. Callers decide what is safe to show.
+    pub fn settings(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare("SELECT key, value FROM settings ORDER BY key")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Error::from)
+    }
+
     // ---- game installs --------------------------------------------------
 
     pub fn upsert_install(&self, g: &GameInstall) -> Result<()> {
@@ -623,5 +630,6 @@ mod tests {
         assert!(s.profile_mods(p.id).unwrap().is_empty(), "cascade");
         s.set_setting("nexus.api_key", &"abc").unwrap();
         assert_eq!(s.get_setting::<String>("nexus.api_key").unwrap().as_deref(), Some("abc"));
+        assert!(s.settings().unwrap().iter().any(|(key, _)| key == "nexus.api_key"));
     }
 }

@@ -269,9 +269,13 @@ fn all_issues(health: &Health) -> Vec<Issue> {
     out
 }
 
+pub(crate) fn issue_views(health: &Health) -> Vec<IssueView> {
+    all_issues(health).iter().map(view).collect()
+}
+
 #[tauri::command]
 pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
-    all_issues(&health).iter().map(view).collect()
+    issue_views(&health)
 }
 
 #[tauri::command]
