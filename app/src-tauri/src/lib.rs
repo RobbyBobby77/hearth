@@ -16,6 +16,7 @@ mod mods;
 mod nexus;
 mod nxm;
 mod plugins;
+mod redact;
 
 use ctx::{AppCtx, Ctx, lock};
 use hearth_core::AppPaths;
