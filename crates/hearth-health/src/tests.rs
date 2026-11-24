@@ -119,6 +119,49 @@ fn stardew_checks_content_pack_parents_and_required_dependencies() {
 }
 
 #[test]
+fn sims_health_respects_resource_cfg_and_game_options() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.game.id = GameId::new("thesims4");
+    fixture.game.family = GameFamily::Sims4;
+    let user_data = fixture
+        ._temp
+        .path()
+        .join("Documents/Electronic Arts/The Sims 4");
+    let mods = user_data.join("Mods");
+    write(&fixture.staging, "Author/Outfit.package", []);
+    write(&fixture.staging, "Author/Tools.ts4script", []);
+    write(
+        &user_data,
+        "Options.ini",
+        "[options]\nmodsdisabled = 1\nscriptmodsenabled = 0",
+    );
+    write(&mods, "Resource.cfg", "Priority 500\nPackedFile *.package");
+    let input = ModCheck {
+        external_mods: Some(&mods),
+        ..fixture.check_mod()
+    };
+    let issues = check_mod(&input);
+    for code in [
+        "sims-mods-disabled",
+        "sims-scripts-disabled",
+        "sims-package-outside-resource-cfg",
+    ] {
+        assert!(issues.iter().any(|issue| issue.code == code));
+    }
+    write(
+        &user_data,
+        "Options.ini",
+        "[options]\nmodsdisabled = 0\nscriptmodsenabled = 1",
+    );
+    write(
+        &mods,
+        "Resource.cfg",
+        "Priority 500\nPackedFile */*.package",
+    );
+    assert!(check_mod(&input).is_empty());
+}
+
+#[test]
 fn oblivion_steam_loader_satisfies_the_extender_check() {
     let fixture = Fixture::new("oblivion");
     write(&fixture.staging, "OBSE/Plugins/SkyBSA.dll", []);
@@ -184,6 +227,7 @@ impl Fixture {
             game: &self.game,
             store: GameStore::Manual,
             my_games: None,
+            external_mods: None,
             game_root: &self.game_root,
             mod_id: 42,
             mod_name: "SkyUI",

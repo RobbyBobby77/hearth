@@ -129,7 +129,8 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
         .find(|d| d.game == id && same_path(&d.path, &path))
         .map(|d| d.store)
         .unwrap_or(GameStore::Manual);
-    let staging = default_staging(&ctx, &id, &path);
+    let external_mods = hearth_games::external_mod_directory(&def);
+    let staging = default_staging(&ctx, &id, external_mods.as_deref().unwrap_or(&path));
     {
         let store = ctx.store();
         let existing = store.install(&id)?;

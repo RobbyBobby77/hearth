@@ -3,8 +3,9 @@
 mod extenders;
 mod plugin_header;
 mod red_engine;
-mod starfield;
+mod sims4;
 mod stardew;
+mod starfield;
 mod witcher;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -59,6 +60,7 @@ pub struct ModCheck<'a> {
     pub game: &'a GameDef,
     pub store: GameStore,
     pub my_games: Option<&'a Path>,
+    pub external_mods: Option<&'a Path>,
     pub game_root: &'a Path,
     pub mod_id: ModId,
     pub mod_name: &'a str,
@@ -193,6 +195,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     }
     if input.game.id.as_str() == "stardewvalley" {
         stardew::check_mod(input, &mut issues);
+    }
+    if input.game.family == GameFamily::Sims4 {
+        sims4::check_mod(input, &mut issues);
     }
     if input.game.family == GameFamily::Bethesda {
         let plugins: Vec<_> = entries

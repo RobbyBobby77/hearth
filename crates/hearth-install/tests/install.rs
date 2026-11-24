@@ -136,6 +136,55 @@ fn witcher_places_the_mod_and_dlc_tree_together() {
 }
 
 #[test]
+fn sims_places_scripts_and_packages_within_the_default_depth_limits() {
+    let game = hearth_games::find_game(&GameId::new("thesims4")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    write(
+        temp.path(),
+        &[
+            "Wrapper/Mods/Author/Version/ScriptMod/Script.ts4script",
+            "Wrapper/Mods/Author/Version/ScriptMod/Tuning.package",
+            "Mods/One/Two/Three/Four/Five/Six/Seven/Hair.package",
+            "Readme.txt",
+        ],
+    );
+    let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+        panic!("expected Sims mods to be placed automatically");
+    };
+    assert_eq!(plan.target, DeployTarget::ModDir);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "ScriptMod/Script.ts4script",
+            "ScriptMod/Tuning.package",
+            "Three/Four/Five/Six/Seven/Hair.package",
+        ]
+    );
+}
+
+#[test]
+fn sims_keeps_a_standalone_ts4script_intact() {
+    use std::io::Write;
+    use std::sync::atomic::AtomicBool;
+    let game = hearth_games::find_game(&GameId::new("thesims4")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("Example.ts4script");
+    let output = temp.path().join("Extracted");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&input).unwrap());
+    zip.start_file("fixture.pyc", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"script fixture").unwrap();
+    zip.finish().unwrap();
+    hearth_install::extract_for_game(&input, &output, noop_sink(), &AtomicBool::new(false), &game)
+        .unwrap();
+    assert_eq!(
+        fs::read(output.join("Example.ts4script")).unwrap(),
+        fs::read(&input).unwrap()
+    );
+    assert!(!output.join("fixture.pyc").exists());
+}
+
+#[test]
 fn baldurs_gate_3_flattens_paks_and_installs_the_extender_in_bin() {
     let game = hearth_games::find_game(&GameId::new("baldursgate3")).unwrap();
     for (layout, target, expected) in [

@@ -463,6 +463,11 @@ pub fn check_same_volume(a: &Path, b: &Path) -> bool {
     filesystem::volume(a).is_some_and(|volume| filesystem::volume(b) == Some(volume))
 }
 
+/// Whether a deployment root has committed or interrupted work to reconcile.
+pub fn has_state(backup: &Path) -> bool {
+    backup.join("manifest.json").exists() || backup.join("pending.json").exists()
+}
+
 fn io(path: &Path, source: std::io::Error) -> DeployError {
     DeployError::Io {
         path: path.to_path_buf(),

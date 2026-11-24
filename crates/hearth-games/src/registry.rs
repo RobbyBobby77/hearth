@@ -28,6 +28,16 @@ pub(crate) fn steam_install_dir() -> Option<PathBuf> {
     None
 }
 
+pub(crate) fn sims4_registry_value(name: &str) -> Option<String> {
+    // https://github.com/Nexus-Mods/Vortex/blob/master/extensions/games/game-sims4/src/index.js
+    [
+        r"SOFTWARE\Maxis\The Sims 4",
+        r"SOFTWARE\WOW6432Node\Maxis\The Sims 4",
+    ]
+    .into_iter()
+    .find_map(|key| reg_string(LOCAL_MACHINE, key, name).filter(|value| !value.trim().is_empty()))
+}
+
 pub(crate) fn gog_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
     let mut found = Vec::new();
     for root in [

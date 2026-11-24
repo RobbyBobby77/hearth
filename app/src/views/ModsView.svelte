@@ -53,7 +53,11 @@
     const picked = await open({
       multiple: true,
       title: "Install mods from archives",
-      filters: [{ name: "Mod files", extensions: ["zip", "7z", "rar", ...(app.game?.family === "baldurs_gate3" ? ["pak"] : [])] }],
+      filters: [{ name: "Mod files", extensions: [
+        "zip", "7z", "rar",
+        ...(app.game?.family === "baldurs_gate3" ? ["pak"] : []),
+        ...(app.game?.family === "sims4" ? ["package", "ts4script"] : []),
+      ] }],
     });
     if (picked) await app.installFiles(Array.isArray(picked) ? picked : [picked]);
   }
@@ -131,7 +135,9 @@
         </div>
         <h2 class="font-display text-[17px] font-semibold">No mods yet</h2>
         <p class="mt-1.5 text-dim">
-          Drop {app.game?.family === "baldurs_gate3" ? "a .pak file or an archive" : "a .zip, .7z or .rar archive"} anywhere on this window, or click <b class="text-fg">Mod Manager Download</b> on a Nexus Mods page.
+          Drop {app.game?.family === "baldurs_gate3" ? "a .pak file or an archive" :
+            app.game?.family === "sims4" ? "a .package or .ts4script file or an archive" :
+            "a .zip, .7z or .rar archive"} anywhere on this window, or click <b class="text-fg">Mod Manager Download</b> on a Nexus Mods page.
         </p>
         <button class="btn btn-outline mt-5" onclick={pickFiles}>Choose archives…</button>
       </div>

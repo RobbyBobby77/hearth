@@ -10,7 +10,7 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Fallout 3** (including GOTY), **Fallout 4**, **Fallout 4 VR**,
 **Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
-(family `generic`), and
+(family `generic`), **The Sims 4** (family `sims4`), and
 **Cyberpunk 2077** (family `red_engine`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
@@ -250,6 +250,7 @@ pub enum Fix { EnablePlugin { name: String }, EnableMod { mod_id: ModId }, SortP
                OpenNexusMod { domain: String, mod_id: u64, name: String }, OpenUrl { url: String } }
 
 pub struct ModCheck<'a> { pub game: &'a GameDef, pub store: GameStore, pub my_games: Option<&'a Path>,
+                          pub external_mods: Option<&'a Path>,
                           pub game_root: &'a Path, pub mod_id: ModId, pub mod_name: &'a str,
                           pub staging_dir: &'a Path, pub target: DeployTarget,
                           pub archive_md5: Option<&'a str>, pub expected_md5: Option<&'a str>,
@@ -389,6 +390,22 @@ App has no Witcher 3 implementation. Hearth keeps the names of folders under
 `mods` and `dlc`, detects both game executables, and identifies potential
 script conflicts so the user can resolve them with Script Merger. The game
 or a separate tool manages script merges and explicit in-game priorities.
+
+### The Sims 4
+
+[EA's modding guide](https://help.ea.com/en/articles/the-sims/the-sims-4/how-to-install-mods-the-sims-4/)
+places mods in the user’s Electronic Arts folder and enables them in Game
+Options. [Vortex](https://github.com/Nexus-Mods/Vortex/tree/master/extensions/games/game-sims4)
+accounts for localized folders and writes a dedicated `Resource.cfg` section.
+Its [script depth issue](https://github.com/Nexus-Mods/Vortex/issues/4928)
+shows why resource rules for packages cannot make deeper script files work.
+[MO2's Sims plugin](https://github.com/ModOrganizer2/modorganizer-basic_games/blob/master/games/game_sims4.py)
+limits scripts to one folder and packages to five under the default rules.
+The Nexus Mods App has no Sims 4 implementation. Hearth uses the Windows
+Documents known folder, deploys to Mods with a separate manifest, and shortens
+overly deep paths. It checks the actual `Resource.cfg` and warns if game options
+disable mods or scripts. It preserves the user's settings. Tray files, such as
+lots and households, have their own game directory and are outside this support.
 
 ### Cyberpunk 2077 (`red_engine`)
 

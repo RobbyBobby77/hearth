@@ -86,6 +86,12 @@ fn system_executable(path: &str) -> PathBuf {
 #[cfg(windows)]
 fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<String> {
     match (def.id.as_str(), store) {
+        // Steam and the EA app handle account linking and license checks.
+        // https://developer.valvesoftware.com/wiki/Steam_browser_protocol
+        ("thesims4", GameStore::Steam) => Some(format!(
+            "steam://rungameid/{}",
+            def.store_ids.steam.first()?
+        )),
         ("fallout3", GameStore::Epic) if !fallout_3_patched(def, install) => {
             // vortex/src/renderer/src/util/EpicGamesLauncher.ts
             let id = def.store_ids.epic.first()?;

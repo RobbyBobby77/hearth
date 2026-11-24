@@ -66,6 +66,7 @@ fn game_specific_plan(
         "baldursgate3" => crate::baldurs_gate_3::plan,
         "stardewvalley" => crate::generic::stardew,
         "witcher3" => crate::generic::witcher,
+        "thesims4" => crate::sims4::plan,
         _ => return None,
     };
     Some(plan(root))

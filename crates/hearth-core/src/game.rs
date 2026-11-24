@@ -33,6 +33,9 @@ pub enum GameFamily {
     RedEngine,
     /// Baldur's Gate 3 packages and the Public profile's load order.
     BaldursGate3,
+    /// The Sims 4 reads packages and scripts from a Documents folder.
+    #[serde(rename = "sims4")]
+    Sims4,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

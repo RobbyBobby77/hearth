@@ -38,6 +38,8 @@
           Pick the folder containing the mod’s manifest.json. If this is SMAPI itself, run its Windows installer instead.
         {:else if app.game?.id === "witcher3"}
           Pick the folder containing the mods and dlc folders, or a mod’s content folder.
+        {:else if app.game?.family === "sims4"}
+          Pick the folder containing the .package or .ts4script files you want in The Sims 4 Mods folder.
         {:else}
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's mod folder.
         {/if}

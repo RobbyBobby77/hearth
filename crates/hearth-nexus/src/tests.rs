@@ -54,7 +54,7 @@ async fn validate_parses_the_user_and_records_rate_limits() {
             "user_id": 42,
             "key": "test-key",
             "name": "HearthTester",
-            "email": "h@example.com",
+            "email": "sample-contact",
             "profile_url": "https://www.nexusmods.com/users/42",
             "is_premium?": true,
             "is_supporter?": false,
@@ -74,7 +74,7 @@ async fn validate_parses_the_user_and_records_rate_limits() {
             is_premium: true,
             profile_url: "https://www.nexusmods.com/users/42".into(),
             is_supporter: false,
-            email: Some("h@example.com".into()),
+            email: Some("sample-contact".into()),
             key: Some("test-key".into()),
         }
     );
@@ -372,7 +372,7 @@ async fn validate_accepts_the_live_shape_with_both_flag_spellings() {
             "name": "Live",
             "is_premium?": true,
             "is_supporter?": false,
-            "email": "live@example.com",
+            "email": "sample-contact",
             "profile_url": "https://avatars.nexusmods.com/7/100",
             "is_supporter": false,
             "is_premium": true

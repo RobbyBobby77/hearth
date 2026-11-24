@@ -53,10 +53,11 @@ fn locations(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Location>> {
         backups: backups.clone(),
         external: false,
     };
-    if active.def.family != GameFamily::BaldursGate3 {
+    if !matches!(active.def.family, GameFamily::BaldursGate3 | GameFamily::Sims4) {
         return Ok(vec![location]);
     }
-    let mod_root = crate::baldurs_gate_3::directory(active)?;
+    let mod_root = hearth_games::external_mod_directory(&active.def)
+        .ok_or_else(|| crate::error::CmdError::user(format!("Couldn't find the Windows Mods folder for {}.", active.def.name)))?;
     let (mods, root_mods) = location.input.mods.into_iter().partition(|item| item.target == DeployTarget::ModDir);
     location.input.mods = root_mods;
     location.input.mod_dir = PathBuf::new();
@@ -114,7 +115,10 @@ pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
         let mut preserved = Vec::new();
         for location in locations {
             let previous = location.manifest.is_file().then(|| Manifest::load(&location.manifest)).transpose()?;
-            if location.external && location.input.mods.is_empty() && previous.is_none() {
+            if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
+                && location.input.mods.is_empty() && previous.is_none()
+                && !hearth_deploy::has_state(&location.backups)
+            {
                 continue;
             }
             if location.external {

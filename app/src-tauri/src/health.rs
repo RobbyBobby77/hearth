@@ -114,6 +114,7 @@ fn run_mod_check(
     expected_md5: Option<&str>,
 ) -> Vec<Issue> {
     let available = available_plugins(ctx, active, &record.staging_dir);
+    let external_mods = hearth_games::external_mod_directory(&active.def);
     let my_games = hearth_games::my_games_dir(&active.def, active.install.store)
         .and_then(|folder| hearth_games::documents_directory().map(|docs| docs.join("My Games").join(folder)));
     // Frameworks (SKSE plugins, CET, RED4ext, ...) installed in Hearth count
@@ -123,6 +124,7 @@ fn run_mod_check(
         game: &active.def,
         store: active.install.store,
         my_games: my_games.as_deref(),
+        external_mods: external_mods.as_deref(),
         game_root: &active.install.path,
         mod_id: record.id,
         mod_name: &record.name,

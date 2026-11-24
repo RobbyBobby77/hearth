@@ -85,6 +85,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         baldurs_gate_3(),
         stardew_valley(),
         witcher_3(),
+        sims_4(),
         cyberpunk_2077(),
     ]
 }
@@ -399,12 +400,37 @@ fn witcher_3() -> GameDef {
         family: GameFamily::Generic,
         store_ids: StoreIds {
             steam: vec![292_030, 499_450],
-            gog: vec!["1207664663".into(), "1495134320".into(), "1207664643".into()],
+            gog: vec![
+                "1207664663".into(),
+                "1495134320".into(),
+                "1207664643".into(),
+            ],
             epic: vec!["725a22e15ed74735bb0d6a19f3cc82d0".into()],
             ..StoreIds::default()
         },
         executable: "bin/x64/witcher3.exe".into(),
         mod_dir: String::new(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn sims_4() -> GameDef {
+    // https://github.com/ModOrganizer2/modorganizer-basic_games/blob/master/games/game_sims4.py
+    // https://store-content.ak.epicgames.com/api/en-US/content/products/the-sims-4
+    GameDef {
+        id: GameId::new("thesims4"),
+        name: "The Sims 4".into(),
+        nexus_domain: "thesims4".into(),
+        family: GameFamily::Sims4,
+        store_ids: StoreIds {
+            steam: vec![1_222_670],
+            epic: vec!["2a14cf8a83b149919a2399504e5686a6".into()],
+            ..StoreIds::default()
+        },
+        executable: "Game/Bin/TS4_x64.exe".into(),
+        mod_dir: "Mods".into(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,

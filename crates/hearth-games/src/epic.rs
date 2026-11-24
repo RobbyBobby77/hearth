@@ -12,6 +12,7 @@ use crate::util::{is_not_found, localized_install, push_install, read_text, trim
 pub(crate) struct EpicInstall {
     pub app_name: String,
     pub catalog_item_id: String,
+    pub namespace: String,
     pub install_location: String,
 }
 
@@ -23,6 +24,8 @@ struct EpicItemFile {
     app_name: String,
     #[serde(default, rename = "CatalogItemId", alias = "catalogItemId")]
     catalog_item_id: String,
+    #[serde(default, rename = "CatalogNamespace", alias = "catalogNamespace")]
+    namespace: String,
 }
 
 pub(crate) fn parse_item(text: &str) -> Result<EpicInstall, serde_json::Error> {
@@ -31,6 +34,7 @@ pub(crate) fn parse_item(text: &str) -> Result<EpicInstall, serde_json::Error> {
     Ok(EpicInstall {
         app_name: item.app_name,
         catalog_item_id: item.catalog_item_id,
+        namespace: item.namespace,
         install_location: item.install_location,
     })
 }
@@ -89,6 +93,8 @@ fn matches_epic(def: &GameDef, item: &EpicInstall) -> bool {
     def.store_ids.epic.iter().any(|id| {
         (!item.app_name.is_empty() && id.eq_ignore_ascii_case(&item.app_name))
             || (!item.catalog_item_id.is_empty() && id.eq_ignore_ascii_case(&item.catalog_item_id))
+            || (def.family == hearth_core::GameFamily::Sims4
+                && id.eq_ignore_ascii_case(&item.namespace))
     })
 }
 
@@ -206,4 +212,25 @@ fn finds_fallout_3_goty_inside_the_epic_locale_directory() {
     let found = scan_manifests_dir(tmp.path(), &crate::builtin_games());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].path, german);
+}
+#[test]
+fn finds_sims_4_using_the_store_namespace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let install = tmp.path().join("The Sims 4");
+    std::fs::create_dir_all(install.join("Game/Bin")).unwrap();
+    std::fs::write(install.join("Game/Bin/TS4_x64.exe"), []).unwrap();
+    std::fs::write(
+        tmp.path().join("Sims.item"),
+        serde_json::json!({
+            "CatalogNamespace": "2a14cf8a83b149919a2399504e5686a6",
+            "AppName": "App",
+            "InstallLocation": install,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let found = scan_manifests_dir(tmp.path(), &crate::builtin_games());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, install);
+    assert_eq!(found[0].game.as_str(), "thesims4");
 }
