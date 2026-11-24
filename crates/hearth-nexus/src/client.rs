@@ -143,6 +143,26 @@ impl NexusClient {
         self.get_json(&path, &query_ref, premium_if_forbidden).await
     }
 
+    /// `GET /games/{domain}/mods/search.json?terms=`.
+    ///
+    /// Accepts a bare array or an object with `results` or `mods`. Empty terms
+    /// are rejected before a request is sent.
+    pub async fn search_mods(&self, domain: &str, terms: &str) -> Result<Vec<ModInfo>, NexusError> {
+        let terms = terms.trim();
+        if terms.is_empty() {
+            return Err(NexusError::Invalid("search terms are empty".into()));
+        }
+        let path = format!("games/{}/mods/search.json", encode_segment(domain)?);
+        let query = [("terms", terms)];
+        let body: SearchBody = self.get_json(&path, &query, false).await?;
+        Ok(match body {
+            SearchBody::List(mods) => mods,
+            SearchBody::Wrapped { results, mods } => {
+                if results.is_empty() { mods } else { results }
+            }
+        })
+    }
+
     /// `GET /games/{domain}/mods/md5_search/{md5}.json`.
     pub async fn file_by_md5(&self, domain: &str, md5: &str) -> Result<Vec<Md5Match>, NexusError> {
         let path = format!(
@@ -315,6 +335,18 @@ impl NexusClient {
             limits.daily_reset = Some(value);
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SearchBody {
+    List(Vec<ModInfo>),
+    Wrapped {
+        #[serde(default)]
+        results: Vec<ModInfo>,
+        #[serde(default)]
+        mods: Vec<ModInfo>,
+    },
 }
 
 #[derive(Debug, Deserialize)]

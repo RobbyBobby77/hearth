@@ -878,3 +878,49 @@ fn collection_types_round_trip_through_serde() {
     assert!(json.contains("revisionNumber"));
     assert!(json.contains("adultContent"));
 }
+
+#[tokio::test]
+async fn search_mods_reads_a_list_or_a_wrapped_object() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/skyrimspecialedition/mods/search.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {
+                "name": "SkyUI",
+                "mod_id": 12604,
+                "version": "5.2",
+                "author": "schlangster",
+                "summary": "A menu mod"
+            }
+        ])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = client(&server).await;
+    let hits = api.search_mods("skyrimspecialedition", "  skyui ").await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "SkyUI");
+    assert_eq!(hits[0].mod_id, 12604);
+    let requests = server.received_requests().await.unwrap();
+    let terms = requests[0]
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == "terms")
+        .map(|(_, value)| value.into_owned());
+    assert_eq!(terms.as_deref(), Some("skyui"));
+
+    let wrapped = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/skyrimspecialedition/mods/search.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results": [{ "name": "SkyUI", "mod_id": 1 }]
+        })))
+        .mount(&wrapped)
+        .await;
+    let again = client(&wrapped).await.search_mods("skyrimspecialedition", "sky").await.unwrap();
+    assert_eq!(again[0].name, "SkyUI");
+
+    let offline = NexusClient::with_base_url("k".into(), "Hearth", "1", "http://127.0.0.1:9/v1").unwrap();
+    assert!(matches!(offline.search_mods("skyrim", "  ").await.unwrap_err(), NexusError::Invalid(_)));
+}
