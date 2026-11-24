@@ -12,6 +12,7 @@ mod nxm;
 mod registry;
 pub mod sso;
 mod types;
+mod updates;
 
 pub use client::{NEXUS_API_BASE, NexusClient};
 pub use collections::{
@@ -23,6 +24,7 @@ pub use error::NexusError;
 pub use nxm::{NxmKey, NxmLink};
 pub use registry::{nxm_open_command, register_nxm_handler};
 pub use types::{DownloadLink, FileInfo, Md5Match, ModInfo, RateLimits, User};
+pub use updates::{FileUpdate, ModFiles, RecentUpdate, UpdatePeriod};
 
 #[cfg(test)]
 mod tests;
