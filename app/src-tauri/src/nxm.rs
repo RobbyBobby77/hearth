@@ -43,10 +43,14 @@ pub async fn handle(app: &AppHandle, link: &str) {
     };
     match link.parse::<hearth_nexus::NxmLink>() {
         Ok(nxm) => {
+            if crate::mod_updates::claim_nxm(&ctx, &nxm) {
+                return;
+            }
             // A collection waiting on exactly this file takes the download.
             if let Some(tag) = crate::collections::claim_nxm(&ctx, nxm.mod_id, nxm.file_id) {
                 let res = crate::downloads::start_nexus_file(
-                    &ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(), Some(tag.clone()), false,
+                    &ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(),
+                    crate::downloads::DownloadPurpose::Collection(tag.clone()),
                 )
                 .await;
                 match res {

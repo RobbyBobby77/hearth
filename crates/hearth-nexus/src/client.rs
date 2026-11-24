@@ -2,6 +2,7 @@ use crate::collections::{self, CollectionRevision, CollectionSearch};
 use crate::error::{NexusError, message_from_body};
 use crate::nxm::NxmKey;
 use crate::types::{DownloadLink, FileInfo, Md5Match, ModInfo, RateLimits, User};
+use crate::updates::{ModFiles, RecentUpdate, UpdatePeriod};
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
@@ -105,12 +106,21 @@ impl NexusClient {
 
     /// `GET /games/{domain}/mods/{id}/files.json`, returning the `files` array.
     pub async fn mod_files(&self, domain: &str, mod_id: u64) -> Result<Vec<FileInfo>, NexusError> {
+        Ok(self.mod_files_with_updates(domain, mod_id).await?.files)
+    }
+
+    pub async fn mod_files_with_updates(&self, domain: &str, mod_id: u64) -> Result<ModFiles, NexusError> {
         let path = format!("games/{}/mods/{mod_id}/files.json", encode_segment(domain)?);
         let body: FilesBody = self.get_json(&path, &[], false).await?;
         Ok(match body {
-            FilesBody::Wrapped { files } => files,
-            FilesBody::Bare(files) => files,
+            FilesBody::Wrapped(files) => files,
+            FilesBody::Bare(files) => ModFiles { files, ..Default::default() },
         })
+    }
+
+    pub async fn recently_updated(&self, domain: &str, period: UpdatePeriod) -> Result<Vec<RecentUpdate>, NexusError> {
+        let path = format!("games/{}/mods/updated.json", encode_segment(domain)?);
+        self.get_json(&path, &[("period", period.as_str())], false).await
     }
 
     /// `GET /games/{domain}/mods/{id}/files/{file_id}/download_link.json`.
@@ -320,10 +330,7 @@ impl NexusClient {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum FilesBody {
-    Wrapped {
-        #[serde(default)]
-        files: Vec<FileInfo>,
-    },
+    Wrapped(ModFiles),
     Bare(Vec<FileInfo>),
 }
 

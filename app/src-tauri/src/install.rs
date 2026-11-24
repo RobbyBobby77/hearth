@@ -8,6 +8,8 @@ use crate::dto::{
     ModView, OptionStateView, SelectionsView,
 };
 use crate::error::{CmdError, CmdResult};
+use crate::mod_updates::Replacement;
+use hearth_collections::{FomodChoices, FomodGroup, FomodStep};
 use hearth_core::store::NewMod;
 use hearth_core::{GameFamily, GameId, ModSource, NexusRef, ProfileMod};
 use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
@@ -21,7 +23,7 @@ use tauri::{Manager, State};
 
 /// What we know about a mod before installing it (from a download, a
 /// collection manifest, or just the archive's file name).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct InstallMeta {
     pub name: String,
     pub version: Option<String>,
@@ -33,6 +35,8 @@ pub struct InstallMeta {
     pub archive_md5: Option<String>,
     /// True when `name` was only guessed from the archive's file name.
     pub name_is_guess: bool,
+    pub replacement: Option<Replacement>,
+    pub(crate) fomod_choices: Option<FomodChoices>,
 }
 
 impl InstallMeta {
@@ -248,9 +252,12 @@ fn fomod_view(session: &str, meta: &InstallMeta, cfg: &ModuleConfig, base: &Path
 }
 
 /// Stages a resolved plan and records the mod in the active profile.
-async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: InstallMeta) -> CmdResult<ModView> {
+async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
     if plan.files.is_empty() {
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
+    }
+    if let Some(replacement) = meta.replacement.take() {
+        return replace(ctx, active, plan, meta, replacement).await;
     }
     let dir = unique_dir(&active.staging_root, &meta.name);
     let sink = ctx.progress_sink();
@@ -277,6 +284,7 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: Insta
             target,
             installed_at: now,
         })?;
+        store.save_fomod_choices(record.id, meta.fomod_choices.as_ref())?;
         // Enabled at the top of the active profile; present but disabled elsewhere.
         let mut active_row = None;
         for p in store.profiles(&active.def.id)? {
@@ -303,6 +311,85 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: Insta
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
     Ok(crate::mods::view(&record, &row, stats, Default::default()))
+}
+
+async fn replace(
+    ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
+) -> CmdResult<ModView> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let current = ctx.active()?;
+    let expected = &replacement.original;
+    if current.def.id != expected.game || current.install.path != active.install.path
+        || current.staging_root != active.staging_root
+    {
+        return Err(CmdError::user("The active game changed. Switch back before updating this mod."));
+    }
+    let active = current;
+    let (old, row) = {
+        let store = ctx.store();
+        let old = store.mod_by_id(expected.id)?
+            .filter(|m| m.game == expected.game && m.source == expected.source && m.staging_dir == expected.staging_dir)
+            .ok_or_else(|| CmdError::user("This mod changed while the update was downloading. Check for updates again."))?;
+        let row = store.profile_mods(active.profile)?.into_iter().find(|row| row.mod_id == old.id)
+            .ok_or_else(|| CmdError::user("This mod is missing from the active profile."))?;
+        (old, row)
+    };
+    let dir = unique_dir(&active.staging_root, &format!(".hearth-update-{}", old.id));
+    let target = plan.target;
+    let sink = ctx.progress_sink();
+    let staged = dir.clone();
+    let stats = blocking(move || {
+        hearth_install::apply_plan(&plan, &staged, sink)?;
+        Ok(crate::mods::measure(&staged))
+    }).await?;
+    let mut new = old.clone();
+    new.version = meta.version;
+    new.author = meta.author.or(new.author);
+    new.source = meta.source;
+    new.staging_dir = dir.clone();
+    new.target = target;
+
+    let result = match crate::deploy::run_locked(ctx, &active, Some(&new)).await {
+        Ok(_) => {
+            let store = ctx.store();
+            // A rename may have arrived during deployment.
+            if let Ok(Some(latest)) = store.mod_by_id(new.id) {
+                new.name = latest.name;
+            }
+            store.replace_mod(&new, meta.fomod_choices.as_ref()).map_err(CmdError::from)
+        }
+        Err(e) => Err(e),
+    };
+    if let Err(error) = result {
+        if let Err(restore_error) = crate::deploy::run_locked(ctx, &active, None).await {
+            tracing::error!(%restore_error, "couldn't redeploy previous mod version");
+            return Err(CmdError::user(format!(
+                "The previous version is still installed, but Hearth couldn't redeploy it. {error}"
+            )));
+        }
+        cleanup(dir);
+        return Err(error);
+    }
+
+    if old.staging_dir.starts_with(&active.staging_root) && old.staging_dir != active.staging_root {
+        cleanup(old.staging_dir);
+    }
+    lock(&ctx.stats).insert(new.id, stats);
+    if let Some(id) = meta.download {
+        crate::downloads::mark_installed(ctx, id);
+    }
+    ctx.emit("mods-changed", ());
+    ctx.emit("mod-updates-changed", ());
+    ctx.emit("plugins-changed", ());
+    let (c, a, record, md5) = (ctx.clone(), active.clone(), new.clone(), meta.archive_md5);
+    tauri::async_runtime::spawn(async move {
+        crate::health::check_setup(&c).await;
+        crate::health::check_installed(&c, &a, &record, md5).await;
+    });
+    ctx.toast("ok", format!("Updated {}", new.name), new.version.clone());
+    let _ = replacement.finished.send(());
+    let conflicts = lock(&ctx.conflicts).get(&new.id).copied().unwrap_or_default();
+    Ok(crate::mods::view(&new, &row, stats, conflicts))
 }
 
 fn cleanup(work_dir: PathBuf) {
@@ -371,9 +458,44 @@ fn selections_from_names(cfg: &ModuleConfig, choices: &hearth_collections::Fomod
     sel
 }
 
+/// Record visible choices by name, independent of the installer's ordering.
+fn recorded_choices(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Option<FomodChoices> {
+    let key = |s: &str| s.trim().to_ascii_lowercase();
+    let mut steps = Vec::new();
+    for s in fomod::visible_steps(cfg, sel, env) {
+        let step = &cfg.steps[s];
+        let mut groups = Vec::new();
+        for (g, group) in step.groups.iter().enumerate() {
+            let mut options = Vec::new();
+            for &p in sel.group(s, g).into_iter().flatten() {
+                let name = key(&group.plugins.get(p)?.name);
+                if group.plugins.iter().filter(|p| key(&p.name) == name).count() != 1 {
+                    return None;
+                }
+                options.push(name);
+            }
+            options.sort();
+            groups.push(FomodGroup { name: key(&group.name), options, indices: Vec::new() });
+        }
+        groups.sort_by(|a, b| a.name.cmp(&b.name));
+        if groups.windows(2).any(|pair| pair[0].name == pair[1].name) {
+            return None;
+        }
+        steps.push(FomodStep { name: key(&step.name), groups });
+    }
+    steps.sort_by(|a, b| a.name.cmp(&b.name));
+    if steps.windows(2).any(|pair| pair[0].name == pair[1].name) {
+        return None;
+    }
+    Some(FomodChoices { steps })
+}
+
 /// Full install pipeline used by manual installs, downloads and collections.
 pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
     let active = ctx.active()?;
+    if meta.replacement.as_ref().is_some_and(|update| update.original.game != active.def.id) {
+        return Err(CmdError::user("Switch back to this mod's game before updating it."));
+    }
     std::fs::create_dir_all(&active.staging_root)?;
     let session = ctx.next_id("install");
     let work_dir = active.staging_root.join(".hearth-tmp").join(&session);
@@ -415,17 +537,34 @@ pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: 
             meta.enrich_from_fomod(&config);
             let env = fomod_env(&ctx, &active);
             let selections = match unattended {
-                Unattended::No => None,
+                Unattended::No => {
+                    let saved: Option<FomodChoices> = if let Some(update) = &meta.replacement {
+                        ctx.store().fomod_choices(update.original.id)?
+                    } else {
+                        None
+                    };
+                    saved.and_then(|saved| {
+                        let sel = selections_from_names(&config, &saved, &env);
+                        (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
+                    })
+                }
                 Unattended::Defaults => Some(fomod::default_selections(&config, &env)),
                 Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
             };
             if let Some(sel) = selections {
-                let res = match fomod::resolve(&config, &base, &sel, &env) {
-                    Ok(plan) => finalize(&ctx, &active, plan, meta).await,
-                    Err(e) => Err(e.into()),
-                };
-                cleanup(work_dir);
-                return Ok(InstallOutcome::Installed { r#mod: res? });
+                match fomod::resolve(&config, &base, &sel, &env) {
+                    Ok(plan) => {
+                        meta.fomod_choices = recorded_choices(&config, &sel, &env);
+                        let res = finalize(&ctx, &active, plan, meta).await;
+                        cleanup(work_dir);
+                        return Ok(InstallOutcome::Installed { r#mod: res? });
+                    }
+                    Err(e) if meta.replacement.is_none() => {
+                        cleanup(work_dir);
+                        return Err(e.into());
+                    }
+                    Err(_) => {}
+                }
             }
             let sel = fomod::default_selections(&config, &env);
             let view = fomod_view(&session, &meta, &config, &base, &sel, &env);
@@ -502,7 +641,11 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         return Err(CmdError::user(msg));
     }
     let res = match fomod::resolve(&config, &base, &sel, &env) {
-        Ok(plan) => finalize(&ctx, &active, plan, s.meta).await,
+        Ok(plan) => {
+            let mut meta = s.meta;
+            meta.fomod_choices = recorded_choices(&config, &sel, &env);
+            finalize(&ctx, &active, plan, meta).await
+        }
         Err(e) => Err(e.into()),
     };
     cleanup(s.work_dir);
@@ -514,6 +657,10 @@ pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: Strin
     let ctx = ctx.inner().clone();
     let s = take_session(&ctx, &session)?;
     let active = ctx.active()?;
+    if active.def.id != s.game {
+        cleanup(s.work_dir);
+        return Err(CmdError::user("The active game changed during the install."));
+    }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
     let plan = hearth_install::plan_from_root(&s.extracted, &root_path, &active.def);
     let res = finalize(&ctx, &active, plan, s.meta).await;

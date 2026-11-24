@@ -18,7 +18,6 @@ use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
 use hearth_collections::{InstallPlan, InstalledModInfo, Manifest, ModKey, PlannedMod, Source};
 use hearth_core::{GameDef, GameFamily, GameId, ModId, ModSource, NexusRef};
-use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -80,7 +79,7 @@ fn is_terminal(s: CollectionItemState) -> bool {
     matches!(s, CollectionItemState::Installed | CollectionItemState::Skipped | CollectionItemState::Failed)
 }
 
-fn files_page(domain: &str, mod_id: u64, file_id: u64) -> String {
+pub(crate) fn files_page(domain: &str, mod_id: u64, file_id: u64) -> String {
     // `nmm=1` opens the file's "Mod Manager Download" page with the Slow
     // download button, which produces an nxm:// link we catch.
     format!("https://www.nexusmods.com/{domain}/mods/{mod_id}?tab=files&file_id={file_id}&nmm=1")
@@ -438,7 +437,8 @@ async fn start_phase(ctx: &Ctx, id: &str) {
         match &m.source {
             Source::Nexus { mod_id, file_id, .. } if premium => {
                 set_item(ctx, &tag, |i| i.state = CollectionItemState::Downloading);
-                match crate::downloads::start_nexus_file(ctx, &domain, *mod_id, *file_id, None, Some(tag.clone()), false).await {
+                let purpose = crate::downloads::DownloadPurpose::Collection(tag.clone());
+                match crate::downloads::start_nexus_file(ctx, &domain, *mod_id, *file_id, None, purpose).await {
                     Ok(dl) => set_item(ctx, &tag, |i| i.download = Some(dl)),
                     Err(e) => fail(ctx, &tag, e.to_string()),
                 }
@@ -695,20 +695,6 @@ pub fn attach_download(ctx: &Ctx, tag: &CollectionTag, download: u64) {
     let _ = open_next(ctx, &tag.session);
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Guide {
-    session: String,
-    index: usize,
-    count: usize,
-    mod_name: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct OpenBrowser {
-    url: String,
-}
-
 /// Opens the next file page that needs a click in the embedded browser.
 fn open_next(ctx: &Ctx, session: &str) -> CmdResult<()> {
     let next = with_session(ctx, session, |s| {
@@ -725,10 +711,12 @@ fn open_next(ctx: &Ctx, session: &str) -> CmdResult<()> {
     match next {
         Some((url, name, index, count)) => {
             // The Browse view opens (or navigates) the page.
-            ctx.emit("open-browser", OpenBrowser { url });
-            ctx.emit("browser-guide", Some(Guide { session: session.to_string(), index, count, mod_name: name }));
+            ctx.emit("open-browser", serde_json::json!({ "url": url }));
+            ctx.emit("browser-guide", Some(crate::dto::BrowserGuide {
+                kind: "collection", session: session.to_string(), index, count, mod_name: name,
+            }));
         }
-        None => ctx.emit("browser-guide", Option::<Guide>::None),
+        None => ctx.emit("browser-guide", Option::<crate::dto::BrowserGuide>::None),
     }
     Ok(())
 }

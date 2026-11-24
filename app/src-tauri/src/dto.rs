@@ -98,6 +98,24 @@ pub struct ModView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ModUpdateView {
+    pub mod_id: i64,
+    pub game: hearth_core::GameId,
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserGuide {
+    pub kind: &'static str,
+    pub session: String,
+    pub index: usize,
+    pub count: usize,
+    pub mod_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -136,6 +154,7 @@ pub struct DownloadView {
     pub path: Option<String>,
     pub nexus: Option<NexusLinkView>,
     pub installed: bool,
+    pub mod_update: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

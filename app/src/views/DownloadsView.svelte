@@ -18,7 +18,7 @@
     ({ downloading: 0, queued: 1, paused: 2, completed: d.installed ? 5 : 3, failed: 4, cancelled: 6 })[d.state];
   const sorted = $derived([...app.downloads].sort((a, b) => rank(a) - rank(b) || b.id - a.id));
   const clearable = $derived(app.downloads.filter((d) => (d.state === "completed" && d.installed) || d.state === "cancelled" || d.state === "failed"));
-  const ready = $derived(app.downloads.filter((d) => d.state === "completed" && !d.installed).length);
+  const ready = $derived(app.downloads.filter((d) => d.state === "completed" && !d.installed && !d.modUpdate).length);
 
   async function act(fn: () => Promise<unknown>) {
     await app.guard("Download action failed", fn);
@@ -77,7 +77,7 @@
                   {#if d.state === "downloading"}
                     {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}
                   {:else if d.state === "completed"}
-                    {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : "Ready to install"}
+                    {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
                   {:else if d.state === "failed"}
                     <span class="text-bad">{d.error ?? "Failed"}</span>
                   {:else if d.state === "paused"}
@@ -88,7 +88,7 @@
                 </div>
               </div>
               <div class="flex shrink-0 items-center gap-1">
-                {#if d.state === "completed" && !d.installed}
+                {#if d.state === "completed" && !d.installed && !d.modUpdate}
                   <button class="btn btn-primary" onclick={() => app.installDownload(d.id)}>Install</button>
                 {/if}
                 {#if d.state === "downloading" || d.state === "queued"}

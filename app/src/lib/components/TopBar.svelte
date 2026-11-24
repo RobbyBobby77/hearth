@@ -177,7 +177,9 @@
             <item.icon size={16} class={active ? "text-ember" : ""} />
             <!-- Narrow windows show icons only, except for the page you're on. -->
             <span class="font-medium {active ? '' : 'hidden min-[1280px]:inline'}">{item.label}</span>
-            {#if item.id === "mods" && enabledMods}
+            {#if item.id === "mods" && app.currentModUpdates.size}
+              <span title="{app.currentModUpdates.size} mod updates" class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.currentModUpdates.size}</span>
+            {:else if item.id === "mods" && enabledMods}
               <span class="tabular text-[11px] text-mute">{enabledMods}</span>
             {:else if item.id === "downloads" && app.activeDownloads}
               <span class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.activeDownloads}</span>

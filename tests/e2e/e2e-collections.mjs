@@ -50,7 +50,6 @@ async function sendNxm(link) {
     HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
     LOCALAPPDATA: path.join(fixture, "localappdata"),
     HEARTH_NEXUS_API_BASE: `${MOCK}/v1`,
-    HEARTH_KEYRING_SERVICE: "Hearth E2E Test",
   };
   await new Promise((resolve) => spawn(appExe, [link], { stdio: "ignore", env }).on("exit", resolve));
 }
@@ -61,10 +60,8 @@ await settle();
 
 // ---------- Connecting: the guided "copy on Nexus, Paste & connect" flow ----------
 await fetch(`${MOCK}/__set?premium=1`);
-const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8" });
-// Keep the user's clipboard: save it to a file, restore it from that file.
-const clipFile = path.join(fixture, "clipboard-backup.txt");
-ps(`Get-Clipboard -Raw | Set-Content -NoNewline -Encoding utf8 -LiteralPath '${clipFile}'`);
+const ps = (cmd, input) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8", input });
+const clipboard = ps("[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write([string](Get-Clipboard -Raw))");
 try {
   await hearth(() => window.__hearth.connectNexus());
   await settle(400);
@@ -78,7 +75,7 @@ try {
   await settle(300);
 } finally {
   // Put the user's clipboard back (empty stays empty).
-  ps(`$t = Get-Content -Raw -Encoding utf8 -LiteralPath '${clipFile}'; if ($t) { Set-Clipboard -Value $t } else { Set-Clipboard -Value ' ' }`);
+  ps("[Console]::InputEncoding = [Text.Encoding]::UTF8; $text = [Console]::In.ReadToEnd(); if ($text) { Set-Clipboard -Value $text } else { Set-Clipboard -Value ' ' }", clipboard);
 }
 let st = await hearth(() => window.__hearth.state);
 check(st.nexus?.isPremium === true, "Paste & connect signs in (premium account)");

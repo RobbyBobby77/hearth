@@ -1,10 +1,67 @@
 use crate::{
     CollectionRevision, CollectionSearch, DownloadLink, FileInfo, ModInfo, NexusClient, NexusError,
-    NxmKey, RateLimits, User,
+    NxmKey, RateLimits, UpdatePeriod, User,
 };
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+#[tokio::test]
+async fn recent_updates_use_the_requested_window() {
+    let server = MockServer::start().await;
+    for (window, period) in [(UpdatePeriod::Day, "1d"), (UpdatePeriod::Week, "1w"), (UpdatePeriod::Month, "1m")] {
+        Mock::given(method("GET"))
+            .and(path("/v1/games/skyrimspecialedition/mods/updated.json"))
+            .and(query_param("period", period))
+            .respond_with(limits().set_body_json(json!([{
+                "mod_id": 42, "latest_file_update": 1700000000, "latest_mod_activity": 1700100000
+            }])))
+            .expect(1)
+            .mount(&server).await;
+        let client = NexusClient::with_base_url("key".into(), "Hearth", "1.0", &format!("{}/v1", server.uri())).unwrap();
+        let updates = client.recently_updated("skyrimspecialedition", window).await.unwrap();
+        assert_eq!(updates[0].mod_id, 42);
+        assert_eq!(updates[0].latest_file_update, Some(1700000000));
+        assert_eq!(updates[0].latest_mod_activity, Some(1700100000));
+        assert_eq!(client.rate_limits().await.hourly_remaining, Some(40));
+    }
+}
+
+#[tokio::test]
+async fn file_updates_follow_the_chain_and_skip_unavailable_files() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/skyrimspecialedition/mods/42/files.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "files": [
+                {"file_id": 1, "name": "Full", "category_name": "OLD_VERSION", "uploaded_timestamp": 100},
+                {"file_id": 2, "name": "Full", "category_id": 7, "uploaded_timestamp": 200},
+                {"file_id": 3, "name": "Full", "category_name": "MAIN", "uploaded_timestamp": 300, "version": "3.0"},
+                {"file_id": 4, "name": "Full", "category_name": "ARCHIVED", "uploaded_timestamp": 400},
+                {"file_id": 5, "name": "Full", "category_name": "OLD_VERSION", "uploaded_timestamp": 500},
+                {"file_id": 6, "name": "Lite", "category_name": "MAIN", "uploaded_timestamp": 150},
+                {"file_id": 7, "name": "Lite", "category_name": "MAIN", "uploaded_timestamp": 280},
+                {"file_id": 8, "name": "Lite", "category_name": "ARCHIVED", "uploaded_timestamp": 600},
+                {"file_id": 9, "name": "Extra", "category_id": 3, "uploaded_timestamp": 50}
+            ],
+            "file_updates": [
+                {"old_file_id": 1, "new_file_id": 2},
+                {"old_file_id": 2, "new_file_id": 3},
+                {"old_file_id": 3, "new_file_id": 4},
+                {"old_file_id": 4, "new_file_id": 1},
+                {"old_file_id": 1, "new_file_id": 5}
+            ]
+        })))
+        .expect(1)
+        .mount(&server).await;
+    let client = NexusClient::with_base_url("key".into(), "Hearth", "1.0", &format!("{}/v1", server.uri())).unwrap();
+    let files = client.mod_files_with_updates("skyrimspecialedition", 42).await.unwrap();
+    assert_eq!(files.successor(1).and_then(|f| f.version.as_deref()), Some("3.0"));
+    assert_eq!(files.successor(6).map(|f| f.file_id), Some(7), "prefer the same variant name");
+    assert_eq!(files.successor(7).map(|f| f.file_id), Some(3), "accept a newer MAIN file");
+    assert!(files.successor(9).is_none(), "don't replace optional files with unrelated MAIN files");
+    assert!(files.successor(99).is_none());
+}
 
 struct KeyOrPremium;
 

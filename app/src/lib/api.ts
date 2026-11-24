@@ -117,6 +117,13 @@ export interface DownloadView {
   path: string | null;
   nexus: NexusLink | null;
   installed: boolean;
+  modUpdate: boolean;
+}
+
+export interface ModUpdate {
+  modId: number;
+  game: string;
+  version: string | null;
 }
 
 export interface DeploySummary {
@@ -261,10 +268,10 @@ export interface BrowserNav {
 }
 
 /**
- * Emitted as `browser-guide` while a collection install needs the user to
- * click download on a page (free accounts). `null` clears it.
+ * Shown while a free account needs to click download on a Nexus Mods page.
  */
 export interface BrowserGuide {
+  kind: "collection" | "update";
   session: string;
   index: number;
   count: number;
@@ -297,6 +304,10 @@ export const api = {
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
 
   listMods: () => call<ModView[]>("list_mods"),
+  listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
+  checkModUpdates: () => call<void>("check_mod_updates"),
+  startModUpdates: (modId: number | null) => call<void>("start_mod_updates", { modId }),
+  cancelModUpdateGuide: () => call<void>("cancel_mod_update_guide"),
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),
   reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),

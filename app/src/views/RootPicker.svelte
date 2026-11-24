@@ -10,16 +10,16 @@
 
   async function confirm() {
     if (!r) return;
-    const mod = await app.guard("Install failed", () => api.installWithRoot(r.session, chosen));
-    if (mod) {
-      app.rootPick = null;
-      await app.afterInstall(mod);
-    }
+    const session = r.session;
+    const mod = await app.guard("Install failed", () => api.installWithRoot(session, chosen));
+    if (mod) await app.closeInstallDialog(session, mod);
   }
 
   async function cancel() {
-    if (r) await api.cancelInstall(r.session).catch(() => {});
-    app.rootPick = null;
+    if (!r) return;
+    const session = r.session;
+    await api.cancelInstall(session).catch(() => {});
+    await app.closeInstallDialog(session);
   }
 </script>
 

@@ -151,6 +151,34 @@ def make_collection(out: Path, arch: Path):
     for name in ["Better Armor-1234-1-0-1700000000.zip", "Lighting FOMOD.zip"]:
         shutil.copy(arch / name, files / name)
     write_zip(files / "Optional Snow.zip", {"textures/snow/snow.dds": b"snow"})
+    write_zip(files / "Woven Banners.zip", {
+        "textures/banners/banner.dds": b"old banner",
+        "textures/banners/retired.dds": b"retired banner",
+    })
+    write_zip(files / "Woven Banners 1.3.zip", {
+        "textures/banners/banner.dds": b"new banner",
+        "textures/banners/trim.dds": b"new trim",
+    })
+    lantern_option = """<plugin name="{name}">
+      <files><file source="{source}" destination="textures/lanterns/glass.dds"/></files>
+      <typeDescriptor><type name="{type}"/></typeDescriptor>
+    </plugin>"""
+    warm = lantern_option.format(name="Warm", source="warm.dds", type="Recommended")
+    frost = lantern_option.format(name="Frost", source="frost.dds", type="Optional")
+    for name, version, options in [
+        ("Winter Lanterns.zip", "old", warm + frost),
+        ("Winter Lanterns 2.1.zip", "new", frost + warm),
+    ]:
+        installer = f"""<config><moduleName>Winter Lanterns</moduleName>
+          <installSteps><installStep name="Light"><optionalFileGroups>
+            <group name="Glass" type="SelectExactlyOne"><plugins>{options}</plugins></group>
+          </optionalFileGroups></installStep></installSteps>
+        </config>"""
+        write_zip(files / name, {
+            "fomod/ModuleConfig.xml": installer.encode(),
+            "warm.dds": f"{version} warm glass".encode(),
+            "frost.dds": f"{version} frost glass".encode(),
+        })
 
     def meta(name):
         data = (files / name).read_bytes()

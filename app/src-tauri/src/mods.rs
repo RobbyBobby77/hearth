@@ -151,6 +151,7 @@ pub fn rename_mod(ctx: State<'_, Ctx>, mod_id: ModId, name: String) -> CmdResult
 #[tauri::command]
 pub async fn remove_mod(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
     let ctx = ctx.inner().clone();
+    let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
     let m = ctx.store().mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
     if m.game != active.def.id {
@@ -167,7 +168,7 @@ pub async fn remove_mod(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
             }
         }
     }
-    crate::deploy::run(ctx.clone()).await?;
+    crate::deploy::run_locked(&ctx, &active, None).await?;
     ctx.store().delete_mod(mod_id)?;
     lock(&ctx.stats).remove(&mod_id);
     lock(&ctx.conflicts).remove(&mod_id);

@@ -8,6 +8,7 @@ import type {
   FomodView,
   GameOverview,
   InstallOutcome,
+  ModUpdate,
   ModView,
   PluginView,
   Selections,
@@ -157,12 +158,18 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
   priority: i,
   target: i === 0 ? "game_root" : "mod_dir",
   installedAt: 1_763_000_000 - i * 86_400,
-  nexus: { domain: "skyrimspecialedition", modId: 30000 + i, fileId: null },
+  nexus: { domain: "skyrimspecialedition", modId: 30000 + i, fileId: 40000 + i },
   fileCount: 12 + ((i * 97) % 900),
   sizeBytes: (2 + ((i * 131) % 700)) * 1_048_576,
   overwrites,
   overwrittenBy,
 }));
+
+let modUpdates: ModUpdate[] = [
+  { modId: 2, game: "skyrimse", version: "12" },
+  { modId: 5, game: "skyrimse", version: "1.1" },
+  { modId: 8, game: "skyrimse", version: "8.2" },
+];
 
 const pluginNames = [
   ["Skyrim.esm", true, false, true],
@@ -215,6 +222,7 @@ const downloads: DownloadView[] = [
     path: null,
     nexus: { domain: "skyrimspecialedition", modId: 3011, fileId: 1 },
     installed: false,
+    modUpdate: false,
   },
   {
     id: 2,
@@ -227,6 +235,7 @@ const downloads: DownloadView[] = [
     path: "D:\\Hearth\\downloads\\Simple Activity Overlay-1250.zip",
     nexus: { domain: "skyrimspecialedition", modId: 1250, fileId: 2 },
     installed: false,
+    modUpdate: false,
   },
   {
     id: 3,
@@ -239,6 +248,7 @@ const downloads: DownloadView[] = [
     path: null,
     nexus: { domain: "skyrimspecialedition", modId: 12125, fileId: 3 },
     installed: false,
+    modUpdate: false,
   },
 ];
 
@@ -350,6 +360,25 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "list_mods":
       return state.activeGame === "skyrimse" ? structuredClone(mods) : [];
+    case "list_mod_updates":
+      return structuredClone(modUpdates);
+    case "check_mod_updates":
+      await wait(500);
+      return;
+    case "start_mod_updates": {
+      const selected = modUpdates.filter((u) => u.game === state.activeGame && (args.modId === null || u.modId === args.modId));
+      emit("mod-update-running", true);
+      await wait(500);
+      for (const update of selected) {
+        const mod = mods.find((m) => m.id === update.modId);
+        if (mod) mod.version = update.version;
+      }
+      modUpdates = modUpdates.filter((update) => !selected.includes(update));
+      emit("mods-changed", null);
+      emit("mod-updates-changed", null);
+      emit("mod-update-running", false);
+      return;
+    }
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
@@ -362,6 +391,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return;
     case "remove_mod":
       mods.splice(mods.findIndex((m) => m.id === args.modId), 1);
+      modUpdates = modUpdates.filter((update) => update.modId !== args.modId);
       return;
     case "deploy": {
       for (let i = 0; i <= 10; i++) {

@@ -3,7 +3,7 @@
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
 use crate::dto::DeploySummary;
 use crate::error::CmdResult;
-use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -33,7 +33,7 @@ pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
 }
 
 /// Enabled mods of the active profile, lowest priority first.
-fn deploy_input(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<DeployInput> {
+fn deploy_input(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeployInput> {
     let store = ctx.store();
     let mods: HashMap<ModId, _> =
         store.mods_for_game(&active.def.id)?.into_iter().map(|m| (m.id, m)).collect();
@@ -43,6 +43,7 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<DeployInput> {
         .iter()
         .filter(|r| r.enabled)
         .filter_map(|r| mods.get(&r.mod_id))
+        .map(|m| replacement.filter(|replacement| replacement.id == m.id).unwrap_or(m))
         .filter(|m| m.staging_dir.is_dir())
         .map(|m| DeployMod {
             id: m.id,
@@ -58,11 +59,11 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<DeployInput> {
     })
 }
 
-fn locations(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Location>> {
+fn locations(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<Vec<Location>> {
     let name = &active.def.id;
     let backups = ctx.paths.backups(name);
     let mut location = Location {
-        input: deploy_input(ctx, active)?,
+        input: deploy_input(ctx, active, replacement)?,
         manifest: manifest_path(ctx, name, false),
         backups: backups.clone(),
         external: false,
@@ -115,7 +116,13 @@ fn is_plugin(rel: &str) -> bool {
 pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
-    let locations = locations(&ctx, &active)?;
+    run_locked(&ctx, &active, None).await
+}
+
+/// Runs while the caller holds the deployment lock. An update can deploy
+/// staged files before making the replacement visible in the database.
+pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeploySummary> {
+    let locations = locations(ctx, active, replacement)?;
     let ctx2 = ctx.clone();
     let family = active.def.family;
     let started = Instant::now();
@@ -203,8 +210,10 @@ pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
     }
 
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    let c = ctx.clone();
-    tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
+    if replacement.is_none() {
+        let c = ctx.clone();
+        tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
+    }
     Ok(summary)
 }
 
@@ -212,7 +221,7 @@ pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
 pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
-    let locations = locations(&ctx, &active)?;
+    let locations = locations(&ctx, &active, None)?;
     let ctx2 = ctx.clone();
     let family = active.def.family;
     let preserved = blocking(move || {
@@ -246,7 +255,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
 /// Computes conflict counts without touching the game folder (used at startup).
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
-    let locations = locations(&ctx, &active)?;
+    let locations = locations(&ctx, &active, None)?;
     let stats = blocking(move || {
         let mut combined = HashMap::new();
         for mut location in locations {
