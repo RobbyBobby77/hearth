@@ -101,7 +101,16 @@ pub struct ModView {
 pub struct ModUpdateView {
     pub mod_id: i64,
     pub game: hearth_core::GameId,
+    pub file_id: u64,
     pub version: Option<String>,
+    pub collection: Option<CollectionUpdateView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionUpdateView {
+    pub name: String,
+    pub tested_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

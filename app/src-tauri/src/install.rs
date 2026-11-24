@@ -10,7 +10,7 @@ use crate::dto::{
 use crate::error::{CmdError, CmdResult};
 use crate::mod_updates::Replacement;
 use hearth_collections::{FomodChoices, FomodGroup, FomodStep};
-use hearth_core::store::NewMod;
+use hearth_core::store::{CollectionMembership, NewMod};
 use hearth_core::{GameFamily, GameId, ModSource, NexusRef};
 use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
 use hearth_install::{Analysis, InstallPlan};
@@ -36,6 +36,7 @@ pub struct InstallMeta {
     /// True when `name` was only guessed from the archive's file name.
     pub name_is_guess: bool,
     pub replacement: Option<Replacement>,
+    pub(crate) collection: Option<CollectionMembership>,
     pub(crate) fomod_choices: Option<FomodChoices>,
 }
 
@@ -272,6 +273,9 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    if let Some(collection) = meta.collection.as_mut() {
+        collection.tested_version = collection.tested_version.take().or_else(|| meta.version.clone());
+    }
     let (record, row) = ctx.store().insert_mod_for_profiles(
         &NewMod {
             game: active.def.id.clone(),
@@ -285,6 +289,7 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
         },
         active.profile,
         meta.fomod_choices.as_ref(),
+        meta.collection.as_ref(),
     )?;
     lock(&ctx.stats).insert(record.id, stats);
     if let Some(id) = meta.download {

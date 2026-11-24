@@ -79,11 +79,12 @@ pub fn run() {
         .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
-            let downloads = downloads::Downloads::new(paths.root.join("downloads.json"));
+            let collections = collections::Collections::load(paths.root.join("collections.json"));
+            let downloads = downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);
             let ctx: Ctx = Arc::new(AppCtx::new(app.handle().clone(), paths.clone(), store));
             app.manage(ctx.clone());
             app.manage(downloads);
-            app.manage(collections::Collections::load(paths.root.join("collections.json")));
+            app.manage(collections);
             tauri::async_runtime::spawn(collections::Collections::save_changes(app.handle().clone()));
             app.state::<nexus::NexusState>().load_saved_client();
 

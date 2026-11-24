@@ -2,10 +2,10 @@
 
 use crate::ctx::{Ctx, lock};
 use crate::downloads::{self, DownloadPurpose, Downloads};
-use crate::dto::{BrowserGuide, InstallOutcome, ModUpdateView};
+use crate::dto::{BrowserGuide, CollectionUpdateView, InstallOutcome, ModUpdateView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{self, Unattended};
-use hearth_core::store::{ModUpdateCheck, Store};
+use hearth_core::store::{CollectionMembership, ModUpdateCheck, Store};
 use hearth_core::{GameId, ModId, ModRecord, ModSource, NexusRef};
 use hearth_nexus::{NexusClient, NexusError, NxmKey, NxmLink, UpdatePeriod};
 use std::collections::{BTreeMap, HashMap};
@@ -51,6 +51,7 @@ struct Offer {
     candidate: Candidate,
     file_id: u64,
     version: Option<String>,
+    collection: Option<CollectionMembership>,
 }
 
 #[derive(Debug)]
@@ -91,17 +92,20 @@ fn candidates(store: &Store, game: &GameId) -> CmdResult<Vec<Candidate>> {
 }
 
 fn offers(store: &Store, game: &GameId) -> CmdResult<Vec<Offer>> {
-    Ok(candidates(store, game)?
-        .into_iter()
-        .filter_map(|candidate| {
-            let cached = candidate.cached.as_ref()?;
-            Some(Offer {
-                file_id: cached.file_id?,
+    let mut offers = Vec::new();
+    for candidate in candidates(store, game)? {
+        if let Some(cached) = &candidate.cached
+            && let Some(file_id) = cached.file_id
+        {
+            offers.push(Offer {
+                file_id,
                 version: cached.version.clone(),
+                collection: store.collection_membership(candidate.record.id)?,
                 candidate,
-            })
-        })
-        .collect())
+            });
+        }
+    }
+    Ok(offers)
 }
 
 #[tauri::command]
@@ -115,7 +119,12 @@ pub fn list_mod_updates(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModUpdateView>> {
                 .map(|offer| ModUpdateView {
                     mod_id: offer.candidate.record.id,
                     game: game.game.clone(),
+                    file_id: offer.file_id,
                     version: offer.version,
+                    collection: offer.collection.map(|collection| CollectionUpdateView {
+                        name: collection.name,
+                        tested_version: collection.tested_version,
+                    }),
                 }),
         );
     }
@@ -421,12 +430,25 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
 }
 
 #[tauri::command]
-pub fn start_mod_updates(ctx: State<'_, Ctx>, mod_id: Option<ModId>) -> CmdResult<()> {
+pub fn start_mod_updates(
+    ctx: State<'_, Ctx>,
+    mod_id: Option<ModId>,
+    confirmed_file_id: Option<u64>,
+) -> CmdResult<()> {
     let ctx = ctx.inner().clone();
     let game = ctx.active()?.def.id;
     ctx.app.state::<crate::nexus::NexusState>().client()?;
     let mut offers = offers(&ctx.store(), &game)?;
-    offers.retain(|offer| mod_id.is_none_or(|id| id == offer.candidate.record.id));
+    if let Some(id) = mod_id {
+        offers.retain(|offer| id == offer.candidate.record.id);
+        if offers.first().is_some_and(|offer| {
+            offer.collection.is_some() && confirmed_file_id != Some(offer.file_id)
+        }) {
+            return Err(CmdError::user("Review and confirm the collection mod's update before installing it."));
+        }
+    } else {
+        offers.retain(|offer| offer.collection.is_none());
+    }
     if offers.is_empty() {
         return Err(CmdError::user("There are no updates to install."));
     }

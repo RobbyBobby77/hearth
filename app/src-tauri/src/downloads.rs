@@ -6,6 +6,7 @@ use crate::ctx::{ActiveGame, Ctx, lock};
 use crate::dto::{DownloadStateView, DownloadView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
+use hearth_core::store::{CollectionMembership, Store};
 use hearth_core::{GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
 use hearth_nexus::NxmLink;
@@ -91,6 +92,45 @@ pub struct Downloads {
     changed: tokio::sync::Notify,
 }
 
+fn backfill_collection_membership(
+    store: &Store,
+    book: &Book,
+    collections: &HashMap<String, CollectionMembership>,
+) -> CmdResult<()> {
+    let mut tagged = HashMap::new();
+    for record in book.items.values().rev().filter(|r| r.state == RecState::Completed) {
+        let Some(meta) = &record.meta else { continue };
+        let Some(tag) = &meta.collection else { continue };
+        let known = collections.get(&tag.session);
+        let membership = tagged.entry((&meta.game, meta.mod_id, meta.file_id)).or_insert(known);
+        if membership.is_none() {
+            *membership = known;
+        }
+    }
+    if tagged.is_empty() {
+        return Ok(());
+    }
+
+    let mut memberships = Vec::new();
+    for record in store.mods_without_collection()? {
+        let Some(ModSource::Nexus(nexus)) = record.source else { continue };
+        let Some(file_id) = nexus.file_id else { continue };
+        let Some(known) = tagged.get(&(&record.game, nexus.mod_id, file_id)) else { continue };
+        let mut membership = known.cloned().unwrap_or_else(|| CollectionMembership {
+            slug: None,
+            revision: None,
+            name: "a collection".into(),
+            tested_version: None,
+        });
+        membership.tested_version = record.version;
+        memberships.push((record.id, membership));
+    }
+    if !memberships.is_empty() {
+        store.backfill_collection_memberships(&memberships)?;
+    }
+    Ok(())
+}
+
 fn view(r: &Record) -> DownloadView {
     DownloadView {
         id: r.id,
@@ -115,7 +155,7 @@ fn view(r: &Record) -> DownloadView {
 }
 
 impl Downloads {
-    pub fn new(file: PathBuf) -> Self {
+    pub fn new(file: PathBuf, store: &Store, collections: &crate::collections::Collections) -> Self {
         let client = reqwest::Client::builder()
             .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -124,6 +164,10 @@ impl Downloads {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        // A deleted archive can still identify a mod that is installed today.
+        if let Err(error) = backfill_collection_membership(store, &book, &collections.membership_by_session()) {
+            tracing::warn!(%error, "couldn't backfill collection membership");
+        }
         // Anything unfinished from the last session can't be resumed: Nexus
         // links expire. Mark it so the user can start it again.
         for r in book.items.values_mut() {
@@ -355,10 +399,7 @@ pub fn install_meta(meta: &DlMeta, fallback_name: &str, download: u64) -> Instal
 
 /// Installs a completed download.
 pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
-    install_record_for(ctx, ctx.active()?, id, unattended).await
-}
-
-pub async fn install_record_for(ctx: &Ctx, active: ActiveGame, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
+    let active = ctx.active()?;
     let (path, meta) = archive_for_install(ctx, &active, id)?;
     crate::install::install_for(ctx.clone(), active, path, meta, unattended).await
 }
@@ -612,4 +653,94 @@ pub async fn install_download(ctx: State<'_, Ctx>, id: u64) -> CmdResult<crate::
         return Err(CmdError::user("Install this update from the Mods page."));
     }
     install_record(ctx.inner(), id, Unattended::No).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_core::DeployTarget;
+    use hearth_core::store::NewMod;
+
+    #[test]
+    fn backfills_only_exact_completed_collection_downloads() {
+        let store = Store::open_in_memory().unwrap();
+        let install = |game: &str, mod_id, file_id| {
+            store.insert_mod(&NewMod {
+                game: GameId::new(game),
+                name: "Example Mod".into(),
+                version: Some("1.0".into()),
+                author: None,
+                source: Some(ModSource::Nexus(NexusRef {
+                    domain: game.into(),
+                    mod_id,
+                    file_id: Some(file_id),
+                })),
+                staging_dir: "mods/example".into(),
+                target: DeployTarget::ModDir,
+                installed_at: 1,
+            }).unwrap().id
+        };
+        let known = install("cyberpunk2077", 3, 4);
+        let unknown = install("cyberpunk2077", 3, 5);
+        let different_game = install("witcher3", 3, 4);
+        let different_mod = install("cyberpunk2077", 2, 4);
+        let different_file = install("cyberpunk2077", 3, 6);
+        let interrupted = install("cyberpunk2077", 3, 7);
+        let untagged = install("cyberpunk2077", 3, 8);
+
+        let mut book = Book::default();
+        for (file_id, state, session) in [
+            (4, RecState::Completed, Some("known")),
+            (5, RecState::Completed, Some("old")),
+            (7, RecState::Failed, Some("known")),
+            (8, RecState::Completed, None),
+        ] {
+            book.items.insert(file_id, Record {
+                id: file_id,
+                name: "Example archive".into(),
+                state,
+                received: 0,
+                total: None,
+                error: None,
+                path: Some("downloads/example.zip".into()),
+                md5: None,
+                meta: Some(DlMeta {
+                    game: GameId::new("cyberpunk2077"),
+                    domain: "cyberpunk2077".into(),
+                    mod_id: 3,
+                    file_id,
+                    mod_name: None,
+                    version: None,
+                    author: None,
+                    collection: session.map(|session| CollectionTag { session: session.into(), key: "item".into() }),
+                    auto_install: false,
+                    mod_update: false,
+                }),
+                installed: false,
+                speed: 0.0,
+            });
+        }
+        let collection = CollectionMembership {
+            name: "Example Collection".into(),
+            slug: Some("example".into()),
+            revision: Some(2),
+            tested_version: None,
+        };
+
+        backfill_collection_membership(&store, &book, &HashMap::from([("known".into(), collection.clone())])).unwrap();
+        backfill_collection_membership(&store, &book, &HashMap::new()).unwrap();
+        assert_eq!(store.collection_membership(known).unwrap(), Some(CollectionMembership {
+            tested_version: Some("1.0".into()),
+            ..collection
+        }));
+        assert_eq!(store.collection_membership(unknown).unwrap(), Some(CollectionMembership {
+            name: "a collection".into(),
+            slug: None,
+            revision: None,
+            tested_version: Some("1.0".into()),
+        }));
+        for id in [different_game, different_mod, different_file, interrupted, untagged] {
+            assert!(store.collection_membership(id).unwrap().is_none());
+        }
+    }
 }

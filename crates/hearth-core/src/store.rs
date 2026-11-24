@@ -9,8 +9,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-const SCHEMA_VERSION: i64 = 2;
-
 const MIGRATION_1: &str = r#"
 BEGIN;
 CREATE TABLE game_installs (
@@ -70,6 +68,19 @@ PRAGMA user_version = 2;
 COMMIT;
 "#;
 
+const MIGRATION_3: &str = r#"
+BEGIN;
+CREATE TABLE mod_collection_memberships (
+    mod_id INTEGER PRIMARY KEY REFERENCES mods(id) ON DELETE CASCADE,
+    slug TEXT,
+    revision INTEGER,
+    name TEXT NOT NULL,
+    tested_version TEXT
+);
+PRAGMA user_version = 3;
+COMMIT;
+"#;
+
 /// A game install the user manages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameInstall {
@@ -103,6 +114,15 @@ pub struct ModUpdateCheck {
     pub version: Option<String>,
 }
 
+/// The collection revision that selected this mod and the version it tested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionMembership {
+    pub slug: Option<String>,
+    pub revision: Option<u64>,
+    pub name: String,
+    pub tested_version: Option<String>,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -127,8 +147,11 @@ impl Store {
         if version < 1 {
             conn.execute_batch(MIGRATION_1)?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 2 {
             conn.execute_batch(MIGRATION_2)?;
+        }
+        if version < 3 {
+            conn.execute_batch(MIGRATION_3)?;
         }
         Ok(Self { conn })
     }
@@ -236,11 +259,14 @@ impl Store {
     /// An installed mod and its profile rows commit together so an interrupted
     /// install cannot leave a mod record that the profiles can't use.
     pub fn insert_mod_for_profiles<T: Serialize>(
-        &self, m: &NewMod, active: ProfileId, choices: Option<&T>,
+        &self, m: &NewMod, active: ProfileId, choices: Option<&T>, collection: Option<&CollectionMembership>,
     ) -> Result<(ModRecord, ProfileMod)> {
         let tx = self.conn.unchecked_transaction()?;
         let record = self.insert_mod(m)?;
         self.save_fomod_choices(record.id, choices)?;
+        if let Some(collection) = collection {
+            self.insert_collection_membership(record.id, collection)?;
+        }
         let mut active_row = None;
         for profile in self.profiles(&m.game)? {
             let row = ProfileMod {
@@ -291,6 +317,45 @@ impl Store {
         let mut stmt = self.conn.prepare(&format!("{MOD_SELECT} WHERE game = ?1 ORDER BY name"))?;
         let rows = stmt.query_map([game.as_str()], map_mod_row)?;
         rows.map(|r| finish_mod_row(r?)).collect()
+    }
+
+    pub fn mods_without_collection(&self) -> Result<Vec<ModRecord>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{MOD_SELECT} WHERE source IS NOT NULL AND NOT EXISTS
+             (SELECT 1 FROM mod_collection_memberships c WHERE c.mod_id = mods.id)"
+        ))?;
+        let rows = stmt.query_map([], map_mod_row)?;
+        rows.map(|row| finish_mod_row(row?)).collect()
+    }
+
+    pub fn collection_membership(&self, id: ModId) -> Result<Option<CollectionMembership>> {
+        Ok(self.conn.query_row(
+            "SELECT slug, revision, name, tested_version FROM mod_collection_memberships WHERE mod_id = ?1",
+            [id],
+            |row| Ok(CollectionMembership {
+                slug: row.get(0)?,
+                revision: row.get(1)?,
+                name: row.get(2)?,
+                tested_version: row.get(3)?,
+            }),
+        ).optional()?)
+    }
+
+    fn insert_collection_membership(&self, id: ModId, collection: &CollectionMembership) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mod_collection_memberships (mod_id, slug, revision, name, tested_version)
+             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (mod_id) DO NOTHING",
+            params![id, collection.slug, collection.revision, collection.name, collection.tested_version],
+        )?;
+        Ok(())
+    }
+
+    pub fn backfill_collection_memberships(&self, memberships: &[(ModId, CollectionMembership)]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for (id, collection) in memberships {
+            self.insert_collection_membership(*id, collection)?;
+        }
+        Ok(tx.commit()?)
     }
 
     pub fn mod_update_check(&self, id: ModId) -> Result<Option<ModUpdateCheck>> {
@@ -482,6 +547,50 @@ fn path_str(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_membership_migrates_and_stays_with_the_installed_mod() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.execute_batch(MIGRATION_2).unwrap();
+        let store = Store::init(conn).unwrap();
+        let game = GameId::new("cyberpunk2077");
+        let profile = store.create_profile(&game, "Default").unwrap();
+        let new_mod = NewMod {
+            game,
+            name: "Example Mod".into(),
+            version: Some("1.0".into()),
+            author: None,
+            source: None,
+            staging_dir: "mods/example".into(),
+            target: DeployTarget::ModDir,
+            installed_at: 1,
+        };
+        let collection = CollectionMembership {
+            slug: Some("example".into()),
+            revision: Some(2),
+            name: "Example Collection".into(),
+            tested_version: Some("1.0".into()),
+        };
+
+        // A missing active profile rolls back the mod and its membership together.
+        assert!(store.insert_mod_for_profiles::<String>(&new_mod, -1, None, Some(&collection)).is_err());
+        assert!(store.mods_for_game(&new_mod.game).unwrap().is_empty());
+
+        let (mut record, row) = store
+            .insert_mod_for_profiles::<String>(&new_mod, profile.id, None, Some(&collection))
+            .unwrap();
+        assert!(row.enabled);
+        assert_eq!(store.collection_membership(record.id).unwrap().as_ref(), Some(&collection));
+        let mut fallback = collection.clone();
+        fallback.name = "a collection".into();
+        store.backfill_collection_memberships(&[(record.id, fallback)]).unwrap();
+        record.version = Some("2.0".into());
+        store.replace_mod::<String>(&record, None).unwrap();
+        assert_eq!(store.collection_membership(record.id).unwrap(), Some(collection));
+        store.delete_mod(record.id).unwrap();
+        assert_eq!(store.collection_membership(record.id).unwrap(), None);
+    }
 
     #[test]
     fn mods_profiles_roundtrip() {

@@ -23,6 +23,7 @@ use crate::dto::{
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
 use hearth_collections::{InstallPlan, InstalledModInfo, Manifest, ModKey, PlannedMod, Source};
+use hearth_core::store::CollectionMembership;
 use hearth_core::{GameDef, GameFamily, GameId, ModId, ModRecord, ModSource};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -47,6 +48,25 @@ struct Prepared {
     manifest: Manifest,
     /// Extracted collection archive (bundled mods live here).
     extracted: PathBuf,
+}
+
+impl Prepared {
+    fn membership(&self, version: Option<String>) -> CollectionMembership {
+        CollectionMembership {
+            slug: Some(self.slug.clone()),
+            revision: Some(self.revision),
+            name: self.name.clone(),
+            tested_version: version.filter(|v| !v.is_empty()),
+        }
+    }
+}
+
+impl Collections {
+    pub(crate) fn membership_by_session(&self) -> HashMap<String, CollectionMembership> {
+        lock(&self.sessions).iter()
+            .map(|(id, session)| (id.clone(), session.prepared.membership(None)))
+            .collect()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -396,11 +416,12 @@ pub async fn collection_install(
     Ok(p)
 }
 
-fn bundle_meta(m: &PlannedMod, archive: PathBuf) -> InstallMeta {
+fn bundle_meta(m: &PlannedMod, archive: PathBuf, prepared: &Prepared) -> InstallMeta {
     InstallMeta {
         name: m.name.clone(),
         version: Some(m.version.clone()).filter(|v| !v.is_empty()),
         source: Some(ModSource::Archive { path: archive }),
+        collection: Some(prepared.membership(Some(m.version.clone()))),
         ..Default::default()
     }
 }
@@ -477,7 +498,7 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                 match bundled_archive(&prepared.extracted, path) {
                     Some(archive) => {
                         if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Installing) { return; }
-                        let meta = bundle_meta(&m, archive.clone());
+                        let meta = bundle_meta(&m, archive.clone(), &prepared);
                         let res = crate::install::install_for(ctx.clone(), active.clone(), archive, meta, unattended(&m)).await;
                         finish_install(ctx, &tag, res);
                     }
@@ -782,10 +803,18 @@ pub async fn download_finished(ctx: &Ctx, tag: &CollectionTag, download: u64) {
         let active = s.active.clone()?;
         let item = s.items.iter_mut().find(|i| i.key == tag.key && i.state == CollectionItemState::Downloading)?;
         item.state = CollectionItemState::Installing;
-        Some((active, item.planned.clone()))
+        let membership = s.prepared.membership(Some(item.planned.version.clone()));
+        Some((active, item.planned.clone(), membership))
     }).flatten();
-    let Some((active, planned)) = install else { return };
-    let res = crate::downloads::install_record_for(ctx, active, download, unattended(&planned)).await;
+    let Some((active, planned, membership)) = install else { return };
+    // Both newly downloaded and reused archives go through the same install transaction.
+    let res = match crate::downloads::archive_for_install(ctx, &active, download) {
+        Ok((archive, mut meta)) => {
+            meta.collection = Some(membership);
+            crate::install::install_for(ctx.clone(), active, archive, meta, unattended(&planned)).await
+        }
+        Err(error) => Err(error),
+    };
     finish_install(ctx, tag, res);
 }
 
