@@ -38,6 +38,18 @@ pub struct GameView {
     pub steam_app_id: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameOverview {
+    pub id: String,
+    pub store: GameStore,
+    pub mod_count: u64,
+    pub enabled_count: u64,
+    pub active_profile_name: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub last_deployed_at: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NexusUserView {
