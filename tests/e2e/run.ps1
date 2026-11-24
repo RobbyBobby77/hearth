@@ -13,7 +13,8 @@ $Repo = (Resolve-Path "$Here\..\..").Path
 $Root = if ($env:HEARTH_E2E_DIR) { $env:HEARTH_E2E_DIR } else { Join-Path $env:LOCALAPPDATA "hearth-build\e2e-sandbox" }
 $Fixture = Join-Path $Root "e2e"
 $Shots = Join-Path $Root "shots"
-$Exe = Join-Path $env:LOCALAPPDATA "hearth-build\target\debug\hearth-app.exe"
+$Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $env:LOCALAPPDATA "hearth-build\target" }
+$Exe = Join-Path $Target "debug\hearth-app.exe"
 $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
 New-Item -ItemType Directory -Force $Shots | Out-Null
 
@@ -54,10 +55,6 @@ function Stop-Tree($p) {
   # Best effort: a process may already have exited with its parent.
   $ErrorActionPreference = "Continue"
   if ($p -and -not $p.HasExited) { & taskkill /T /F /PID $p.Id *> $null }
-  # Only the test build: never the user's own Hearth.
-  Get-Process hearth-app -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -eq [IO.Path]::GetFullPath($Exe)) } |
-    Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 2
 }
 
