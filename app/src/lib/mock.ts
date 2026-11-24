@@ -4,6 +4,7 @@
 
 import type {
   AppState,
+  CollectionProgress,
   DownloadView,
   FomodView,
   GameOverview,
@@ -14,6 +15,25 @@ import type {
 } from "./api";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
+
+const pausedCollection: CollectionProgress = {
+  session: "mock-paused",
+  name: "Nordic Essentials",
+  phase: 1,
+  phases: 3,
+  stage: "paused",
+  error: null,
+  items: Array.from({ length: 426 }, (_, i) => ({
+    key: `paused-${i}`,
+    name: ["Unofficial Skyrim Special Edition Patch", "SkyUI", "SSE Engine Fixes", "Address Library", "Nordic UI", "Cathedral Weathers"][i]
+      ?? `Collection mod ${i + 1}`,
+    state: i < 212 ? "installed" : "pending",
+    received: 0,
+    total: null,
+    error: null,
+    url: null,
+  })),
+};
 
 function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((cb) => cb(payload));
@@ -404,7 +424,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return m;
     }
     case "collection_sessions":
-      return [];
+      return [pausedCollection];
+    case "collection_resume":
+    case "collection_cancel":
+      if (args.session === pausedCollection.session) {
+        pausedCollection.stage = cmd === "collection_resume" ? "downloading" : "cancelled";
+        emit("collection", { ...pausedCollection });
+      }
+      return;
     case "health_issues":
       if (state.activeGame !== "skyrimse") return [];
       return [
@@ -467,6 +494,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         phase: 0,
         phases: 2,
         stage: "downloading",
+        error: null,
         items: names.map(([name], i) => ({
           key: `k${i}`,
           name,

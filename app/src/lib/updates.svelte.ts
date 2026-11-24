@@ -96,7 +96,7 @@ class Updates {
 
   /** Something the user would lose by restarting right now, if anything. */
   get busyReason(): string | null {
-    if (app.collections.some((c) => !["done", "failed", "cancelled"].includes(c.stage))) return "A collection is still installing.";
+    if (app.collections.some((c) => ["downloading", "deploying", "ordering"].includes(c.stage))) return "A collection is still installing.";
     if (app.activeDownloads) return `${app.activeDownloads} download${app.activeDownloads > 1 ? "s are" : " is"} still running.`;
     if (app.deploying) return "Hearth is deploying your mods.";
     return null;

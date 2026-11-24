@@ -10,6 +10,8 @@
     LoaderCircle,
     MousePointerClick,
     Package,
+    Pause,
+    Play,
     X,
   } from "@lucide/svelte";
   import {
@@ -24,6 +26,7 @@
   let input = $state("");
   let optional = $state<Set<string>>(new Set());
   let starting = $state(false);
+  let resuming = $state<string | null>(null);
 
   // The preview lives in app state so links caught in the embedded browser can open it.
   const preview = $derived(app.collectionPreview);
@@ -81,16 +84,21 @@
       : 0,
   );
 
-  function overall(c: CollectionProgress) {
-    const done = c.items.filter((i) => i.state === "installed" || i.state === "skipped").length;
-    return { done, total: c.items.length };
+  async function resume(session: string) {
+    resuming = session;
+    await app.guard("Couldn't resume collection", () => api.collectionResume(session));
+    resuming = null;
   }
 
+  const history = $derived(app.collections.filter((c) => ["done", "failed", "cancelled"].includes(c.stage)));
+  const current = $derived(app.collections.filter((c) => !["done", "failed", "cancelled"].includes(c.stage)));
+
   const stageText: Record<CollectionProgress["stage"], string> = {
+    paused: "Paused",
     downloading: "Downloading",
     deploying: "Deploying",
     ordering: "Applying load order",
-    done: "Installed",
+    done: "Completed",
     failed: "Stopped",
     cancelled: "Cancelled",
   };
@@ -130,20 +138,29 @@
     <span class="text-[12px] text-mute">Click the download button on any collection there and it opens here.</span>
   </div>
 
-  <div class="mx-6 mt-6 mb-6 flex flex-col gap-4">
-    {#each app.collections as c (c.session)}
-      {@const o = overall(c)}
+  {#snippet collection(c: CollectionProgress)}
+      {@const installed = c.items.filter((i) => i.state === "installed").length}
+      {@const skipped = c.items.filter((i) => i.state === "skipped").length}
+      {@const failed = c.items.filter((i) => i.state === "failed").length}
       {@const w = waiting(c)}
-      {@const live = c.stage !== "done" && c.stage !== "failed" && c.stage !== "cancelled"}
+      {@const live = ["downloading", "deploying", "ordering"].includes(c.stage)}
+      {@const paused = c.stage === "paused"}
       <article class="rounded-[12px] border border-line bg-surface" style="animation: rise 160ms ease-out">
         <div class="flex items-center gap-3 p-4">
           <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg {c.stage === 'done' ? 'bg-ok-lo text-ok' : c.stage === 'failed' ? 'bg-bad-lo text-bad' : 'bg-ember-lo text-ember'}">
-            {#if c.stage === "done"}<CircleCheck size={19} />{:else if c.stage === "failed"}<CircleAlert size={19} />{:else}<Package size={19} />{/if}
+            {#if c.stage === "done"}<CircleCheck size={19} />
+            {:else if c.stage === "failed"}<CircleAlert size={19} />
+            {:else if paused}<Pause size={19} />
+            {:else}<Package size={19} />{/if}
           </div>
           <div class="min-w-0 flex-1">
             <div class="truncate font-display text-[15px] font-semibold">{c.name}</div>
             <div class="text-[12px] text-mute">
-              {stageText[c.stage]}{#if live && c.phases > 1} · phase {c.phase + 1} of {c.phases}{/if} · {o.done}/{o.total} mods
+              {#if paused}
+                Paused: {installed} of {c.items.length} installed
+              {:else}
+                {stageText[c.stage]}{#if live && c.phases > 1} · phase {c.phase + 1} of {c.phases}{/if} · {installed} of {c.items.length} mods installed{#if failed} · {failed} failed{/if}
+              {/if}
             </div>
           </div>
           {#if live && w.length}
@@ -151,11 +168,18 @@
               <MousePointerClick size={15} /> Open next download ({w.length})
             </button>
           {/if}
-          {#if live}
+          {#if paused}
+            <button class="btn btn-primary" disabled={resuming !== null} onclick={() => resume(c.session)}>
+              {#if resuming === c.session}<LoaderCircle size={15} class="animate-spin" />{:else}<Play size={15} />{/if}
+              Resume
+            </button>
+          {/if}
+          {#if live || paused}
             <button class="btn btn-ghost" onclick={() => app.guard("Couldn't cancel", () => api.collectionCancel(c.session))}>Cancel</button>
           {/if}
         </div>
-        <div class="px-4 pb-3"><Progress value={o.done} total={o.total} tone={c.stage === "failed" ? "bad" : c.stage === "done" ? "ok" : "ember"} /></div>
+        <div class="px-4 pb-3"><Progress value={installed + (paused ? 0 : skipped)} total={c.items.length} tone={c.stage === "failed" ? "bad" : c.stage === "done" ? "ok" : "ember"} /></div>
+        {#if c.error}<p class="mx-4 mb-3 text-[12.5px] text-bad">{c.error}</p>{/if}
         {#if live && w.length}
           <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info">
             Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.
@@ -175,33 +199,39 @@
               <span class="min-w-0 flex-1 truncate {item.state === 'installed' || item.state === 'skipped' ? 'text-mute' : ''}">{item.name}</span>
               {#if item.state === "downloading"}
                 <span class="w-40"><Progress value={item.received} total={item.total} size="xs" /></span>
-              {:else if item.state === "waitingUser"}
+              {:else if live && item.state === "waitingUser"}
                 {#if item.error}<span class="max-w-[40%] truncate text-mute" title={item.error}>{item.error}</span>{/if}
                 {#if item.url}
                   <button class="flex shrink-0 items-center gap-1 text-info hover:underline" onclick={() => openItemPage(item.url!)}>
                     Open page <ExternalLink size={12} />
                   </button>
                 {/if}
-                {#if live}
-                  <button class="shrink-0 text-mute hover:text-fg hover:underline" onclick={() => app.guard("Couldn't skip", () => api.collectionSkip(c.session, item.key))}>Skip</button>
-                {/if}
+                <button class="shrink-0 text-mute hover:text-fg hover:underline" onclick={() => app.guard("Couldn't skip", () => api.collectionSkip(c.session, item.key))}>Skip</button>
               {:else if item.error}
-                <span class="max-w-[50%] truncate text-bad" title={item.error}>{item.error}</span>
-                {#if live && item.state === "failed"}
-                  <button class="shrink-0 text-mute hover:text-fg hover:underline" onclick={() => app.guard("Couldn't skip", () => api.collectionSkip(c.session, item.key))}>Skip</button>
-                {/if}
+                <span class="max-w-[50%] break-words {item.state === 'failed' ? 'text-bad' : 'text-mute'}">{item.error}</span>
               {/if}
             </li>
           {/each}
         </ul>
       </article>
-    {:else}
+  {/snippet}
+
+  <div class="mx-6 mt-6 mb-6 flex flex-col gap-4">
+    {#each current as c (c.session)}
+      {@render collection(c)}
+    {/each}
+    {#if history.length}
+      <h2 class="font-display text-[15px] font-semibold">Install history</h2>
+      {#each history as c (c.session)}
+        {@render collection(c)}
+      {/each}
+    {:else if !current.length}
       <div class="grid place-items-center rounded-[14px] border border-dashed border-line py-16 text-center">
         <div class="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-ember-lo text-ember"><LibraryBig size={22} /></div>
         <div class="font-display text-[15px] font-semibold">No collections installing</div>
         <p class="mt-1 max-w-sm text-dim">Browse collections on Nexus Mods, or paste a link above. You'll see everything a collection contains before anything installs.</p>
       </div>
-    {/each}
+    {/if}
   </div>
 </section>
 
