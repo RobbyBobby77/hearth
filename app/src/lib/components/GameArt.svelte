@@ -16,7 +16,7 @@
   );
 </script>
 
-<div class="relative overflow-hidden bg-ember-lo {cls}">
+<div class="relative overflow-hidden bg-ember-lo {cls}" aria-hidden="true">
   {#if src}
     <img {src} alt="" class="absolute inset-0 h-full w-full object-cover" draggable="false" onerror={() => (failed = true)} />
   {:else}

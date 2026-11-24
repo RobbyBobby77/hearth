@@ -21,20 +21,21 @@
   }
 </script>
 
-<Modal open={app.healthOpen} onclose={() => (app.healthOpen = false)} label="Setup health" width="620px">
+<Modal open={app.healthOpen} onclose={() => (app.healthOpen = false)} labelledby="health-title" width="620px">
   <div class="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
     <div class="grid h-9 w-9 place-items-center rounded-lg {app.health.length ? 'bg-warn-lo text-warn' : 'bg-ok-lo text-ok'}">
       <ShieldCheck size={18} />
     </div>
     <div class="flex-1">
-      <h2 class="font-display text-[16px] font-semibold">Setup health</h2>
+      <h2 id="health-title" class="font-display text-[16px] font-semibold">Setup health</h2>
       <p class="text-[12.5px] text-mute">
         {app.health.length ? "Hearth checks every install and deploy for common problems." : "Everything Hearth checks looks good."}
       </p>
     </div>
   </div>
 
-  <div class="min-h-[200px] flex-1 overflow-y-auto p-5">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling when there are no fix buttons.) -->
+  <div class="focus-inset min-h-[200px] flex-1 overflow-y-auto p-5" role="region" aria-label="Health check results" tabindex="0">
     {#if app.health.length === 0}
       <div class="grid h-40 place-items-center text-center text-dim">
         <div>

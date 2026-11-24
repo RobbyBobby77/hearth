@@ -15,7 +15,7 @@
   --color-line-soft: #20242b;
   --color-fg: #e8eaef;
   --color-dim: #a4aab7;
-  --color-mute: #6f7684;
+  --color-mute: #8b93a1;
   --color-ember: #ff7a3d;
   --color-ember-hi: #ff9a66;
   --color-ember-lo: #3a2016;
@@ -95,9 +95,9 @@
 [data-theme="light"] {
   --color-on-accent: #ffffff;
   /* Darker status colors: the dark-theme values fail contrast on white. */
-  --color-ok: #1a8f5a;
-  --color-warn: #a86a00;
-  --color-bad: #d12f42;
+  --color-ok: #177a4d;
+  --color-warn: #965c00;
+  --color-bad: #c0283a;
   --color-info: #2a66c9;
   --color-bg: #f3f4f7;
   --color-panel: #eceef2;
@@ -108,9 +108,9 @@
   --color-line-soft: #e6e9ee;
   --color-fg: #16181d;
   --color-dim: #4b5260;
-  --color-mute: #7d8492;
-  --color-ember: #e8622a;
-  --color-ember-hi: #f07a45;
+  --color-mute: #646a78;
+  --color-ember: #ae4218;
+  --color-ember-hi: #b5471f;
   --color-ember-lo: #fde6da;
   --color-ok-lo: #dcf5e9;
   --color-warn-lo: #fbf0d6;
@@ -156,6 +156,10 @@ textarea,
   outline: 2px solid var(--color-ember);
   outline-offset: 2px;
   border-radius: 6px;
+}
+
+.focus-inset:focus-visible {
+  outline-offset: -2px;
 }
 
 @utility tabular {
@@ -213,9 +217,8 @@ textarea,
   padding: 0 0.7rem;
   border-radius: 7px;
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
+  border: 1px solid var(--color-mute);
   color: var(--color-fg);
-  outline: none;
   transition: border-color 120ms;
   &::placeholder {
     color: var(--color-mute);
@@ -249,7 +252,8 @@ textarea,
   *,
   *::before,
   *::after {
-    animation-duration: 1ms !important;
-    transition-duration: 1ms !important;
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }

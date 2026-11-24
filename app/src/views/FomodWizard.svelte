@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, ChevronLeft, ChevronRight, ImageOff } from "@lucide/svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { tick } from "svelte";
   import { api, isTauri, type FomodGroup, type FomodOption, type Selections } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
@@ -9,6 +10,7 @@
   let focus = $state<FomodOption | null>(null);
   let busy = $state(false);
   let imageSrc = $state<string | null>(null);
+  let stepContents = $state<HTMLElement>();
 
   const f = $derived(app.fomod);
   const stepIndex = $derived(f ? f.visibleSteps[Math.min(pos, f.visibleSteps.length - 1)] : 0);
@@ -57,19 +59,25 @@
     return group.kind === "all" || opt.state === "required" || opt.state === "not_usable";
   }
 
-  async function toggle(g: number, o: number) {
+  async function goToStep(index: number) {
+    if (pos === index) return;
+    pos = index;
+    focus = null;
+    await tick();
+    stepContents?.focus();
+  }
+
+  async function toggle(g: number, o: number | null) {
     if (!f) return;
     const group = f.steps[stepIndex].groups[g];
     const sel: Selections = structuredClone($state.snapshot(f.selections));
     sel[stepIndex] ??= [];
     const cur = new Set(sel[stepIndex][g] ?? []);
-    if (group.kind === "exactly_one") {
+    if (o === null) {
+      cur.clear();
+    } else if (group.kind === "exactly_one" || group.kind === "at_most_one") {
       cur.clear();
       cur.add(o);
-    } else if (group.kind === "at_most_one") {
-      const had = cur.has(o);
-      cur.clear();
-      if (!had) cur.add(o);
     } else if (cur.has(o)) {
       cur.delete(o);
     } else {
@@ -119,12 +127,12 @@
   };
 </script>
 
-<Modal open={f !== null} onclose={cancel} label="Mod installer" width="900px">
+<Modal open={f !== null} onclose={cancel} label="Mod installer" labelledby={step ? "fomod-title" : undefined} width="900px">
   {#if f && step}
     <div class="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
       <div class="min-w-0 flex-1">
         <div class="text-[11.5px] font-semibold tracking-wider text-ember uppercase">Installer</div>
-        <h2 class="truncate font-display text-[17px] font-semibold">{f.modName}</h2>
+        <h2 id="fomod-title" class="truncate font-display text-[17px] font-semibold">{f.modName}</h2>
       </div>
       <ol class="flex items-center gap-1.5" aria-label="Steps">
         {#each f.visibleSteps as si, i (si)}
@@ -134,7 +142,7 @@
                 {i === pos ? 'bg-ember text-on-accent' : i < pos ? 'bg-raised text-dim' : 'text-mute'}"
               disabled={i > pos}
               aria-current={i === pos ? "step" : undefined}
-              onclick={() => (pos = i)}
+              onclick={() => goToStep(i)}
             >
               {#if i < pos}<Check size={12} />{:else}<span class="tabular">{i + 1}</span>{/if}
               <span class="max-w-28 truncate">{f.steps[si].name}</span>
@@ -145,7 +153,7 @@
     </div>
 
     <div class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_300px]">
-      <div class="min-h-[360px] overflow-y-auto p-5">
+      <div bind:this={stepContents} class="focus-inset min-h-[360px] overflow-y-auto p-5" role="group" aria-label={step.name} tabindex="-1">
         {#each step.groups as group, gi (gi)}
           <fieldset class="mb-5 last:mb-0">
             <legend class="mb-2 flex w-full items-baseline gap-2">
@@ -172,12 +180,21 @@
                     class="h-4 w-4 shrink-0 accent-[var(--color-ember)]"
                     checked={on}
                     disabled={lock}
+                    aria-describedby={opt.description ? `fomod-description-${gi}-${oi}` : undefined}
                     onchange={() => toggle(gi, oi)}
                   />
                   <span class="flex-1 font-medium">{opt.name}</span>
                   {#if badge}<span class="rounded px-1.5 py-px text-[10.5px] font-semibold {badge[1]}">{badge[0]}</span>{/if}
                 </label>
+                {#if opt.description}<span hidden id="fomod-description-{gi}-{oi}">{opt.description}</span>{/if}
               {/each}
+              {#if group.kind === "at_most_one" && !group.options.some((opt) => opt.state === "required")}
+                <label class="flex items-center gap-3 rounded-[9px] border border-line bg-surface px-3 py-2.5" onfocusin={() => (focus = null)}>
+                  <input type="radio" name="g{stepIndex}-{gi}" class="h-4 w-4 shrink-0 accent-[var(--color-ember)]"
+                    checked={!f.selections[stepIndex]?.[gi]?.length} onchange={() => toggle(gi, null)} />
+                  <span class="font-medium">None</span>
+                </label>
+              {/if}
             </div>
           </fieldset>
         {/each}
@@ -186,7 +203,7 @@
       <aside class="flex min-h-0 flex-col border-l border-line bg-surface/50">
         <div class="grid aspect-[4/3] shrink-0 place-items-center overflow-hidden border-b border-line bg-bg">
           {#if imageSrc}
-            <img src={imageSrc} alt="" class="h-full w-full object-contain" />
+            <img src={imageSrc} alt={shown?.image ? `Preview of ${shown.name}` : `Preview of ${f.modName}`} class="h-full w-full object-contain" />
           {:else}
             <ImageOff size={22} class="text-mute/50" />
           {/if}
@@ -196,20 +213,20 @@
             <div class="font-semibold">{shown.name}</div>
             <p class="mt-1.5 text-[12.5px] whitespace-pre-line text-dim select-text">{shown.description || "No description."}</p>
           {:else}
-            <p class="text-[12.5px] text-mute">Hover an option to see its description.</p>
+            <p class="text-[12.5px] text-mute">Focus or hover over an option to see its description.</p>
           {/if}
         </div>
       </aside>
     </div>
 
     <div class="flex shrink-0 items-center gap-2 border-t border-line p-4">
-      <div class="min-w-0 flex-1 truncate text-[12.5px] text-warn">{problems[0] ?? ""}</div>
+      <div class="min-w-0 flex-1 truncate text-[12.5px] text-warn" role="status" aria-live="polite">{problems[0] ?? ""}</div>
       <button class="btn btn-ghost" onclick={cancel}>Cancel</button>
-      <button class="btn btn-outline" disabled={pos === 0} onclick={() => (pos -= 1)}><ChevronLeft size={15} /> Back</button>
+      <button class="btn btn-outline" disabled={pos === 0} onclick={() => goToStep(pos - 1)}><ChevronLeft size={15} /> Back</button>
       {#if last}
         <button class="btn btn-primary" disabled={busy || problems.length > 0} onclick={finish}>{busy ? "Installing…" : "Install"}</button>
       {:else}
-        <button class="btn btn-primary" disabled={problems.length > 0} onclick={() => { pos += 1; focus = null; }}>Next <ChevronRight size={15} /></button>
+        <button class="btn btn-primary" disabled={problems.length > 0} onclick={() => goToStep(pos + 1)}>Next <ChevronRight size={15} /></button>
       {/if}
     </div>
   {/if}

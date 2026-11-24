@@ -4,6 +4,7 @@
   // "My game isn't here" for the rare install Hearth can't find.
 
   import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck } from "@lucide/svelte";
+  import { tick } from "svelte";
   import { isTauri, type GameView } from "../lib/api";
   import GameArt from "../lib/components/GameArt.svelte";
   import { app } from "../lib/state.svelte";
@@ -14,6 +15,13 @@
   const others = $derived(app.state?.games.filter((g) => !g.detected.length) ?? []);
   let adding = $state<string | null>(null);
   let showOthers = $state(false);
+  let otherGames = $state<HTMLElement>();
+
+  async function revealOtherGames() {
+    showOthers = true;
+    await tick();
+    otherGames?.querySelector("button")?.focus();
+  }
 
   async function start(g: GameView) {
     adding = g.id;
@@ -88,7 +96,7 @@
               <div class="absolute inset-x-0 bottom-0 flex items-end gap-3 p-4">
                 <div class="min-w-0 flex-1">
                   <div class="truncate font-display text-[17px] font-semibold text-white">{g.name}</div>
-                  <div class="truncate text-[12px] text-white/70">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
+                  <div class="truncate text-[12px] text-white">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
                 </div>
                 <span class="flex shrink-0 items-center gap-1.5 rounded-lg bg-ember px-3 py-1.5 text-[13px] font-semibold text-on-accent shadow-lg transition-transform group-hover:translate-x-0.5">
                   {#if adding === g.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}Start modding <ArrowRight size={14} />{/if}
@@ -103,7 +111,7 @@
           <p class="mt-3 font-medium">Hearth didn't find a supported game on this PC.</p>
           <p class="mt-1 text-[13px] text-dim">If it's installed somewhere unusual, choose it and show Hearth its folder.</p>
           {#if !showOthers}
-            <button class="btn btn-primary mx-auto mt-4" onclick={() => (showOthers = true)}><FolderSearch size={15} /> Find my game</button>
+            <button class="btn btn-primary mx-auto mt-4" onclick={revealOtherGames}><FolderSearch size={15} /> Find my game</button>
           {/if}
         </div>
       {/if}
@@ -112,12 +120,12 @@
         <div class="mt-3">
           {#if !showOthers}
             {#if found.length}
-              <button class="text-[12.5px] text-mute underline-offset-4 hover:text-fg hover:underline" onclick={() => (showOthers = true)}>
+              <button class="text-[12.5px] text-mute underline-offset-4 hover:text-fg hover:underline" onclick={revealOtherGames}>
                 My game isn't here
               </button>
             {/if}
           {:else}
-            <div class="rounded-[12px] border border-line bg-surface p-3 text-left" style="animation: rise 160ms ease-out">
+            <div bind:this={otherGames} class="rounded-[12px] border border-line bg-surface p-3 text-left" style="animation: rise 160ms ease-out">
               <div class="px-1 pb-2 text-[12px] text-mute">Choose the game, then show Hearth the folder it's installed in.</div>
               <div class="grid gap-1.5 sm:grid-cols-2">
                 {#each others as g (g.id)}

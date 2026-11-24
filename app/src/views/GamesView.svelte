@@ -6,6 +6,7 @@
   import { tick } from "svelte";
   import { api, isTauri, type GameOverview, type GameView } from "../lib/api";
   import GameArt from "../lib/components/GameArt.svelte";
+  import { menuKeyboard } from "../lib/components/menuKeyboard";
   import { app } from "../lib/state.svelte";
 
   const storeLabels = { steam: "Steam", gog: "GOG", epic: "Epic Games", xbox: "Xbox", manual: "Manual install" };
@@ -19,7 +20,7 @@
   let scanning = $state(false);
   let adding = $state<string | null>(null);
   let menu = $state<string | null>(null);
-  let menuTrigger: HTMLButtonElement | null = null;
+  let menuTrigger = $state<HTMLButtonElement | null>(null);
   const busy = $derived(adding !== null || app.switchingGame || app.launchingGame !== null);
 
   $effect(() => {
@@ -84,7 +85,7 @@
   }
 
   async function openSettings(game: GameView) {
-    menu = null;
+    closeMenu(true);
     if (await app.setGame(game.id)) {
       app.view = "settings";
       await tick();
@@ -93,23 +94,22 @@
   }
 
   function openFolder(game: GameView, mods: boolean) {
-    menu = null;
+    closeMenu(true);
     return app.guard(mods ? "Couldn't open the mods folder" : "Couldn't open the game folder",
       () => api.openGameFolder(game.id, mods));
   }
+
+  function closeMenu(restoreFocus = false) {
+    menu = null;
+    if (restoreFocus) menuTrigger?.focus();
+  }
+
+  function closeWhenOutside(event: Event) {
+    if (menu && event.target instanceof Element && !event.target.closest("[data-library-menu]")) closeMenu();
+  }
 </script>
 
-<svelte:window
-  onclick={(event) => {
-    if (menu && !(event.target instanceof Element && event.target.closest("[data-library-menu]"))) menu = null;
-  }}
-  onkeydown={(event) => {
-    if (menu && event.key === "Escape") {
-      menu = null;
-      menuTrigger?.focus();
-    }
-  }}
-/>
+<svelte:window onclick={closeWhenOutside} onfocusin={closeWhenOutside} />
 
 <section class="flex min-h-0 flex-1 flex-col" aria-labelledby="games-title">
   <header class="flex shrink-0 items-center gap-3 px-6 pt-5 pb-4">
@@ -188,15 +188,16 @@
                   <button class="btn btn-outline h-8" disabled={busy} onclick={() => openMods(game)}><Layers size={14} /> Mods</button>
                   <div class="relative ml-auto" data-library-menu>
                     <button class="btn btn-ghost h-8 px-2" aria-label={`More options for ${game.name}`}
-                      aria-expanded={menu === game.id}
+                      aria-haspopup="menu" aria-expanded={menu === game.id} aria-controls={menu === game.id ? "game-actions-menu" : undefined}
                       onclick={(event) => { menuTrigger = event.currentTarget; menu = menu === game.id ? null : game.id; }}>
                       <Ellipsis size={18} />
                     </button>
                     {#if menu === game.id}
-                      <div class="absolute right-0 bottom-full mb-1 w-44 rounded-[10px] border border-line bg-raised p-1 shadow-[var(--shadow-pop)]">
-                        <button class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, false)}><FolderOpen size={14} /> Open game folder</button>
-                        <button class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, true)}><FolderOpen size={14} /> Open mods folder</button>
-                        <button class="btn btn-ghost w-full justify-start" disabled={busy} onclick={() => openSettings(game)}><Settings size={14} /> Game settings</button>
+                      <div id="game-actions-menu" class="absolute right-0 bottom-full mb-1 w-44 rounded-[10px] border border-line bg-raised p-1 shadow-[var(--shadow-pop)]"
+                        role="menu" aria-label="More options for {game.name}" use:menuKeyboard={{ trigger: menuTrigger, close: () => closeMenu() }}>
+                        <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, false)}><FolderOpen size={14} /> Open game folder</button>
+                        <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, true)}><FolderOpen size={14} /> Open mods folder</button>
+                        <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" disabled={busy} onclick={() => openSettings(game)}><Settings size={14} /> Game settings</button>
                       </div>
                     {/if}
                   </div>

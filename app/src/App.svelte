@@ -84,7 +84,7 @@
         <LoaderCircle size={12} class="animate-spin text-ember" />
         {busy.stage}{busy.detail ? ` · ${busy.detail}` : ""}
       </span>
-      <span class="w-40"><Progress value={busy.done} total={busy.total} size="xs" /></span>
+      <span class="w-40"><Progress label={busy.stage} value={busy.done} total={busy.total} size="xs" /></span>
     {:else if app.deploying}
       <span class="flex items-center gap-2 text-dim"><LoaderCircle size={12} class="animate-spin text-ember" /> Deploying…</span>
     {:else if app.deployDirty}
@@ -104,6 +104,7 @@
       <button
         class="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-hover {errors ? 'text-bad' : warnings ? 'text-warn' : 'text-ok'}"
         onclick={() => (app.healthOpen = true)}
+        aria-haspopup="dialog"
         title="Setup health"
       >
         <ShieldCheck size={12} />
@@ -125,12 +126,12 @@
   </div>
 {/if}
 
-<Modal open={app.collectionUpdate !== null} onclose={() => (app.collectionUpdate = null)} label="Update a collection mod" width="460px">
+<Modal open={app.collectionUpdate !== null} onclose={() => (app.collectionUpdate = null)} labelledby="collection-mod-update-title" width="460px">
   {#if app.collectionUpdate?.update.collection}
     {@const { name, update } = app.collectionUpdate}
     {@const collection = app.collectionUpdate.update.collection}
     <div class="p-5">
-      <h2 class="font-display text-[16px] font-semibold">Update a collection mod?</h2>
+      <h2 id="collection-mod-update-title" class="font-display text-[16px] font-semibold">Update a collection mod?</h2>
       <p class="mt-2 text-dim">
         {collection.name === "a collection" ? "A collection" : collection.name} was tested with {collection.testedVersion ?? "the version selected for the collection"}.
         Updating {name} to {update.version ?? "the newer version"} may break the collection.
