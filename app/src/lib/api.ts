@@ -20,6 +20,15 @@ export interface ProfileView {
   name: string;
 }
 
+export interface GameOverview {
+  id: string;
+  store: GameStore;
+  modCount: number;
+  enabledCount: number;
+  activeProfileName: string | null;
+  lastDeployedAt: number | null;
+}
+
 export interface GameView {
   id: string;
   name: string;
@@ -279,6 +288,8 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 export const api = {
   appState: () => call<AppState>("app_state"),
   detectGames: () => call<AppState>("detect_games"),
+  gamesOverview: () => call<GameOverview[]>("games_overview"),
+  openGameFolder: (game: string, mods: boolean) => call<void>("open_game_folder", { game, mods }),
   manageGame: (game: string, path: string) => call<AppState>("manage_game", { game, path }),
   unmanageGame: (game: string) => call<AppState>("unmanage_game", { game }),
   setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),

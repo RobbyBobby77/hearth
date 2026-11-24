@@ -22,7 +22,7 @@ import {
 
 export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
 
-export type View = "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
+export type View = "games" | "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
 
 export interface Toast {
   id: number;
@@ -46,6 +46,8 @@ class App {
   fomod = $state<FomodView | null>(null);
   rootPick = $state<RootPick | null>(null);
   deploying = $state(false);
+  switchingGame = $state(false);
+  launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
   health = $state<IssueView[]>([]);
@@ -59,11 +61,13 @@ class App {
   #viewBeforeGuide: View = "mods";
   collectionPreview = $state<CollectionPreview | null>(null);
   collectionLoading = $state(false);
-  /** A top-bar dropdown is open over the page (also hides the native browser view). */
+  /** A page menu is open over the native browser view. */
   menuOpen = $state(false);
+  topBarMenuOpen = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
-    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.healthOpen || this.menuOpen,
+    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
+    this.healthOpen || this.menuOpen || this.topBarMenuOpen,
   );
 
   game: GameView | null = $derived(
@@ -75,6 +79,7 @@ class App {
 
   #toastSeq = 0;
   #deployTimer: ReturnType<typeof setTimeout> | undefined;
+  #deployment: Promise<boolean> | null = null;
 
   async init() {
     const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
@@ -156,7 +161,9 @@ class App {
   }
 
   async refreshHealth() {
-    this.health = await api.healthIssues().catch(() => []);
+    const game = this.game?.id;
+    const issues = await api.healthIssues().catch(() => []);
+    if (game === this.game?.id) this.health = issues;
   }
 
   async fixIssue(issue: IssueView) {
@@ -200,19 +207,47 @@ class App {
   // ---- games & profiles ------------------------------------------------
 
   async setGame(id: string) {
-    const s = await this.guard("Couldn't switch game", () => api.setActiveGame(id));
-    if (s) {
+    if (this.switchingGame) return false;
+    if (id === this.game?.id) return true;
+    this.switchingGame = true;
+    try {
+      if (!(await this.#finishDeployment())) return false;
+      const s = await this.guard("Couldn't switch game", () => api.setActiveGame(id));
+      if (!s) return false;
+      this.health = [];
+      this.lastDeploy = null;
       this.state = s;
       await this.refreshAll();
+      return this.game?.id === id;
+    } finally {
+      this.switchingGame = false;
     }
   }
 
   async manageGame(id: string, path: string) {
+    if (!(await this.#finishDeployment())) return false;
     const s = await this.guard("Couldn't add game", () => api.manageGame(id, path));
     if (s) {
+      this.health = [];
+      this.lastDeploy = null;
       this.state = s;
       await this.refreshAll();
       this.toast("ok", "Game added", s.games.find((g) => g.id === id)?.name);
+    }
+    return !!s;
+  }
+
+  async playGame(id = this.game?.id) {
+    if (!id || this.launchingGame || this.switchingGame) return;
+    this.launchingGame = id;
+    try {
+      if (!(await this.setGame(id)) || !(await this.#finishDeployment())) return;
+      const game = this.game;
+      if (game?.id === id) {
+        await this.guard("Couldn't launch", () => api.launchGame(game.hasScriptExtender));
+      }
+    } finally {
+      setTimeout(() => (this.launchingGame = null), 2500);
     }
   }
 
@@ -265,19 +300,30 @@ class App {
   scheduleDeploy(delay = 700) {
     this.deployDirty = true;
     clearTimeout(this.#deployTimer);
-    this.#deployTimer = setTimeout(() => this.deploy(), delay);
+    this.#deployTimer = setTimeout(() => {
+      if (this.deploying) this.scheduleDeploy();
+      else void this.deploy();
+    }, delay);
   }
 
-  async deploy() {
-    if (this.deploying) {
-      this.scheduleDeploy();
-      return;
+  async #finishDeployment() {
+    while (this.deployDirty || this.deploying) {
+      if (!(await this.deploy())) return false;
     }
+    return true;
+  }
+
+  deploy() {
+    return (this.#deployment ??= this.#runDeployment());
+  }
+
+  async #runDeployment() {
+    clearTimeout(this.#deployTimer);
     this.deploying = true;
+    this.deployDirty = false;
     try {
       const r = await api.deploy();
       this.lastDeploy = r;
-      this.deployDirty = false;
       if (r.preserved.length)
         this.toast(
           "info",
@@ -285,10 +331,14 @@ class App {
           "They were edited outside Hearth, so they weren't overwritten.",
         );
       await Promise.all([this.refreshPlugins(), this.refreshMods()]);
+      return true;
     } catch (e) {
+      this.deployDirty = true;
       this.toast("error", "Deployment failed", errorText(e));
+      return false;
     } finally {
       this.deploying = false;
+      this.#deployment = null;
     }
   }
 

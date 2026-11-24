@@ -6,6 +6,7 @@ import type {
   AppState,
   DownloadView,
   FomodView,
+  GameOverview,
   InstallOutcome,
   ModView,
   PluginView,
@@ -99,6 +100,23 @@ const state: AppState = {
     },
   ],
 };
+
+const lastDeploy = new Map([["skyrimse", Math.floor(Date.now() / 1000) - 7200]]);
+
+if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
+  const fallout = state.games.find((game) => game.id === "fallout4")!;
+  Object.assign(fallout, {
+    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default" }],
+    activeProfile: 3, stagingDir: "D:\\Hearth\\mods\\fallout4",
+  });
+  state.games.push({
+    id: "stardewvalley", name: "Stardew Valley", nexusDomain: "stardewvalley",
+    family: "generic", managed: false, path: null, store: null,
+    detected: [{ path: "D:\\XboxGames\\Stardew Valley\\Content", store: "xbox" }],
+    profiles: [], activeProfile: null, hasScriptExtender: false, scriptExtenderName: "SMAPI",
+    stagingDir: null, steamAppId: 413150,
+  });
+}
 
 // Design previews of the first-run screen: nothing managed yet.
 if ((globalThis as { __HEARTH_FIRST_RUN?: boolean }).__HEARTH_FIRST_RUN) {
@@ -289,12 +307,26 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "detect_games":
     case "register_nxm":
       return structuredClone(state);
+    case "games_overview":
+      return state.games.filter((game) => game.managed).map((game): GameOverview => {
+        const installed = game.id === "skyrimse" ? mods : [];
+        return {
+          id: game.id, store: game.store ?? "manual", modCount: installed.length,
+          enabledCount: installed.filter((mod) => mod.enabled).length,
+          activeProfileName: game.profiles.find((profile) => profile.id === game.activeProfile)?.name ?? null,
+          lastDeployedAt: lastDeploy.get(game.id) ?? null,
+        };
+      });
     case "set_active_game":
       state.activeGame = args.game as string;
       return structuredClone(state);
     case "manage_game": {
       const g = state.games.find((g) => g.id === args.game)!;
-      Object.assign(g, { managed: true, path: args.path, store: "manual", profiles: [{ id: 9, name: "Default" }], activeProfile: 9 });
+      const store = g.detected.find((install) => install.path === args.path)?.store ?? "manual";
+      Object.assign(g, {
+        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default" }],
+        activeProfile: 9, stagingDir: `D:\\Hearth\\mods\\${g.id}`,
+      });
       state.activeGame = g.id;
       return structuredClone(state);
     }
@@ -317,7 +349,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return structuredClone(state);
     }
     case "list_mods":
-      return structuredClone(mods);
+      return state.activeGame === "skyrimse" ? structuredClone(mods) : [];
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
@@ -336,10 +368,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         emit("progress", { op: "deploy", stage: "Linking files", done: i * 120, total: 1200, detail: null });
         await wait(40);
       }
+      if (state.activeGame) lastDeploy.set(state.activeGame, Math.floor(Date.now() / 1000));
       return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [] };
     }
     case "list_plugins":
-      return structuredClone(plugins);
+      return state.activeGame === "skyrimse" ? structuredClone(plugins) : [];
     case "set_plugin_active":
       plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
       reindex();
@@ -373,6 +406,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "collection_sessions":
       return [];
     case "health_issues":
+      if (state.activeGame !== "skyrimse") return [];
       return [
         {
           id: "missing-master|0|Lux - Orbis.esp",
