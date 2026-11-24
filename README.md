@@ -1,50 +1,68 @@
-# Hearth
+<p align="center"><img src="docs/assets/logo.svg" alt="" width="76" height="76"></p>
+<h1 align="center">Hearth</h1>
+<p align="center">A fast, friendly Windows mod manager for Nexus Mods games.</p>
+<p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a></p>
 
-A fast, friendly mod manager for Nexus Mods games on Windows. Rust + Tauri 2 +
-Svelte 5. Free software under the GNU GPL v3. Not affiliated with Nexus Mods.
+![Hearth’s Mods view showing a sample Skyrim setup with enabled mods and file conflicts](docs/assets/mods.png)
 
-**Games:** Skyrim Special Edition, Skyrim VR, Skyrim Classic / Legendary
-Edition, Enderal Special Edition, Oblivion (classic), Fallout 3 (including
-Game of the Year Edition), Fallout 4, Fallout 4 VR, Fallout: New Vegas,
-Starfield, Baldur’s Gate 3, and Cyberpunk 2077.
+## What Hearth does
 
-## What it does
+- **Install collections with one click.** Review the list, pick optional mods, and start the install. Premium downloads run automatically. Free users get a guide to each download page.
+- **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.
+- **Deploy with hardlinks.** Deploy quickly without duplicating mod files on the same drive. Hearth tracks what it puts in the game folder, backs up originals, and restores them when you purge.
+- **Catch problems before playing.** Health checks identify missing masters, script extenders, frameworks, and corrupted downloads, with a fix when Hearth can offer one.
+- **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, and arrange Baldur’s Gate 3 PAKs in its Public profile.
+- **Mod Cyberpunk 2077.** Hearth places common archive, CET, redscript, RED4ext, ArchiveXL, TweakXL, and ASI files where the game expects them.
+- **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
 
-- **Install anything you drop on it**: zip, 7z and rar archives, FOMOD
-  installers (with a clean wizard), wrapped or oddly packaged mods, and every
-  common Cyberpunk mod type (archives, CET, redscript, RED4ext, TweakXL, ASI).
-- **One-click collections**: preview what's inside, pick optional mods, install.
-  Premium accounts download unattended; free accounts are walked through each
-  download in the built-in browser and Hearth carries on by itself.
-- **Browse Nexus Mods inside the app**: "Mod Manager Download" and collection
-  buttons are caught directly, no other mod manager needed.
-- **Hardlink deployment**: mods take no extra disk space, the game folder stays
-  clean, and original files are backed up and restored. Redeploys take well
-  under a second.
-- **Load order** for Bethesda games with LOOT sorting. Older games use the
-  correct plugin timestamps, and Starfield shows its small and medium masters.
-  Baldur’s Gate 3 has a load order for active PAK mods in the Public profile.
-- **Health checks** after every install and deploy, in plain language with
-  one-click fixes: missing masters, script extender or Address Library needed,
-  Cyberpunk frameworks (CET, redscript, RED4ext, ArchiveXL, TweakXL), corrupted
-  downloads, too many plugins, and more.
-- **Profiles**, conflict counts per mod, six themes.
+## Supported games
+
+| | |
+| --- | --- |
+| Baldur’s Gate 3 | Cyberpunk 2077 |
+| Enderal Special Edition | Fallout 3 and Game of the Year Edition |
+| Fallout 4 | Fallout 4 VR |
+| Fallout: New Vegas | Oblivion (classic) |
+| Skyrim Classic / Legendary Edition | Skyrim Special Edition |
+| Skyrim VR | Starfield |
+
+## Screenshots
+
+These views use sample data.
+
+| First-run setup | Collections |
+| --- | --- |
+| [![First-run welcome screen](docs/assets/welcome.png)](docs/assets/welcome.png) | [![Collection browser](docs/assets/collections.png)](docs/assets/collections.png) |
+| [Load order](docs/assets/plugins.png) · [Downloads](docs/assets/downloads.png) | [Themes and settings](docs/assets/settings.png) · [Built-in browser preview](docs/assets/browse.png) |
+
+## Install
+
+Windows installers are coming soon. Until then, build the NSIS installer
+from source using the command below. On first launch, select a detected game
+or choose its install folder. Connect a Nexus Mods account when you’re ready
+to download mods.
 
 ## Developing
 
-Requirements: Rust (stable, MSVC), Node 20+, Visual Studio Build Tools (C++).
+Hearth uses Rust, Tauri 2, and Svelte 5. On Windows, install stable Rust with
+the MSVC toolchain, Node.js, and Visual Studio Build Tools with C++ support.
 
 ```powershell
 cd app
-npm install
-npx tauri dev          # run the app
-npx tauri build        # installer (NSIS) in the build folder
+npm.cmd install
+npx.cmd tauri dev
+npx.cmd tauri build
 ```
 
-- Rust build output goes outside OneDrive (see `.cargo/config.toml`).
-- `cargo test --workspace` runs the crate tests.
-- `powershell -File tests/e2e/run.ps1` runs the end-to-end suites against the
-  real app with a fake game and a fake Nexus API (`npm install` in
-  `tests/e2e` once first).
-- `ARCHITECTURE.md` describes the crates, their contracts, and how the app
-  wires them together.
+- Set `CARGO_TARGET_DIR` or use a local `.cargo/config.toml` to keep Rust
+  build output outside a synced folder.
+- Run `cargo test --workspace` and `cargo clippy --workspace --all-targets`
+  from the repository root. Run `npx.cmd svelte-check` from `app/`.
+- The [end-to-end runner](tests/e2e/run.ps1) uses a fake game and Nexus API.
+  Install its Node dependencies in `tests/e2e/` first and use its configured
+  debug build directory.
+- See [the architecture and crate contracts](ARCHITECTURE.md) and
+  [the mock UI preview instructions](tools/ui-preview/README.md).
+
+Hearth is free software under the [GNU GPL v3](LICENSE.md).
+Hearth is independent and is not affiliated with Nexus Mods.
