@@ -223,12 +223,19 @@ pub async fn check_setup(ctx: &Ctx) {
             Vec::new()
         };
         let mod_dir: PathBuf = active.install.path.join(&active.def.mod_dir);
-        Ok(hearth_health::check_setup(&SetupCheck {
+        let mut issues = hearth_health::check_setup(&SetupCheck {
             game: &active.def,
             game_root: &active.install.path,
             mod_dir: &mod_dir,
             plugins: &plugins,
-        }))
+        });
+        if active.def.family == GameFamily::RedEngine {
+            match crate::cyberpunk::override_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "archive override check failed"),
+            }
+        }
+        Ok(issues)
     })
     .await;
     match res {

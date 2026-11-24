@@ -41,6 +41,7 @@ crates/
   hearth-bg3       package metadata and modsettings.lsx
   hearth-collections collection.json parsing + install planning    (GPT)
   hearth-health    plain-language install/setup health checks       (GPT)
+  hearth-redarchive RED archive file tables and Cyberpunk load order
 app/
   (root)           Svelte 5 + Vite + Tailwind 4 UI                  (lead)
   src-tauri        Tauri 2 app: commands, events, wiring            (lead)
@@ -148,7 +149,9 @@ means "root is parent". Script extender / ENB / `*.dll` loaders target
 
 ```rust
 pub struct DeployMod { pub id: ModId, pub name: String, pub staging_dir: PathBuf, pub target: DeployTarget }
-pub struct DeployInput { pub game_root: PathBuf, pub mod_dir: PathBuf, pub mods: Vec<DeployMod> /* low → high priority */ }
+pub struct GeneratedFile { pub rel_path: PathBuf, pub target: DeployTarget, pub source: PathBuf }
+pub struct DeployInput { pub game_root: PathBuf, pub mod_dir: PathBuf, pub mods: Vec<DeployMod>, /* low → high priority */
+                         pub generated: Vec<GeneratedFile> }
 pub fn plan(input: &DeployInput) -> Result<DeployPlan, DeployError>;   // winners, ConflictWinner list
 pub fn deploy(plan: &DeployPlan, previous: Option<&Manifest>, backup_dir: &Path, progress: ProgressSink) -> Result<Manifest, DeployError>;
 pub fn purge(manifest: &Manifest, backup_dir: &Path, progress: ProgressSink) -> Result<PurgeReport, DeployError>;
@@ -162,6 +165,11 @@ before removing; anything a user/game changed is left and reported. Original
 game files that get overwritten are moved to `backup_dir` and restored on purge.
 Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activator`,
 `mod_management/util/deploy*`.
+
+`generated` files are applied after mod files, so they win their path, and
+they are not reported as mod conflicts. Hearth uses this for Cyberpunk's
+`archive/pc/mod/modlist.txt`. The source has to sit outside the game folder.
+Leaving the file out of the next plan removes it when Hearth still owns it.
 
 ### hearth-plugins
 
@@ -419,6 +427,80 @@ folder picker, never a guess. `hearth-health` warns when a mod needs CET,
 redscript, RED4ext, ArchiveXL or TweakXL; `ModCheck::other_enabled_staging`
 counts frameworks installed in Hearth but not yet deployed.
 
+#### Archive load order (prior art)
+
+Cyberpunk loads `.archive` files from `archive/pc/mod`. When two archives
+change the same resource, the one that loads first wins. With no
+`modlist.txt`, that order is the file name in ASCII (`!` before letters,
+`M` before `m`). Since patch 2.0 the game reads `archive/pc/mod/modlist.txt`
+(one archive name per line) and loads those files first, in the listed
+order. Sources: the [load-order guide](https://wiki.redmodding.org/cyberpunk-2077-modding/for-mod-users/users-modding-cyberpunk-2077/load-order)
+(updated 10 Nov 2026) and Vortex's
+[`load_order.archive.ts`](https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/load_order.archive.ts).
+
+REDmods (`mods/<name>/`, enabled with the REDmod `-mod` list) load strictly
+after every legacy archive, ASCII by folder name, so an archive always beats
+a REDmod on the same resource
+([REDmod usage](https://wiki.redmodding.org/cyberpunk-2077-modding/for-mod-users/users-modding-cyberpunk-2077/redmod/usage)).
+ArchiveXL `.xl` files merge resources at runtime; they do not replace
+`modlist.txt`, and a full file inside an `.archive` still follows archive
+order ([ArchiveXL](https://github.com/psiberx/cp2077-archive-xl)). TweakXL's
+`r6/tweaks` folder is last-file-wins and is not this page.
+
+What the other tools do:
+
+- The wiki tells people to rename archives (`!`, `0-`, …) and to delete
+  `modlist.txt`, and says to let the mod manager handle order instead.
+- Current Vortex (E1337Kat/cyberpunk2077_ext_redux) writes `modlist.txt`
+  with Windows line endings and no trailing newline. The top of the list
+  loads first and wins. A new archive is inserted at its alphabetical slot
+  (`slotFor`), not stuck on the end. The file is removed when the order is
+  already ASCII. Older Vortex builds only ordered REDmods.
+- MO2's basic_games plugin also writes `modlist.txt`, but it reverses the
+  list by default (`reverse_archive_load_order`, on since v2.5.3) so the
+  bottom of the MO2 priority list wins, matching MO2's file conflicts.
+  Several archives from one mod stay alphabetical. MO2 also passes a REDmod
+  `-modlist`.
+- The Nexus Mods App only orders REDmods (top wins) and states that archive
+  mods overwrite REDmods. It does not write `modlist.txt`.
+
+They disagree on three edges. The wiki discourages `modlist.txt`; Vortex and
+MO2 rely on it. MO2's default winner is the last entry, Vortex's and the
+game's is the first. Some modding guides say the later load wins; the game
+and the wiki say the first does. A partial modlist's unlisted files are
+inserted at alphabetical slots (Vortex), and a saved custom order is written
+back as the full list.
+
+Hearth follows the current Vortex rules, not MO2's reversal and not the
+wiki's rename advice. Renaming would fight hardlinks and updates. The Load
+order page lists deployed `archive/pc/mod/*.archive` files, grouped by the
+mod that shipped them, top to bottom in the order the game loads them. The
+first one wins. Dragging saves that order for the profile. Hearth writes
+`modlist.txt` through deployment only when the saved order is not already
+ASCII, and the next deploy drops the file when the order goes back. A
+`modlist.txt` the user created or edited is kept like any other external
+edit: deployment will not overwrite a file whose bytes changed, and purge
+will not delete it. With no saved order, an on-disk `modlist.txt` is shown
+but not rewritten. REDmod `-modlist` is out of scope; those mods still load
+after every archive. Archives Hearth did not deploy stay in the list, labeled
+as not from a Hearth mod. An archive that cannot be parsed is still listed,
+without conflict counts.
+
+Resource conflicts come from the archive file table (NameHash64), not from
+paths. The header is `RDAR`, a version, and an index position; each file
+record starts with the hash
+([file formats](https://wiki.redmodding.org/cyberpunk-2077-modding/for-mod-creators-theory/files-and-what-they-do/file-formats),
+[WolvenKit ArchiveWriter / ArchiveReader at 8.6](https://github.com/WolvenKit/WolvenKit/blob/8.6/WolvenKit.RED4.Archive/IO/ArchiveWriter.cs)).
+The earlier archive wins a shared hash. The page says "overrides N files
+from {mod}". The setup check warns once per pair of enabled mods.
+
+Nexus `collection.json` has no archive load-order field. `plugins` is
+Bethesda, and `modRules` are deploy priority (the last file on a path wins),
+which is the opposite of in-archive order. Vortex's separate archive load
+order is not that manifest. Hearth reads an optional `archiveLoadOrder`
+array of archive file names when a manifest has one, and ignores the field
+when it is absent so a collection cannot wipe an order the user set.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -435,7 +517,11 @@ counts frameworks installed in Hearth but not yet deployed.
   file's page in the Browse tab and the resulting `nxm://` link is claimed by
   the waiting item. Each phase deploys before the next; finally the author's
   mod order is applied (after the user's own mods), LOOT sorts, and the
-  author's plugin on/off choices are applied. Atomic checkpoints under app
+  author's plugin on/off choices are applied. For Cyberpunk, an optional
+  `archiveLoadOrder` on the manifest is saved before that deploy so
+  `modlist.txt` is written with it; collections that omit the field leave
+  the current archive order alone. `plugins` and `modRules` are not archive
+  order. Atomic checkpoints under app
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
   archive when needed. Recent terminal sessions remain available as history.
@@ -449,7 +535,8 @@ counts frameworks installed in Hearth but not yet deployed.
   against a fake game install and a fake Nexus API
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
-  load order, health and purge; Cyberpunk placement and framework checks;
+  load order, health and purge; Cyberpunk placement, archive load order and
+  framework checks;
   collections on premium and free accounts, including a force-stop and restart
   with the same data directory. Vite stays running across desktop restarts.
   Test-only switches

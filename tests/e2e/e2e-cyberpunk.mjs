@@ -48,7 +48,7 @@ await settle();
 const g = await hearth(() => window.__hearth.game);
 check(g?.id === "cyberpunk2077" && g.family === "red_engine", "Cyberpunk 2077 managed (RedEngine)");
 const nav = await page.locator("nav").innerText();
-check(!nav.includes("Load order"), "no Load order page for Cyberpunk (it has no plugins)");
+check(nav.includes("Load order"), "Load order page is available for Cyberpunk archives");
 
 await install("Better Lights-1234-1-0-1700000002.zip");
 check(exists("archive", "pc", "mod", "BetterLights.archive"), "loose .archive goes to archive/pc/mod");
@@ -78,6 +78,46 @@ check(h.some((x) => /redscript/i.test(x)), "the redscript warning remains (redsc
 await hearth(() => (window.__hearth.view = "mods"));
 await settle(500);
 await shot("p02-cyberpunk-mods");
+
+await install("Alpha Clothes-9-1-0-1700000003.zip");
+await install("Zebra Clothes-8-1-0-1700000004.zip");
+check(exists("archive", "pc", "mod", "AlphaClothes.archive"), "Alpha Clothes archive is deployed");
+check(exists("archive", "pc", "mod", "ZebraClothes.archive"), "Zebra Clothes archive is deployed");
+check(!exists("archive", "pc", "mod", "modlist.txt"), "the default ASCII order does not write modlist.txt");
+await hearth(() => (window.__hearth.view = "plugins"));
+await settle(400);
+let names = await hearth(() => window.__hearth.plugins.map((p) => p.name));
+check(
+  JSON.stringify(names) === JSON.stringify(["AlphaClothes.archive", "BetterLights.archive", "ZebraClothes.archive"]),
+  `archives start in ASCII order (${names})`,
+);
+await shot("p03-archive-order");
+await hearth((order) => window.__hearth.setPluginOrder(order), [
+  "ZebraClothes.archive",
+  "AlphaClothes.archive",
+  "BetterLights.archive",
+]);
+const modlistPath = path.join(game, "archive", "pc", "mod", "modlist.txt");
+const modlist = fs.readFileSync(modlistPath);
+const expected = Buffer.from("ZebraClothes.archive\r\nAlphaClothes.archive\r\nBetterLights.archive");
+check(modlist.equals(expected), `modlist.txt is the dragged order (${modlist})`);
+names = await hearth(() => window.__hearth.plugins.map((p) => p.name));
+check(
+  JSON.stringify(names) === JSON.stringify(["ZebraClothes.archive", "AlphaClothes.archive", "BetterLights.archive"]),
+  `the page follows the dragged order (${names})`,
+);
+// Reorder deploys inside the command, then the health check runs after it.
+const wanted = "Zebra Clothes overrides 1 file from Alpha Clothes";
+h = [];
+for (let i = 0; i < 20; i++) {
+  await hearth(() => window.__hearth.refreshHealth());
+  h = await health();
+  if (h.some((x) => x.includes(wanted))) break;
+  await settle(300);
+}
+console.log("  health after reorder:", h.join(" | ") || "(none)");
+check(h.some((x) => x.includes(wanted)), "warns that the first archive wins the shared files");
+await shot("p04-archive-reordered");
 
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("purge"));
 await settle(600);

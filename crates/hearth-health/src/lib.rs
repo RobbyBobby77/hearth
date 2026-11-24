@@ -86,6 +86,20 @@ pub struct PluginState {
     pub missing_masters: Vec<String>,
 }
 
+/// One enabled mod's archives win `files` resources over another mod's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveOverride {
+    pub winner: String,
+    pub loser: String,
+    pub files: u64,
+}
+
+/// Plain-language warnings for Cyberpunk archives that change the same files.
+/// The app supplies the pairs; this crate does not read archives.
+pub fn archive_override_issues(pairs: &[ArchiveOverride]) -> Vec<Issue> {
+    red_engine::archive_override_issues(pairs)
+}
+
 #[derive(Debug, Serialize)]
 pub struct SetupCheck<'a> {
     pub game: &'a GameDef,

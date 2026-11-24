@@ -85,6 +85,11 @@ export interface ModView {
   overwrittenBy: number;
 }
 
+export interface ArchiveOverride {
+  name: string;
+  count: number;
+}
+
 export interface PluginView {
   key?: string;
   name: string;
@@ -96,6 +101,12 @@ export interface PluginView {
   missingMasters: string[];
   locked: boolean;
   loadIndex: string | null;
+  /** Cyberpunk: the mod that shipped this archive. */
+  group?: string;
+  /** Cyberpunk: later mods whose files this archive wins. */
+  overrides?: ArchiveOverride[];
+  /** Cyberpunk: listed, but the archive table could not be read. */
+  unreadable?: boolean;
 }
 
 export type DownloadState =

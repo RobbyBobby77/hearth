@@ -163,3 +163,46 @@ pub(super) fn check(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         ));
     }
 }
+
+pub(super) fn archive_override_issues(pairs: &[crate::ArchiveOverride]) -> Vec<Issue> {
+    pairs
+        .iter()
+        .filter(|pair| pair.files > 0 && pair.winner != pair.loser)
+        .map(|pair| {
+            let files = if pair.files == 1 {
+                "1 file".to_string()
+            } else {
+                format!("{} files", pair.files)
+            };
+            Issue::new(
+                "archive-resource-override",
+                Severity::Warning,
+                &format!("{} overrides {files} from {}", pair.winner, pair.loser),
+                format!(
+                    "Both mods change the same files. Cyberpunk keeps the copy from the archive that loads first ({}). The copies in {} do nothing. Drag the archives on the Load order page if you want {} to win.",
+                    pair.winner, pair.loser, pair.loser
+                ),
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn override_warning_names_the_first_mod() {
+        let issues = archive_override_issues(&[
+            crate::ArchiveOverride { winner: "Zebra Clothes".into(), loser: "Alpha Clothes".into(), files: 1 },
+            crate::ArchiveOverride { winner: "Alpha Clothes".into(), loser: "Neon Signs".into(), files: 12 },
+            crate::ArchiveOverride { winner: "Same".into(), loser: "Same".into(), files: 4 },
+        ]);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].code, "archive-resource-override");
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert_eq!(issues[0].title, "Zebra Clothes overrides 1 file from Alpha Clothes");
+        assert!(issues[0].detail.contains("loads first (Zebra Clothes)"));
+        assert_eq!(issues[1].title, "Alpha Clothes overrides 12 files from Neon Signs");
+    }
+}

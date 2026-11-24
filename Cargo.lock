@@ -1860,6 +1860,7 @@ dependencies = [
  "hearth-install",
  "hearth-nexus",
  "hearth-plugins",
+ "hearth-redarchive",
  "keyring",
  "rayon",
  "regex",
@@ -2035,6 +2036,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "unicase",
+]
+
+[[package]]
+name = "hearth-redarchive"
+version = "0.2.2"
+dependencies = [
+ "thiserror 2.0.21",
 ]
 
 [[package]]

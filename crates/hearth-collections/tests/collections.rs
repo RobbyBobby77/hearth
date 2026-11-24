@@ -161,6 +161,22 @@ fn carries_plugin_order_flags_and_group_rules() {
             .plugin_order
             .is_none()
     );
+    assert!(install.archive_order.is_none());
+}
+
+#[test]
+fn archive_load_order_is_optional_and_copied_when_present() {
+    let bare = parse_manifest(br#"{"info":{"name":"Bare"},"mods":[]}"#).unwrap();
+    assert!(bare.archive_load_order.is_none());
+    assert!(plan(&bare, &HashSet::new()).unwrap().archive_order.is_none());
+    let ordered = parse_manifest(
+        br#"{"mods":[],"archiveLoadOrder":["ZebraClothes.archive","AlphaClothes.archive"]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        plan(&ordered, &HashSet::new()).unwrap().archive_order.unwrap(),
+        ["ZebraClothes.archive", "AlphaClothes.archive"]
+    );
 }
 
 #[test]

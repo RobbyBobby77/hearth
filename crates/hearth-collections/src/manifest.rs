@@ -11,6 +11,9 @@ pub struct Manifest {
     pub plugins: Option<Vec<Plugin>>,
     pub plugin_rules: PluginRules,
     pub collection_config: Option<CollectionConfig>,
+    /// Cyberpunk archive file names, first loaded first. Absent on Nexus
+    /// `collection.json`; `plugins` and `modRules` are not this list.
+    pub archive_load_order: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

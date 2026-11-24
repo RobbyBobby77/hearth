@@ -72,6 +72,9 @@ fn views(inventory: &Inventory, order: &LoadOrder) -> Vec<PluginView> {
             missing_masters: entry.missing_dependencies,
             locked: entry.locked,
             load_index,
+            group: None,
+            overrides: Vec::new(),
+            unreadable: false,
         }
     }).collect()
 }

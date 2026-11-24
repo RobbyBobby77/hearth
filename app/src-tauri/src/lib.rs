@@ -4,6 +4,7 @@ mod baldurs_gate_3;
 mod browser;
 mod collections;
 mod ctx;
+mod cyberpunk;
 mod deploy;
 mod downloads;
 mod dto;
