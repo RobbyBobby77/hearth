@@ -8,7 +8,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type GameStore = "steam" | "gog" | "epic" | "xbox" | "manual";
-export type GameFamily = "bethesda" | "red_engine" | "baldurs_gate3" | "generic";
+export type GameFamily = "bethesda" | "red_engine" | "baldurs_gate3" | "generic" | "sims4";
 
 export interface DetectedInstall {
   path: string;
@@ -18,6 +18,15 @@ export interface DetectedInstall {
 export interface ProfileView {
   id: number;
   name: string;
+}
+
+export interface GameOverview {
+  id: string;
+  store: GameStore;
+  modCount: number;
+  enabledCount: number;
+  activeProfileName: string | null;
+  lastDeployedAt: number | null;
 }
 
 export interface GameView {
@@ -76,6 +85,11 @@ export interface ModView {
   overwrittenBy: number;
 }
 
+export interface ArchiveOverride {
+  name: string;
+  count: number;
+}
+
 export interface PluginView {
   key?: string;
   name: string;
@@ -87,6 +101,12 @@ export interface PluginView {
   missingMasters: string[];
   locked: boolean;
   loadIndex: string | null;
+  /** Cyberpunk: the mod that shipped this archive. */
+  group?: string;
+  /** Cyberpunk: later mods whose files this archive wins. */
+  overrides?: ArchiveOverride[];
+  /** Cyberpunk: listed, but the archive table could not be read. */
+  unreadable?: boolean;
 }
 
 export type DownloadState =
@@ -108,6 +128,15 @@ export interface DownloadView {
   path: string | null;
   nexus: NexusLink | null;
   installed: boolean;
+  modUpdate: boolean;
+}
+
+export interface ModUpdate {
+  modId: number;
+  game: string;
+  fileId: number;
+  version: string | null;
+  collection: { name: string; testedVersion: string | null } | null;
 }
 
 export interface DeploySummary {
@@ -118,6 +147,22 @@ export interface DeploySummary {
   conflicts: number;
   durationMs: number;
   preserved: string[];
+}
+
+export interface ReportItem {
+  name: string;
+  summary: string;
+}
+
+export interface ReportPreview {
+  items: ReportItem[];
+  text: string;
+  defaultDirectory: string;
+}
+
+export interface ReportSaved {
+  path: string;
+  directory: string;
 }
 
 export interface ProgressEvent {
@@ -234,7 +279,8 @@ export interface CollectionProgress {
   name: string;
   phase: number;
   phases: number;
-  stage: "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
+  stage: "paused" | "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
+  error: string | null;
   items: CollectionItemProgress[];
 }
 
@@ -252,10 +298,10 @@ export interface BrowserNav {
 }
 
 /**
- * Emitted as `browser-guide` while a collection install needs the user to
- * click download on a page (free accounts). `null` clears it.
+ * Shown while a free account needs to click download on a Nexus Mods page.
  */
 export interface BrowserGuide {
+  kind: "collection" | "update";
   session: string;
   index: number;
   count: number;
@@ -279,6 +325,8 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 export const api = {
   appState: () => call<AppState>("app_state"),
   detectGames: () => call<AppState>("detect_games"),
+  gamesOverview: () => call<GameOverview[]>("games_overview"),
+  openGameFolder: (game: string, mods: boolean) => call<void>("open_game_folder", { game, mods }),
   manageGame: (game: string, path: string) => call<AppState>("manage_game", { game, path }),
   unmanageGame: (game: string) => call<AppState>("unmanage_game", { game }),
   setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),
@@ -286,6 +334,11 @@ export const api = {
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
 
   listMods: () => call<ModView[]>("list_mods"),
+  listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
+  checkModUpdates: () => call<void>("check_mod_updates"),
+  startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
+    call<void>("start_mod_updates", { modId, confirmedFileId }),
+  cancelModUpdateGuide: () => call<void>("cancel_mod_update_guide"),
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),
   reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),
@@ -323,6 +376,7 @@ export const api = {
   collectionInstall: (slug: string, revision: number, optional: string[]) =>
     call<CollectionProgress>("collection_install", { slug, revision, optional }),
   collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
+  collectionResume: (session: string) => call<void>("collection_resume", { session }),
   collectionOpenNext: (session: string) => call<void>("collection_open_next", { session }),
   collectionCancel: (session: string) => call<void>("collection_cancel", { session }),
   collectionSkip: (session: string, key: string) => call<void>("collection_skip", { session, key }),
@@ -336,6 +390,9 @@ export const api = {
 
   healthIssues: () => call<IssueView[]>("health_issues"),
   healthFix: (id: string) => call<void>("health_fix", { id }),
+
+  reportPreview: () => call<ReportPreview>("report_preview"),
+  reportSave: (directory: string) => call<ReportSaved>("report_save", { directory }),
 
   nexusSetApiKey: (key: string) => call<AppState>("nexus_set_api_key", { key }),
   /** Connects with the key the user just copied (read only on this explicit call). */

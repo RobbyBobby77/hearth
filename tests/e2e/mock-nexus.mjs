@@ -1,4 +1,4 @@
-// A tiny fake Nexus Mods API for Hearth's collection e2e test.
+// A tiny fake Nexus Mods API for Hearth's e2e tests.
 // Serves v1 REST, v2 GraphQL (collectionRevision), collection archive links and
 // the files themselves. Usage: node mock-nexus.mjs <files dir> [port]
 import crypto from "node:crypto";
@@ -11,13 +11,27 @@ const port = Number(portArg ?? 9444);
 const origin = `http://127.0.0.1:${port}`;
 const DOMAIN = "skyrimspecialedition";
 let premium = true;
+let releasedAt = null;
+let brokenUpdate = false;
+let collectionUpdate = false;
+const requests = new Map();
+const downloads = {};
 
 // modId -> { name, author, files: { fileId: archive file name } }
 const MODS = {
-  1234: { name: "Better Armor", author: "Armorer", version: "1.0", files: { 11: "Better Armor-1234-1-0-1700000000.zip" } },
+  1234: { name: "Better Armor", author: "Armorer", version: "1.0", files: { 11: "Better Armor-1234-1-0-1700000000.zip" }, successor: [12, "Better Armor 1.1.zip", "1.1"] },
   2222: { name: "Lighting Overhaul", author: "Tester", version: "2.0", files: { 22: "Lighting FOMOD.zip" } },
   3333: { name: "Optional Snow", author: "Snowy", version: "1.1", files: { 33: "Optional Snow.zip" } },
 };
+const UPDATE_MODS = {
+  4444: { name: "Woven Banners", author: "Weaver", version: "1.2", files: { 41: "Woven Banners.zip" }, successor: [42, "Woven Banners 1.3.zip", "1.3"] },
+  5555: { name: "Winter Lanterns", author: "Lighter", version: "2.0", files: { 51: "Winter Lanterns.zip" }, successor: [52, "Winter Lanterns 2.1.zip", "2.1"] },
+};
+const ALL_MODS = { ...MODS, ...UPDATE_MODS };
+const hasSuccessor = (mod) => releasedAt !== null && mod?.successor && (mod !== MODS[1234] || collectionUpdate);
+const fileFor = (mod, fileId) => hasSuccessor(mod) && Number(fileId) === mod.successor[0]
+  ? mod.successor[1]
+  : mod?.files[fileId];
 const md5 = (f) => crypto.createHash("md5").update(fs.readFileSync(path.join(filesDir, f))).digest("hex");
 const size = (f) => fs.statSync(path.join(filesDir, f)).size;
 
@@ -27,9 +41,16 @@ const json = (res, status, body) => {
 };
 
 function fileInfo(modId, fileId) {
-  const m = MODS[modId];
-  const f = m.files[fileId];
-  return { file_id: Number(fileId), name: m.name, version: m.version, file_name: f, size_kb: Math.ceil(size(f) / 1024), size_in_bytes: size(f), is_primary: true, category_name: "MAIN" };
+  const m = ALL_MODS[modId];
+  const f = fileFor(m, fileId);
+  const isSuccessor = Number(fileId) === m.successor?.[0];
+  const archived = releasedAt !== null && Number(fileId) === 41;
+  return {
+    file_id: Number(fileId), name: m.name, version: isSuccessor ? m.successor[2] : m.version,
+    file_name: f, size_kb: Math.ceil(size(f) / 1024), size_in_bytes: size(f),
+    is_primary: !archived, category_name: archived ? "ARCHIVED" : "MAIN",
+    uploaded_timestamp: isSuccessor ? releasedAt : 1700000000,
+  };
 }
 
 function revision() {
@@ -56,9 +77,15 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     console.log(req.method, p + url.search);
     if (p === "/__set") {
-      premium = url.searchParams.get("premium") === "1";
-      return json(res, 200, { premium });
+      if (url.searchParams.has("premium")) premium = url.searchParams.get("premium") === "1";
+      if (url.searchParams.has("updates")) releasedAt = url.searchParams.get("updates") === "1" ? Math.floor(Date.now() / 1000) : null;
+      if (url.searchParams.has("collectionUpdate")) collectionUpdate = url.searchParams.get("collectionUpdate") === "1";
+      if (url.searchParams.has("broken")) brokenUpdate = url.searchParams.get("broken") === "1";
+      return json(res, 200, { premium, releasedAt });
     }
+    if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
+    if (p === "/__downloads") return json(res, 200, downloads);
+    requests.set(p, (requests.get(p) ?? 0) + 1);
     if (p === "/v1/users/validate.json") {
       // Same shape as the live API, which repeats each flag with and without "?".
       return json(res, 200, { user_id: 1, key: "k", name: "Tester", "is_premium?": premium, "is_supporter?": false, email: "", profile_url: "", is_supporter: false, is_premium: premium });
@@ -72,10 +99,15 @@ const server = http.createServer((req, res) => {
       return json(res, 200, { download_links: [{ name: "Mock", short_name: "mock", URI: `${origin}/files/collection.zip` }] });
     }
     let m;
+    if (p === `/v1/games/${DOMAIN}/mods/updated.json`) {
+      return json(res, 200, releasedAt === null ? [] : Object.keys(ALL_MODS).filter((id) => hasSuccessor(ALL_MODS[id])).map((id) => ({
+        mod_id: Number(id), latest_file_update: releasedAt, latest_mod_activity: releasedAt,
+      })));
+    }
     if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\/files\/(\d+)\/download_link\.json$/))) {
       const [, modId, fileId] = m;
       if (!premium && !url.searchParams.get("key")) return json(res, 403, { message: "You don't have permission to get download links from the API without visting nexusmods.com - this is for premium users only." });
-      const f = MODS[modId]?.files[fileId];
+      const f = fileFor(ALL_MODS[modId], fileId);
       if (!f) return json(res, 404, { message: "File not found" });
       return json(res, 200, [{ name: "Mock CDN", short_name: "mock", URI: `${origin}/files/${encodeURIComponent(f)}` }]);
     }
@@ -86,18 +118,29 @@ const server = http.createServer((req, res) => {
       return json(res, 404, { message: "No file found" });
     }
     if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\/files\.json$/))) {
-      const mod = MODS[m[1]];
+      const mod = ALL_MODS[m[1]];
       if (!mod) return json(res, 404, { message: "Mod not found" });
-      return json(res, 200, { files: Object.keys(mod.files).map((fid) => fileInfo(m[1], fid)), file_updates: [] });
+      const ids = Object.keys(mod.files);
+      if (hasSuccessor(mod)) ids.push(mod.successor[0]);
+      const file_updates = releasedAt !== null && m[1] === "4444"
+        ? [{ old_file_id: 41, new_file_id: 42, uploaded_timestamp: releasedAt }]
+        : [];
+      return json(res, 200, { files: ids.map((fid) => fileInfo(m[1], fid)), file_updates });
     }
     if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\.json$/))) {
-      const mod = MODS[m[1]];
+      const mod = ALL_MODS[m[1]];
       if (!mod) return json(res, 404, { message: "Mod not found" });
       return json(res, 200, { mod_id: Number(m[1]), name: mod.name, version: mod.version, author: mod.author, domain_name: DOMAIN, contains_adult_content: false, available: true });
     }
     if (p.startsWith("/files/")) {
-      const f = path.join(filesDir, decodeURIComponent(p.slice(7)));
+      const name = decodeURIComponent(p.slice(7));
+      if (brokenUpdate && name === "Woven Banners 1.3.zip") {
+        res.writeHead(200, { "content-type": "application/zip" });
+        return res.end("invalid archive");
+      }
+      const f = path.join(filesDir, name);
       if (!fs.existsSync(f)) return json(res, 404, { message: "no file" });
+      downloads[name] = (downloads[name] ?? 0) + 1;
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": fs.statSync(f).size, "content-disposition": `attachment; filename="${path.basename(f)}"` });
       return fs.createReadStream(f).pipe(res);
     }

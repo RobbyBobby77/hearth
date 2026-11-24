@@ -18,7 +18,7 @@
     ({ downloading: 0, queued: 1, paused: 2, completed: d.installed ? 5 : 3, failed: 4, cancelled: 6 })[d.state];
   const sorted = $derived([...app.downloads].sort((a, b) => rank(a) - rank(b) || b.id - a.id));
   const clearable = $derived(app.downloads.filter((d) => (d.state === "completed" && d.installed) || d.state === "cancelled" || d.state === "failed"));
-  const ready = $derived(app.downloads.filter((d) => d.state === "completed" && !d.installed).length);
+  const ready = $derived(app.downloads.filter((d) => d.state === "completed" && !d.installed && !d.modUpdate).length);
 
   async function act(fn: () => Promise<unknown>) {
     await app.guard("Download action failed", fn);
@@ -77,7 +77,7 @@
                   {#if d.state === "downloading"}
                     {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}
                   {:else if d.state === "completed"}
-                    {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : "Ready to install"}
+                    {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
                   {:else if d.state === "failed"}
                     <span class="text-bad">{d.error ?? "Failed"}</span>
                   {:else if d.state === "paused"}
@@ -88,25 +88,25 @@
                 </div>
               </div>
               <div class="flex shrink-0 items-center gap-1">
-                {#if d.state === "completed" && !d.installed}
+                {#if d.state === "completed" && !d.installed && !d.modUpdate}
                   <button class="btn btn-primary" onclick={() => app.installDownload(d.id)}>Install</button>
                 {/if}
                 {#if d.state === "downloading" || d.state === "queued"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Pause" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Pause {d.name}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
                 {:else if d.state === "paused"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Resume" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Resume {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
                 {:else if d.state === "failed"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Retry" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Retry {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
                 {/if}
                 {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Cancel" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {d.name}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
                 {:else}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Remove" onclick={() => act(() => api.removeDownload(d.id))}><Trash2 size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => act(() => api.removeDownload(d.id))}><Trash2 size={15} /></button>
                 {/if}
               </div>
             </div>
             {#if d.state === "downloading" || d.state === "paused" || d.state === "queued"}
-              <div class="mt-3"><Progress value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
+              <div class="mt-3"><Progress label="Download progress for {d.name}" value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
             {/if}
           </div>
         {/each}

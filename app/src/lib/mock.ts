@@ -4,15 +4,38 @@
 
 import type {
   AppState,
+  CollectionProgress,
   DownloadView,
   FomodView,
+  GameOverview,
   InstallOutcome,
+  ModUpdate,
+  ReportPreview,
   ModView,
   PluginView,
   Selections,
 } from "./api";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
+
+const pausedCollection: CollectionProgress = {
+  session: "mock-paused",
+  name: "Nordic Essentials",
+  phase: 1,
+  phases: 3,
+  stage: "paused",
+  error: null,
+  items: Array.from({ length: 426 }, (_, i) => ({
+    key: `paused-${i}`,
+    name: ["Unofficial Skyrim Special Edition Patch", "SkyUI", "SSE Engine Fixes", "Address Library", "Nordic UI", "Cathedral Weathers"][i]
+      ?? `Collection mod ${i + 1}`,
+    state: i < 212 ? "installed" : "pending",
+    received: 0,
+    total: null,
+    error: null,
+    url: null,
+  })),
+};
 
 function emit(event: string, payload: unknown) {
   listeners.get(event)?.forEach((cb) => cb(payload));
@@ -100,6 +123,40 @@ const state: AppState = {
   ],
 };
 
+const lastDeploy = new Map([["skyrimse", Math.floor(Date.now() / 1000) - 7200]]);
+
+const previewGame = (globalThis as { __HEARTH_GAME?: string }).__HEARTH_GAME;
+if (previewGame) {
+  const chosen = state.games.find((game) => game.id === previewGame);
+  if (chosen) {
+    const found = chosen.detected[0];
+    Object.assign(chosen, {
+      managed: true,
+      path: found?.path ?? "D:\\Games\\Example",
+      store: found?.store ?? "steam",
+      profiles: [{ id: 1, name: "Default" }],
+      activeProfile: 1,
+      stagingDir: `D:\\Hearth\\mods\\${chosen.id}`,
+    });
+    state.activeGame = chosen.id;
+  }
+}
+
+if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
+  const fallout = state.games.find((game) => game.id === "fallout4")!;
+  Object.assign(fallout, {
+    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default" }],
+    activeProfile: 3, stagingDir: "D:\\Hearth\\mods\\fallout4",
+  });
+  state.games.push({
+    id: "stardewvalley", name: "Stardew Valley", nexusDomain: "stardewvalley",
+    family: "generic", managed: false, path: null, store: null,
+    detected: [{ path: "D:\\XboxGames\\Stardew Valley\\Content", store: "xbox" }],
+    profiles: [], activeProfile: null, hasScriptExtender: false, scriptExtenderName: "SMAPI",
+    stagingDir: null, steamAppId: 413150,
+  });
+}
+
 // Design previews of the first-run screen: nothing managed yet.
 if ((globalThis as { __HEARTH_FIRST_RUN?: boolean }).__HEARTH_FIRST_RUN) {
   // Optionally pretend only some games were found on this PC.
@@ -139,12 +196,18 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
   priority: i,
   target: i === 0 ? "game_root" : "mod_dir",
   installedAt: 1_763_000_000 - i * 86_400,
-  nexus: { domain: "skyrimspecialedition", modId: 30000 + i, fileId: null },
+  nexus: { domain: "skyrimspecialedition", modId: 30000 + i, fileId: 40000 + i },
   fileCount: 12 + ((i * 97) % 900),
   sizeBytes: (2 + ((i * 131) % 700)) * 1_048_576,
   overwrites,
   overwrittenBy,
 }));
+
+let modUpdates: ModUpdate[] = [
+  { modId: 2, game: "skyrimse", fileId: 41001, version: "12", collection: null },
+  { modId: 5, game: "skyrimse", fileId: 41004, version: "1.1", collection: null },
+  { modId: 8, game: "skyrimse", fileId: 41007, version: "8.2", collection: { name: "Skyrim Essentials", testedVersion: "8.1" } },
+];
 
 const pluginNames = [
   ["Skyrim.esm", true, false, true],
@@ -161,6 +224,50 @@ const pluginNames = [
   ["Lux - Orbis.esp", false, true, false],
   ["RaceMenu.esp", false, false, false],
 ] as const;
+
+let cyberpunkArchives: PluginView[] = [
+  {
+    key: "AlphaClothes.archive",
+    name: "AlphaClothes.archive",
+    group: "Alpha Clothes",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "1",
+    overrides: [{ name: "Zebra Clothes", count: 12 }],
+  },
+  {
+    key: "BetterLights.archive",
+    name: "BetterLights.archive",
+    group: "Better Lights",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "2",
+    unreadable: true,
+  },
+  {
+    key: "ZebraClothes.archive",
+    name: "ZebraClothes.archive",
+    group: "Zebra Clothes",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "3",
+  },
+];
 
 let plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
   name,
@@ -197,6 +304,7 @@ const downloads: DownloadView[] = [
     path: null,
     nexus: { domain: "skyrimspecialedition", modId: 3011, fileId: 1 },
     installed: false,
+    modUpdate: false,
   },
   {
     id: 2,
@@ -209,6 +317,7 @@ const downloads: DownloadView[] = [
     path: "D:\\Hearth\\downloads\\Simple Activity Overlay-1250.zip",
     nexus: { domain: "skyrimspecialedition", modId: 1250, fileId: 2 },
     installed: false,
+    modUpdate: false,
   },
   {
     id: 3,
@@ -221,6 +330,7 @@ const downloads: DownloadView[] = [
     path: null,
     nexus: { domain: "skyrimspecialedition", modId: 12125, fileId: 3 },
     installed: false,
+    modUpdate: false,
   },
 ];
 
@@ -289,12 +399,26 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "detect_games":
     case "register_nxm":
       return structuredClone(state);
+    case "games_overview":
+      return state.games.filter((game) => game.managed).map((game): GameOverview => {
+        const installed = game.id === "skyrimse" ? mods : [];
+        return {
+          id: game.id, store: game.store ?? "manual", modCount: installed.length,
+          enabledCount: installed.filter((mod) => mod.enabled).length,
+          activeProfileName: game.profiles.find((profile) => profile.id === game.activeProfile)?.name ?? null,
+          lastDeployedAt: lastDeploy.get(game.id) ?? null,
+        };
+      });
     case "set_active_game":
       state.activeGame = args.game as string;
       return structuredClone(state);
     case "manage_game": {
       const g = state.games.find((g) => g.id === args.game)!;
-      Object.assign(g, { managed: true, path: args.path, store: "manual", profiles: [{ id: 9, name: "Default" }], activeProfile: 9 });
+      const store = g.detected.find((install) => install.path === args.path)?.store ?? "manual";
+      Object.assign(g, {
+        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default" }],
+        activeProfile: 9, stagingDir: `D:\\Hearth\\mods\\${g.id}`,
+      });
       state.activeGame = g.id;
       return structuredClone(state);
     }
@@ -317,7 +441,29 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return structuredClone(state);
     }
     case "list_mods":
-      return structuredClone(mods);
+      return state.activeGame === "skyrimse" ? structuredClone(mods) : [];
+    case "list_mod_updates":
+      return structuredClone(modUpdates);
+    case "check_mod_updates":
+      await wait(500);
+      return;
+    case "start_mod_updates": {
+      const selected = modUpdates.filter((update) => update.game === state.activeGame
+        && (args.modId === null
+          ? !update.collection
+          : update.modId === args.modId && (!update.collection || update.fileId === args.confirmedFileId)));
+      emit("mod-update-running", true);
+      await wait(500);
+      for (const update of selected) {
+        const mod = mods.find((m) => m.id === update.modId);
+        if (mod) mod.version = update.version;
+      }
+      modUpdates = modUpdates.filter((update) => !selected.includes(update));
+      emit("mods-changed", null);
+      emit("mod-updates-changed", null);
+      emit("mod-update-running", false);
+      return;
+    }
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
@@ -330,22 +476,30 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return;
     case "remove_mod":
       mods.splice(mods.findIndex((m) => m.id === args.modId), 1);
+      modUpdates = modUpdates.filter((update) => update.modId !== args.modId);
       return;
     case "deploy": {
       for (let i = 0; i <= 10; i++) {
         emit("progress", { op: "deploy", stage: "Linking files", done: i * 120, total: 1200, detail: null });
         await wait(40);
       }
+      if (state.activeGame) lastDeploy.set(state.activeGame, Math.floor(Date.now() / 1000));
       return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [] };
     }
     case "list_plugins":
-      return structuredClone(plugins);
+      if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);
+      return state.activeGame === "skyrimse" ? structuredClone(plugins) : [];
     case "set_plugin_active":
       plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
       reindex();
       return structuredClone(plugins);
     case "set_plugin_order": {
       const order = args.names as string[];
+      if (state.activeGame === "cyberpunk2077") {
+        cyberpunkArchives = order.map((n) => cyberpunkArchives.find((p) => (p.key ?? p.name) === n)!);
+        cyberpunkArchives.forEach((p, i) => (p.loadIndex = String(i + 1)));
+        return structuredClone(cyberpunkArchives);
+      }
       plugins = order.map((n) => plugins.find((p) => p.name === n)!);
       reindex();
       return structuredClone(plugins);
@@ -371,8 +525,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return m;
     }
     case "collection_sessions":
-      return [];
+      return [pausedCollection];
+    case "collection_resume":
+    case "collection_cancel":
+      if (args.session === pausedCollection.session) {
+        pausedCollection.stage = cmd === "collection_resume" ? "downloading" : "cancelled";
+        emit("collection", { ...pausedCollection });
+      }
+      return;
     case "health_issues":
+      if (state.activeGame !== "skyrimse") return [];
       return [
         {
           id: "missing-master|0|Lux - Orbis.esp",
@@ -395,6 +557,55 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       ];
     case "health_fix":
       return;
+    case "report_preview": {
+      const preview: ReportPreview = {
+        defaultDirectory: "D:\\Reports",
+        items: [
+          { name: "system.txt", summary: "Hearth 0.1.0-dev on Windows 11. Active game: skyrimse (steam)." },
+          { name: "mods.txt", summary: "12 mods, 11 enabled. Names, versions and Nexus ids." },
+          { name: "health.txt", summary: "2 current health issues." },
+          { name: "deploy.json", summary: "Last deploy: 4182 files, 37 added, 2 removed, 6 conflicts." },
+          { name: "settings.json", summary: "4 settings. 1 secret entry left out." },
+          { name: "logs/hearth.log", summary: "18 lines from the newest logs." },
+        ],
+        text: [
+          "===== system.txt =====",
+          "Hearth 0.1.0-dev",
+          "Windows 11 Pro",
+          "Active game: skyrimse",
+          "Store: steam",
+          "",
+          "===== mods.txt =====",
+          "Mods: 12",
+          "Enabled: 11",
+          "",
+          "- SkyUI 5.2 (nexus 12604 file 35407) enabled",
+          "",
+          "===== health.txt =====",
+          "[error] Lux - Orbis.esp is missing a master",
+          "It needs Lux.esp, which isn't installed or active.",
+          "",
+          "===== deploy.json =====",
+          "{",
+          '  "files": 4182,',
+          '  "preserved": ["<user>\\\\Documents\\\\Skyrim\\\\plugins.txt"]',
+          "}",
+          "",
+          "===== settings.json =====",
+          "{",
+          '  "active_game": "skyrimse"',
+          "}",
+          "",
+          "===== logs/hearth.log =====",
+          "opened <user>\\AppData\\Roaming\\Hearth\\logs\\hearth.log on <pc>",
+          "nxm://skyrimspecialedition/mods/12604/files/35407?key=<redacted>&expires=<redacted>",
+          "Bearer <redacted>",
+        ].join("\n"),
+      };
+      return preview;
+    }
+    case "report_save":
+      return { path: "D:\\Reports\\hearth-report-2026-11-24.zip", directory: "D:\\Reports" };
     case "collection_preview":
       return {
         slug: "qdurkx",
@@ -433,6 +644,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         phase: 0,
         phases: 2,
         stage: "downloading",
+        error: null,
         items: names.map(([name], i) => ({
           key: `k${i}`,
           name,

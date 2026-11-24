@@ -1,7 +1,9 @@
 //! Games, profiles, launching and app-level state.
 
 use crate::ctx::{AppCtx, Ctx, blocking, lock};
-use crate::dto::{AppStateView, DetectedInstallView, GameView, NexusUserView, ProfileView};
+use crate::dto::{
+    AppStateView, DetectedInstallView, GameOverview, GameView, NexusUserView, ProfileView,
+};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::GameInstall;
 use hearth_core::{GameDef, GameId, GameStore};
@@ -95,6 +97,65 @@ pub async fn detect_games(ctx: State<'_, Ctx>) -> CmdResult<AppStateView> {
     build_state(&ctx)
 }
 
+#[tauri::command]
+pub async fn games_overview(ctx: State<'_, Ctx>) -> CmdResult<Vec<GameOverview>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || {
+        let mut overview = {
+            let store = ctx.store();
+            store
+                .installs()?
+                .into_iter()
+                .map(|install| {
+                    let profiles = store.profiles(&install.game)?;
+                    let profile = profiles
+                        .iter()
+                        .find(|p| Some(p.id) == install.active_profile)
+                        .or_else(|| profiles.first());
+                    let (mod_count, enabled_count) =
+                        store.mod_counts(&install.game, profile.map(|p| p.id))?;
+                    Ok(GameOverview {
+                        id: install.game.to_string(),
+                        store: install.store,
+                        mod_count,
+                        enabled_count,
+                        active_profile_name: profile.map(|p| p.name.clone()),
+                        last_deployed_at: None,
+                    })
+                })
+                .collect::<CmdResult<Vec<_>>>()?
+        };
+        for summary in &mut overview {
+            if let Some(def) = ctx.games.iter().find(|def| def.id.as_str() == summary.id) {
+                summary.last_deployed_at = crate::deploy::last_deployed_at(&ctx, def);
+            }
+        }
+        Ok(overview)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_game_folder(ctx: State<'_, Ctx>, game: String, mods: bool) -> CmdResult<()> {
+    let id = GameId::new(game);
+    let install = ctx
+        .store()
+        .install(&id)?
+        .ok_or_else(|| CmdError::user("That game isn't managed yet."))?;
+    let path = if mods {
+        install.staging_dir.unwrap_or_else(|| ctx.paths.default_staging(&id))
+    } else {
+        install.path
+    };
+    if mods && !path.is_dir() {
+        return Err(CmdError::user("The mods folder is created when you install a mod."));
+    }
+    ctx.app
+        .opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|e| CmdError::user(e.to_string()))
+}
+
 /// The drive root of a path (`D:\`), used to keep staging on the game's volume.
 fn volume_root(p: &Path) -> Option<PathBuf> {
     p.ancestors().last().map(Path::to_path_buf)
@@ -129,7 +190,8 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
         .find(|d| d.game == id && same_path(&d.path, &path))
         .map(|d| d.store)
         .unwrap_or(GameStore::Manual);
-    let staging = default_staging(&ctx, &id, &path);
+    let external_mods = hearth_games::external_mod_directory(&def);
+    let staging = default_staging(&ctx, &id, external_mods.as_deref().unwrap_or(&path));
     {
         let store = ctx.store();
         let existing = store.install(&id)?;

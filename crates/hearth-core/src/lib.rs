@@ -11,6 +11,7 @@ pub mod game;
 pub mod model;
 pub mod paths;
 pub mod progress;
+pub mod stardew;
 pub mod store;
 
 pub use error::{Error, Result};
@@ -21,4 +22,3 @@ pub use model::{
 };
 pub use paths::AppPaths;
 pub use progress::{Progress, ProgressSink, noop_sink};
-pub mod stardew;

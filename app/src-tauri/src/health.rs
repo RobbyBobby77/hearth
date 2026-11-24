@@ -33,7 +33,12 @@ pub struct IssueView {
 }
 
 fn issue_id(i: &Issue) -> String {
-    format!("{}|{}|{}", i.code, i.mod_id.unwrap_or(0), i.plugin.as_deref().unwrap_or(""))
+    format!(
+        "{}|{}|{}",
+        i.code,
+        i.mod_id.unwrap_or(0),
+        i.plugin.as_deref().unwrap_or("")
+    )
 }
 
 fn fix_label(f: &Fix) -> String {
@@ -80,7 +85,8 @@ fn plugins_in(dir: &Path) -> impl Iterator<Item = String> {
 
 /// Every plugin the game could load: the Data folder plus enabled mods.
 fn available_plugins(ctx: &AppCtx, active: &ActiveGame, extra: &Path) -> Vec<String> {
-    let mut names: Vec<String> = plugins_in(&active.install.path.join(&active.def.mod_dir)).collect();
+    let mut names: Vec<String> =
+        plugins_in(&active.install.path.join(&active.def.mod_dir)).collect();
     let store = ctx.store();
     let rows: Vec<ProfileMod> = store.profile_mods(active.profile).unwrap_or_default();
     for row in rows.iter().filter(|r| r.enabled) {
@@ -114,15 +120,23 @@ fn run_mod_check(
     expected_md5: Option<&str>,
 ) -> Vec<Issue> {
     let available = available_plugins(ctx, active, &record.staging_dir);
-    let my_games = hearth_games::my_games_dir(&active.def, active.install.store)
-        .and_then(|folder| hearth_games::documents_directory().map(|docs| docs.join("My Games").join(folder)));
+    let external_mods = hearth_games::external_mod_directory(&active.def);
+    let my_games =
+        hearth_games::my_games_dir(&active.def, active.install.store).and_then(|folder| {
+            hearth_games::documents_directory().map(|docs| docs.join("My Games").join(folder))
+        });
     // Frameworks (SKSE plugins, CET, RED4ext, ...) installed in Hearth count
     // even before they're deployed.
-    let others: Vec<&Path> = enabled.iter().filter(|(id, _)| *id != record.id).map(|(_, p)| p.as_path()).collect();
+    let others: Vec<&Path> = enabled
+        .iter()
+        .filter(|(id, _)| *id != record.id)
+        .map(|(_, p)| p.as_path())
+        .collect();
     hearth_health::check_mod(&ModCheck {
         game: &active.def,
         store: active.install.store,
         my_games: my_games.as_deref(),
+        external_mods: external_mods.as_deref(),
         game_root: &active.install.path,
         mod_id: record.id,
         mod_name: &record.name,
@@ -145,10 +159,16 @@ fn recheck_mods(ctx: &AppCtx, active: &ActiveGame) {
     let previous = std::mem::take(&mut *lock(&health.by_mod));
     let mut next: HashMap<ModId, Vec<Issue>> = HashMap::new();
     for (id, _) in &enabled {
-        let Ok(Some(record)) = ctx.store().mod_by_id(*id) else { continue };
+        let Ok(Some(record)) = ctx.store().mod_by_id(*id) else {
+            continue;
+        };
         let mut issues = run_mod_check(ctx, active, &record, &enabled, None, None);
         if let Some(old) = previous.get(id) {
-            issues.extend(old.iter().filter(|i| i.code == "download-corrupted").cloned());
+            issues.extend(
+                old.iter()
+                    .filter(|i| i.code == "download-corrupted")
+                    .cloned(),
+            );
         }
         if !issues.is_empty() {
             next.insert(*id, issues);
@@ -168,22 +188,30 @@ pub async fn check_installed(
     // Ask Nexus whether this exact archive is a known file of the mod.
     let mut expected_md5 = None;
     if let (Some(md5), Some(ModSource::Nexus(n))) = (&archive_md5, &record.source)
-        && let Ok(client) = ctx.app.state::<crate::nexus::NexusState>().client() {
-            match client.file_by_md5(&n.domain, md5).await {
-                Ok(matches) if matches.iter().any(|m| m.mod_info.mod_id == n.mod_id) => {
-                    expected_md5 = Some(md5.clone());
-                }
-                // Nexus knows the mod but not this hash: the file is damaged.
-                Ok(_) => expected_md5 = Some(String::from("no-matching-file-on-nexus")),
-                Err(_) => {}
+        && let Ok(client) = ctx.app.state::<crate::nexus::NexusState>().client()
+    {
+        match client.file_by_md5(&n.domain, md5).await {
+            Ok(matches) if matches.iter().any(|m| m.mod_info.mod_id == n.mod_id) => {
+                expected_md5 = Some(md5.clone());
             }
+            // Nexus knows the mod but not this hash: the file is damaged.
+            Ok(_) => expected_md5 = Some(String::from("no-matching-file-on-nexus")),
+            Err(_) => {}
         }
+    }
     let ctx2 = ctx.clone();
     let active2 = active.clone();
     let record2 = record.clone();
     let issues = blocking(move || {
         let enabled = enabled_staging(&ctx2, &active2);
-        Ok(run_mod_check(&ctx2, &active2, &record2, &enabled, archive_md5.as_deref(), expected_md5.as_deref()))
+        Ok(run_mod_check(
+            &ctx2,
+            &active2,
+            &record2,
+            &enabled,
+            archive_md5.as_deref(),
+            expected_md5.as_deref(),
+        ))
     })
     .await
     .unwrap_or_default();
@@ -221,12 +249,19 @@ pub async fn check_setup(ctx: &Ctx) {
             Vec::new()
         };
         let mod_dir: PathBuf = active.install.path.join(&active.def.mod_dir);
-        Ok(hearth_health::check_setup(&SetupCheck {
+        let mut issues = hearth_health::check_setup(&SetupCheck {
             game: &active.def,
             game_root: &active.install.path,
             mod_dir: &mod_dir,
             plugins: &plugins,
-        }))
+        });
+        if active.def.family == GameFamily::RedEngine {
+            match crate::cyberpunk::override_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "archive override check failed"),
+            }
+        }
+        Ok(issues)
     })
     .await;
     match res {
@@ -248,7 +283,11 @@ pub fn forget_mod(ctx: &AppCtx, mod_id: ModId) {
 fn all_issues(health: &Health) -> Vec<Issue> {
     let mut all: Vec<Issue> = lock(&health.setup).clone();
     all.extend(lock(&health.by_mod).values().flatten().cloned());
-    all.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.title.cmp(&b.title)));
+    all.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then_with(|| a.title.cmp(&b.title))
+    });
     let mut out: Vec<Issue> = Vec::with_capacity(all.len());
     for issue in all {
         let same = |o: &Issue| match (&o.plugin, &issue.plugin) {
@@ -267,19 +306,26 @@ fn all_issues(health: &Health) -> Vec<Issue> {
     out
 }
 
+pub(crate) fn issue_views(health: &Health) -> Vec<IssueView> {
+    all_issues(health).iter().map(view).collect()
+}
+
 pub fn open_issues(ctx: &AppCtx) -> Vec<IssueView> {
     let health = ctx.app.state::<Health>();
-    all_issues(&health).iter().map(view).collect()
+    issue_views(&health)
 }
 
 #[tauri::command]
-pub fn health_issues(ctx: State<'_, Ctx>) -> Vec<IssueView> {
-    open_issues(ctx.inner())
+pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
+    issue_views(&health)
 }
 
 pub fn issue_title(ctx: &AppCtx, id: &str) -> Option<String> {
     let health = ctx.app.state::<Health>();
-    all_issues(&health).into_iter().find(|issue| issue_id(issue) == id).map(|issue| issue.title)
+    all_issues(&health)
+        .into_iter()
+        .find(|issue| issue_id(issue) == id)
+        .map(|issue| issue.title)
 }
 
 /// Applies the one-click fix for `id`, the same action as the Health panel.
@@ -299,7 +345,11 @@ pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
             let active = ctx.active()?;
             {
                 let store = ctx.store();
-                if let Some(mut row) = store.profile_mods(active.profile)?.into_iter().find(|r| r.mod_id == mod_id) {
+                if let Some(mut row) = store
+                    .profile_mods(active.profile)?
+                    .into_iter()
+                    .find(|r| r.mod_id == mod_id)
+                {
                     row.enabled = true;
                     store.set_profile_mod(&row)?;
                 }
@@ -318,11 +368,19 @@ pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
             struct Open {
                 url: String,
             }
-            ctx.emit("open-browser", Open { url: format!("https://www.nexusmods.com/{domain}/mods/{mod_id}?tab=files") });
+            ctx.emit(
+                "open-browser",
+                Open {
+                    url: format!("https://www.nexusmods.com/{domain}/mods/{mod_id}?tab=files"),
+                },
+            );
             return Ok(());
         }
         Fix::OpenUrl { url } => {
-            ctx.app.opener().open_url(url, None::<&str>).map_err(|e| CmdError::user(e.to_string()))?;
+            ctx.app
+                .opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| CmdError::user(e.to_string()))?;
             return Ok(());
         }
     }

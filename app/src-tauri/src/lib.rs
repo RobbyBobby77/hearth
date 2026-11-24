@@ -5,6 +5,7 @@ mod baldurs_gate_3;
 mod browser;
 mod collections;
 mod ctx;
+mod cyberpunk;
 mod deploy;
 mod downloads;
 mod dto;
@@ -12,10 +13,13 @@ mod error;
 mod games;
 mod health;
 mod install;
+mod mod_updates;
 mod mods;
 mod nexus;
 mod nxm;
 mod plugins;
+mod redact;
+mod report;
 
 use ctx::{AppCtx, Ctx, lock};
 use hearth_core::AppPaths;
@@ -28,7 +32,8 @@ fn init_logging(paths: &AppPaths) -> Option<tracing_appender::non_blocking::Work
     std::fs::create_dir_all(paths.logs()).ok()?;
     let file = tracing_appender::rolling::daily(paths.logs(), "hearth.log");
     let (writer, guard) = tracing_appender::non_blocking(file);
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,hearth=debug"));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,hearth=debug"));
     tracing_subscriber::registry()
         .with(filter)
         .with(fmt::layer().with_writer(writer).with_ansi(false))
@@ -39,7 +44,10 @@ fn init_logging(paths: &AppPaths) -> Option<tracing_appender::non_blocking::Work
 }
 
 fn nxm_args(argv: &[String]) -> Vec<String> {
-    argv.iter().filter(|a| a.to_ascii_lowercase().starts_with("nxm://")).cloned().collect()
+    argv.iter()
+        .filter(|a| a.to_ascii_lowercase().starts_with("nxm://"))
+        .cloned()
+        .collect()
 }
 
 pub fn run() {
@@ -48,7 +56,12 @@ pub fn run() {
         Some(dir) => AppPaths::at(dir),
         None => AppPaths::default_root().expect("no application data folder"),
     };
-    for dir in [paths.root.clone(), paths.logs(), paths.deploy_manifests(), paths.temp()] {
+    for dir in [
+        paths.root.clone(),
+        paths.logs(),
+        paths.deploy_manifests(),
+        paths.temp(),
+    ] {
         let _ = std::fs::create_dir_all(dir);
     }
     let _log_guard = init_logging(&paths);
@@ -77,13 +90,20 @@ pub fn run() {
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
         .manage(assistant::AssistantGate::default())
-        .manage(collections::Collections::default())
+        .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
-            let downloads = downloads::Downloads::new(paths.root.join("downloads.json"));
+            let collections = collections::Collections::load(paths.root.join("collections.json"));
+            let downloads =
+                downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);
             let ctx: Ctx = Arc::new(AppCtx::new(app.handle().clone(), paths.clone(), store));
             app.manage(ctx.clone());
             app.manage(downloads);
+            app.manage(collections);
+            tauri::async_runtime::spawn(collections::Collections::save_changes(
+                app.handle().clone(),
+            ));
+            app.state::<nexus::NexusState>().load_saved_client();
 
             // A cold start from an nxm:// link: deliver once the UI is listening.
             let links = nxm_args(&std::env::args().collect::<Vec<_>>());
@@ -93,14 +113,17 @@ pub fn run() {
             let c = ctx.clone();
             tauri::async_runtime::spawn(async move {
                 let defs = c.games.clone();
-                if let Ok(found) =
-                    tauri::async_runtime::spawn_blocking(move || hearth_games::detect_installs(&defs)).await
+                if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
+                    hearth_games::detect_installs(&defs)
+                })
+                .await
                 {
                     *lock(&c.detected) = found;
                     c.emit("state-changed", games::build_state(&c).ok());
                 }
                 let nexus = c.app.state::<nexus::NexusState>();
-                nexus.restore(&c).await;
+                nexus.refresh_saved_user(&c).await;
+                tauri::async_runtime::spawn(mod_updates::background(c.clone()));
                 if deploy::refresh_conflicts(c.clone()).await.is_ok() {
                     c.emit("mods-changed", ());
                 }
@@ -112,6 +135,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             games::app_state,
             games::detect_games,
+            games::games_overview,
+            games::open_game_folder,
             games::manage_game,
             games::unmanage_game,
             games::set_active_game,
@@ -125,6 +150,10 @@ pub fn run() {
             mods::rename_mod,
             mods::remove_mod,
             mods::open_mod_folder,
+            mod_updates::list_mod_updates,
+            mod_updates::check_mod_updates,
+            mod_updates::start_mod_updates,
+            mod_updates::cancel_mod_update_guide,
             install::install_archive,
             install::fomod_update,
             install::fomod_finish,
@@ -156,6 +185,7 @@ pub fn run() {
             collections::collection_sessions,
             collections::collection_preview,
             collections::collection_install,
+            collections::collection_resume,
             collections::collection_open_next,
             collections::collection_skip,
             collections::collection_cancel,
@@ -169,7 +199,16 @@ pub fn run() {
             assistant::assistant_new_chat,
             assistant::assistant_send,
             assistant::assistant_decide,
+            report::report_preview,
+            report::report_save,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Hearth");
+        .build(tauri::generate_context!())
+        .expect("error while building Hearth")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Err(e) = app.state::<collections::Collections>().save()
+            {
+                tracing::warn!(error = %e, "couldn't save collection checkpoints on exit");
+            }
+        });
 }

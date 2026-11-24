@@ -11,6 +11,7 @@ mod defs;
 mod epic;
 mod error;
 mod launch;
+mod sims;
 mod steam;
 mod util;
 mod vdf;
@@ -41,11 +42,27 @@ pub fn documents_directory() -> Option<PathBuf> {
 
 /// Path for games whose regular mod files live outside the installation.
 pub fn external_mod_directory(def: &GameDef) -> Option<PathBuf> {
-    if def.family != GameFamily::BaldursGate3 {
-        return None;
+    match def.family {
+        GameFamily::BaldursGate3 => {
+            let local = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty())?;
+            Some(
+                PathBuf::from(local)
+                    .join(def.local_app_data_dir.as_ref()?)
+                    .join(&def.mod_dir),
+            )
+        }
+        GameFamily::Sims4 => {
+            #[cfg(windows)]
+            let locale = registry::sims4_registry_value("Locale");
+            #[cfg(not(windows))]
+            let locale: Option<String> = None;
+            Some(sims::mods_folder(
+                &documents_directory()?,
+                locale.as_deref(),
+            ))
+        }
+        _ => None,
     }
-    let local = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(local).join(def.local_app_data_dir.as_ref()?).join(&def.mod_dir))
 }
 
 /// A game install found on disk.
@@ -74,6 +91,12 @@ fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
         }
         found.extend(xbox::scan_installed(defs));
         found.extend(registry::bethesda_installs(defs));
+        if let Some(def) = defs.iter().find(|game| game.family == GameFamily::Sims4)
+            && let Some(raw) = registry::sims4_registry_value("Install Dir")
+            && let Some(path) = crate::util::trim_path(&raw)
+        {
+            crate::util::push_install(&mut found, &def.id, path, GameStore::Manual);
+        }
     }
     #[cfg(not(windows))]
     {

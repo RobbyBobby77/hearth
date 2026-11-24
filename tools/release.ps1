@@ -7,8 +7,10 @@
 #
 # The build runs in a clean temporary checkout of -Ref (default HEAD), so
 # uncommitted or half-finished work in the project folder never ships. The
-# installer and latest.json go to the public RobbyBobby77/hearth-releases
-# repo; the source stays private.
+# installer, latest.json and a zip of the exact source it was built from go
+# to the public RobbyBobby77/hearth-releases repo. The source zip is what the
+# GPL asks for (Hearth links GPL libraries such as libloot); the working repo,
+# its history and unfinished work stay private.
 #
 # The signing key lives at %USERPROFILE%\.tauri\hearth-updater.key and must
 # never be committed. Back it up: installed copies only accept installers
@@ -22,7 +24,9 @@ param(
   [string]$Repo = "RobbyBobby77/hearth-releases",
   [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\hearth-updater.key")
 )
-$ErrorActionPreference = "Stop"
+# Native tools (git, cargo, npm) report progress on stderr, which Windows
+# PowerShell turns into errors under "Stop"; every step checks its exit code.
+$ErrorActionPreference = "Continue"
 $Source = (Resolve-Path "$PSScriptRoot\..").Path
 $Root = Join-Path $env:LOCALAPPDATA "hearth-build\release-worktree"
 $App = Join-Path $Root "app"
@@ -41,7 +45,7 @@ if ($LASTEXITCODE) { Pop-Location; Fail "Unknown ref $Ref" }
 if (Test-Path $Root) { git worktree remove --force $Root 2>$null }
 if (Test-Path $Root) { Remove-Item -Recurse -Force $Root }
 git worktree prune
-git worktree add --detach $Root $commit 2>&1 | Out-Null
+git worktree add --detach $Root $commit | Out-Null
 if ($LASTEXITCODE) { Pop-Location; Fail "Couldn't create the release checkout" }
 Pop-Location
 
@@ -70,8 +74,18 @@ try {
   Step "Building the signed installer"
   $env:TAURI_SIGNING_PRIVATE_KEY = [IO.File]::ReadAllText($KeyPath).Trim()
   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+  # Rust embeds source paths (for panic messages) in the program. Rewrite the
+  # ones that would reveal this PC's user folder: the crate registry, the
+  # checkout, and anything else under the profile. Later flags win.
+  $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+  $remaps = @(
+    "--remap-path-prefix=$($env:USERPROFILE)=/home",
+    "--remap-path-prefix=$cargoHome=/cargo",
+    "--remap-path-prefix=$Root=/hearth"
+  )
+  $env:CARGO_ENCODED_RUSTFLAGS = $remaps -join [char]0x1f
   Push-Location $App; npx tauri build; $built = $LASTEXITCODE; Pop-Location
-  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
   if ($built) { Fail "Build failed" }
 
   $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
@@ -79,6 +93,25 @@ try {
   $exe = Join-Path $target "release\bundle\nsis\$exeName"
   $sig = "$exe.sig"
   if (-not (Test-Path $exe) -or -not (Test-Path $sig)) { Fail "Expected $exe and its .sig (is createUpdaterArtifacts on?)" }
+
+  Step "Privacy check"
+  # Nothing that identifies this PC or its user may ship: look for the user
+  # name, profile folder and computer name in the program and the installer,
+  # as plain and as UTF-16 text.
+  $latin1 = [Text.Encoding]::GetEncoding(28591)
+  $needles = @($env:USERNAME, $env:USERPROFILE, $env:COMPUTERNAME) | Where-Object { $_ -and $_.Length -ge 4 }
+  foreach ($file in @((Join-Path $target "release\hearth-app.exe"), $exe)) {
+    $hay = $latin1.GetString([IO.File]::ReadAllBytes($file))
+    foreach ($n in $needles) {
+      $wide = (($n.ToCharArray() | ForEach-Object { "$_" + [char]0 }) -join "")
+      foreach ($form in @($n, $wide)) {
+        if ($hay.IndexOf($form, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+          Fail "$(Split-Path $file -Leaf) contains '$n'. Not publishing."
+        }
+      }
+    }
+  }
+  Write-Host "No user name, profile path or computer name in the program or installer."
 
   Step "Writing latest.json"
   $out = Join-Path $env:LOCALAPPDATA "hearth-build\releases\$Version"
@@ -95,8 +128,13 @@ try {
   $utf8 = New-Object Text.UTF8Encoding $false
   $latestPath = Join-Path $out "latest.json"
   [IO.File]::WriteAllText($latestPath, ($latest | ConvertTo-Json -Depth 5), $utf8)
+  $sourceName = "hearth-$Version-source.zip"
+  $sourceZip = Join-Path $out $sourceName
+  git -C $Source archive --format=zip --prefix="hearth-$Version/" -o $sourceZip $commit
+  if ($LASTEXITCODE) { Fail "Couldn't create the source archive" }
   $notesPath = Join-Path $out "notes.md"
-  [IO.File]::WriteAllText($notesPath, $Notes.Trim(), $utf8)
+  $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
+  [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
   if ($DryRun) {
     Step "Dry run: nothing published"
@@ -105,7 +143,7 @@ try {
   }
 
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
   git -C $Source tag "v$Version" $commit 2>$null
   git -C $Source push -q origin "v$Version" 2>$null

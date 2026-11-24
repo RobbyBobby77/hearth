@@ -2,7 +2,9 @@
   import { CircleCheck, LoaderCircle, PackagePlus, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { isTauri } from "./lib/api";
+  import Modal from "./lib/components/Modal.svelte";
   import Progress from "./lib/components/Progress.svelte";
+  import ReportDialog from "./lib/components/ReportDialog.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import { app } from "./lib/state.svelte";
@@ -12,6 +14,7 @@
   import DownloadsView from "./views/DownloadsView.svelte";
   import FomodWizard from "./views/FomodWizard.svelte";
   import AssistantPanel from "./views/AssistantPanel.svelte";
+  import GamesView from "./views/GamesView.svelte";
   import HealthPanel from "./views/HealthPanel.svelte";
   import ModsView from "./views/ModsView.svelte";
   import PluginsView from "./views/PluginsView.svelte";
@@ -33,13 +36,15 @@
         else if (t === "drop") {
           dropping = false;
           const files = e.payload.paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)
-            || (app.game?.family === "baldurs_gate3" && /\.pak$/i.test(p)));
+            || (app.game?.family === "baldurs_gate3" && /\.pak$/i.test(p))
+            || (app.game?.family === "sims4" && /\.(package|ts4script)$/i.test(p)));
           if (app.game && files.length) {
             app.view = "mods";
             app.installFiles(files);
           } else if (app.game && e.payload.paths.length) {
             app.toast("error", "Unsupported mod file", app.game?.family === "baldurs_gate3"
               ? "Drop a .pak file or a .zip, .7z or .rar archive."
+              : app.game?.family === "sims4" ? "Drop a .package or .ts4script file, or a .zip, .7z or .rar archive."
               : "Drop a .zip, .7z or .rar archive.");
           }
         }
@@ -64,6 +69,7 @@
   {:else}
     <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
       {#if app.view === "browse"}<BrowseView />
+      {:else if app.view === "games"}<GamesView />
       {:else if app.view === "mods"}<ModsView />
       {:else if app.view === "collections"}<CollectionsView />
       {:else if app.view === "plugins"}<PluginsView />
@@ -80,7 +86,7 @@
         <LoaderCircle size={12} class="animate-spin text-ember" />
         {busy.stage}{busy.detail ? ` · ${busy.detail}` : ""}
       </span>
-      <span class="w-40"><Progress value={busy.done} total={busy.total} size="xs" /></span>
+      <span class="w-40"><Progress label={busy.stage} value={busy.done} total={busy.total} size="xs" /></span>
     {:else if app.deploying}
       <span class="flex items-center gap-2 text-dim"><LoaderCircle size={12} class="animate-spin text-ember" /> Deploying…</span>
     {:else if app.deployDirty}
@@ -100,6 +106,7 @@
       <button
         class="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-hover {errors ? 'text-bad' : warnings ? 'text-warn' : 'text-ok'}"
         onclick={() => (app.healthOpen = true)}
+        aria-haspopup="dialog"
         title="Setup health"
       >
         <ShieldCheck size={12} />
@@ -121,8 +128,27 @@
   </div>
 {/if}
 
+<Modal open={app.collectionUpdate !== null} onclose={() => (app.collectionUpdate = null)} labelledby="collection-mod-update-title" width="460px">
+  {#if app.collectionUpdate?.update.collection}
+    {@const { name, update } = app.collectionUpdate}
+    {@const collection = app.collectionUpdate.update.collection}
+    <div class="p-5">
+      <h2 id="collection-mod-update-title" class="font-display text-[16px] font-semibold">Update a collection mod?</h2>
+      <p class="mt-2 text-dim">
+        {collection.name === "a collection" ? "A collection" : collection.name} was tested with {collection.testedVersion ?? "the version selected for the collection"}.
+        Updating {name} to {update.version ?? "the newer version"} may break the collection.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button class="btn btn-ghost" onclick={() => (app.collectionUpdate = null)}>Cancel</button>
+        <button class="btn btn-primary" disabled={app.modUpdateRunning} onclick={() => app.confirmCollectionUpdate()}>Update anyway</button>
+      </div>
+    </div>
+  {/if}
+</Modal>
+
 <FomodWizard />
 <HealthPanel />
 <AssistantPanel />
 <RootPicker />
+<ReportDialog />
 <Toasts />

@@ -38,8 +38,15 @@ pub fn extract_for_game(
     cancel: &AtomicBool,
     game: &GameDef,
 ) -> Result<ExtractReport, InstallError> {
-    let extension = archive.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let raw = matches!((game.id.as_str(), extension.as_str()), ("baldursgate3", "pak"));
+    let extension = archive
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let raw = matches!(
+        (game.id.as_str(), extension.as_str()),
+        ("baldursgate3", "pak") | ("thesims4", "package" | "ts4script")
+    );
     extract_inner(archive, dest, progress, cancel, raw)
 }
 
@@ -83,7 +90,9 @@ fn extract_inner(
         Format::SevenZip => extract_7z(input, &mut output, progress)?,
         Format::Rar => rar::extract(archive, &mut output, progress)?,
         Format::Raw => {
-            let name = archive.file_name().and_then(|name| name.to_str())
+            let name = archive
+                .file_name()
+                .and_then(|name| name.to_str())
                 .ok_or_else(|| InstallError::UnsafePath(archive.to_path_buf()))?;
             output.file(name, &mut input)?;
             let mut reporter = Reporter::new(progress, "Preparing mod file", Some(1));

@@ -121,6 +121,20 @@ def main():
     print(out)
 
 
+def red_archive(hashes):
+    """Tiny RED4 .archive: 40-byte header, customDataLength 0, then the file table.
+
+    Matches WolvenKit's ArchiveWriter at tag 8.6. Each record is a NameHash64
+    plus 48 zero bytes. Tests share a hash so load order has a real conflict.
+    """
+    count = len(hashes)
+    index_pos = 44
+    index = struct.pack("<IIQIII", 8, count * 56, 0, count, 0, 0)
+    index += b"".join(struct.pack("<Q", value) + bytes(48) for value in hashes)
+    header = struct.pack("<4sIQIQIQ", b"RDAR", 12, index_pos, len(index), 0, 0, index_pos + len(index))
+    return header + struct.pack("<I", 0) + index
+
+
 def make_cyberpunk(out: Path):
     """A fake Cyberpunk 2077 install plus one archive per common mod type."""
     game = out / "game" / "Cyberpunk 2077"
@@ -129,6 +143,8 @@ def make_cyberpunk(out: Path):
     cp = out / "archives" / "cyberpunk"
     cp.mkdir(parents=True)
     write_zip(cp / "Better Lights-1234-1-0-1700000002.zip", {"BetterLights.archive": b"RDAR archive"})
+    write_zip(cp / "Alpha Clothes-9-1-0-1700000003.zip", {"AlphaClothes.archive": red_archive([1, 100])})
+    write_zip(cp / "Zebra Clothes-8-1-0-1700000004.zip", {"ZebraClothes.archive": red_archive([1, 200])})
     write_zip(cp / "Hotkeys CET.zip", {
         "HotkeysMod/init.lua": b"print('hotkeys')",
         "HotkeysMod/config.json": b"{}",
@@ -150,7 +166,39 @@ def make_collection(out: Path, arch: Path):
     files.mkdir()
     for name in ["Better Armor-1234-1-0-1700000000.zip", "Lighting FOMOD.zip"]:
         shutil.copy(arch / name, files / name)
+    write_zip(files / "Better Armor 1.1.zip", {
+        "BetterArmor.esp": plugin(["Skyrim.esm"]),
+        "textures/armor/iron.dds": b"updated iron",
+    })
     write_zip(files / "Optional Snow.zip", {"textures/snow/snow.dds": b"snow"})
+    write_zip(files / "Woven Banners.zip", {
+        "textures/banners/banner.dds": b"old banner",
+        "textures/banners/retired.dds": b"retired banner",
+    })
+    write_zip(files / "Woven Banners 1.3.zip", {
+        "textures/banners/banner.dds": b"new banner",
+        "textures/banners/trim.dds": b"new trim",
+    })
+    lantern_option = """<plugin name="{name}">
+      <files><file source="{source}" destination="textures/lanterns/glass.dds"/></files>
+      <typeDescriptor><type name="{type}"/></typeDescriptor>
+    </plugin>"""
+    warm = lantern_option.format(name="Warm", source="warm.dds", type="Recommended")
+    frost = lantern_option.format(name="Frost", source="frost.dds", type="Optional")
+    for name, version, options in [
+        ("Winter Lanterns.zip", "old", warm + frost),
+        ("Winter Lanterns 2.1.zip", "new", frost + warm),
+    ]:
+        installer = f"""<config><moduleName>Winter Lanterns</moduleName>
+          <installSteps><installStep name="Light"><optionalFileGroups>
+            <group name="Glass" type="SelectExactlyOne"><plugins>{options}</plugins></group>
+          </optionalFileGroups></installStep></installSteps>
+        </config>"""
+        write_zip(files / name, {
+            "fomod/ModuleConfig.xml": installer.encode(),
+            "warm.dds": f"{version} warm glass".encode(),
+            "frost.dds": f"{version} frost glass".encode(),
+        })
 
     def meta(name):
         data = (files / name).read_bytes()

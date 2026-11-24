@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallError> {
     let extracted = canonical(extracted)?;
-    if game.family == GameFamily::BaldursGate3 {
-        return if let Some(plan) = crate::baldurs_gate_3::plan(&extracted)? {
+    if let Some(plan) = game_specific_plan(&extracted, game) {
+        return if let Some(plan) = plan? {
             Ok(Analysis::Simple { plan })
         } else {
             manual(&extracted)
@@ -56,6 +56,20 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
         candidate = dirs[0].clone();
     }
     manual(&extracted)
+}
+
+fn game_specific_plan(
+    root: &Path,
+    game: &GameDef,
+) -> Option<Result<Option<InstallPlan>, InstallError>> {
+    let plan = match game.id.as_str() {
+        "baldursgate3" => crate::baldurs_gate_3::plan,
+        "stardewvalley" => crate::generic::stardew,
+        "witcher3" => crate::generic::witcher,
+        "thesims4" => crate::sims4::plan,
+        _ => return None,
+    };
+    Some(plan(root))
 }
 
 fn manual(extracted: &Path) -> Result<Analysis, InstallError> {
@@ -149,8 +163,8 @@ fn contents(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), InstallError> {
 }
 
 fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> {
-    if game.family == GameFamily::BaldursGate3 {
-        return Ok(crate::baldurs_gate_3::plan(root)?.unwrap_or(InstallPlan {
+    if let Some(plan) = game_specific_plan(root, game) {
+        return Ok(plan?.unwrap_or(InstallPlan {
             files: Vec::new(),
             target: DeployTarget::ModDir,
         }));

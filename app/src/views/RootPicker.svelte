@@ -10,16 +10,16 @@
 
   async function confirm() {
     if (!r) return;
-    const mod = await app.guard("Install failed", () => api.installWithRoot(r.session, chosen));
-    if (mod) {
-      app.rootPick = null;
-      await app.afterInstall(mod);
-    }
+    const session = r.session;
+    const mod = await app.guard("Install failed", () => api.installWithRoot(session, chosen));
+    if (mod) await app.closeInstallDialog(session, mod);
   }
 
   async function cancel() {
-    if (r) await api.cancelInstall(r.session).catch(() => {});
-    app.rootPick = null;
+    if (!r) return;
+    const session = r.session;
+    await api.cancelInstall(session).catch(() => {});
+    await app.closeInstallDialog(session);
   }
 </script>
 
@@ -34,6 +34,12 @@
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's Data folder.
         {:else if app.game?.family === "baldurs_gate3"}
           Pick the folder containing the .pak files you want to install, or the folder containing DWrite.dll for Script Extender.
+        {:else if app.game?.id === "stardewvalley"}
+          Pick the folder containing the mod’s manifest.json. If this is SMAPI itself, run its Windows installer instead.
+        {:else if app.game?.id === "witcher3"}
+          Pick the folder containing the mods and dlc folders, or a mod’s content folder.
+        {:else if app.game?.family === "sims4"}
+          Pick the folder containing the .package or .ts4script files you want in The Sims 4 Mods folder.
         {:else}
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's mod folder.
         {/if}

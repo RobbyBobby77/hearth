@@ -9,9 +9,11 @@
   let sorting = $state(false);
   let list = $state<HTMLElement>();
 
+  const cp = $derived(app.game?.family === "red_engine");
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    return q ? app.plugins.filter((p) => p.name.toLowerCase().includes(q)) : app.plugins;
+    if (!q) return app.plugins;
+    return app.plugins.filter((p) => p.name.toLowerCase().includes(q) || (cp && (p.group ?? "").toLowerCase().includes(q)));
   });
   const canReorder = $derived(!query.trim());
   const active = $derived(app.plugins.filter((p) => p.active));
@@ -32,8 +34,15 @@
     sorting = false;
   }
 
+  function overrideLine(p: PluginView): string {
+    const rows = p.overrides ?? [];
+    if (rows.length === 0) return p.unreadable ? "Couldn't read this archive" : "";
+    const parts = rows.map((row) => `${row.count} ${row.count === 1 ? "file" : "files"} from ${row.name}`);
+    return `overrides ${parts.join(" and ")}`;
+  }
+
   function onKey(e: KeyboardEvent, p: PluginView) {
-    if ((e.key === " " || e.key === "Enter") && !p.locked) {
+    if (!cp && (e.key === " " || e.key === "Enter") && !p.locked) {
       e.preventDefault();
       app.setPluginActive(key(p), !p.active);
     } else if (canReorder && movable(p) && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
@@ -53,21 +62,23 @@
     <div class="mr-auto">
       <h1 class="font-display text-[22px] leading-tight font-semibold">Load order</h1>
       <p class="mt-0.5 text-[12.5px] text-mute tabular">
-        {#if bg3}
+        {#if cp}
+          {app.plugins.length} archives · the first one to load wins
+        {:else if bg3}
           {active.filter((p) => !p.locked).length} active mods
         {:else}
           {fullCount}/{255 - Number(lightCount > 0) - Number(mediumCount > 0)} full
           {#if starfield || lightCount} · {lightCount}/4096 light{/if}
           {#if starfield} · {mediumCount}/256 medium{/if}
         {/if}
-        {#if problems}<span class="ml-2 text-bad">· {problems} with {bg3 ? "missing requirements" : "missing masters"}</span>{/if}
+        {#if problems && !cp}<span class="ml-2 text-bad">· {problems} with {bg3 ? "missing requirements" : "missing masters"}</span>{/if}
       </p>
     </div>
     <label class="relative">
       <Search size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-mute" />
-      <input class="field w-56 pl-8" placeholder={bg3 ? "Search mods" : "Search plugins"} bind:value={query} aria-label={bg3 ? "Search mods" : "Search plugins"} />
+      <input class="field w-56 pl-8" placeholder={cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} bind:value={query} aria-label={cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} />
     </label>
-    {#if !bg3}
+    {#if !bg3 && !cp}
       <button class="btn btn-outline" disabled={sorting} onclick={sort}>
         <Sparkles size={15} class={sorting ? "animate-pulse text-ember" : "text-ember"} />
         {sorting ? "Sorting…" : "Sort with LOOT"}
@@ -76,10 +87,49 @@
   </header>
 
   <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface">
+    {#if cp}
+      <div class="grid grid-cols-[28px_56px_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+        <span></span><span>Index</span><span>Archive</span><span>Mod</span><span>Conflicts</span>
+      </div>
+    {:else}
     <div class="grid grid-cols-[28px_44px_64px_minmax(0,1fr)_120px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
       <span></span><span></span><span>Index</span><span>{bg3 ? "Mod" : "Plugin"}</span><span>{bg3 ? "" : "Flags"}</span>
     </div>
-    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label={bg3 ? "Mods" : "Plugins"}>
+    {/if}
+    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label={cp ? "Archives" : bg3 ? "Mods" : "Plugins"}>
+      {#if cp}
+        {#each shown as p, i (key(p))}
+          <div
+            data-reorder-row
+            role="option"
+            aria-selected="true"
+            tabindex="0"
+            onkeydown={(e) => onKey(e, p)}
+            class="group relative grid grid-cols-[28px_56px_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] items-center gap-2 border-b border-line-soft px-2 py-[6px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
+              {reorder.dragging === key(p) ? 'opacity-40' : ''}"
+          >
+            {#if reorder.over === i && reorder.dragging !== null}
+              <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>
+            {/if}
+            {#if reorder.over === shown.length && i === shown.length - 1 && reorder.dragging !== null}
+              <div class="pointer-events-none absolute right-2 -bottom-px left-2 h-0.5 rounded-full bg-ember"></div>
+            {/if}
+            <button
+              class="grid h-7 w-6 cursor-grab place-items-center rounded text-mute/60 hover:text-fg disabled:invisible"
+              tabindex="-1"
+              aria-label="Drag to reorder {p.name}"
+              disabled={!canReorder}
+              onpointerdown={(e) => list && reorder.start(e, key(p), app.plugins.map(key), list)}
+            >
+              <GripVertical size={14} />
+            </button>
+            <span class="font-mono text-[12px] text-mute tabular">{p.loadIndex ?? ""}</span>
+            <div class="min-w-0 truncate text-fg">{p.name}</div>
+            <div class="min-w-0 truncate text-dim">{p.group ?? ""}</div>
+            <div class="min-w-0 truncate text-[12px] {(p.overrides ?? []).length ? 'text-warn' : 'text-mute'}">{overrideLine(p)}</div>
+          </div>
+        {/each}
+      {:else}
       {#each shown as p, i (key(p))}
         <div
           data-reorder-row
@@ -126,8 +176,9 @@
           </div>
         </div>
       {/each}
+      {/if}
       {#if shown.length === 0}
-        <div class="p-10 text-center text-mute">{app.plugins.length ? "Nothing matches." : bg3 ? "Install and deploy a mod with a .pak file to see it here." : "No plugins found. Install and enable mods that include .esp, .esm or .esl files."}</div>
+        <div class="p-10 text-center text-mute">{app.plugins.length ? "Nothing matches." : cp ? "Install and deploy a mod with a .archive file to see it here." : bg3 ? "Install and deploy a mod with a .pak file to see it here." : "No plugins found. Install and enable mods that include .esp, .esm or .esl files."}</div>
       {/if}
     </div>
   </div>

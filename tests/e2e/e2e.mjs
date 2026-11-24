@@ -1,11 +1,14 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
-import { chromium } from "playwright-core";
+import { connectDesktop } from "./desktop.mjs";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 
-const [fixture, shots] = process.argv.slice(2);
+const [fixture, shots, appExe] = process.argv.slice(2);
+const mock = "http://127.0.0.1:9444";
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -19,10 +22,12 @@ const check = (ok, what) => {
 };
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
-const shot = async (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+const { browser, page } = await connectDesktop();
+const shot = async (name) => page.screenshot({
+  path: path.join(shots, `${name}.png`),
+  mask: [page.getByText(/[a-z]:[\\/]/i)],
+  maskColor: "#30343a",
+});
 const hearth = (fn, arg) => page.evaluate(fn, arg);
 const settle = (ms = 600) => page.waitForTimeout(ms);
 const waitIdle = async () => {
@@ -34,7 +39,6 @@ const waitIdle = async () => {
   throw new Error("deploy never settled");
 };
 
-await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30000 });
 await settle(400);
 await shot("01-welcome");
 
@@ -56,11 +60,22 @@ await settle();
 const managed = await hearth(() => window.__hearth.game?.id);
 check(managed === "skyrimse", "game is managed and active");
 const tabs = await text('nav[aria-label="Main"] button');
-check(["Mods", "Collections", "Load order", "Downloads"].every((t) => tabs.includes(t)) || (await page.locator('nav[aria-label="Main"] button').count()) >= 5,
+const nav = page.getByRole("navigation", { name: "Main" });
+check(["Games", "Mods", "Collections", "Load order", "Downloads"].every((t) => tabs.includes(t)) || (await nav.getByRole("button").count()) === 6,
   "top bar shows the navigation once a game is set up");
-await page.locator('nav[aria-label="Main"] button[title="Downloads"]').click();
+await nav.getByRole("button", { name: /^Downloads\b/ }).click();
 check(await hearth(() => window.__hearth.view === "downloads"), "top bar tabs switch pages");
-await hearth(() => (window.__hearth.view = "mods"));
+check(await nav.getByRole("button").first().and(nav.getByRole("button", { name: "Games", exact: true })).count() === 1,
+  "Games is the first tab");
+await nav.getByRole("button", { name: "Games" }).click();
+const tile = page.getByRole("article", { name: "Skyrim Special Edition" });
+check(await tile.getByText("Active", { exact: true }).isVisible(), "Games shows the managed game as active");
+await tile.getByText("0 of 0 mods enabled").waitFor();
+check(await tile.getByText("Never deployed").isVisible(), "Games shows the new game's mod and deployment details");
+await tile.getByRole("button", { name: "Mods", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.view === "mods");
+check(await nav.getByRole("button", { name: /^Mods\b/ }).getAttribute("aria-current") === "page",
+  "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
 // 2. Simple install (archive name carries Nexus id + version).
@@ -71,6 +86,10 @@ check(mods.some((m) => m.name === "Better Armor" && m.version === "1.0" && m.ena
 check(read(path.join(data, "BetterArmor.esp")) !== null, "plugin deployed into Data");
 check(read(path.join(data, "textures", "sky", "cloud.dds")) === "BETTER CLOUD", "mod file replaced original game file");
 check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "new plugin auto-activated in plugins.txt");
+await nav.getByRole("button", { name: "Games" }).click();
+await tile.getByText("1 of 1 mods enabled").waitFor();
+check(await tile.getByText("Deployed just now").isVisible(), "Games shows the installed mod and latest deployment");
+await tile.getByRole("button", { name: "Mods", exact: true }).click();
 
 // 3. Wrapped archive with an inner Data/ folder.
 await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Wrapped Mod.zip"));
@@ -158,6 +177,84 @@ check(await page.getByText("Addon.esp needs MissingMaster.esp").first().isVisibl
 check(!(await page.locator("footer").innerText()).includes("Healthy"), "status bar doesn't claim the setup is healthy");
 await hearth(() => (window.__hearth.healthOpen = false));
 
+// Install through the Nexus path so Hearth knows the exact installed file IDs.
+await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
+for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
+  await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
+    env: {
+      ...process.env,
+      HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
+      LOCALAPPDATA: path.join(fixture, "localappdata"),
+      HEARTH_NEXUS_API_BASE: `${mock}/v1`,
+    },
+    timeout: 20000,
+  });
+  if (fileId === 51) {
+    await page.getByText("Frost", { exact: true }).click();
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+  }
+  await page.waitForFunction((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id), fileId);
+  await waitIdle();
+}
+const updateMods = () => hearth(() => window.__hearth.mods
+  .filter((m) => [4444, 5555].includes(m.nexus?.modId))
+  .map(({ id, enabled, priority, version, nexus }) => ({ id, enabled, priority, version, fileId: nexus.fileId })));
+await hearth(() => {
+  const lanterns = window.__hearth.mods.find((m) => m.nexus?.fileId === 51);
+  return window.__hearth.setEnabled(lanterns, false);
+});
+await waitIdle();
+const before = await updateMods();
+await nav.getByRole("button", { name: /^Mods\b/ }).click();
+const checkUpdates = async () => {
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
+};
+await checkUpdates();
+await page.getByRole("button", { name: "Updates (0)" }).waitFor();
+const filesRoute = "/v1/games/skyrimspecialedition/mods/4444/files.json";
+const feedRoute = "/v1/games/skyrimspecialedition/mods/updated.json";
+const beforeCheck = await fetch(`${mock}/__requests`).then((r) => r.json());
+await checkUpdates();
+const afterCheck = await fetch(`${mock}/__requests`).then((r) => r.json());
+check(afterCheck[filesRoute] === beforeCheck[filesRoute] && afterCheck[feedRoute] > (beforeCheck[feedRoute] ?? 0),
+  "warm checks use the recent-update feed and skip unchanged mods' files");
+
+await fetch(`${mock}/__set?updates=1`);
+await checkUpdates();
+await page.getByRole("button", { name: "Update Woven Banners" }).waitFor();
+const updatesTab = page.getByRole("button", { name: "Updates (2)" });
+check(await updatesTab.isVisible(), "the Mods list shows two available Nexus updates");
+await shot("08-mod-updates");
+await updatesTab.click();
+check(await page.getByRole("group", { name: "Installed mods" }).getByRole("group").count() === 2,
+  "the Updates filter shows only mods with an update");
+await shot("08b-mod-updates-filtered");
+await fetch(`${mock}/__set?broken=1`);
+await page.getByRole("button", { name: "Update Woven Banners" }).click();
+await page.getByText("Couldn't update Woven Banners", { exact: true }).waitFor();
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "old banner"
+  && JSON.stringify(await updateMods()) === JSON.stringify(before), "an invalid update archive leaves the previous version installed and deployed");
+await fetch(`${mock}/__set?broken=0`);
+await page.getByRole("button", { name: "Update all", exact: true }).click();
+await page.waitForFunction(() => [42, 52].every((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id))
+  && !window.__hearth.modUpdateRunning);
+const after = await updateMods();
+check(after.length === 2 && before.every((old) => after.some((updated) =>
+  old.id === updated.id && old.priority === updated.priority && old.enabled === updated.enabled)),
+  "premium updates replace installed rows and preserve enabled state and priority");
+check(after.some((m) => m.version === "1.3") && after.some((m) => m.version === "2.1"), "replacement versions are shown");
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "new banner"
+  && read(path.join(data, "textures", "banners", "trim.dds")) === "new trim"
+  && read(path.join(data, "textures", "banners", "retired.dds")) === null, "deployment replaces changed files, adds new files, and removes obsolete files");
+check(read(path.join(data, "textures", "lanterns", "glass.dds")) === null, "the disabled replacement stays undeployed");
+await hearth(() => {
+  const lanterns = window.__hearth.mods.find((m) => m.nexus?.fileId === 52);
+  return window.__hearth.setEnabled(lanterns, true);
+});
+await waitIdle();
+check(read(path.join(data, "textures", "lanterns", "glass.dds")) === "new frost glass", "the FOMOD update reuses the named choice after its position changes");
+
 // 10. Purge restores the original game folder.
 await hearth(() => (window.__hearth.view = "settings"));
 await settle(300);
@@ -171,6 +268,72 @@ check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed
 const leftovers = fs.readdirSync(data).sort();
 check(JSON.stringify(leftovers) === JSON.stringify(["Dawnguard.esm", "Dragonborn.esm", "HearthFires.esm", "Skyrim.esm", "Update.esm", "textures"].sort()), `Data folder back to original contents (${leftovers})`);
 await shot("07-settings");
+
+// 11. Problem report: a redacted zip in the sandbox.
+check(await page.getByRole("button", { name: "Report a problem" }).isVisible(), "settings offers Report a problem");
+await page.getByRole("button", { name: "Report a problem" }).click();
+const reportDialog = page.getByRole("dialog", { name: "Report a problem" });
+await reportDialog.waitFor();
+check(
+  await page.getByText("Nothing personal is included: your Windows user name, folders and keys are removed.").isVisible(),
+  "report preview says personal details are removed",
+);
+check(await hearth(() => window.__hearth.modalOpen === true), "report preview hides the native browser");
+check(await reportDialog.getByRole("button", { name: "Save report" }).isVisible(), "report preview can save");
+await reportDialog.getByRole("button", { name: "Cancel" }).click();
+await page.waitForFunction(() => window.__hearth.report === null);
+
+const reportDir = path.join(fixture, "problem-report");
+fs.mkdirSync(reportDir, { recursive: true });
+const saved = await page.evaluate(async (directory) => {
+  return window.__TAURI_INTERNALS__.invoke("report_save", { directory, reveal: false });
+}, reportDir);
+const reportZip = saved?.path && fs.existsSync(saved.path) ? saved.path : "";
+check(reportZip.length > 0, "problem report zip exists");
+check(
+  reportZip.length > 0 && path.resolve(reportZip).toLowerCase().startsWith(path.resolve(reportDir).toLowerCase()),
+  "problem report zip is in the sandbox folder",
+);
+const unzipped = path.join(reportDir, "unzipped");
+fs.mkdirSync(unzipped, { recursive: true });
+if (reportZip) execFileSync("tar", ["-xf", reportZip, "-C", unzipped], { stdio: "pipe" });
+const readTree = (dir) => {
+  let names = [];
+  let text = "";
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = readTree(child);
+      names = names.concat(nested.names);
+      text += nested.text;
+    } else {
+      names.push(entry.name);
+      text += fs.readFileSync(child, "utf8");
+    }
+  }
+  return { names, text };
+};
+const report = readTree(unzipped);
+const version = await hearth(() => window.__hearth.state.version);
+check(report.text.includes(version), "report contains the Hearth version");
+check(
+  !report.names.some((name) => name.toLowerCase() === "downloads.json" || name.toLowerCase().endsWith(".db")),
+  "report leaves out downloads and the database",
+);
+const profile = (process.env.USERPROFILE ?? "").replace(/[\\/]+$/, "");
+const profileForms = [profile, profile.replaceAll("\\", "/"), encodeURIComponent(profile)].filter((form) => form.length > 3);
+const reportBlob = report.text.toLowerCase();
+check(
+  profileForms.every((form) => !reportBlob.includes(form.toLowerCase())),
+  "report omits the user profile path",
+);
+for (const [name, value] of Object.entries(process.env)) {
+  if (!name.startsWith("HEARTH_") || !value || value.length < 8) continue;
+  if (!/KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|KEYRING|API/i.test(name)) continue;
+  check(!report.text.includes(value), `report omits ${name}`);
+}
+
+await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_logout"));
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
 await browser.close();

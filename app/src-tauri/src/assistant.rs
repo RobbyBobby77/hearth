@@ -771,7 +771,8 @@ fn family_note(family: GameFamily) -> &'static str {
     match family {
         GameFamily::Bethesda => "Bethesda plugins (esp, esm, esl)",
         GameFamily::BaldursGate3 => "Baldur's Gate 3 pak load order",
-        GameFamily::RedEngine => "folder mods, no plugin list",
+        GameFamily::RedEngine => "Cyberpunk archive load order",
+        GameFamily::Sims4 => "packages and scripts, no plugin list",
         GameFamily::Generic => "a mod folder, no plugin list",
     }
 }
@@ -1249,8 +1250,7 @@ async fn install_nexus_file(
         mod_id as u64,
         file_id as u64,
         None,
-        None,
-        true,
+        crate::downloads::DownloadPurpose::Install,
     )
     .await
     .map_err(|error| error.to_string())?;

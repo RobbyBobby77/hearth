@@ -69,14 +69,17 @@ impl NexusState {
     }
 
 
-    /// Restores the saved key at startup and refreshes account details.
-    pub async fn restore(&self, ctx: &Ctx) {
+    /// Makes the saved client available before the UI can resume a download.
+    pub fn load_saved_client(&self) {
         let key = match keyring().and_then(|e| e.get_password().map_err(|e| CmdError::user(e.to_string()))) {
             Ok(k) if !k.trim().is_empty() => k,
             _ => return,
         };
-        let client = new_client(key);
-        *lock(&self.client) = Some(client.clone());
+        *lock(&self.client) = Some(new_client(key));
+    }
+
+    pub async fn refresh_saved_user(&self, ctx: &Ctx) {
+        let Ok(client) = self.client() else { return };
         match client.validate().await {
             Ok(user) => {
                 let _ = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));

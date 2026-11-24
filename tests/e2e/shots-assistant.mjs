@@ -45,7 +45,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => window.__assistant && window.__hearth?.ready === true, null, { timeout: 20000 });
   await page.getByRole("button", { name: "Ask Hearth" }).click();
-  const panel = page.locator('aside[aria-label="Ask Hearth"]');
+  const panel = page.getByRole("dialog", { name: "Ask Hearth" });
   await panel.getByText("billed to your Anthropic account").waitFor();
   await page.waitForTimeout(300);
   await panel.screenshot({ path: path.join(outDir, "assistant-setup.png") });

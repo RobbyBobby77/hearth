@@ -38,6 +38,18 @@ pub struct GameView {
     pub steam_app_id: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameOverview {
+    pub id: String,
+    pub store: GameStore,
+    pub mod_count: u64,
+    pub enabled_count: u64,
+    pub active_profile_name: Option<String>,
+    /// Seconds since the Unix epoch.
+    pub last_deployed_at: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NexusUserView {
@@ -86,6 +98,44 @@ pub struct ModView {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ModUpdateView {
+    pub mod_id: i64,
+    pub game: hearth_core::GameId,
+    pub file_id: u64,
+    pub version: Option<String>,
+    pub collection: Option<CollectionUpdateView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionUpdateView {
+    pub name: String,
+    pub tested_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserGuide {
+    pub kind: &'static str,
+    pub session: String,
+    pub index: usize,
+    pub count: usize,
+    pub mod_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveOverrideView {
+    pub name: String,
+    pub count: u64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PluginView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
@@ -98,6 +148,15 @@ pub struct PluginView {
     pub missing_masters: Vec<String>,
     pub locked: bool,
     pub load_index: Option<String>,
+    /// Cyberpunk: the mod that shipped this archive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Cyberpunk: later mods whose resources this archive wins.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<ArchiveOverrideView>,
+    /// Cyberpunk: the file is listed, but its table could not be read.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unreadable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -124,6 +183,7 @@ pub struct DownloadView {
     pub path: Option<String>,
     pub nexus: Option<NexusLinkView>,
     pub installed: bool,
+    pub mod_update: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -136,6 +196,30 @@ pub struct DeploySummary {
     pub conflicts: u64,
     pub duration_ms: u64,
     pub preserved: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportItem {
+    pub name: String,
+    pub summary: String,
+}
+
+/// What the preview dialog shows before the zip is written.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportPreview {
+    pub items: Vec<ReportItem>,
+    pub text: String,
+    /// Folder the save dialog opens in. Not written into the report.
+    pub default_directory: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportSaved {
+    pub path: String,
+    pub directory: String,
 }
 
 // ---- FOMOD -------------------------------------------------------------
@@ -250,7 +334,7 @@ pub struct CollectionPreview {
     pub can_auto_download: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CollectionItemState {
     Pending,
@@ -274,9 +358,10 @@ pub struct CollectionItemProgress {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CollectionStage {
+    Paused,
     Downloading,
     Deploying,
     Ordering,
@@ -293,5 +378,6 @@ pub struct CollectionProgress {
     pub phase: u32,
     pub phases: u32,
     pub stage: CollectionStage,
+    pub error: Option<String>,
     pub items: Vec<CollectionItemProgress>,
 }

@@ -3,7 +3,10 @@
 mod extenders;
 mod plugin_header;
 mod red_engine;
+mod sims4;
+mod stardew;
 mod starfield;
+mod witcher;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, DirEntry};
@@ -57,6 +60,7 @@ pub struct ModCheck<'a> {
     pub game: &'a GameDef,
     pub store: GameStore,
     pub my_games: Option<&'a Path>,
+    pub external_mods: Option<&'a Path>,
     pub game_root: &'a Path,
     pub mod_id: ModId,
     pub mod_name: &'a str,
@@ -80,6 +84,20 @@ pub struct PluginState {
     pub is_medium: bool,
     pub masters: Vec<String>,
     pub missing_masters: Vec<String>,
+}
+
+/// One enabled mod's archives win `files` resources over another mod's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveOverride {
+    pub winner: String,
+    pub loser: String,
+    pub files: u64,
+}
+
+/// Plain-language warnings for Cyberpunk archives that change the same files.
+/// The app supplies the pairs; this crate does not read archives.
+pub fn archive_override_issues(pairs: &[ArchiveOverride]) -> Vec<Issue> {
+    red_engine::archive_override_issues(pairs)
 }
 
 #[derive(Debug, Serialize)]
@@ -188,6 +206,12 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     }
     if input.game.family == GameFamily::RedEngine {
         red_engine::check(input, &mut issues);
+    }
+    if input.game.id.as_str() == "stardewvalley" {
+        stardew::check_mod(input, &mut issues);
+    }
+    if input.game.family == GameFamily::Sims4 {
+        sims4::check_mod(input, &mut issues);
     }
     if input.game.family == GameFamily::Bethesda {
         let plugins: Vec<_> = entries
@@ -372,6 +396,9 @@ fn missing_master_issue(plugin: &str, missing: &[&str], severity: Severity) -> I
 
 /// Check active plugins and the script extender after deployment.
 pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
+    if input.game.id.as_str() == "witcher3" {
+        return witcher::check_setup(input.game_root);
+    }
     if input.game.family != GameFamily::Bethesda {
         return Vec::new();
     }

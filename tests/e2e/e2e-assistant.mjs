@@ -1,6 +1,6 @@
 // Ask Hearth e2e against the fake Anthropic server and the fake Nexus server.
-// Usage: node e2e-assistant.mjs <fixture dir> <screenshot dir> <hearth-app.exe>
-import { chromium } from "playwright-core";
+// Usage: node e2e-assistant.mjs <fixture dir> <screenshot dir> <hearth-app.exe> [app pid]
+import { connectDesktop } from "./desktop.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,15 +32,13 @@ const check = (ok, what) => {
   if (!ok) failures++;
 };
 
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
+const { browser, page } = await connectDesktop();
 const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
 const hearth = (fn, arg) => page.evaluate(fn, arg);
 const ask = (fn, arg) => page.evaluate(fn, arg);
 const invoke = (cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
 const settle = (ms = 400) => page.waitForTimeout(ms);
-const panel = () => page.locator('aside[aria-label="Ask Hearth"]');
+const panel = () => page.getByRole("dialog", { name: "Ask Hearth" });
 
 async function waitIdle(timeout = 90000) {
   const t0 = Date.now();

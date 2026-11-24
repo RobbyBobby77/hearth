@@ -8,6 +8,55 @@
 
   let draft = $state("");
   let scroller = $state<HTMLDivElement | null>(null);
+  let panel = $state<HTMLElement | null>(null);
+
+  // Same tab cycle as Modal. A dialog element would center itself and dim the window.
+  function tabbables(root: HTMLElement, shift: boolean) {
+    const stops = [...root.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]")]
+      .filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length > 0);
+    return stops.filter((element) => {
+      if (!(element instanceof HTMLInputElement) || element.type !== "radio" || !element.name) return true;
+      const group = stops.filter((other): other is HTMLInputElement => other instanceof HTMLInputElement
+        && other.type === "radio" && other.name === element.name && other.form === element.form);
+      return element === (group.find((radio) => radio.checked) ?? (shift ? group.at(-1) : group[0]));
+    });
+  }
+
+  function onPanelKey(event: KeyboardEvent) {
+    if (!assistant.open || !panel) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      assistant.setOpen(false);
+      return;
+    }
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    const items = tabbables(panel, event.shiftKey);
+    const first = items[0];
+    const last = items.at(-1);
+    const inside = document.activeElement instanceof Node && panel.contains(document.activeElement);
+    if (!first || !inside || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
+  $effect(() => {
+    if (!assistant.open || !panel) return;
+    const root = panel;
+    const opener = document.activeElement instanceof HTMLElement && !root.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const pullBack = (event: FocusEvent) => {
+      if (event.target instanceof Node && root.contains(event.target)) return;
+      tabbables(root, false)[0]?.focus();
+    };
+    document.addEventListener("focusin", pullBack);
+    tabbables(root, false)[0]?.focus();
+    return () => {
+      document.removeEventListener("focusin", pullBack);
+      if (opener?.isConnected && document.activeElement !== opener) opener.focus();
+    };
+  });
 
   $effect(() => {
     const game = app.game?.id;
@@ -37,20 +86,27 @@
   }
 </script>
 
+<svelte:window onkeydown={onPanelKey} />
+
 {#if assistant.open}
-  <aside
+  <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role (side panel, not a centered dialog) -->
+  <div
+    bind:this={panel}
     class="fixed top-12 right-0 bottom-7 z-30 flex w-[400px] max-w-full flex-col border-l border-line bg-panel shadow-[var(--shadow-pop)]"
     style="animation: assistant-in 160ms ease-out"
+    role="dialog"
+    aria-modal="true"
     aria-label="Ask Hearth"
+    tabindex="-1"
   >
-    <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line-soft px-3">
+    <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-soft px-3">
       <Sparkles size={15} class="text-ember" />
       <h2 class="flex-1 font-display text-[14px] font-semibold">Ask Hearth</h2>
       <button class="btn btn-ghost h-7 px-2 text-[12px]" disabled={assistant.busy} onclick={() => assistant.newChat()}>New chat</button>
       <button class="grid h-7 w-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-fg" aria-label="Close Ask Hearth" onclick={() => assistant.setOpen(false)}>
         <X size={15} />
       </button>
-    </header>
+    </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3" bind:this={scroller}>
       {#if !assistant.hasKey}
@@ -139,7 +195,7 @@
         </div>
       </form>
     {/if}
-  </aside>
+  </div>
 {/if}
 
 <style>

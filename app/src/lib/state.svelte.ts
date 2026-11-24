@@ -4,6 +4,7 @@
 import {
   api,
   errorText,
+  isTauri,
   listen,
   type AppState,
   type BrowserGuide,
@@ -15,6 +16,8 @@ import {
   type GameView,
   type InstallOutcome,
   type IssueView,
+  type ModUpdate,
+  type ReportPreview,
   type ModView,
   type PluginView,
   type ProgressEvent,
@@ -22,7 +25,7 @@ import {
 
 export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
 
-export type View = "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
+export type View = "games" | "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
 
 export interface Toast {
   id: number;
@@ -32,12 +35,23 @@ export interface Toast {
 }
 
 type RootPick = { session: string; name: string; tree: string[] };
+type InstallDialog = Exclude<InstallOutcome, { kind: "installed" }>;
 
 class App {
   ready = $state(false);
   state = $state<AppState | null>(null);
   view = $state<View>("mods");
   mods = $state<ModView[]>([]);
+  modUpdates = $state<ModUpdate[]>([]);
+  checkingModUpdates = $state(false);
+  modUpdateRunning = $state(false);
+  modUpdateGuide = $state<BrowserGuide | null>(null);
+  collectionUpdate = $state<{ name: string; update: ModUpdate } | null>(null);
+  bulkModUpdates = $derived(this.modUpdates.filter((update) => !update.collection));
+  bulkModUpdateCount = $derived(this.bulkModUpdates.filter((update) => update.game === this.game?.id).length);
+  currentModUpdates = $derived(new Map(this.modUpdates
+    .filter((update) => update.game === this.game?.id)
+    .map((update) => [update.modId, update])));
   plugins = $state<PluginView[]>([]);
   downloads = $state<DownloadView[]>([]);
   collections = $state<CollectionProgress[]>([]);
@@ -46,6 +60,8 @@ class App {
   fomod = $state<FomodView | null>(null);
   rootPick = $state<RootPick | null>(null);
   deploying = $state(false);
+  switchingGame = $state(false);
+  launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
   health = $state<IssueView[]>([]);
@@ -59,13 +75,20 @@ class App {
   #viewBeforeGuide: View = "mods";
   collectionPreview = $state<CollectionPreview | null>(null);
   collectionLoading = $state(false);
-  /** A top-bar dropdown is open over the page (also hides the native browser view). */
+  /** A page menu is open over the native browser view. */
   menuOpen = $state(false);
   /** Ask Hearth's side panel is open (also hides the native browser view). */
   assistantOpen = $state(false);
+  topBarMenuOpen = $state(false);
+  /** Problem-report preview. While set, the native browser view must hide. */
+  report = $state<ReportPreview | null>(null);
+  reportBusy = $state(false);
+  reportSaving = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
-    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.healthOpen || this.menuOpen || this.assistantOpen,
+    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
+    this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
+    this.report !== null || this.assistantOpen,
   );
 
   game: GameView | null = $derived(
@@ -77,6 +100,9 @@ class App {
 
   #toastSeq = 0;
   #deployTimer: ReturnType<typeof setTimeout> | undefined;
+  #deployment: Promise<boolean> | null = null;
+  #installDialogs: { dialog: InstallDialog; update: boolean }[] = [];
+  #updateInstallSession: string | null = null;
 
   async init() {
     const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
@@ -93,6 +119,12 @@ class App {
       });
       await listen<DownloadView>("download", (d) => this.#upsertDownload(d));
       await listen<null>("mods-changed", () => this.refreshMods());
+      await listen<null>("mod-updates-changed", () => this.refreshModUpdates());
+      await listen<boolean>("mod-update-running", (running) => (this.modUpdateRunning = running));
+      await listen<BrowserGuide | null>("mod-update-guide", (guide) => {
+        if (!guide && this.modUpdateGuide && this.view === "browse") this.view = "mods";
+        this.modUpdateGuide = guide;
+      });
       await listen<null>("health-changed", () => this.refreshHealth());
       await listen<null>("plugins-changed", () => this.refreshPlugins());
       await listen<{ url: string }>("open-browser", (o) => {
@@ -102,6 +134,7 @@ class App {
       });
       // A finished download installed itself (or needs the FOMOD wizard / a root pick).
       await listen<InstallOutcome>("install-outcome", (o) => this.handleOutcome(o));
+      await listen<InstallOutcome>("mod-update-install-outcome", (o) => this.handleOutcome(o, true));
       await listen<CollectionProgress>("collection", (c) => {
         const i = this.collections.findIndex((x) => x.session === c.session);
         if (i === -1) this.collections = [c, ...this.collections];
@@ -122,6 +155,9 @@ class App {
         this.toast(t.kind ?? "info", t.title, t.body),
       );
       await this.refreshAll();
+      if (this.collections.some((c) => c.stage === "paused")) {
+        this.toast("info", "Your collection install was interrupted. Resume it from Collections.");
+      }
       await api.takePendingLinks();
     } catch (e) {
       this.toast("error", "Couldn't start", errorText(e));
@@ -133,6 +169,7 @@ class App {
   async refreshAll() {
     await Promise.all([
       this.refreshMods(),
+      this.refreshModUpdates(),
       this.refreshPlugins(),
       this.refreshDownloads(),
       api.collectionSessions().then((c) => (this.collections = c)),
@@ -144,8 +181,12 @@ class App {
     this.mods = this.game ? await api.listMods() : [];
   }
 
+  async refreshModUpdates() {
+    this.modUpdates = await api.listModUpdates();
+  }
+
   async refreshPlugins() {
-    if (!this.game || !["bethesda", "baldurs_gate3"].includes(this.game.family)) {
+    if (!this.game || !["bethesda", "baldurs_gate3", "red_engine"].includes(this.game.family)) {
       this.plugins = [];
       return;
     }
@@ -158,7 +199,9 @@ class App {
   }
 
   async refreshHealth() {
-    this.health = await api.healthIssues().catch(() => []);
+    const game = this.game?.id;
+    const issues = await api.healthIssues().catch(() => []);
+    if (game === this.game?.id) this.health = issues;
   }
 
   async fixIssue(issue: IssueView) {
@@ -189,6 +232,44 @@ class App {
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 
+  /** Builds a redacted preview. Saving happens from the dialog that shows it. */
+  async openReport() {
+    if (this.report || this.reportBusy) return;
+    this.reportBusy = true;
+    try {
+      const preview = await this.guard("Couldn't prepare the report", () => api.reportPreview());
+      if (preview) this.report = preview;
+    } finally {
+      this.reportBusy = false;
+    }
+  }
+
+  async saveReport() {
+    const preview = this.report;
+    if (!preview || this.reportSaving) return;
+    this.reportSaving = true;
+    try {
+      let directory = preview.defaultDirectory;
+      if (isTauri) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const picked = await open({
+          directory: true,
+          title: "Save problem report",
+          defaultPath: preview.defaultDirectory || undefined,
+        });
+        if (typeof picked !== "string") return;
+        directory = picked;
+      }
+      const saved = await this.guard("Couldn't save the report", () => api.reportSave(directory));
+      if (saved) {
+        this.report = null;
+        this.toast("ok", "Report saved", "The folder with your report is open.");
+      }
+    } finally {
+      this.reportSaving = false;
+    }
+  }
+
   /** Runs `fn`, turning a thrown error into a toast. Returns undefined on failure. */
   async guard<T>(title: string, fn: () => Promise<T>): Promise<T | undefined> {
     try {
@@ -202,19 +283,47 @@ class App {
   // ---- games & profiles ------------------------------------------------
 
   async setGame(id: string) {
-    const s = await this.guard("Couldn't switch game", () => api.setActiveGame(id));
-    if (s) {
+    if (this.switchingGame) return false;
+    if (id === this.game?.id) return true;
+    this.switchingGame = true;
+    try {
+      if (!(await this.#finishDeployment())) return false;
+      const s = await this.guard("Couldn't switch game", () => api.setActiveGame(id));
+      if (!s) return false;
+      this.health = [];
+      this.lastDeploy = null;
       this.state = s;
       await this.refreshAll();
+      return this.game?.id === id;
+    } finally {
+      this.switchingGame = false;
     }
   }
 
   async manageGame(id: string, path: string) {
+    if (!(await this.#finishDeployment())) return false;
     const s = await this.guard("Couldn't add game", () => api.manageGame(id, path));
     if (s) {
+      this.health = [];
+      this.lastDeploy = null;
       this.state = s;
       await this.refreshAll();
       this.toast("ok", "Game added", s.games.find((g) => g.id === id)?.name);
+    }
+    return !!s;
+  }
+
+  async playGame(id = this.game?.id) {
+    if (!id || this.launchingGame || this.switchingGame) return;
+    this.launchingGame = id;
+    try {
+      if (!(await this.setGame(id)) || !(await this.#finishDeployment())) return;
+      const game = this.game;
+      if (game?.id === id) {
+        await this.guard("Couldn't launch", () => api.launchGame(game.hasScriptExtender));
+      }
+    } finally {
+      setTimeout(() => (this.launchingGame = null), 2500);
     }
   }
 
@@ -237,6 +346,45 @@ class App {
 
   // ---- mods --------------------------------------------------------------
 
+  async checkModUpdates() {
+    if (this.checkingModUpdates) return;
+    this.checkingModUpdates = true;
+    try {
+      await api.checkModUpdates();
+      await this.refreshModUpdates();
+      const count = this.bulkModUpdateCount;
+      const inCollections = this.currentModUpdates.size - count;
+      const detail = inCollections
+        ? `${inCollections} ${inCollections === 1 ? "mod has a newer version" : "mods have newer versions"} in collections.`
+        : undefined;
+      const message = count ? `${count} mod update${count === 1 ? "" : "s"} available`
+        : inCollections ? "Update check complete" : "Your mods are up to date";
+      this.toast("ok", message, detail);
+    } catch (error) {
+      this.toast("error", errorText(error));
+    } finally {
+      this.checkingModUpdates = false;
+    }
+  }
+
+  async startModUpdates(id: number | null) {
+    const update = id === null ? undefined : this.currentModUpdates.get(id);
+    const mod = update?.collection ? this.mods.find((m) => m.id === id) : undefined;
+    if (mod && update) {
+      this.collectionUpdate = { name: mod.name, update };
+      return;
+    }
+    await this.guard("Couldn't start update", () => api.startModUpdates(id));
+  }
+
+  async confirmCollectionUpdate() {
+    const pending = this.collectionUpdate;
+    this.collectionUpdate = null;
+    if (!pending || pending.update.game !== this.game?.id) return;
+    const { modId, fileId } = pending.update;
+    await this.guard("Couldn't start update", () => api.startModUpdates(modId, fileId));
+  }
+
   async setEnabled(mod: ModView, enabled: boolean) {
     mod.enabled = enabled;
     const ok = await this.guard("Couldn't update mod", () => api.setModEnabled(mod.id, enabled));
@@ -255,6 +403,7 @@ class App {
   async removeMod(mod: ModView) {
     await this.guard("Couldn't remove mod", () => api.removeMod(mod.id));
     await this.refreshMods();
+    await this.refreshModUpdates();
     this.scheduleDeploy(0);
   }
 
@@ -267,19 +416,30 @@ class App {
   scheduleDeploy(delay = 700) {
     this.deployDirty = true;
     clearTimeout(this.#deployTimer);
-    this.#deployTimer = setTimeout(() => this.deploy(), delay);
+    this.#deployTimer = setTimeout(() => {
+      if (this.deploying) this.scheduleDeploy();
+      else void this.deploy();
+    }, delay);
   }
 
-  async deploy() {
-    if (this.deploying) {
-      this.scheduleDeploy();
-      return;
+  async #finishDeployment() {
+    while (this.deployDirty || this.deploying) {
+      if (!(await this.deploy())) return false;
     }
+    return true;
+  }
+
+  deploy() {
+    return (this.#deployment ??= this.#runDeployment());
+  }
+
+  async #runDeployment() {
+    clearTimeout(this.#deployTimer);
     this.deploying = true;
+    this.deployDirty = false;
     try {
       const r = await api.deploy();
       this.lastDeploy = r;
-      this.deployDirty = false;
       if (r.preserved.length)
         this.toast(
           "info",
@@ -287,24 +447,49 @@ class App {
           "They were edited outside Hearth, so they weren't overwritten.",
         );
       await Promise.all([this.refreshPlugins(), this.refreshMods()]);
+      return true;
     } catch (e) {
+      this.deployDirty = true;
       this.toast("error", "Deployment failed", errorText(e));
+      return false;
     } finally {
       this.deploying = false;
+      this.#deployment = null;
     }
   }
 
   // ---- install -----------------------------------------------------------
 
-  async handleOutcome(o: InstallOutcome | undefined) {
+  async handleOutcome(o: InstallOutcome | undefined, update = false) {
     if (!o) return;
     if (o.kind === "installed") {
       await this.afterInstall(o.mod);
-    } else if (o.kind === "fomod") {
-      this.fomod = o.fomod;
     } else {
-      this.rootPick = { session: o.session, name: o.name, tree: o.tree };
+      this.#installDialogs.push({ dialog: o, update });
+      this.#showInstallDialog();
     }
+  }
+
+  #showInstallDialog() {
+    if (this.fomod || this.rootPick) return;
+    const next = this.#installDialogs.shift();
+    if (!next) return;
+    const { dialog, update } = next;
+    if (dialog.kind === "fomod") {
+      this.#updateInstallSession = update ? dialog.fomod.session : null;
+      this.fomod = dialog.fomod;
+    } else {
+      this.#updateInstallSession = update ? dialog.session : null;
+      this.rootPick = { session: dialog.session, name: dialog.name, tree: dialog.tree };
+    }
+  }
+
+  async closeInstallDialog(session: string, mod?: ModView) {
+    const update = this.#updateInstallSession === session;
+    if (this.fomod?.session === session) this.fomod = null;
+    if (this.rootPick?.session === session) this.rootPick = null;
+    this.#showInstallDialog();
+    if (mod && !update) await this.afterInstall(mod);
   }
 
   /** Toast, refresh and deploy after any install, mentioning problems found. */

@@ -20,7 +20,11 @@ pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
         .ok_or_else(|| CmdError::user("LOCALAPPDATA isn't set."))?
         .join(folder);
     std::fs::create_dir_all(&local)?;
-    Ok(PluginManager::with_local_app_data(&active.def, &active.install.path, &local)?)
+    Ok(PluginManager::with_local_app_data(
+        &active.def,
+        &active.install.path,
+        &local,
+    )?)
 }
 
 /// Must run under deploy_lock, so the ownership record and the files stay in
@@ -72,6 +76,9 @@ fn views(entries: Vec<PluginEntry>) -> Vec<PluginView> {
                 missing_masters: p.missing_masters,
                 locked: p.locked,
                 load_index,
+                group: None,
+                overrides: Vec::new(),
+                unreadable: false,
             }
         })
         .collect()
@@ -115,6 +122,10 @@ pub async fn load(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
     if active.def.family == GameFamily::BaldursGate3 {
         return blocking(move || crate::baldurs_gate_3::load(&active)).await;
     }
+    if active.def.family == GameFamily::RedEngine {
+        let ctx = ctx.clone();
+        return blocking(move || crate::cyberpunk::list(&ctx, &active)).await;
+    }
     with_manager(ctx, |pm| Ok(views(pm.load()?))).await
 }
 
@@ -124,11 +135,26 @@ pub async fn list_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
 }
 
 #[tauri::command]
-pub async fn set_plugin_active(ctx: State<'_, Ctx>, name: String, active: bool) -> CmdResult<Vec<PluginView>> {
+pub async fn set_plugin_active(
+    ctx: State<'_, Ctx>,
+    name: String,
+    active: bool,
+) -> CmdResult<Vec<PluginView>> {
     let game = ctx.active()?;
+    if game.def.family == GameFamily::RedEngine {
+        let _ = (name, active);
+        return Err(CmdError::user(
+            "Enable or disable the mod. Cyberpunk archives don't switch on one by one.",
+        ));
+    }
     if game.def.family == GameFamily::BaldursGate3 {
         let _guard = ctx.deploy_lock.lock().await;
-        let entries = blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_active(inventory, &name, active))).await?;
+        let entries = blocking(move || {
+            crate::baldurs_gate_3::edit(&game, |order, inventory| {
+                order.set_active(inventory, &name, active)
+            })
+        })
+        .await?;
         crate::health::check_setup(ctx.inner()).await;
         return Ok(entries);
     }
@@ -140,11 +166,31 @@ pub async fn set_plugin_active(ctx: State<'_, Ctx>, name: String, active: bool) 
 }
 
 #[tauri::command]
-pub async fn set_plugin_order(ctx: State<'_, Ctx>, names: Vec<String>) -> CmdResult<Vec<PluginView>> {
+pub async fn set_plugin_order(
+    ctx: State<'_, Ctx>,
+    names: Vec<String>,
+) -> CmdResult<Vec<PluginView>> {
     let game = ctx.active()?;
+    if game.def.family == GameFamily::RedEngine {
+        let _guard = ctx.deploy_lock.lock().await;
+        let ctx = ctx.inner().clone();
+        blocking({
+            let ctx = ctx.clone();
+            let game = game.clone();
+            move || crate::cyberpunk::store_user_order(&ctx, &game, &names)
+        })
+        .await?;
+        crate::deploy::run_locked(&ctx, &game, None).await?;
+        return blocking(move || crate::cyberpunk::list(&ctx, &game)).await;
+    }
     if game.def.family == GameFamily::BaldursGate3 {
         let _guard = ctx.deploy_lock.lock().await;
-        return blocking(move || crate::baldurs_gate_3::edit(&game, |order, inventory| order.set_order(inventory, &names))).await;
+        return blocking(move || {
+            crate::baldurs_gate_3::edit(&game, |order, inventory| {
+                order.set_order(inventory, &names)
+            })
+        })
+        .await;
     }
     with_mutation(ctx.inner().clone(), move |pm| {
         pm.set_order(&names)?;
@@ -158,7 +204,12 @@ const MASTERLIST_MAX_AGE: Duration = Duration::from_secs(3 * 24 * 3600);
 
 /// Downloads (or reuses a recent copy of) LOOT's community masterlist.
 async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
-    let path = ctx.paths.root.join("loot").join(game).join("masterlist.yaml");
+    let path = ctx
+        .paths
+        .root
+        .join("loot")
+        .join(game)
+        .join("masterlist.yaml");
     let fresh = std::fs::metadata(&path)
         .and_then(|m| m.modified())
         .ok()
@@ -174,12 +225,17 @@ async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
         .ok()?;
     for branch in MASTERLIST_BRANCHES {
         let repository = if game == "enderalse" { "enderal" } else { game };
-        let url = format!("https://raw.githubusercontent.com/loot/{repository}/{branch}/masterlist.yaml");
-        let Ok(resp) = client.get(&url).send().await else { continue };
+        let url =
+            format!("https://raw.githubusercontent.com/loot/{repository}/{branch}/masterlist.yaml");
+        let Ok(resp) = client.get(&url).send().await else {
+            continue;
+        };
         if !resp.status().is_success() {
             continue;
         }
-        let Ok(body) = resp.bytes().await else { continue };
+        let Ok(body) = resp.bytes().await else {
+            continue;
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -199,10 +255,18 @@ pub async fn sort_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
 
 /// Sorts the load order with LOOT (masterlist when available).
 pub async fn sort(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
-    let game = ctx.active()?.def.id.to_string();
-    let list = masterlist(&ctx, &game).await;
-    let ctx2 = ctx.clone();
-    with_mutation(ctx2, move |pm| {
+    let active = ctx.active()?;
+    sort_for(ctx, active).await
+}
+
+pub async fn sort_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>> {
+    if active.def.family == GameFamily::RedEngine {
+        return Err(CmdError::user(
+            "Drag Cyberpunk archives on the Load order page. The first one to load wins.",
+        ));
+    }
+    let list = masterlist(&ctx, &active.def.id.to_string()).await;
+    with_game_mutation(ctx, active, move |pm| {
         match pm.sort(list.as_deref()) {
             Ok(_) => {}
             // A masterlist written for another LOOT version can fail to parse;

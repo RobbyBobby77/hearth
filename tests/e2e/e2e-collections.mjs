@@ -1,11 +1,12 @@
 // Collection install e2e against the mock Nexus server.
-// Usage: node e2e-collections.mjs <fixture dir> <screenshot dir> <hearth-app.exe>
-import { chromium } from "playwright-core";
+// Usage: node e2e-collections.mjs <fixture dir> <screenshot dir> <hearth-app.exe> <app pid>
+import { connectDesktop, debuggerUrl } from "./desktop.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const [fixture, shots, appExe] = process.argv.slice(2);
+const [fixture, shots, appExe, initialPid] = process.argv.slice(2);
+if (!/^\d+$/.test(initialPid)) throw new Error("Run through run.ps1 so the suite owns the app it restarts.");
 const data = path.join(fixture, "game", "Skyrim Special Edition", "Data");
 const game = path.dirname(data);
 const pluginsTxt = path.join(fixture, "localappdata", "Skyrim Special Edition", "plugins.txt");
@@ -20,10 +21,60 @@ const check = (ok, what) => {
 };
 const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
-const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
-const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
-page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
-const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+const checkpoint = path.join(fixture, "hearth-data", "collections.json");
+const cache = path.join(fixture, "hearth-data", "tmp", "collections", "testcol-1");
+const sandboxEnv = {
+  ...process.env,
+  HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
+  LOCALAPPDATA: path.join(fixture, "localappdata"),
+  HEARTH_NEXUS_API_BASE: `${MOCK}/v1`,
+  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333",
+};
+let browser, page, restarted;
+let appPid = Number(initialPid);
+process.once("exit", () => {
+  if (restarted?.exitCode === null) {
+    try { execFileSync("taskkill.exe", ["/T", "/F", "/PID", String(restarted.pid)], { stdio: "ignore" }); } catch {}
+  }
+});
+async function connect() {
+  await waitUntil(async () => (await fetch(`${debuggerUrl}/json/list`).then((r) => r.json()))
+    .some((target) => target.url.includes("localhost:5199")), "main webview");
+  ({ browser, page } = await connectDesktop());
+}
+
+async function waitUntil(pred, what) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (await Promise.resolve().then(pred).catch(() => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function restart(session, item, expectedState, afterStop = () => {}) {
+  await waitUntil(() => {
+    const saved = JSON.parse(fs.readFileSync(checkpoint, "utf8"))[session];
+    return saved?.items.some((i) => i.planned.name === item && i.state === expectedState);
+  }, "the collection checkpoint");
+  execFileSync("taskkill.exe", ["/T", "/F", "/PID", String(appPid)], { stdio: "ignore" });
+  await browser.close();
+  await waitUntil(() => fetch(`${debuggerUrl}/json/version`).then(() => false, () => true), "the old app to stop");
+  afterStop();
+  restarted = spawn(appExe, { env: sandboxEnv, stdio: "ignore", windowsHide: true });
+  await new Promise((resolve, reject) => restarted.once("spawn", resolve).once("error", reject));
+  appPid = restarted.pid;
+  await connect();
+  await hearth(() => (window.__hearth.view = "collections"));
+}
+
+const downloadedFiles = () => fetch(`${MOCK}/__downloads`).then((r) => r.json());
+const shot = (name) => page.screenshot({
+  path: path.join(shots, `${name}.png`),
+  animations: "disabled",
+  mask: [page.getByText(/[a-z]:[\\/]/i)],
+  maskColor: "#30343a",
+});
 const hearth = (fn, arg) => page.evaluate(fn, arg);
 const invoke = (cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
 const settle = (ms = 500) => page.waitForTimeout(ms);
@@ -45,26 +96,17 @@ async function sendNxm(link) {
   // The same path a browser click takes: a second launch hands the link over.
   // Same sandbox as the app under test, so even this short-lived launch never
   // touches the real Hearth data folder (it logs before handing the link over).
-  const env = {
-    ...process.env,
-    HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-    LOCALAPPDATA: path.join(fixture, "localappdata"),
-    HEARTH_NEXUS_API_BASE: `${MOCK}/v1`,
-    HEARTH_KEYRING_SERVICE: "Hearth E2E Test",
-  };
-  await new Promise((resolve) => spawn(appExe, [link], { stdio: "ignore", env }).on("exit", resolve));
+  await new Promise((resolve, reject) => spawn(appExe, [link], { stdio: "ignore", env: sandboxEnv }).on("exit", resolve).on("error", reject));
 }
 
-await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30000 });
+await connect();
 await hearth((p) => window.__hearth.manageGame("skyrimse", p), game);
 await settle();
 
 // ---------- Connecting: the guided "copy on Nexus, Paste & connect" flow ----------
 await fetch(`${MOCK}/__set?premium=1`);
-const ps = (cmd) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8" });
-// Keep the user's clipboard: save it to a file, restore it from that file.
-const clipFile = path.join(fixture, "clipboard-backup.txt");
-ps(`Get-Clipboard -Raw | Set-Content -NoNewline -Encoding utf8 -LiteralPath '${clipFile}'`);
+const ps = (cmd, input) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8", input });
+const clipboard = ps("[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write([string](Get-Clipboard -Raw))");
 try {
   await hearth(() => window.__hearth.connectNexus());
   await settle(400);
@@ -78,7 +120,7 @@ try {
   await settle(300);
 } finally {
   // Put the user's clipboard back (empty stays empty).
-  ps(`$t = Get-Content -Raw -Encoding utf8 -LiteralPath '${clipFile}'; if ($t) { Set-Clipboard -Value $t } else { Set-Clipboard -Value ' ' }`);
+  ps("[Console]::InputEncoding = [Text.Encoding]::UTF8; $text = [Console]::In.ReadToEnd(); if ($text) { Set-Clipboard -Value $text } else { Set-Clipboard -Value ' ' }", clipboard);
 }
 let st = await hearth(() => window.__hearth.state);
 check(st.nexus?.isPremium === true, "Paste & connect signs in (premium account)");
@@ -98,6 +140,29 @@ await shot("c01-preview");
 await hearth(() => window.__hearth.installCollection([])); // no optional mods
 let s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser", "the ENB item to wait for the user");
 check(true, "external ENB item waits for the user instead of guessing");
+s = await waitFor((s) => state(s, "Better Armor") === "installed", "the first Nexus mod to install");
+const interrupted = s.session;
+const beforeRestart = await downloadedFiles();
+await restart(interrupted, "Better Armor", "installed", () => {
+  // Keep the archive but remove the extraction to exercise local recovery.
+  fs.rmSync(path.join(cache, "x"), { recursive: true });
+});
+s = await waitFor((s) => s.stage === "paused", "the paused session after the first restart");
+check(s.session === interrupted && state(s, "Better Armor") === "installed", "same session and progress restored after force-stopping Hearth");
+check(await page.getByText("Paused: 2 of 4 installed").isVisible(), "Collections displays the paused installed count");
+check(await page.getByRole("button", { name: "Cancel", exact: true }).isVisible(), "paused install offers Cancel");
+check(await page.getByText("Your collection install was interrupted. Resume it from Collections.", { exact: true }).count() === 1, "startup shows the interruption toast once");
+await shot("c06-paused-premium");
+const oldArmor = await hearth(() => window.__hearth.mods.find((m) => m.name === "Better Armor"));
+const oldBundle = await hearth(() => window.__hearth.mods.find((m) => m.name === "Bundled Tweaks"));
+await hearth((m) => window.__hearth.removeMod(m), oldArmor);
+await hearth((m) => window.__hearth.removeMod(m), oldBundle);
+await page.getByRole("button", { name: "Resume", exact: true }).click();
+s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser" && state(s, "Better Armor") === "installed" && state(s, "Bundled Tweaks") === "installed", "the removed mods to reinstall");
+const afterRestart = await downloadedFiles();
+const armorArchive = "Better Armor-1234-1-0-1700000000.zip";
+check(beforeRestart[armorArchive] > 0 && afterRestart[armorArchive] === beforeRestart[armorArchive], "resume reinstalls deleted Nexus mod without another download");
+check(afterRestart["collection.zip"] === beforeRestart["collection.zip"], "resume restores the missing bundle from the cached collection archive");
 await invoke("collection_skip", { session: s.session, key: s.items.find((i) => i.name === "ENB Binaries").key });
 s = await waitFor((s) => ["done", "failed"].includes(s.stage), "the collection to finish");
 await settle(800);
@@ -143,14 +208,85 @@ check((await armorDownloads()) === armorBefore, "an archive downloaded earlier i
 await shot("c04-waiting-free");
 
 s = await waitFor((s) => state(s, "Optional Snow") === "waitingUser", "the optional phase to ask for its click");
+const freeSession = s.session;
+const optionalPhase = s.phase;
+const beforeFreeRestart = await downloadedFiles();
+await restart(freeSession, "Optional Snow", "waitingUser", () => {
+  fs.rmSync(path.join(cache, "x"), { recursive: true });
+  fs.rmSync(path.join(cache, "collection.archive"));
+});
+s = await waitFor((s) => s.stage === "paused", "the paused free-account session");
+check(s.session === freeSession && s.phase === optionalPhase, "free-account session restores its selected optional phase");
+check(await page.getByRole("heading", { name: "Install history" }).isVisible(), "earlier completed session appears in history");
+await shot("c07-paused-free");
+await page.getByRole("button", { name: "Resume", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.browserGuide?.modName === "Optional Snow");
+check(true, "resuming a free account reopens the guided browser banner");
 await sendNxm("nxm://skyrimspecialedition/mods/3333/files/33?key=def&expires=9999999999&user_id=1");
 s = await waitFor((s) => ["done", "failed"].includes(s.stage), "the free-account install to finish");
 check(true, "a site click (nxm link) for a waiting file is claimed by the collection");
 check(state(s, "Optional Snow") === "installed" && s.stage === "done", "selected optional mod installed; collection done");
 check(read(path.join(data, "textures", "snow", "snow.dds")) === "snow", "optional mod deployed");
+const afterFreeRestart = await downloadedFiles();
+check(afterFreeRestart["Lighting FOMOD.zip"] === beforeFreeRestart["Lighting FOMOD.zip"], "resume leaves previously installed files in place");
+check(afterFreeRestart["collection.zip"] === beforeFreeRestart["collection.zip"] + 1, "resume fetches the original revision when the collection cache is gone");
 await hearth(() => (window.__hearth.view = "collections"));
 await settle(600);
 await shot("c05-done-free");
+
+await hearth((l) => window.__hearth.previewCollection(l), LINK);
+await hearth(() => window.__hearth.installCollection([]));
+s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser", "a new session to pause and cancel");
+const toCancel = s.session;
+await restart(toCancel, "ENB Binaries", "waitingUser");
+await page.getByRole("button", { name: "Cancel", exact: true }).click();
+await waitFor((s) => s.session === toCancel && s.stage === "cancelled", "the cancelled history entry");
+await waitUntil(() => JSON.parse(fs.readFileSync(checkpoint, "utf8"))[toCancel]?.stage === "cancelled", "cancellation to persist");
+check(await page.getByRole("button", { name: "Resume", exact: true }).count() === 0, "Cancel removes the paused install from the active list");
+check(await hearth(() => window.__hearth.mods.some((m) => m.name === "Better Armor")), "cancelling a paused session keeps installed mods");
+
+// ---------- Collection updates require an explicit override ----------
+await fetch(`${MOCK}/__set?premium=1`);
+st = await invoke("nexus_set_api_key", { key: "test-key" });
+await hearth((s) => (window.__hearth.state = s), st);
+await sendNxm("nxm://skyrimspecialedition/mods/4444/files/41");
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 41)
+  && !window.__hearth.deployDirty && !window.__hearth.deploying);
+await fetch(`${MOCK}/__set?updates=1&collectionUpdate=1`);
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("button", { name: "Check for updates" }).click();
+await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
+const updatesTab = page.getByRole("button", { name: "Updates (1)" });
+await updatesTab.click();
+const newerArmor = page.getByRole("button", { name: "Newer version for Better Armor" });
+check(await newerArmor.isVisible() && await page.getByText("In collections", { exact: true }).isVisible(),
+  "Updates groups the collection mod under In collections");
+check(await newerArmor.getAttribute("title") === "Installed by Test Collection; it was tested with 1.0",
+  "the collection update tooltip names the collection and tested version");
+check(await page.getByTitle("1 mod update", { exact: true }).isVisible(), "the Mods badge counts only the normal update");
+await hearth(() => (window.__hearth.view = "games"));
+await page.getByText("1 update", { exact: true }).waitFor();
+check(await page.getByText("2 updates", { exact: true }).count() === 0, "the Games tile counts only the normal update");
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("button", { name: "Update all", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 42)
+  && !window.__hearth.modUpdateRunning);
+check(read(path.join(data, "textures", "banners", "banner.dds")) === "new banner", "Update all replaces the normal mod");
+check(await hearth(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 11))
+  && !(await downloadedFiles())["Better Armor 1.1.zip"], "Update all leaves the collection mod at its tested version");
+await newerArmor.click();
+const confirmation = page.getByRole("dialog", { name: "Update a collection mod" });
+const warning = "Test Collection was tested with 1.0. Updating Better Armor to 1.1 may break the collection.";
+check(await confirmation.getByText(warning, { exact: true }).isVisible()
+  && await hearth(() => window.__hearth.modalOpen), "the collection confirmation names both versions and activates modal handling");
+await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+check(!(await confirmation.isVisible()) && !(await downloadedFiles())["Better Armor 1.1.zip"],
+  "Cancel closes the confirmation without downloading the update");
+await newerArmor.click();
+await confirmation.getByRole("button", { name: "Update anyway", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 12)
+  && !window.__hearth.modUpdateRunning);
+check(read(path.join(data, "textures", "armor", "iron.dds")) === "updated iron", "Update anyway replaces the collection mod");
 
 await invoke("nexus_logout", {}); // removes the test key from the credential store
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");

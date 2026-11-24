@@ -10,6 +10,7 @@
     Compass,
     Copy,
     Download,
+    Gamepad2,
     Layers,
     LibraryBig,
     ListOrdered,
@@ -23,12 +24,13 @@
     UserRound,
     X,
   } from "@lucide/svelte";
-  import { onMount } from "svelte";
-  import { api, isTauri } from "../api";
+  import { onMount, tick } from "svelte";
+  import { isTauri } from "../api";
   import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import GameArt from "./GameArt.svelte";
+  import { menuKeyboard } from "./menuKeyboard";
 
   let { setup = false }: { setup?: boolean } = $props();
 
@@ -36,11 +38,17 @@
   let updateMenu = $state(false);
   let newProfile = $state<string | null>(null);
   let maximized = $state(false);
-  let launching = $state(false);
+  let gameTrigger = $state<HTMLButtonElement>();
+  let updateTrigger = $state<HTMLButtonElement>();
+  let profileInput = $state<HTMLInputElement>();
+  let newProfileButton = $state<HTMLButtonElement>();
+  let navElement = $state<HTMLElement>();
+  let navFocus = $state<View | null>(null);
 
-  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "baldurs_gate3"];
+  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3, archives for Cyberpunk).
+  const LOAD_ORDER_FAMILIES = ["bethesda", "baldurs_gate3", "red_engine"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
+    { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },
     { id: "collections", label: "Collections", icon: LibraryBig },
     { id: "browse", label: "Browse Nexus", icon: Compass },
@@ -51,6 +59,8 @@
   const managed = $derived(app.state?.games.filter((g) => g.managed) ?? []);
   const profile = $derived(app.game?.profiles.find((p) => p.id === app.game?.activeProfile));
   const enabledMods = $derived(app.mods.filter((m) => m.enabled).length);
+  const visibleNav = $derived(nav.filter((item) => !item.show || item.show()));
+  const currentNav = $derived(visibleNav.find((item) => item.id === app.view)?.id ?? visibleNav[0].id);
 
   async function win() {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -67,27 +77,76 @@
     return () => unlisten?.();
   });
 
-  async function play() {
-    if (!app.game) return;
-    launching = true;
-    if (app.deployDirty || app.deploying) await app.deploy();
-    await app.guard("Couldn't launch", () => api.launchGame(app.game!.hasScriptExtender));
-    setTimeout(() => (launching = false), 2500);
-  }
-
   // The Nexus page is a native view drawn above everything; hide it while the
   // menu is open so the menu isn't covered.
   $effect(() => {
-    app.menuOpen = gameMenu || updateMenu;
+    app.topBarMenuOpen = gameMenu || updateMenu;
   });
 
-  function onWindowClick(e: MouseEvent) {
-    if (gameMenu && !(e.target as HTMLElement).closest("[data-game-menu]")) gameMenu = false;
-    if (updateMenu && !(e.target as HTMLElement).closest("[data-update-menu]")) updateMenu = false;
+  function onMenuOutside(e: Event) {
+    if (!(e.target instanceof Element)) return;
+    if (gameMenu && !e.target.closest("[data-game-menu]")) closeGameMenu();
+    if (updateMenu && !e.target.closest("[data-update-menu]")) updateMenu = false;
+  }
+
+  function closeGameMenu(restoreFocus = false) {
+    gameMenu = false;
+    newProfile = null;
+    if (restoreFocus) gameTrigger?.focus();
+  }
+
+  async function editProfile() {
+    newProfile ??= "";
+    await tick();
+    profileInput?.focus();
+  }
+
+  function cancelProfile() {
+    newProfileButton?.focus();
+    newProfile = null;
+  }
+
+  function onNavKey(event: KeyboardEvent) {
+    const buttons = [...(navElement?.querySelectorAll("button") ?? [])];
+    const index = buttons.findIndex((button) => button === event.target);
+    if (index < 0) return;
+    let next: number;
+    switch (event.key) {
+      case "ArrowRight": next = (index + 1) % buttons.length; break;
+      case "ArrowLeft": next = (index + buttons.length - 1) % buttons.length; break;
+      case "Home": next = 0; break;
+      case "End": next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next].focus();
+  }
+
+  async function onShortcut(event: KeyboardEvent) {
+    if (setup || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+      || document.querySelector("dialog[open]") || assistant.open) return;
+    if (event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      closeGameMenu();
+      updateMenu = false;
+      app.view = "mods";
+      await tick();
+      document.getElementById("mod-search")?.focus();
+      return;
+    }
+    if (!/^[1-6]$/.test(event.key)) return;
+    const item = nav[Number(event.key) - 1];
+    if (!visibleNav.includes(item)) return;
+    event.preventDefault();
+    closeGameMenu();
+    updateMenu = false;
+    app.view = item.id;
+    await tick();
+    navElement?.querySelector<HTMLButtonElement>(`[data-view="${item.id}"]`)?.focus();
   }
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === "Escape" && (gameMenu = updateMenu = false)} />
+<svelte:window onclick={onMenuOutside} onfocusin={onMenuOutside} onkeydown={onShortcut} />
 
 <header class="relative z-20 flex h-12 shrink-0 items-stretch border-b border-line-soft bg-panel" data-tauri-drag-region>
   <!-- Brand -->
@@ -113,10 +172,17 @@
     <!-- Game & profile -->
     <div class="relative flex items-center py-1.5 pr-1" data-game-menu>
       <button
+        bind:this={gameTrigger}
         class="flex h-full max-w-[230px] items-center gap-2.5 rounded-lg pr-2 pl-1.5 text-left transition-colors hover:bg-hover {gameMenu ? 'bg-hover' : ''}"
-        onclick={() => (gameMenu = !gameMenu)}
+        onclick={() => {
+          if (app.switchingGame || app.launchingGame !== null) return;
+          if (gameMenu) closeGameMenu();
+          else gameMenu = true;
+        }}
         aria-expanded={gameMenu}
         aria-haspopup="menu"
+        aria-controls={gameMenu ? "game-switch-menu" : undefined}
+        aria-disabled={app.switchingGame || app.launchingGame !== null}
         title="Switch game or profile"
       >
         {#if app.game}
@@ -130,38 +196,50 @@
       </button>
 
       {#if gameMenu}
-        <div class="absolute top-[calc(100%+2px)] left-0 z-30 w-[280px] rounded-[10px] border border-line bg-raised p-1 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out" role="menu">
-          <div class="px-2 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-wider text-mute uppercase">Games</div>
-          {#each managed as g (g.id)}
-            <button class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover" role="menuitem" onclick={() => { gameMenu = false; if (g.id !== app.game?.id) app.setGame(g.id); }}>
-              <GameArt name={g.name} steamAppId={g.steamAppId} class="h-6 w-[51px] shrink-0 rounded" text="text-[10px]" />
-              <span class="flex-1 truncate">{g.name}</span>
-              {#if g.id === app.game?.id}<Check size={14} class="text-ember" />{/if}
-            </button>
-          {/each}
-          <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" onclick={() => { gameMenu = false; app.view = "settings"; }}>
-            <Plus size={14} /> Add a game
-          </button>
-
-          {#if app.game}
-            <div class="my-1 h-px bg-line"></div>
-            <div class="px-2 pt-1 pb-1 text-[10.5px] font-semibold tracking-wider text-mute uppercase">Profiles</div>
-            {#each app.game.profiles as p (p.id)}
-              <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover" role="menuitem" onclick={() => { gameMenu = false; if (p.id !== app.game?.activeProfile) app.switchProfile(p.id); }}>
-                <span class="flex-1 truncate">{p.name}</span>
-                {#if p.id === app.game.activeProfile}<Check size={14} class="text-ember" />{/if}
+        <div class="absolute top-[calc(100%+2px)] left-0 z-30 max-h-[calc(100dvh-56px)] w-[280px] overflow-y-auto rounded-[10px] border border-line bg-raised p-1 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out"
+          use:menuKeyboard={{ trigger: gameTrigger ?? null, close: () => closeGameMenu() }}>
+          <div id="game-switch-menu" role="menu" aria-label="Games and profiles">
+            <div role="presentation" class="px-2 pt-1.5 pb-1 text-[10.5px] font-semibold tracking-wider text-mute uppercase">Games</div>
+            {#each managed as g (g.id)}
+              <button class="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left hover:bg-hover" role="menuitem" tabindex="-1" aria-current={g.id === app.game?.id ? "true" : undefined} onclick={() => { closeGameMenu(true); if (g.id !== app.game?.id) app.setGame(g.id); }}>
+                <GameArt name={g.name} steamAppId={g.steamAppId} class="h-6 w-[51px] shrink-0 rounded" text="text-[10px]" />
+                <span class="flex-1 truncate">{g.name}</span>
+                {#if g.id === app.game?.id}<Check size={14} class="text-ember" />{/if}
               </button>
             {/each}
-            {#if newProfile === null}
-              <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" onclick={() => (newProfile = "")}>
+            <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" tabindex="-1" onclick={() => { closeGameMenu(true); app.view = "games"; }}>
+              <Plus size={14} /> Add a game
+            </button>
+
+            {#if app.game}
+              <div role="separator" class="my-1 h-px bg-line"></div>
+              <div role="presentation" class="px-2 pt-1 pb-1 text-[10.5px] font-semibold tracking-wider text-mute uppercase">Profiles</div>
+              {#each app.game.profiles as p (p.id)}
+                <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover" role="menuitem" tabindex="-1" aria-current={p.id === app.game.activeProfile ? "true" : undefined} onclick={() => { closeGameMenu(true); if (p.id !== app.game?.activeProfile) app.switchProfile(p.id); }}>
+                  <span class="flex-1 truncate">{p.name}</span>
+                  {#if p.id === app.game.activeProfile}<Check size={14} class="text-ember" />{/if}
+                </button>
+              {/each}
+              <button bind:this={newProfileButton} class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg"
+                role="menuitem" tabindex="-1" aria-expanded={newProfile !== null} aria-controls={newProfile !== null ? "new-profile-form" : undefined} onclick={editProfile}>
                 <Plus size={14} /> New profile
               </button>
-            {:else}
-              <form class="p-1" onsubmit={(e) => { e.preventDefault(); if (newProfile?.trim()) { app.createProfile(newProfile.trim()); gameMenu = false; } newProfile = null; }}>
-                <!-- svelte-ignore a11y_autofocus -->
-                <input class="field h-7 w-full text-[12.5px]" placeholder="Profile name" bind:value={newProfile} autofocus onkeydown={(e) => e.key === "Escape" && (newProfile = null)} />
-              </form>
             {/if}
+          </div>
+          {#if newProfile !== null}
+            <form id="new-profile-form" class="space-y-2 p-1" onsubmit={(e) => {
+              e.preventDefault();
+              const name = newProfile?.trim();
+              if (!name) return;
+              closeGameMenu(true);
+              app.createProfile(name);
+            }}>
+              <input bind:this={profileInput} class="field h-7 w-full text-[12.5px]" placeholder="Profile name" aria-label="Profile name" bind:value={newProfile} />
+              <div class="flex justify-end gap-1">
+                <button type="button" class="btn btn-ghost" onclick={cancelProfile}>Cancel</button>
+                <button class="btn btn-primary" disabled={!newProfile.trim()}>Add profile</button>
+              </div>
+            </form>
           {/if}
         </div>
       {/if}
@@ -170,28 +248,35 @@
     <div class="my-3 w-px bg-line-soft"></div>
 
     <!-- Navigation -->
-    <nav class="flex items-stretch pl-1" aria-label="Main">
-      {#each nav as item (item.id)}
-        {#if !item.show || item.show()}
-          {@const active = app.view === item.id}
-          <button
-            class="group relative isolate flex items-center gap-2 px-3 transition-colors {active ? 'text-fg' : 'text-dim hover:text-fg'}"
-            aria-current={active ? "page" : undefined}
-            title={item.label}
-            onclick={() => (app.view = item.id)}
-          >
-            <span class="absolute inset-x-1 inset-y-2 -z-10 rounded-md transition-colors {active ? '' : 'group-hover:bg-hover/70'}"></span>
-            <item.icon size={16} class={active ? "text-ember" : ""} />
-            <!-- Narrow windows show icons only, except for the page you're on. -->
-            <span class="font-medium {active ? '' : 'hidden min-[1180px]:inline'}">{item.label}</span>
-            {#if item.id === "mods" && enabledMods}
-              <span class="tabular text-[11px] text-mute">{enabledMods}</span>
-            {:else if item.id === "downloads" && app.activeDownloads}
-              <span class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.activeDownloads}</span>
-            {/if}
-            {#if active}<span class="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-ember"></span>{/if}
-          </button>
-        {/if}
+    <nav bind:this={navElement} class="flex items-stretch pl-1" aria-label="Main">
+      {#each visibleNav as item (item.id)}
+        {@const active = app.view === item.id}
+        {@const shortcut = nav.indexOf(item) + 1}
+        <button
+          class="focus-inset group relative isolate flex items-center gap-2 px-2 transition-colors min-[1100px]:px-3 {active ? 'text-fg' : 'text-dim hover:text-fg'}"
+          aria-current={active ? "page" : undefined}
+          aria-keyshortcuts="Control+{shortcut}"
+          tabindex={(navFocus ?? currentNav) === item.id ? 0 : -1}
+          data-view={item.id}
+          title="{item.label} (Ctrl+{shortcut})"
+          onkeydown={onNavKey}
+          onfocus={() => (navFocus = item.id)}
+          onblur={() => (navFocus = null)}
+          onclick={() => (app.view = item.id)}
+        >
+          <span class="absolute inset-x-1 inset-y-2 -z-10 rounded-md transition-colors {active ? '' : 'group-hover:bg-hover/70'}"></span>
+          <item.icon size={16} class={active ? "text-ember" : ""} />
+          <!-- Narrow windows show icons only, except for the page you're on. -->
+          <span class="font-medium {active ? '' : 'sr-only min-[1280px]:not-sr-only'}">{item.label}</span>
+          {#if item.id === "mods" && app.bulkModUpdateCount}
+            <span title="{app.bulkModUpdateCount} mod {app.bulkModUpdateCount === 1 ? 'update' : 'updates'}" class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.bulkModUpdateCount}<span class="sr-only"> mod updates</span></span>
+          {:else if item.id === "mods" && enabledMods}
+            <span class="tabular text-[11px] text-mute">{enabledMods}<span class="sr-only"> enabled</span></span>
+          {:else if item.id === "downloads" && app.activeDownloads}
+            <span class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.activeDownloads}<span class="sr-only"> active downloads</span></span>
+          {/if}
+          {#if active}<span class="absolute inset-x-3 bottom-0 h-[2px] rounded-full bg-ember"></span>{/if}
+        </button>
       {/each}
     </nav>
   {/if}
@@ -204,28 +289,33 @@
         <!-- A new version is downloaded and waiting for a restart. -->
         <div class="relative" data-update-menu>
           <button
+            bind:this={updateTrigger}
             class="flex h-8 items-center gap-1.5 rounded-full border border-ok/40 bg-ok-lo px-3 text-[12.5px] font-semibold text-ok transition-colors hover:border-ok"
             onclick={() => (updateMenu = !updateMenu)}
             aria-expanded={updateMenu}
+            aria-haspopup="menu"
+            aria-controls={updateMenu ? "app-update-menu" : undefined}
           >
             <RotateCw size={13} class={updates.stage === "installing" ? "animate-spin" : ""} />
-            <span class="hidden min-[1100px]:inline">Restart to update</span>
-            <span class="min-[1100px]:hidden">Update</span>
+            <span class="hidden min-[1440px]:inline">Restart to update</span>
+            <span class="min-[1440px]:hidden">Update</span>
           </button>
           {#if updateMenu}
-            <div class="absolute top-[calc(100%+8px)] right-0 z-30 w-[320px] rounded-[12px] border border-line bg-raised p-4 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out">
-              <div class="font-display text-[15px] font-semibold">Hearth {updates.version} is ready</div>
+            <div class="absolute top-[calc(100%+8px)] right-0 z-30 w-[320px] rounded-[12px] border border-line bg-raised p-4 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out"
+              use:menuKeyboard={{ trigger: updateTrigger ?? null, close: () => (updateMenu = false) }}>
+              <div id="app-update-title" class="font-display text-[15px] font-semibold">Hearth {updates.version} is ready</div>
               {#if updates.notes}
-                <p class="mt-1.5 max-h-40 overflow-y-auto text-[12.5px] whitespace-pre-line text-dim">{updates.notes}</p>
+                <p id="app-update-notes" class="mt-1.5 max-h-40 overflow-y-auto text-[12.5px] whitespace-pre-line text-dim">{updates.notes}</p>
               {:else}
-                <p class="mt-1.5 text-[12.5px] text-dim">It installs in a few seconds and Hearth reopens by itself. Your mods and settings stay as they are.</p>
+                <p id="app-update-notes" class="mt-1.5 text-[12.5px] text-dim">It installs in a few seconds and Hearth reopens by itself. Your mods and settings stay as they are.</p>
               {/if}
               {#if updates.busyReason}
-                <p class="mt-2 rounded-lg bg-warn-lo px-2.5 py-1.5 text-[12px] text-warn">{updates.busyReason} Restarting now stops it.</p>
+                <p id="app-update-warning" class="mt-2 rounded-lg bg-warn-lo px-2.5 py-1.5 text-[12px] text-warn">{updates.busyReason} Restarting now stops it.</p>
               {/if}
-              <div class="mt-3 flex justify-end gap-2">
-                <button class="btn btn-ghost h-8" onclick={() => (updateMenu = false)}>Later</button>
-                <button class="btn btn-primary h-8" disabled={updates.stage === "installing"} onclick={() => updates.install()}>
+              <div id="app-update-menu" role="menu" aria-labelledby="app-update-title"
+                aria-describedby={updates.busyReason ? "app-update-notes app-update-warning" : "app-update-notes"} class="mt-3 flex justify-end gap-2">
+                <button role="menuitem" tabindex="-1" class="btn btn-ghost h-8" onclick={() => { updateMenu = false; updateTrigger?.focus(); }}>Later</button>
+                <button role="menuitem" tabindex="-1" class="btn btn-primary h-8" disabled={updates.stage === "installing"} onclick={() => { updateMenu = false; updateTrigger?.focus(); updates.install(); }}>
                   {updates.stage === "installing" ? "Restarting…" : "Restart now"}
                 </button>
               </div>
@@ -236,12 +326,12 @@
 
       <button
         class="btn btn-primary h-8 px-4 font-semibold"
-        disabled={!app.game || launching}
-        onclick={play}
+        disabled={!app.game || app.switchingGame || app.launchingGame !== null}
+        onclick={() => app.playGame()}
         title={app.game?.hasScriptExtender ? `Launches through ${app.game.scriptExtenderName}` : "Deploys any changes, then starts the game"}
       >
         <Play size={14} fill="currentColor" />
-        {launching ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
+        {app.launchingGame ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
       </button>
 
       <button
@@ -258,7 +348,7 @@
         class="ml-1 grid h-8 w-8 place-items-center rounded-full transition-colors hover:bg-hover"
         onclick={() => (app.state?.nexus ? (app.view = "settings") : app.connectNexus())}
         title={app.state?.nexus ? `${app.state.nexus.name} · ${app.state.nexus.isPremium ? "Premium" : "Nexus Mods"}` : "Connect Nexus Mods"}
-        aria-label={app.state?.nexus ? "Nexus Mods account" : "Connect Nexus Mods"}
+        aria-label={app.state?.nexus ? `${initials(app.state.nexus.name)}, Nexus Mods account` : "Connect Nexus Mods"}
       >
         {#if app.state?.nexus}
           <span class="grid h-7 w-7 place-items-center rounded-full text-[11px] font-bold {app.state.nexus.isPremium ? 'bg-ember text-on-accent' : 'bg-raised text-fg'}">

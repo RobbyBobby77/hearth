@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDownToLine, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
+  import { ArrowDownToLine, Bug, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { api, isTauri, type GameView } from "../lib/api";
   import AssistantSetup from "../lib/components/AssistantSetup.svelte";
@@ -260,6 +260,18 @@
         </div>
         <Toggle checked={updates.auto} label="Get updates automatically" onchange={(v) => updates.setAuto(v)} />
       </div>
+    </section>
+
+    <!-- Help -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-help">
+      <h2 id="s-help" class="font-display text-[15px] font-semibold">Help</h2>
+      <p class="mt-1 text-dim">
+        If something goes wrong, save a report and send it to the developer. It takes two clicks.
+      </p>
+      <button class="btn btn-outline mt-3" disabled={app.reportBusy} onclick={() => app.openReport()}>
+        {#if app.reportBusy}<LoaderCircle size={15} class="animate-spin" />{:else}<Bug size={15} />{/if}
+        Report a problem
+      </button>
     </section>
 
     <section class="px-1 text-[12px] text-mute">
