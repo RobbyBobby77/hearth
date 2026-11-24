@@ -250,7 +250,8 @@ export interface CollectionProgress {
   name: string;
   phase: number;
   phases: number;
-  stage: "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
+  stage: "paused" | "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
+  error: string | null;
   items: CollectionItemProgress[];
 }
 
@@ -345,6 +346,7 @@ export const api = {
   collectionInstall: (slug: string, revision: number, optional: string[]) =>
     call<CollectionProgress>("collection_install", { slug, revision, optional }),
   collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
+  collectionResume: (session: string) => call<void>("collection_resume", { session }),
   collectionOpenNext: (session: string) => call<void>("collection_open_next", { session }),
   collectionCancel: (session: string) => call<void>("collection_cancel", { session }),
   collectionSkip: (session: string, key: string) => call<void>("collection_skip", { session, key }),

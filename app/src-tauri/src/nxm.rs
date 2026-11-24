@@ -47,7 +47,7 @@ pub async fn handle(app: &AppHandle, link: &str) {
                 return;
             }
             // A collection waiting on exactly this file takes the download.
-            if let Some(tag) = crate::collections::claim_nxm(&ctx, nxm.mod_id, nxm.file_id) {
+            if let Some(tag) = crate::collections::claim_nxm(&ctx, &nxm) {
                 let res = crate::downloads::start_nexus_file(
                     &ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(),
                     crate::downloads::DownloadPurpose::Collection(tag.clone()),
@@ -56,7 +56,7 @@ pub async fn handle(app: &AppHandle, link: &str) {
                 match res {
                     Ok(id) => crate::collections::attach_download(&ctx, &tag, id),
                     Err(e) => {
-                        crate::collections::download_failed(&ctx, &tag).await;
+                        crate::collections::download_failed(&ctx, &tag, e.to_string());
                         ctx.toast("error", "Couldn't start download", Some(e.to_string()));
                     }
                 }

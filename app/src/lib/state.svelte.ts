@@ -143,6 +143,9 @@ class App {
         this.toast(t.kind ?? "info", t.title, t.body),
       );
       await this.refreshAll();
+      if (this.collections.some((c) => c.stage === "paused")) {
+        this.toast("info", "Your collection install was interrupted. Resume it from Collections.");
+      }
       await api.takePendingLinks();
     } catch (e) {
       this.toast("error", "Couldn't start", errorText(e));

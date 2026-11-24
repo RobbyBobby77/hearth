@@ -194,10 +194,13 @@ pub async fn sort_plugins(ctx: State<'_, Ctx>) -> CmdResult<Vec<PluginView>> {
 
 /// Sorts the load order with LOOT (masterlist when available).
 pub async fn sort(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
-    let game = ctx.active()?.def.id.to_string();
-    let list = masterlist(&ctx, &game).await;
-    let ctx2 = ctx.clone();
-    with_mutation(ctx2, move |pm| {
+    let active = ctx.active()?;
+    sort_for(ctx, active).await
+}
+
+pub async fn sort_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>> {
+    let list = masterlist(&ctx, &active.def.id.to_string()).await;
+    with_game_mutation(ctx, active, move |pm| {
         match pm.sort(list.as_deref()) {
             Ok(_) => {}
             // A masterlist written for another LOOT version can fail to parse;

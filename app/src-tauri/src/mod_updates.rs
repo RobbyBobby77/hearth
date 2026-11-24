@@ -402,7 +402,8 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
     )
     .await?;
     ctx.app.state::<Downloads>().wait_for_archive(id).await?;
-    let (archive, mut meta) = downloads::archive_for_install(ctx, id)?;
+    let active = ctx.active()?;
+    let (archive, mut meta) = downloads::archive_for_install(ctx, &active, id)?;
     let (finished, wait) = oneshot::channel();
     meta.name = candidate.record.name.clone();
     meta.name_is_guess = false;
@@ -411,7 +412,7 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
         original: candidate.record.clone(),
         finished,
     });
-    let outcome = install::install(ctx.clone(), archive, meta, Unattended::No).await?;
+    let outcome = install::install_for(ctx.clone(), active, archive, meta, Unattended::No).await?;
     if !matches!(outcome, InstallOutcome::Installed { .. }) {
         ctx.emit("mod-update-install-outcome", outcome);
         let _ = wait.await;

@@ -14,6 +14,7 @@ let premium = true;
 let releasedAt = null;
 let brokenUpdate = false;
 const requests = new Map();
+const downloads = {};
 
 // modId -> { name, author, files: { fileId: archive file name } }
 const MODS = {
@@ -80,6 +81,7 @@ const server = http.createServer((req, res) => {
       return json(res, 200, { premium, releasedAt });
     }
     if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
+    if (p === "/__downloads") return json(res, 200, downloads);
     requests.set(p, (requests.get(p) ?? 0) + 1);
     if (p === "/v1/users/validate.json") {
       // Same shape as the live API, which repeats each flag with and without "?".
@@ -135,6 +137,7 @@ const server = http.createServer((req, res) => {
       }
       const f = path.join(filesDir, name);
       if (!fs.existsSync(f)) return json(res, 404, { message: "no file" });
+      downloads[name] = (downloads[name] ?? 0) + 1;
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": fs.statSync(f).size, "content-disposition": `attachment; filename="${path.basename(f)}"` });
       return fs.createReadStream(f).pipe(res);
     }

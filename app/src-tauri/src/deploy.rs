@@ -119,6 +119,11 @@ pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
     run_locked(&ctx, &active, None).await
 }
 
+pub async fn run_for(ctx: Ctx, active: ActiveGame) -> CmdResult<DeploySummary> {
+    let _guard = ctx.deploy_lock.lock().await;
+    run_locked(&ctx, &active, None).await
+}
+
 /// Runs while the caller holds the deployment lock. An update can deploy
 /// staged files before making the replacement visible in the database.
 pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeploySummary> {
