@@ -11,6 +11,7 @@ const port = Number(portArg ?? 9444);
 const origin = `http://127.0.0.1:${port}`;
 const DOMAIN = "skyrimspecialedition";
 let premium = true;
+const downloads = {};
 
 // modId -> { name, author, files: { fileId: archive file name } }
 const MODS = {
@@ -59,6 +60,7 @@ const server = http.createServer((req, res) => {
       premium = url.searchParams.get("premium") === "1";
       return json(res, 200, { premium });
     }
+    if (p === "/__downloads") return json(res, 200, downloads);
     if (p === "/v1/users/validate.json") {
       // Same shape as the live API, which repeats each flag with and without "?".
       return json(res, 200, { user_id: 1, key: "k", name: "Tester", "is_premium?": premium, "is_supporter?": false, email: "", profile_url: "", is_supporter: false, is_premium: premium });
@@ -98,6 +100,8 @@ const server = http.createServer((req, res) => {
     if (p.startsWith("/files/")) {
       const f = path.join(filesDir, decodeURIComponent(p.slice(7)));
       if (!fs.existsSync(f)) return json(res, 404, { message: "no file" });
+      const name = path.basename(f);
+      downloads[name] = (downloads[name] ?? 0) + 1;
       res.writeHead(200, { "content-type": "application/octet-stream", "content-length": fs.statSync(f).size, "content-disposition": `attachment; filename="${path.basename(f)}"` });
       return fs.createReadStream(f).pipe(res);
     }

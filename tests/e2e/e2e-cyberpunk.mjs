@@ -23,7 +23,11 @@ const listAll = (dir, base = dir) =>
 const browser = await chromium.connectOverCDP("http://127.0.0.1:9333");
 const page = browser.contexts()[0].pages().find((p) => p.url().includes("localhost:5199"));
 page.on("console", (m) => m.type() === "error" && console.log("  [ui error]", m.text()));
-const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+const shot = (name) => page.screenshot({
+  path: path.join(shots, `${name}.png`),
+  mask: [page.getByText(/[a-z]:[\\/]/i)],
+  maskColor: "#30343a",
+});
 const hearth = (fn, arg) => page.evaluate(fn, arg);
 const settle = (ms = 500) => page.waitForTimeout(ms);
 const waitIdle = async () => {

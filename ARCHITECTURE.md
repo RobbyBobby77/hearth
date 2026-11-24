@@ -435,19 +435,24 @@ counts frameworks installed in Hearth but not yet deployed.
   file's page in the Browse tab and the resulting `nxm://` link is claimed by
   the waiting item. Each phase deploys before the next; finally the author's
   mod order is applied (after the user's own mods), LOOT sorts, and the
-  author's plugin on/off choices are applied.
+  author's plugin on/off choices are applied. Atomic checkpoints under app
+  data restore interrupted installs as paused. On resume, the driver checks
+  staging, reuses completed downloads and rebuilds the extracted collection
+  archive when needed. Recent terminal sessions remain available as history.
 - **Secrets**: the Nexus API key lives in Windows Credential Manager
   (`keyring`), never in the database.
 
 ## Testing
 
 - `cargo test --workspace`: unit and integration tests per crate.
-- `powershell -File tests/e2e/run.ps1`: launches the real app (`tauri dev
-  --no-watch`) against a fake game install and a fake Nexus API
+- `powershell -File tests/e2e/run.ps1`: builds and launches the real app
+  against a fake game install and a fake Nexus API
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Cyberpunk placement and framework checks;
-  collections on premium and free accounts. Test-only switches
+  collections on premium and free accounts, including a force-stop and restart
+  with the same data directory. Vite stays running across desktop restarts.
+  Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep
   tests away from real data and accounts; dev builds expose UI state as
   `window.__hearth` for the driver.
