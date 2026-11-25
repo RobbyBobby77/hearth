@@ -8,13 +8,16 @@
 use crate::ctx::{ActiveGame, AppCtx};
 use crate::dto::{ArchiveOverrideView, PluginView};
 use crate::error::{CmdError, CmdResult};
-use hearth_core::{ModId, ProfileId};
+use hearth_core::ProfileId;
 use hearth_deploy::{DeployMod, GeneratedFile, Manifest};
 use hearth_health::Issue;
 use hearth_redarchive::{ArchiveEntry, resolve_order};
 use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
+const MAX_MODLIST_BYTES: u64 = 1024 * 1024;
+const MAX_SCAN_HASHES: usize = 2_000_000;
 const EXTERNAL: &str = "Not from a Hearth mod";
 
 pub fn setting_key(profile: ProfileId) -> String {
@@ -89,57 +92,33 @@ fn saved_order(ctx: &AppCtx, profile: ProfileId) -> CmdResult<Option<Vec<String>
     Ok(ctx.store().get_setting(&setting_key(profile))?)
 }
 
-fn explicit_order(ctx: &AppCtx, profile: ProfileId, game_root: &Path) -> CmdResult<Option<Vec<String>>> {
-    if let Some(saved) = saved_order(ctx, profile)? {
-        return Ok(Some(saved));
-    }
-    let path = game_root.join("archive").join("pc").join("mod").join("modlist.txt");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(hearth_redarchive::parse_modlist(&text))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Ok(None),
-    }
+fn disk_order(game_root: &Path) -> Option<Vec<String>> {
+    let path = game_root.join("archive/pc/mod/modlist.txt");
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(MAX_MODLIST_BYTES + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= MAX_MODLIST_BYTES).then(|| hearth_redarchive::parse_modlist(&text))
 }
 
-struct Ordered {
-    archives: Vec<Present>,
-}
-
-fn ordered(ctx: &AppCtx, active: &ActiveGame, mods: &[DeployMod], previous: Option<&Manifest>) -> CmdResult<Ordered> {
-    let archives = present_archives(mods, &active.install.path, previous);
-    let names: Vec<String> = archives.iter().map(|archive| archive.name.clone()).collect();
-    let persisted = saved_order(ctx, active.profile)?;
-    let explicit = if persisted.is_some() {
-        persisted.clone()
-    } else {
-        explicit_order(ctx, active.profile, &active.install.path)?
-    };
-    let order = resolve_order(explicit.as_deref(), &names);
-    let by_name: HashMap<_, _> = archives.into_iter().map(|archive| (archive.name.to_lowercase(), archive)).collect();
-    let archives = order
-        .iter()
-        .filter_map(|name| by_name.get(&name.to_lowercase()).cloned())
+fn deployed_archives(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Present>> {
+    let previous = load_manifest(ctx, active);
+    let names: HashMap<_, _> = ctx.store().mods_for_game(&active.def.id)?
+        .into_iter().map(|record| (record.id, record.name)).collect();
+    let owners: HashMap<_, _> = previous.iter().flat_map(Manifest::files)
+        .filter_map(|file| Some((archive_file_name(&file.rel_path)?.to_lowercase(), names.get(&file.mod_id)?)))
         .collect();
-    Ok(Ordered { archives })
-}
-
-fn enabled_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<DeployMod>> {
-    let store = ctx.store();
-    let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
-    let mut rows = store.profile_mods(active.profile)?;
-    rows.sort_by_key(|row| row.priority);
-    Ok(rows
-        .into_iter()
-        .filter(|row| row.enabled)
-        .filter_map(|row| mods.get(&row.mod_id))
-        .filter(|item| item.staging_dir.is_dir())
-        .map(|item| DeployMod {
-            id: item.id,
-            name: item.name.clone(),
-            staging_dir: item.staging_dir.clone(),
-            target: item.target,
-        })
-        .collect())
+    let root = &active.install.path;
+    let mut archives = present_archives(&[], root, None);
+    for archive in &mut archives {
+        if let Some(name) = owners.get(&archive.name.to_lowercase()) {
+            archive.owner = (*name).clone();
+        }
+    }
+    let present: Vec<_> = archives.iter().map(|archive| archive.name.clone()).collect();
+    let order = resolve_order(disk_order(root).as_deref(), &present);
+    let mut by_name: HashMap<_, _> = archives.into_iter()
+        .map(|archive| (archive.name.clone(), archive)).collect();
+    Ok(order.iter().filter_map(|name| by_name.remove(name)).collect())
 }
 
 fn load_manifest(ctx: &AppCtx, active: &ActiveGame) -> Option<Manifest> {
@@ -148,18 +127,15 @@ fn load_manifest(ctx: &AppCtx, active: &ActiveGame) -> Option<Manifest> {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let mods = enabled_mods(ctx, active)?;
-    let previous = load_manifest(ctx, active);
-    let ordered = ordered(ctx, active, &mods, previous.as_ref())?;
-    let entries = read_entries(&ordered.archives);
+    let archives = deployed_archives(ctx, active)?;
+    let (entries, unreadable) = read_entries(&archives);
     let overrides = hearth_redarchive::archive_overrides(&entries);
-    Ok(ordered
-        .archives
+    Ok(archives
         .iter()
-        .zip(entries)
+        .zip(unreadable)
         .zip(overrides)
         .enumerate()
-        .map(|(index, ((archive, entry), wins))| PluginView {
+        .map(|(index, ((archive, unreadable), wins))| PluginView {
             key: Some(archive.name.clone()),
             name: archive.name.clone(),
             active: true,
@@ -175,32 +151,30 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
                 .into_iter()
                 .map(|row| ArchiveOverrideView { name: row.owner, count: row.count })
                 .collect(),
-            unreadable: entry.hashes.is_empty() && !readable(&archive.path),
+            unreadable,
         })
         .collect())
 }
 
-fn readable(path: &Path) -> bool {
-    hearth_redarchive::read_archive(path).is_ok()
-}
-
-fn read_entries(archives: &[Present]) -> Vec<ArchiveEntry> {
-    archives
-        .iter()
-        .map(|archive| ArchiveEntry {
+fn read_entries(archives: &[Present]) -> (Vec<ArchiveEntry>, Vec<bool>) {
+    let mut remaining = MAX_SCAN_HASHES;
+    archives.iter().map(|archive| {
+        let hashes = hearth_redarchive::read_archive_limited(&archive.path, remaining);
+        let unreadable = hashes.is_err();
+        let hashes = hashes.unwrap_or_default();
+        remaining -= hashes.len();
+        (ArchiveEntry {
             name: archive.name.clone(),
             owner: archive.owner.clone(),
-            hashes: hearth_redarchive::read_archive(&archive.path).unwrap_or_default(),
-        })
-        .collect()
+            hashes,
+        }, unreadable)
+    }).unzip()
 }
 
 /// Saves a dragged order. ASCII order deletes the setting so the next deploy
 /// removes `modlist.txt`.
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let mods = enabled_mods(ctx, active)?;
-    let previous = load_manifest(ctx, active);
-    let present = present_archives(&mods, &active.install.path, previous.as_ref());
+    let present = deployed_archives(ctx, active)?;
     let mut have: Vec<_> = present.iter().map(|archive| archive.name.clone()).collect();
     let mut want = names.to_vec();
     have.sort();
@@ -232,7 +206,7 @@ pub(crate) fn modlist_file(
     dir: &Path,
     mods: &[DeployMod],
     previous: Option<&Manifest>,
-) -> CmdResult<Option<GeneratedFile>> {
+) -> CmdResult<Option<(GeneratedFile, tempfile::NamedTempFile)>> {
     let Some(saved) = saved_order(ctx, profile)? else {
         return Ok(None);
     };
@@ -243,25 +217,21 @@ pub(crate) fn modlist_file(
         return Ok(None);
     };
     std::fs::create_dir_all(dir)?;
-    let source = dir.join("modlist.txt");
-    // Drop our directory entry first. Rewriting a hardlinked source would
-    // change the copy already in the game folder.
-    if source.exists() {
-        std::fs::remove_file(&source)?;
-    }
-    std::fs::write(&source, text.as_bytes())?;
-    Ok(Some(GeneratedFile {
+    let mut source = tempfile::NamedTempFile::new_in(dir)?;
+    source.write_all(text.as_bytes())?;
+    let file = GeneratedFile {
         rel_path: PathBuf::from("archive/pc/mod/modlist.txt"),
         target: hearth_core::DeployTarget::ModDir,
-        source,
-    }))
+        source: source.path().to_path_buf(),
+    };
+    Ok(Some((file, source)))
+
 }
 
 pub(crate) fn override_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let mods = enabled_mods(ctx, active)?;
-    let previous = load_manifest(ctx, active);
-    let ordered = ordered(ctx, active, &mods, previous.as_ref())?;
-    let pairs = hearth_redarchive::mod_overrides(&read_entries(&ordered.archives))
+    let archives = deployed_archives(ctx, active)?;
+    let (entries, _) = read_entries(&archives);
+    let pairs = hearth_redarchive::mod_overrides(&entries)
         .into_iter()
         .map(|pair| hearth_health::ArchiveOverride {
             winner: pair.winner,

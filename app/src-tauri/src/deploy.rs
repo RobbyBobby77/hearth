@@ -2,7 +2,7 @@
 
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
 use crate::dto::DeploySummary;
-use crate::error::CmdResult;
+use crate::error::{CmdError, CmdResult};
 use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord, oblivion_remastered as obr};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
@@ -153,6 +153,17 @@ pub async fn run_for(ctx: Ctx, active: ActiveGame) -> CmdResult<DeploySummary> {
     run_locked(&ctx, &active, None).await
 }
 
+pub(crate) async fn run_if_active(ctx: &Ctx, approved: &ActiveGame) -> CmdResult<DeploySummary> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let active = ctx.active()?;
+    if active.def.id != approved.def.id || active.profile != approved.profile
+        || active.install.path != approved.install.path
+    {
+        return Err(CmdError::user("The active game or profile changed before deployment."));
+    }
+    run_locked(ctx, approved, None).await
+}
+
 /// Runs while the caller holds the deployment lock. An update can deploy
 /// staged files before making the replacement visible in the database.
 pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeploySummary> {
@@ -172,8 +183,9 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
         let mut preserved = Vec::new();
         for mut location in locations {
             let previous = location.manifest.is_file().then(|| Manifest::load(&location.manifest)).transpose()?;
+            let mut generated_source = None;
             if family == GameFamily::RedEngine && !location.external
-                && let Some(file) = crate::cyberpunk::modlist_file(
+                && let Some((file, source)) = crate::cyberpunk::modlist_file(
                     &ctx2,
                     profile,
                     &location.input.game_root,
@@ -183,6 +195,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
                 )?
             {
                 location.input.generated.push(file);
+                generated_source = Some(source);
             }
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
@@ -198,6 +211,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             if let Some(dir) = location.manifest.parent() {
                 std::fs::create_dir_all(dir)?;
             }
+            drop(generated_source);
             manifest.save(&location.manifest)?;
             let keys = file_keys(&manifest);
             if family == GameFamily::BaldursGate3 && location.external {

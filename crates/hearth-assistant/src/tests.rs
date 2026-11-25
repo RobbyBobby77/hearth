@@ -128,6 +128,31 @@ fn user_message() -> Vec<Value> {
 
 const KEY: &str = "sk-ant-test-key-0123456789";
 
+#[tokio::test]
+async fn a_stream_without_message_stop_is_incomplete() {
+    let (server, _, _) = mount(|_, _| {
+        let body = text_stream("Partial answer", "end_turn");
+        sse_ok(body.split("event: message_stop").next().unwrap().into())
+    })
+    .await;
+    let client = Client::for_tests(KEY, &server.uri()).unwrap();
+    assert!(client.complete(DEFAULT_MODEL, "s", &user_message(), &mut |_| {}).await.is_err());
+}
+
+#[tokio::test]
+async fn truncated_tool_use_does_not_poison_the_next_request() {
+    let (server, _, _) = mount(|_, _| {
+        sse_ok(tool_stream(&[("toolu_cut", "mod_details", "{")], "sig")
+            .replace("\"stop_reason\":\"tool_use\"", "\"stop_reason\":\"max_tokens\""))
+    }).await;
+    let client = Client::for_tests(KEY, &server.uri()).unwrap();
+    let mut messages = user_message();
+    let calls = Arc::new(AtomicUsize::new(0));
+    run_turn(&client, DEFAULT_MODEL, "s", &mut messages, &mut 0, &host_ok(calls.clone()), &mut |_| {}).await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(!serde_json::to_string(&messages).unwrap().contains("toolu_cut"));
+}
+
 #[test]
 fn keys_models_and_prompt_stay_stable() {
     assert!(plausible_api_key(KEY));

@@ -2,6 +2,7 @@
   // Side panel chat. It overlays the page; it does not replace it.
 
   import { Sparkles, X } from "@lucide/svelte";
+  import { untrack } from "svelte";
   import AssistantSetup from "../lib/components/AssistantSetup.svelte";
   import { assistant, segments } from "../lib/assistant.svelte";
   import { app } from "../lib/state.svelte";
@@ -60,7 +61,8 @@
 
   $effect(() => {
     const game = app.game?.id;
-    if (assistant.open && game) void assistant.refresh();
+    app.game?.activeProfile;
+    if (assistant.open && game) untrack(() => void assistant.refresh());
   });
 
   $effect(() => {
@@ -191,7 +193,11 @@
         ></textarea>
         <div class="mt-2 flex items-center justify-between">
           <span class="text-[11px] text-mute">Enter to send</span>
-          <button class="btn btn-primary h-8" disabled={assistant.busy || assistant.pending || !draft.trim()}>Send</button>
+          {#if assistant.busy}
+            <button type="button" class="btn btn-outline h-8" onclick={() => assistant.stop()}>Stop response</button>
+          {:else}
+            <button class="btn btn-primary h-8" disabled={assistant.pending || !draft.trim()}>Send</button>
+          {/if}
         </div>
       </form>
     {/if}

@@ -11,44 +11,47 @@ pub struct SseEvent {
 
 #[derive(Debug, Default)]
 pub struct SseParser {
-    buf: String,
+    buf: Vec<u8>,
 }
 
 impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<SseEvent> {
-        self.buf.push_str(chunk);
+    pub fn push(&mut self, chunk: impl AsRef<[u8]>) -> Vec<SseEvent> {
+        self.buf.extend_from_slice(chunk.as_ref());
         let mut out = Vec::new();
-        while let Some((end, sep)) = find_blank(&self.buf) {
-            let raw = self.buf[..end].to_string();
-            self.buf.drain(..end + sep);
+        let mut consumed = 0;
+        while let Some((end, sep)) = find_blank(&self.buf[consumed..]) {
+            let end = consumed + end;
+            let raw = String::from_utf8_lossy(&self.buf[consumed..end]);
+            consumed = end + sep;
             if let Some(event) = parse_block(&raw) {
                 out.push(event);
             }
         }
+        self.buf.drain(..consumed);
         out
     }
 
     /// Flush a trailing event that arrived without a final blank line.
     pub fn finish(&mut self) -> Vec<SseEvent> {
-        if self.buf.trim().is_empty() {
-            self.buf.clear();
-            return Vec::new();
-        }
         let raw = std::mem::take(&mut self.buf);
-        parse_block(&raw).into_iter().collect()
+        parse_block(&String::from_utf8_lossy(&raw)).into_iter().collect()
     }
 }
 
-fn find_blank(buf: &str) -> Option<(usize, usize)> {
-    let crlf = buf.find("\r\n\r\n").map(|index| (index, 4));
-    let lf = buf.find("\n\n").map(|index| (index, 2));
-    match (crlf, lf) {
-        (Some(a), Some(b)) if a.0 <= b.0 => Some(a),
-        (Some(_), Some(b)) => Some(b),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
+fn find_blank(buf: &[u8]) -> Option<(usize, usize)> {
+    buf.iter().enumerate().find_map(|(index, byte)| {
+        if *byte != b'\n' {
+            return None;
+        }
+        let rest = &buf[index + 1..];
+        if rest.starts_with(b"\n") {
+            Some((index, 2))
+        } else if rest.starts_with(b"\r\n") {
+            Some((index, 3))
+        } else {
+            None
+        }
+    })
 }
 
 fn parse_block(raw: &str) -> Option<SseEvent> {
