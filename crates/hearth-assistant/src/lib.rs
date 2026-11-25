@@ -20,6 +20,14 @@ pub use turn::{
     declined_result, run_turn, tool_result_message,
 };
 
+pub fn can_dispatch(name: &str, input: &serde_json::Value, confirmed: bool) -> bool {
+    find_tool(name).is_some_and(|tool| tool.confirm == confirmed && schema::validate(tool.schema(), input).is_ok())
+}
+
+pub fn valid_confirmation(name: &str, input: &serde_json::Value) -> bool {
+    can_dispatch(name, input, true)
+}
+
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 pub struct ModelChoice {

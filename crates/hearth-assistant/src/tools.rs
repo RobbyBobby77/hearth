@@ -94,9 +94,8 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             confirm: true,
             description: "Download one Nexus Mods file and install it through Hearth, \
                 including the installer wizard when the mod has one. \
-                mod_id and file_id must come from nexus_search or nexus_mod. \
-                name and version are shown on the confirmation card. \
-                version may be an empty string. The user must confirm.",
+                Get the matching mod_id and file_id from nexus_mod. \
+                Hearth verifies the file with Nexus Mods before asking the user to confirm.",
             schema: object(
                 json!({
                     "mod_id": { "type": "integer", "minimum": 1 },
@@ -104,7 +103,7 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
                     "name": { "type": "string", "minLength": 1 },
                     "version": { "type": "string" }
                 }),
-                &["mod_id", "file_id", "name", "version"],
+                &["mod_id", "file_id"],
             ),
         },
         ToolSpec {

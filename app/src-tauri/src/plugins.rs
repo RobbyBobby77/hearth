@@ -19,7 +19,6 @@ pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
         .map(PathBuf::from)
         .ok_or_else(|| CmdError::user("LOCALAPPDATA isn't set."))?
         .join(folder);
-    std::fs::create_dir_all(&local)?;
     Ok(PluginManager::with_local_app_data(
         &active.def,
         &active.install.path,
@@ -84,19 +83,6 @@ fn views(entries: Vec<PluginEntry>) -> Vec<PluginView> {
         .collect()
 }
 
-async fn with_manager<T, F>(ctx: Ctx, f: F) -> CmdResult<T>
-where
-    F: FnOnce(&mut PluginManager) -> CmdResult<T> + Send + 'static,
-    T: Send + 'static,
-{
-    let active = ctx.active()?;
-    blocking(move || {
-        let mut pm = manager(&ctx, &active)?;
-        f(&mut pm)
-    })
-    .await
-}
-
 pub(crate) async fn with_mutation<T, F>(ctx: Ctx, f: F) -> CmdResult<T>
 where
     F: FnOnce(&mut PluginManager) -> CmdResult<T> + Send + 'static,
@@ -119,6 +105,10 @@ where
 /// Load order for the active game. Games without one return an error the assistant can explain.
 pub async fn load(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
     let active = ctx.active()?;
+    load_for(ctx, active).await
+}
+
+pub(crate) async fn load_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>> {
     if active.def.family == GameFamily::BaldursGate3 {
         return blocking(move || crate::baldurs_gate_3::load(&active)).await;
     }
@@ -126,7 +116,7 @@ pub async fn load(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
         let ctx = ctx.clone();
         return blocking(move || crate::cyberpunk::list(&ctx, &active)).await;
     }
-    with_manager(ctx, |pm| Ok(views(pm.load()?))).await
+    blocking(move || Ok(views(manager(&ctx, &active)?.load()?))).await
 }
 
 #[tauri::command]

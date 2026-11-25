@@ -6,6 +6,7 @@ use crate::error::AssistantError;
 use crate::schema::validate;
 use crate::tools::find_tool;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -72,12 +73,30 @@ pub async fn run_turn(
                 ),
             });
         }
-        let completion = client.complete(model, system, messages, on_event).await?;
-        let invalid = completion.invalid_inputs.clone();
-        messages.push(json!({
-            "role": "assistant",
-            "content": completion.content,
-        }));
+        let mut completion = client.complete(model, system, messages, on_event).await?;
+        let mut index = 0;
+        let mut kept = 0;
+        let mut invalid = Vec::new();
+        let fallback = completion.content.iter().rposition(|block| block["type"] == "fallback");
+        completion.content.retain(|block| {
+            let kind = block["type"].as_str().unwrap_or_default();
+            let abandoned = fallback.is_some_and(|boundary| index < boundary)
+                && !matches!(kind, "text" | "fallback");
+            let is_tool = kind == "tool_use";
+            let keep = !abandoned && (!is_tool || completion.stop_reason == "tool_use");
+            if keep && completion.invalid_inputs.contains(&index) {
+                invalid.push(kept);
+            }
+            kept += usize::from(keep);
+            index += 1;
+            keep
+        });
+        if completion.stop_reason == "tool_use" {
+            validate_tool_ids(&completion.content)?;
+        }
+        if completion.stop_reason != "tool_use" && !completion.content.is_empty() {
+            messages.push(json!({ "role": "assistant", "content": completion.content }));
+        }
         match completion.stop_reason.as_str() {
             "end_turn" => {
                 return Ok(RunOutcome::Finished {
@@ -91,7 +110,7 @@ pub async fn run_turn(
                     notice: Some("I can't help with that one.".into()),
                 });
             }
-            "max_tokens" => {
+            "max_tokens" | "model_context_window_exceeded" => {
                 return Ok(RunOutcome::Finished {
                     stop: StopKind::MaxTokens,
                     notice: Some("That answer was cut off. Ask me to continue.".into()),
@@ -102,12 +121,7 @@ pub async fn run_turn(
             }
             "tool_use" => {
                 let slots = execute_tools(&completion.content, &invalid, host).await;
-                if slots.is_empty() {
-                    return Ok(RunOutcome::Finished {
-                        stop: StopKind::EndTurn,
-                        notice: None,
-                    });
-                }
+                messages.push(json!({ "role": "assistant", "content": completion.content }));
                 *tool_rounds += 1;
                 if slots.iter().any(|slot| slot.result.is_none()) {
                     return Ok(RunOutcome::NeedsConfirm { slots });
@@ -135,6 +149,21 @@ pub async fn run_turn(
             }
         }
     }
+}
+
+fn validate_tool_ids(content: &[Value]) -> Result<(), AssistantError> {
+    let mut ids = HashSet::new();
+    for block in content.iter().filter(|block| block["type"] == "tool_use") {
+        let id = block["id"].as_str().filter(|id| !id.is_empty())
+            .ok_or(AssistantError::Incomplete)?;
+        if !ids.insert(id) {
+            return Err(AssistantError::Incomplete);
+        }
+    }
+    if ids.is_empty() || ids.len() > 32 {
+        return Err(AssistantError::Incomplete);
+    }
+    Ok(())
 }
 
 pub fn declined_result(tool_use_id: impl Into<String>) -> ToolResult {
@@ -192,8 +221,8 @@ async fn execute_tools(
             slots.push(done(id, name, input, "That tool is not available.", true));
             continue;
         };
-        if let Err(problem) = validate(spec.schema(), &input) {
-            tracing::debug!(tool = %name, %problem, "tool input rejected");
+        if validate(spec.schema(), &input).is_err() {
+            tracing::debug!(tool = %name, "tool input rejected");
             slots.push(done(
                 id,
                 name,

@@ -56,21 +56,8 @@ struct BuiltReport {
     files: Vec<(String, String)>,
 }
 
-fn is_secret_setting(key: &str) -> bool {
-    let key = key.to_ascii_lowercase().replace('-', "_");
-    [
-        "api_key",
-        "apikey",
-        "token",
-        "secret",
-        "password",
-        "credential",
-        "keyring",
-        "authorization",
-        "bearer",
-    ]
-    .iter()
-    .any(|marker| key.contains(marker))
+fn report_setting(key: &str) -> bool {
+    matches!(key, "active_game" | "assistant.model")
 }
 
 fn build_report(facts: &ReportFacts, identity: &Identity) -> BuiltReport {
@@ -89,11 +76,11 @@ fn build_report(facts: &ReportFacts, identity: &Identity) -> BuiltReport {
         ),
         (
             "deploy.json".to_string(),
-            redact(&deploy_text(&facts.deploy), identity),
+            deploy_text(&facts.deploy, identity),
         ),
         (
             "settings.json".to_string(),
-            redact(&settings_text(&facts.settings), identity),
+            settings_text(&facts.settings, identity),
         ),
     ];
     if facts.logs.is_empty() {
@@ -130,14 +117,9 @@ fn report_items(facts: &ReportFacts, files: &[(String, String)]) -> Vec<ReportIt
     let kept = facts
         .settings
         .iter()
-        .filter(|(key, _)| !is_secret_setting(key))
+        .filter(|(key, _)| report_setting(key))
         .count();
-    let dropped = facts.settings.len() - kept;
-    let settings_summary = if dropped == 0 {
-        format!("{kept} settings.")
-    } else {
-        format!("{kept} settings. {dropped} secret entries left out.")
-    };
+    let settings_summary = format!("{kept} diagnostic settings.");
     let mut items = vec![
         ReportItem {
             name: "system.txt".into(),
@@ -238,22 +220,28 @@ fn health_text(issues: &[ReportIssue]) -> String {
     out
 }
 
-fn deploy_text(deploy: &Option<DeploySummary>) -> String {
+fn deploy_text(deploy: &Option<DeploySummary>, identity: &Identity) -> String {
     match deploy {
-        Some(summary) => serde_json::to_string_pretty(summary).unwrap_or_else(|_| "{}".into()),
+        Some(summary) => {
+            let mut summary = summary.clone();
+            for path in &mut summary.preserved {
+                *path = redact(path, identity);
+            }
+            serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "{}".into())
+        }
         None => "{\n  \"note\": \"No deployment has run in this session.\"\n}\n".into(),
     }
 }
 
-fn settings_text(settings: &[(String, String)]) -> String {
+fn settings_text(settings: &[(String, String)], identity: &Identity) -> String {
     let mut map = serde_json::Map::new();
     for (key, value) in settings {
-        if is_secret_setting(key) {
+        if !report_setting(key) {
             continue;
         }
-        let parsed = serde_json::from_str::<serde_json::Value>(value)
-            .unwrap_or_else(|_| serde_json::Value::String(value.clone()));
-        map.insert(key.clone(), parsed);
+        if let Ok(value) = serde_json::from_str::<String>(value) {
+            map.insert(key.clone(), serde_json::Value::String(redact(&value, identity)));
+        }
     }
     serde_json::to_string_pretty(&map).unwrap_or_else(|_| "{}".into())
 }
@@ -325,11 +313,11 @@ fn read_logs(dir: &Path) -> Vec<(String, String)> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if skipped_name(&name) {
+        if !is_hearth_log(&name) {
             continue;
         }
         let modified = entry
@@ -340,12 +328,13 @@ fn read_logs(dir: &Path) -> Vec<(String, String)> {
     }
     found.sort_by_key(|row| std::cmp::Reverse(row.0));
     let mut remaining = LOG_LINES;
+    let mut remaining_bytes = LOG_BYTE_CAP;
     let mut chunks = Vec::new();
     for (_, path, name) in found {
-        if remaining == 0 {
+        if remaining == 0 || remaining_bytes == 0 {
             break;
         }
-        let Ok(text) = read_capped(&path, LOG_BYTE_CAP) else {
+        let Ok(text) = read_capped(&path, remaining_bytes) else {
             continue;
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -355,33 +344,31 @@ fn read_logs(dir: &Path) -> Vec<(String, String)> {
         }
         let body = lines[lines.len() - take..].join("\n");
         remaining -= take;
+        remaining_bytes = remaining_bytes.saturating_sub(body.len() as u64);
         chunks.push((name, body));
     }
     chunks.reverse();
     chunks
 }
 
-fn skipped_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower == "downloads.json"
-        || lower.ends_with(".db")
-        || lower.ends_with(".db-wal")
-        || lower.ends_with(".db-shm")
+pub(crate) fn is_hearth_log(name: &str) -> bool {
+    name == "hearth.log" || name.strip_prefix("hearth.log.").is_some_and(|date| {
+        let format = time::macros::format_description!("[year]-[month]-[day]");
+        time::Date::parse(date, format).is_ok()
+    })
 }
 
-fn read_capped(path: &Path, cap: u64) -> std::io::Result<String> {
+pub(crate) fn read_capped(path: &Path, cap: u64) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     if len > cap {
-        file.seek(SeekFrom::End(-(cap as i64)))?;
+        file.seek(SeekFrom::Start(len - cap))?;
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.take(cap).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    if len > cap
-        && let Some(index) = text.find('\n')
-    {
-        return Ok(text[index + 1..].to_string());
+    if len > cap {
+        return Ok(text.split_once('\n').map_or_else(String::new, |(_, tail)| tail.to_string()));
     }
     Ok(text)
 }
@@ -424,13 +411,12 @@ fn desktop_dir() -> String {
 async fn prepare(ctx: Ctx, issues: Vec<IssueView>) -> CmdResult<BuiltReport> {
     blocking(move || {
         let facts = collect(&ctx, issues)?;
-        Ok(build_report(&facts, &Identity::from_env()))
+        Ok(build_report(&facts, &Identity::with_credentials()))
     })
     .await
 }
 
-fn write_zip(path: &Path, files: &[(String, String)]) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+fn write_zip(file: &mut std::fs::File, files: &[(String, String)]) -> Result<(), String> {
     let mut zip = zip::ZipWriter::new(file);
     for (name, contents) in files {
         let opts = zip::write::SimpleFileOptions::default()
@@ -471,18 +457,10 @@ fn write_report(directory: &str, files: &[(String, String)]) -> CmdResult<Report
         return Err(CmdError::user("Choose a folder to save the report in."));
     }
     let path = unique_zip(&dir);
-    let partial = dir.join(format!(
-        ".{}.partial",
-        path.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    if let Err(e) = write_zip(&partial, files) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(CmdError::user(format!("Couldn't write the report: {e}")));
-    }
-    if let Err(e) = std::fs::rename(&partial, &path) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(CmdError::user(format!("Couldn't write the report: {e}")));
-    }
+    let mut partial = tempfile::NamedTempFile::new_in(&dir)?;
+    write_zip(partial.as_file_mut(), files)
+        .map_err(|e| CmdError::user(format!("Couldn't write the report: {e}")))?;
+    partial.persist_noclobber(&path).map_err(|error| error.error)?;
     Ok(ReportSaved {
         path: path.display().to_string(),
         directory: dir.display().to_string(),
@@ -537,6 +515,7 @@ mod tests {
         Identity {
             user_name: "Casey Quinn".into(),
             profile_path: r"C:\Users\Casey Quinn".into(),
+            personal_paths: Vec::new(),
             computer_name: "RYZEN-BOX".into(),
             secrets: vec!["Hearth-E2E-keyring-9f3c2a".into()],
         }
@@ -614,7 +593,8 @@ mod tests {
         assert!(blob.contains("SkyUI 5.2 (nexus 12604 file 35407) enabled"));
         assert!(blob.contains("SkyUI needs SKSE"));
         assert!(blob.contains("active_game"));
-        assert!(blob.contains("Dovahkiin"));
+        assert!(!blob.contains("Dovahkiin"));
+        assert!(!blob.contains("nexus.user"));
         assert!(!blob.contains("SHOULD-NOT-APPEAR-IN-REPORT"));
         assert!(!blob.contains("nexus.api_key"));
         assert!(!blob.contains("Casey Quinn"));

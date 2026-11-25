@@ -7,7 +7,7 @@
   {#if app.report}
     <div class="p-5">
       <h2 class="font-display text-[16px] font-semibold">Report a problem</h2>
-      <p class="mt-2 text-dim">Nothing personal is included: your Windows user name, folders and keys are removed.</p>
+      <p class="mt-2 text-dim">Hearth redacts known personal details and keys. Review the text before sharing the report.</p>
       <ul class="mt-4 flex flex-col gap-2">
         {#each app.report.items as item (item.name)}
           <li class="flex flex-col gap-0.5 text-[13px]">

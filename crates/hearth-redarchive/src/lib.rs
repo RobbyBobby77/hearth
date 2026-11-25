@@ -17,6 +17,7 @@
 //! <https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/load_order.archive.ts>
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const HEADER_LEN: usize = 40;
@@ -37,43 +38,63 @@ pub enum ArchiveError {
 
 /// NameHash64 values in file-table order. Duplicate hashes are kept.
 pub fn read_hashes(bytes: &[u8]) -> Result<Vec<u64>, ArchiveError> {
-    if bytes.len() < HEADER_LEN + 4 {
-        return Err(ArchiveError::Truncated);
-    }
-    if &bytes[..4] != b"RDAR" {
+    read_index(Cursor::new(bytes), bytes.len() as u64, MAX_FILES as usize)
+}
+
+fn read_index(mut reader: impl Read + Seek, len: u64, limit: usize) -> Result<Vec<u64>, ArchiveError> {
+    let mut header = [0; HEADER_LEN + 4];
+    read_exact(&mut reader, &mut header)?;
+    if &header[..4] != b"RDAR" {
         return Err(ArchiveError::Invalid);
     }
-    let version = read_u32(bytes, 4)?;
+    let version = read_u32(&header, 4)?;
     if version == 0 || version > MAX_VERSION {
         return Err(ArchiveError::Invalid);
     }
-    let index_pos = usize::try_from(read_u64(bytes, 8)?).map_err(|_| ArchiveError::Truncated)?;
-    let index_size = usize::try_from(read_u32(bytes, 16)?).map_err(|_| ArchiveError::Truncated)?;
+    let index_pos = read_u64(&header, 8)?;
+    let index_size = u64::from(read_u32(&header, 16)?);
     let Some(index_end) = index_pos.checked_add(index_size) else {
         return Err(ArchiveError::Truncated);
     };
-    if index_size < INDEX_PREAMBLE || index_end > bytes.len() {
+    let data_start = header.len() as u64 + u64::from(read_u32(&header, HEADER_LEN)?);
+    if index_pos < data_start || index_size < INDEX_PREAMBLE as u64 || index_end > len {
         return Err(ArchiveError::Truncated);
     }
-    let index = &bytes[index_pos..index_end];
-    let file_count = read_u32(index, 16)?;
-    if file_count > MAX_FILES {
+    reader.seek(SeekFrom::Start(index_pos))?;
+    let mut preamble = [0; INDEX_PREAMBLE];
+    read_exact(&mut reader, &mut preamble)?;
+    let file_count = read_u32(&preamble, 16)?;
+    if file_count > MAX_FILES || file_count as usize > limit {
         return Err(ArchiveError::Truncated);
     }
     let table = INDEX_PREAMBLE + (file_count as usize) * ENTRY_LEN;
-    if table > index.len() {
+    if table as u64 > index_size {
         return Err(ArchiveError::Truncated);
     }
     let mut hashes = Vec::with_capacity(file_count as usize);
-    for index_in_table in 0..file_count as usize {
-        let start = INDEX_PREAMBLE + index_in_table * ENTRY_LEN;
-        hashes.push(read_u64(index, start)?);
+    let mut entry = [0; ENTRY_LEN];
+    for _ in 0..file_count {
+        read_exact(&mut reader, &mut entry)?;
+        hashes.push(read_u64(&entry, 0)?);
     }
     Ok(hashes)
 }
 
 pub fn read_archive(path: &Path) -> Result<Vec<u64>, ArchiveError> {
-    read_hashes(&std::fs::read(path)?)
+    read_archive_limited(path, MAX_FILES as usize)
+}
+
+pub fn read_archive_limited(path: &Path, limit: usize) -> Result<Vec<u64>, ArchiveError> {
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    read_index(std::io::BufReader::new(file), len, limit)
+}
+
+fn read_exact(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), ArchiveError> {
+    reader.read_exact(bytes).map_err(|error| match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => ArchiveError::Truncated,
+        _ => ArchiveError::Io(error),
+    })
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Result<u32, ArchiveError> {
@@ -154,11 +175,23 @@ pub fn resolve_order(explicit: Option<&[String]>, present: &[String]) -> Vec<Str
         .cloned()
         .collect();
     unlisted.sort();
-    let mut order = listed;
-    for name in unlisted {
-        let slot = slot_for(&order, &name);
-        order.insert(slot, name);
+    if listed.is_empty() {
+        return unlisted;
     }
+    let positions: BTreeMap<_, _> = listed.iter().enumerate().map(|(index, name)| (name, index)).collect();
+    let first = positions.first_key_value().map(|(_, index)| *index).unwrap_or(0);
+    let mut insertions = vec![Vec::new(); listed.len() + 1];
+    for name in unlisted {
+        let index = positions.range::<String, _>(..&name).next_back().map_or(first, |(_, index)| index + 1);
+        insertions[index].push(name);
+    }
+    let mut order = Vec::with_capacity(present.len());
+    let mut insertions = insertions.into_iter();
+    for name in listed {
+        order.extend(insertions.next().into_iter().flatten());
+        order.push(name);
+    }
+    order.extend(insertions.flatten());
     order
 }
 
@@ -179,7 +212,7 @@ pub fn modlist_text(names: &[String]) -> Option<String> {
 }
 
 pub fn parse_modlist(text: &str) -> Vec<String> {
-    text.lines()
+    text.trim_start_matches('\u{feff}').lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(str::to_string)

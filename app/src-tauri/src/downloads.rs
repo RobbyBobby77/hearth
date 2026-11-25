@@ -36,12 +36,15 @@ pub struct DlMeta {
     pub collection: Option<CollectionTag>,
     /// Install as soon as it finishes (single downloads; collections drive their own installs).
     pub auto_install: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_profile: Option<hearth_core::ProfileId>,
     #[serde(default)]
     pub mod_update: bool,
 }
 
 pub enum DownloadPurpose {
     Install,
+    InstallFor(GameId, hearth_core::ProfileId),
     Collection(CollectionTag),
     Update(GameId),
 }
@@ -368,12 +371,12 @@ async fn after_complete(ctx: Ctx, rec: Record) {
     if !meta.auto_install {
         return;
     }
-    let active = ctx.active_game_id().ok().flatten();
-    if active.as_ref() != Some(&meta.game) {
-        ctx.toast("info", format!("Downloaded {}", rec.name), Some("Switch to its game to install it.".into()));
+    let Ok(active) = ctx.active() else { return };
+    if active.def.id != meta.game || meta.install_profile.is_some_and(|profile| active.profile != profile) {
+        ctx.toast("info", format!("Downloaded {}", rec.name), Some("Open Downloads to install it in the intended game and profile.".into()));
         return;
     }
-    match install_record(&ctx, rec.id, Unattended::No).await {
+    match install_record_for(&ctx, active, rec.id, Unattended::No).await {
         Ok(outcome) => ctx.emit("install-outcome", outcome),
         Err(e) => ctx.toast("error", format!("Couldn't install {}", rec.name), Some(e.to_string())),
     }
@@ -400,6 +403,10 @@ pub fn install_meta(meta: &DlMeta, fallback_name: &str, download: u64) -> Instal
 /// Installs a completed download.
 pub async fn install_record(ctx: &Ctx, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
     let active = ctx.active()?;
+    install_record_for(ctx, active, id, unattended).await
+}
+
+async fn install_record_for(ctx: &Ctx, active: ActiveGame, id: u64, unattended: Unattended) -> CmdResult<crate::dto::InstallOutcome> {
     let (path, meta) = archive_for_install(ctx, &active, id)?;
     crate::install::install_for(ctx.clone(), active, path, meta, unattended).await
 }
@@ -482,7 +489,7 @@ pub async fn start_nexus_file(
     purpose: DownloadPurpose,
 ) -> CmdResult<u64> {
     let game = match &purpose {
-        DownloadPurpose::Update(game) => ctx.game_def(game)?,
+        DownloadPurpose::Update(game) | DownloadPurpose::InstallFor(game, _) => ctx.game_def(game)?,
         _ => ctx.games.iter()
             .find(|g| g.nexus_domain.eq_ignore_ascii_case(domain))
             .ok_or_else(|| CmdError::user(format!("Hearth doesn't support the game \"{domain}\" yet.")))?
@@ -512,7 +519,11 @@ pub async fn start_nexus_file(
         mod_name: info.as_ref().map(|i| i.name.clone()),
         version: file.as_ref().and_then(|f| f.version.clone()).or_else(|| info.as_ref().and_then(|i| i.version.clone())),
         author: info.as_ref().and_then(|i| i.author.clone()),
-        auto_install: matches!(purpose, DownloadPurpose::Install),
+        auto_install: matches!(purpose, DownloadPurpose::Install | DownloadPurpose::InstallFor(..)),
+        install_profile: match &purpose {
+            DownloadPurpose::InstallFor(_, profile) => Some(*profile),
+            _ => None,
+        },
         mod_update: matches!(purpose, DownloadPurpose::Update(_)),
         collection: match purpose {
             DownloadPurpose::Collection(tag) => Some(tag),
@@ -714,6 +725,7 @@ mod tests {
                     author: None,
                     collection: session.map(|session| CollectionTag { session: session.into(), key: "item".into() }),
                     auto_install: false,
+                    install_profile: None,
                     mod_update: false,
                 }),
                 installed: false,
