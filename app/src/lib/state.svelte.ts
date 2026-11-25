@@ -234,7 +234,7 @@ class App {
 
   /** Builds a redacted preview. Saving happens from the dialog that shows it. */
   async openReport() {
-    if (this.report || this.reportBusy) return;
+    if (this.report || this.reportBusy || this.reportSaving) return;
     this.reportBusy = true;
     try {
       const preview = await this.guard("Couldn't prepare the report", () => api.reportPreview());
@@ -252,18 +252,19 @@ class App {
       let directory = preview.defaultDirectory;
       if (isTauri) {
         const { open } = await import("@tauri-apps/plugin-dialog");
-        const picked = await open({
+        const picked = await this.guard("Couldn't choose the report folder", () => open({
           directory: true,
           title: "Save problem report",
           defaultPath: preview.defaultDirectory || undefined,
-        });
+        }));
         if (typeof picked !== "string") return;
         directory = picked;
       }
+      if (this.report !== preview) return;
       const saved = await this.guard("Couldn't save the report", () => api.reportSave(directory));
       if (saved) {
         this.report = null;
-        this.toast("ok", "Report saved", "The folder with your report is open.");
+        this.toast("ok", "Report saved", saved.path);
       }
     } finally {
       this.reportSaving = false;

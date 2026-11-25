@@ -412,6 +412,7 @@ export const api = {
   assistantLoad: () => call<AssistantChat>("assistant_load"),
   assistantNewChat: () => call<AssistantChat>("assistant_new_chat"),
   assistantSend: (text: string) => call<AssistantChat>("assistant_send", { text }),
+  assistantStop: () => call<void>("assistant_stop"),
   assistantDecide: (toolUseId: string, approve: boolean) =>
     call<AssistantChat>("assistant_decide", { toolUseId, approve }),
 };

@@ -71,11 +71,11 @@ class Assistant {
   highlightMod = $state<number | null>(null);
   /** Bumped so a slow reload can't overwrite a send that started later. */
   #epoch = 0;
+  #refreshAfterTurn = false;
 
   setOpen(open: boolean) {
     this.open = open;
     app.assistantOpen = open;
-    if (open) void this.refresh();
   }
 
   toggle() {
@@ -94,6 +94,10 @@ class Assistant {
   }
 
   async refresh() {
+    if (this.busy) {
+      this.#refreshAfterTurn = true;
+      return;
+    }
     const epoch = ++this.#epoch;
     try {
       const status = await api.assistantStatus();
@@ -160,13 +164,13 @@ class Assistant {
     this.draftText = "";
     this.draftThinking = "";
     this.draftTool = null;
-    this.transcript = [...this.transcript, { kind: "user", text: trimmed }];
-    const unlisten = await listen<{ kind: string; text: string }>("assistant-delta", (delta) => {
-      if (delta.kind === "text") this.draftText += delta.text;
-      else if (delta.kind === "thinking") this.draftThinking += delta.text;
-      else if (delta.kind === "tool") this.draftTool = delta.text;
-    });
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<{ kind: string; text: string }>("assistant-delta", (delta) => {
+        if (delta.kind === "text") this.draftText += delta.text;
+        else if (delta.kind === "thinking") this.draftThinking += delta.text;
+        else if (delta.kind === "tool") this.draftTool = delta.text;
+      });
       const chat = await api.assistantSend(trimmed);
       if (epoch === this.#epoch) this.applyChat(chat);
     } catch (e) {
@@ -179,12 +183,14 @@ class Assistant {
         /* the optimistic line stays if the reload also fails */
       }
     } finally {
-      unlisten();
-      if (epoch === this.#epoch) {
-        this.draftText = "";
-        this.draftThinking = "";
-        this.draftTool = null;
-        this.busy = false;
+      unlisten?.();
+      this.draftText = "";
+      this.draftThinking = "";
+      this.draftTool = null;
+      this.busy = false;
+      if (this.#refreshAfterTurn) {
+        this.#refreshAfterTurn = false;
+        void this.refresh();
       }
     }
   }
@@ -197,24 +203,35 @@ class Assistant {
     this.draftText = "";
     this.draftThinking = "";
     this.draftTool = null;
-    const unlisten = await listen<{ kind: string; text: string }>("assistant-delta", (delta) => {
-      if (delta.kind === "text") this.draftText += delta.text;
-      else if (delta.kind === "thinking") this.draftThinking += delta.text;
-      else if (delta.kind === "tool") this.draftTool = delta.text;
-    });
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<{ kind: string; text: string }>("assistant-delta", (delta) => {
+        if (delta.kind === "text") this.draftText += delta.text;
+        else if (delta.kind === "thinking") this.draftThinking += delta.text;
+        else if (delta.kind === "tool") this.draftTool = delta.text;
+      });
       const chat = await api.assistantDecide(toolUseId, approve);
       if (epoch === this.#epoch) this.applyChat(chat);
     } catch (e) {
       if (epoch === this.#epoch) this.error = errorText(e);
     } finally {
-      unlisten();
-      if (epoch === this.#epoch) {
-        this.draftText = "";
-        this.draftThinking = "";
-        this.draftTool = null;
-        this.busy = false;
+      unlisten?.();
+      this.draftText = "";
+      this.draftThinking = "";
+      this.draftTool = null;
+      this.busy = false;
+      if (this.#refreshAfterTurn) {
+        this.#refreshAfterTurn = false;
+        void this.refresh();
       }
+    }
+  }
+
+  async stop() {
+    try {
+      await api.assistantStop();
+    } catch (e) {
+      this.error = errorText(e);
     }
   }
 

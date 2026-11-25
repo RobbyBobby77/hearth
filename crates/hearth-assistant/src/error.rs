@@ -12,6 +12,7 @@ pub enum AssistantError {
     },
     Overloaded,
     Network,
+    Incomplete,
     /// The server rejected the request. The status is for logs, not the UI.
     Rejected {
         status: u16,
@@ -31,6 +32,7 @@ impl AssistantError {
                 "Anthropic is having trouble right now. Try again in a little while.".into()
             }
             Self::Network => "Can't reach Anthropic. Check your internet connection.".into(),
+            Self::Incomplete => "Claude's response ended before it was complete. Try again.".into(),
             Self::Rejected { .. } => "Something went wrong while asking Claude. Try again.".into(),
         }
     }

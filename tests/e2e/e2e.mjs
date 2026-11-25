@@ -275,8 +275,8 @@ await page.getByRole("button", { name: "Report a problem" }).click();
 const reportDialog = page.getByRole("dialog", { name: "Report a problem" });
 await reportDialog.waitFor();
 check(
-  await page.getByText("Nothing personal is included: your Windows user name, folders and keys are removed.").isVisible(),
-  "report preview says personal details are removed",
+  await page.getByText("Hearth redacts known personal details and keys. Review the text before sharing the report.").isVisible(),
+  "report preview asks the user to review the redacted text",
 );
 check(await hearth(() => window.__hearth.modalOpen === true), "report preview hides the native browser");
 check(await reportDialog.getByRole("button", { name: "Save report" }).isVisible(), "report preview can save");

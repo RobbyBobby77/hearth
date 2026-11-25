@@ -76,7 +76,7 @@ try {
       ...ask.transcript,
       {
         kind: "confirm",
-        text: "Install Better Armor 1.2 from Nexus?",
+        text: "Install Better Armor 1.2 from Nexus Mods?",
         name: "install_nexus_file",
         toolUseId: "tool_install",
         button: "Install",

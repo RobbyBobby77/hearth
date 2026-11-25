@@ -199,6 +199,7 @@ pub fn run() {
             assistant::assistant_load,
             assistant::assistant_new_chat,
             assistant::assistant_send,
+            assistant::assistant_stop,
             assistant::assistant_decide,
             report::report_preview,
             report::report_save,

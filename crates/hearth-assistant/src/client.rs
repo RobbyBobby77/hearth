@@ -15,6 +15,9 @@ use std::time::Duration;
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 pub const ANTHROPIC_BETA: &str = "server-side-fallback-2026-07-01";
 pub const DEFAULT_API_ORIGIN: &str = "https://api.anthropic.com";
+const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CONTENT_BLOCKS: usize = 512;
+const MAX_RETRY_WAIT: u64 = 60;
 
 #[derive(Debug, Clone, Default)]
 pub struct Usage {
@@ -133,10 +136,10 @@ impl Client {
                     tokio::time::sleep(wait).await;
                 }
                 Err(AssistantError::RateLimited { retry_after_secs })
-                    if !emitted && !retried_limit =>
+                    if !emitted && !retried_limit && retry_after_secs <= MAX_RETRY_WAIT =>
                 {
                     retried_limit = true;
-                    tokio::time::sleep(Duration::from_secs(retry_after_secs.min(60))).await;
+                    tokio::time::sleep(Duration::from_secs(retry_after_secs)).await;
                 }
                 other => {
                     if let Ok(done) = &other {
@@ -156,27 +159,27 @@ impl Client {
         on_event: &mut (dyn FnMut(StreamPiece) + Send),
     ) -> Result<Completion, AssistantError> {
         let url = messages_url(&self.base);
-        tracing::debug!(%url, "anthropic messages");
-        let response = self
+        let mut key = HeaderValue::from_str(&self.api_key).map_err(|_| AssistantError::Unauthorized)?;
+        key.set_sensitive(true);
+        let mut request = self
             .http
             .post(&url)
-            .header("x-api-key", &self.api_key)
+            .header("x-api-key", key)
             .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("anthropic-beta", ANTHROPIC_BETA)
             .header("content-type", "application/json")
             .header("accept", "text/event-stream")
-            .json(&request_body(model, system, messages))
+            .json(&request_body(model, system, messages));
+        if server_fallback(model) {
+            request = request.header("anthropic-beta", ANTHROPIC_BETA);
+        }
+        let response = request
             .send()
             .await
-            .map_err(|err| {
-                tracing::debug!(error = %err, "anthropic connection failed");
-                AssistantError::Network
-            })?;
+            .map_err(|_| AssistantError::Network)?;
 
         let status = response.status();
         if !status.is_success() {
             let retry_after_secs = retry_after(response.headers());
-            let _ = response.bytes().await;
             if status.as_u16() == 401 {
                 return Err(AssistantError::Unauthorized);
             }
@@ -196,11 +199,18 @@ impl Client {
         let mut parser = SseParser::default();
         let mut assembler = Assembler::default();
         let mut stream = response.bytes_stream();
+        let mut received = 0usize;
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| AssistantError::Network)?;
-            let text = String::from_utf8_lossy(&chunk);
-            for event in parser.push(&text) {
+            received = received.saturating_add(chunk.len());
+            if received > MAX_STREAM_BYTES {
+                return Err(AssistantError::Incomplete);
+            }
+            for event in parser.push(&chunk) {
                 assembler.push(&event.data, on_event)?;
+                if assembler.stopped {
+                    return assembler.finish();
+                }
             }
         }
         for event in parser.finish() {
@@ -219,7 +229,7 @@ pub fn messages_url(base: &str) -> String {
 
 pub fn request_body(model: &str, system: &str, messages: &[Value]) -> Value {
     let tools: Vec<Value> = tools().iter().map(crate::tools::ToolSpec::to_api).collect();
-    json!({
+    let mut body = json!({
         "model": model,
         "max_tokens": 64000,
         "stream": true,
@@ -229,8 +239,15 @@ pub fn request_body(model: &str, system: &str, messages: &[Value]) -> Value {
         "thinking": { "type": "adaptive", "display": "summarized" },
         "output_config": { "effort": "medium" },
         "cache_control": { "type": "ephemeral" },
-        "fallbacks": "default",
-    })
+    });
+    if server_fallback(model) {
+        body["fallbacks"] = json!("default");
+    }
+    body
+}
+
+fn server_fallback(model: &str) -> bool {
+    matches!(model, "claude-opus-5-5" | "claude-sonnet-5-5")
 }
 
 #[derive(Debug, Clone)]
@@ -250,7 +267,8 @@ struct Assembler {
     blocks: Vec<Block>,
     stop_reason: String,
     usage: Usage,
-    failed: Option<AssistantError>,
+    stopped: bool,
+    open: Option<usize>,
 }
 
 impl Assembler {
@@ -259,19 +277,12 @@ impl Assembler {
         data: &str,
         on_event: &mut dyn FnMut(StreamPiece),
     ) -> Result<(), AssistantError> {
-        if self.failed.is_some() {
-            return Ok(());
-        }
-        let value: Value = match serde_json::from_str(data) {
-            Ok(value) => value,
-            Err(_) => return Ok(()),
-        };
+        let value: Value = serde_json::from_str(data).map_err(|_| AssistantError::Incomplete)?;
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
-            "ping" | "message_stop" => {}
-            "error" => {
-                self.failed = Some(map_stream_error(&value));
-            }
+            "ping" => {}
+            "message_stop" => self.stopped = true,
+            "error" => return Err(map_stream_error(&value)),
             "message_start" => {
                 if let Some(usage) = value.get("message").and_then(|m| m.get("usage")) {
                     absorb_usage(&mut self.usage, usage);
@@ -286,26 +297,24 @@ impl Assembler {
                 }
             }
             "content_block_start" => {
-                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let obj = match value.get("content_block").and_then(Value::as_object) {
-                    Some(obj) => obj.clone(),
-                    None => Map::new(),
-                };
-                while self.blocks.len() <= index {
-                    self.blocks.push(Block {
-                        obj: Map::new(),
-                        json_buf: String::new(),
-                        invalid_input: false,
-                    });
+                let index = block_index(&value)?;
+                if self.open.is_some() || index != self.blocks.len() || index >= MAX_CONTENT_BLOCKS {
+                    return Err(AssistantError::Incomplete);
                 }
-                self.blocks[index] = Block {
+                let obj = value.get("content_block").and_then(Value::as_object)
+                    .ok_or(AssistantError::Incomplete)?.clone();
+                self.blocks.push(Block {
                     obj,
                     json_buf: String::new(),
                     invalid_input: false,
-                };
+                });
+                self.open = Some(index);
             }
             "content_block_delta" => {
-                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let index = block_index(&value)?;
+                if self.open != Some(index) {
+                    return Err(AssistantError::Incomplete);
+                }
                 if let Some(block) = self.blocks.get_mut(index)
                     && let Some(delta) = value.get("delta")
                 {
@@ -313,7 +322,10 @@ impl Assembler {
                 }
             }
             "content_block_stop" => {
-                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let index = block_index(&value)?;
+                if self.open.take() != Some(index) {
+                    return Err(AssistantError::Incomplete);
+                }
                 if let Some(block) = self.blocks.get_mut(index) {
                     finish_input(block);
                 }
@@ -324,8 +336,8 @@ impl Assembler {
     }
 
     fn finish(mut self) -> Result<Completion, AssistantError> {
-        if let Some(err) = self.failed {
-            return Err(err);
+        if !self.stopped || self.stop_reason.is_empty() || self.open.is_some() {
+            return Err(AssistantError::Incomplete);
         }
         for block in &mut self.blocks {
             finish_input(block);
@@ -344,15 +356,17 @@ impl Assembler {
             .collect();
         Ok(Completion {
             content,
-            stop_reason: if self.stop_reason.is_empty() {
-                "end_turn".into()
-            } else {
-                self.stop_reason
-            },
+            stop_reason: self.stop_reason,
             usage: self.usage,
             invalid_inputs,
         })
     }
+}
+
+fn block_index(value: &Value) -> Result<usize, AssistantError> {
+    value.get("index").and_then(Value::as_u64)
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or(AssistantError::Incomplete)
 }
 
 fn apply_delta(block: &mut Block, delta: &Value, on_event: &mut dyn FnMut(StreamPiece)) {
@@ -461,7 +475,6 @@ fn map_stream_error(value: &Value) -> AssistantError {
         .pointer("/error/type")
         .and_then(Value::as_str)
         .unwrap_or("");
-    tracing::debug!(error_type = kind, "anthropic stream error");
     match kind {
         "authentication_error" => AssistantError::Unauthorized,
         "rate_limit_error" => AssistantError::RateLimited {
@@ -482,7 +495,8 @@ fn retry_after(headers: &HeaderMap) -> u64 {
     }
     if let Ok(when) = httpdate::parse_http_date(raw) {
         let now = std::time::SystemTime::now();
-        return when.duration_since(now).map(|d| d.as_secs()).unwrap_or(0);
+        return when.duration_since(now)
+            .map(|d| d.as_secs() + u64::from(d.subsec_nanos() != 0)).unwrap_or(0);
     }
     1
 }
