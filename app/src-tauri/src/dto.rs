@@ -1,7 +1,7 @@
 //! Data sent to the UI. Mirrors `app/src/lib/api.ts` exactly (camelCase JSON);
 //! change both together.
 
-use hearth_core::{DeployTarget, GameFamily, GameStore};
+use hearth_core::{DeployTarget, GameFamily, GameStore, GameSupport};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +25,7 @@ pub struct GameView {
     pub name: String,
     pub nexus_domain: String,
     pub family: GameFamily,
+    pub support: GameSupport,
     pub managed: bool,
     pub path: Option<String>,
     pub store: Option<GameStore>,
@@ -96,6 +97,21 @@ pub struct ModView {
     pub size_bytes: u64,
     pub overwrites: u64,
     pub overwritten_by: u64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveModsResult {
+    pub removed: Vec<i64>,
+    pub failures: Vec<RemoveModFailure>,
+    pub deployment: Option<DeploySummary>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveModFailure {
+    pub mod_id: i64,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

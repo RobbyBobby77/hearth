@@ -21,6 +21,7 @@ import {
   type ModView,
   type PluginView,
   type ProgressEvent,
+  type RemoveModsResult,
 } from "./api";
 
 export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
@@ -64,6 +65,8 @@ class App {
   launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
+  /** Mods "Restore" would turn back on after "Disable all", or null. */
+  restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
   healthOpen = $state(false);
   /** Set while a collection install waits for a click in the embedded browser. */
@@ -107,6 +110,7 @@ class App {
   #toastSeq = 0;
   #deployTimer: ReturnType<typeof setTimeout> | undefined;
   #deployment: Promise<boolean> | null = null;
+  #removal: Promise<RemoveModsResult | undefined> | null = null;
   #installDialogs: { dialog: InstallDialog; update: boolean }[] = [];
   #updateInstallSession: string | null = null;
 
@@ -186,6 +190,25 @@ class App {
 
   async refreshMods() {
     this.mods = this.game ? await api.listMods() : [];
+    this.restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
+  }
+
+  /** Turns every mod off (for testing the game without mods). */
+  async disableAllMods() {
+    const n = await this.guard("Couldn't turn the mods off", () => api.disableAllMods());
+    if (n === undefined) return;
+    await this.refreshMods();
+    this.scheduleDeploy(0);
+    this.toast("ok", `Turned off ${n} mod${n === 1 ? "" : "s"}`, "Your game now starts without mods. Restore turns the same ones back on.");
+  }
+
+  /** Turns back on exactly the mods that were on before "Disable all". */
+  async restoreDisabledMods() {
+    const n = await this.guard("Couldn't restore the mods", () => api.restoreDisabledMods());
+    if (n === undefined) return;
+    await this.refreshMods();
+    this.scheduleDeploy(0);
+    this.toast("ok", `Turned ${n} mod${n === 1 ? "" : "s"} back on`);
   }
 
   async refreshModUpdates() {
@@ -336,6 +359,7 @@ class App {
   }
 
   async switchProfile(id: number) {
+    if (this.#removal) await this.#removal;
     const s = await this.guard("Couldn't switch profile", () => api.switchProfile(id));
     if (s) {
       this.state = s;
@@ -345,6 +369,7 @@ class App {
   }
 
   async createProfile(name: string) {
+    if (this.#removal) await this.#removal;
     const s = await this.guard("Couldn't create profile", () => api.createProfile(name));
     if (s) {
       this.state = s;
@@ -409,10 +434,44 @@ class App {
   }
 
   async removeMod(mod: ModView) {
-    await this.guard("Couldn't remove mod", () => api.removeMod(mod.id));
-    await this.refreshMods();
-    await this.refreshModUpdates();
-    this.scheduleDeploy(0);
+    await this.removeMods([mod]);
+  }
+
+  async setModsEnabled(mods: ModView[], enabled: boolean) {
+    const action = enabled ? "on" : "off";
+    const n = await this.guard(`Couldn't turn the selected mods ${action}`, () =>
+      api.setModsEnabled(mods.map((mod) => mod.id), enabled),
+    );
+    if (n === undefined) return;
+    if (n) this.scheduleDeploy(0);
+    await this.guard("Couldn't refresh mods", () => this.refreshMods());
+    this.toast("ok", n ? `Turned ${n} mod${n === 1 ? "" : "s"} ${action}` : `Selected mods are already ${action}`);
+  }
+
+  async removeMods(mods: ModView[]) {
+    if (this.#removal || this.switchingGame) return;
+    this.#removal = this.#removeMods(mods);
+    try {
+      return await this.#removal;
+    } finally {
+      this.#removal = null;
+    }
+  }
+
+  async #removeMods(mods: ModView[]) {
+    const result = await this.guard("Couldn't remove mods", () => api.removeMods(mods.map((mod) => mod.id)));
+    if (!result) return;
+    if (result.deployment) this.#recordDeployment(result.deployment);
+    const n = result.removed.length;
+    if (n) this.toast("ok", `Removed ${n} mod${n === 1 ? "" : "s"}`);
+    if (result.failures.length) {
+      const count = result.failures.length;
+      this.toast("error", `Couldn't remove ${count} mod${count === 1 ? "" : "s"}`);
+    }
+    await this.guard("Couldn't refresh mods", () =>
+      Promise.all([this.refreshMods(), this.refreshModUpdates(), this.refreshPlugins()]),
+    );
+    return result;
   }
 
   async renameMod(mod: ModView, name: string) {
@@ -431,6 +490,7 @@ class App {
   }
 
   async #finishDeployment() {
+    if (this.#removal) await this.#removal;
     while (this.deployDirty || this.deploying) {
       if (!(await this.deploy())) return false;
     }
@@ -441,19 +501,24 @@ class App {
     return (this.#deployment ??= this.#runDeployment());
   }
 
+  #recordDeployment(result: DeploySummary) {
+    this.lastDeploy = result;
+    if (result.preserved.length) {
+      this.toast(
+        "info",
+        `${result.preserved.length} changed file(s) left in place`,
+        "They were edited outside Hearth, so they weren't overwritten.",
+      );
+    }
+  }
+
   async #runDeployment() {
     clearTimeout(this.#deployTimer);
     this.deploying = true;
     this.deployDirty = false;
     try {
       const r = await api.deploy();
-      this.lastDeploy = r;
-      if (r.preserved.length)
-        this.toast(
-          "info",
-          `${r.preserved.length} changed file(s) left in place`,
-          "They were edited outside Hearth, so they weren't overwritten.",
-        );
+      this.#recordDeployment(r);
       await Promise.all([this.refreshPlugins(), this.refreshMods()]);
       return true;
     } catch (e) {

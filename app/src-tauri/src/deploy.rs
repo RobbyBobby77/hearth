@@ -47,7 +47,9 @@ pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
 }
 
 /// Enabled mods of the active profile, lowest priority first.
-fn deploy_input(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeployInput> {
+fn deploy_input(
+    ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: &HashSet<ModId>,
+) -> CmdResult<DeployInput> {
     let store = ctx.store();
     let mods: HashMap<ModId, _> =
         store.mods_for_game(&active.def.id)?.into_iter().map(|m| (m.id, m)).collect();
@@ -55,7 +57,7 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecor
     rows.sort_by_key(|r| r.priority);
     let deploy_mods = rows
         .iter()
-        .filter(|r| r.enabled)
+        .filter(|r| r.enabled && !excluded.contains(&r.mod_id))
         .filter_map(|r| mods.get(&r.mod_id))
         .map(|m| replacement.filter(|replacement| replacement.id == m.id).unwrap_or(m))
         .filter(|m| m.staging_dir.is_dir())
@@ -74,11 +76,13 @@ fn deploy_input(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecor
     })
 }
 
-fn locations(ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<Vec<Location>> {
+fn locations(
+    ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: &HashSet<ModId>,
+) -> CmdResult<Vec<Location>> {
     let name = &active.def.id;
     let backups = ctx.paths.backups(name);
     let mut location = Location {
-        input: deploy_input(ctx, active, replacement)?,
+        input: deploy_input(ctx, active, replacement, excluded)?,
         manifest: manifest_path(ctx, name, false),
         backups: backups.clone(),
         external: false,
@@ -167,7 +171,18 @@ pub(crate) async fn run_if_active(ctx: &Ctx, approved: &ActiveGame) -> CmdResult
 /// Runs while the caller holds the deployment lock. An update can deploy
 /// staged files before making the replacement visible in the database.
 pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Option<&ModRecord>) -> CmdResult<DeploySummary> {
-    let locations = locations(ctx, active, replacement)?;
+    run_locked_with(ctx, active, replacement, HashSet::new()).await
+}
+
+pub(crate) async fn run_locked_excluding(ctx: &Ctx, active: &ActiveGame, excluded: HashSet<ModId>) -> CmdResult<DeploySummary> {
+    run_locked_with(ctx, active, None, excluded).await
+}
+
+async fn run_locked_with(
+    ctx: &Ctx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: HashSet<ModId>,
+) -> CmdResult<DeploySummary> {
+    let locations = locations(ctx, active, replacement, &excluded)?;
+    let check_setup = replacement.is_none() && excluded.is_empty();
     let ctx2 = ctx.clone();
     let family = active.def.family;
     let profile = active.profile;
@@ -199,7 +214,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
                 generated_source = Some(source);
             }
             if family == GameFamily::KingdomCome && !location.external
-                && let Some(file) = crate::kingdom_come::order_file(&ctx2, &active_game, &modlist_dir)?
+                && let Some(file) = crate::kingdom_come::order_file(&ctx2, &active_game, &modlist_dir, &excluded)?
             {
                 location.input.generated.push(file);
             }
@@ -298,7 +313,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
     if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
-    if replacement.is_none() {
+    if check_setup {
         let c = ctx.clone();
         tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
     }
@@ -309,7 +324,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
 pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
-    let locations = locations(&ctx, &active, None)?;
+    let locations = locations(&ctx, &active, None, &HashSet::new())?;
     let ctx2 = ctx.clone();
     let active2 = active.clone();
     let family = active2.def.family;
@@ -351,7 +366,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
 
 /// Which mods overlap on a file. Does not write the game folder.
 pub fn planned_conflicts(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<hearth_core::ConflictWinner>> {
-    let locations = locations(ctx, active, None)?;
+    let locations = locations(ctx, active, None, &HashSet::new())?;
     let mut out = Vec::new();
     for mut location in locations {
         if location.external && !location.input.game_root.is_dir() {
@@ -365,7 +380,7 @@ pub fn planned_conflicts(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<hea
 /// Computes conflict counts without touching the game folder (used at startup).
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
-    let locations = locations(&ctx, &active, None)?;
+    let locations = locations(&ctx, &active, None, &HashSet::new())?;
     let stats = blocking(move || {
         let mut combined = HashMap::new();
         for mut location in locations {

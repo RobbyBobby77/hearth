@@ -18,7 +18,7 @@ use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hearth_core::{DeployTarget, GameDef, GameFamily, GameStore, ModId};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameStore, GameSupport, ModId};
 use serde::Serialize;
 use unicase::UniCase;
 
@@ -161,6 +161,9 @@ fn sorted_issues(mut issues: Vec<Issue>) -> Vec<Issue> {
 
 /// Check the contents of one newly installed mod before it is deployed.
 pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
+    if input.game.support == GameSupport::Basic {
+        return check_imported_frameworks(input);
+    }
     let mut issues = Vec::new();
 
     if let (Some(actual), Some(expected)) = (input.archive_md5, input.expected_md5)
@@ -269,6 +272,41 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
         issue.mod_id = Some(input.mod_id);
     }
     sorted_issues(issues)
+}
+
+fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
+    let rules = &input.game.install_rules;
+    let mut checked = std::collections::HashSet::new();
+    let mut issues = Vec::new();
+    for (location, framework) in rules.rules.iter().filter_map(|rule| {
+        Some((rules.location(&rule.target)?, rule.framework?))
+    }) {
+        let (name, markers, url) = framework.details();
+        let staged_dir = match (input.target, location.base) {
+            (DeployTarget::GameRoot, DeployTarget::ModDir) => input.staging_dir.join(&input.game.mod_dir).join(&location.path),
+            (actual, expected) if actual == expected => input.staging_dir.join(&location.path),
+            _ => continue,
+        };
+        let code = format!("missing-{}", name.to_ascii_lowercase());
+        if !checked.insert((code.clone(), staged_dir.clone()))
+            || issues.iter().any(|issue: &Issue| issue.code == code)
+            || !contains_files(vec![staged_dir]).unwrap_or(false)
+            || markers.iter().any(|marker| {
+                std::iter::once(input.game_root)
+                    .chain((input.target == DeployTarget::GameRoot).then_some(input.staging_dir))
+                    .any(|root| root.join(marker).is_file())
+            })
+        {
+            continue;
+        }
+        issues.push(Issue::new(
+            &code,
+            Severity::Warning,
+            &format!("This mod needs {name}"),
+            format!("Install {name} in the game folder before playing with this mod."),
+        ).with_fix(Fix::OpenUrl { url: url.to_owned() }));
+    }
+    issues
 }
 
 struct StagedEntry {
@@ -422,6 +460,9 @@ fn missing_master_issue(plugin: &str, missing: &[&str], severity: Severity) -> I
 
 /// Check active plugins and the script extender after deployment.
 pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
+    if input.game.support == GameSupport::Basic {
+        return Vec::new();
+    }
     if input.game.id.as_str() == "witcher3" {
         return witcher::check_setup(input.game_root);
     }

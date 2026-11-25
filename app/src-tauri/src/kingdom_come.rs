@@ -37,7 +37,7 @@ struct Staged {
     enabled: bool,
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
+fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
     let store = ctx.store();
     let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
     let mut rows = store.profile_mods(active.profile)?;
@@ -49,7 +49,7 @@ fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
             item.staging_dir.is_dir().then(|| Staged {
                 name: item.name.clone(),
                 staging_dir: item.staging_dir.clone(),
-                enabled: row.enabled,
+                enabled: row.enabled && !excluded.contains(&row.mod_id),
             })
         })
         .collect())
@@ -180,8 +180,8 @@ struct Arranged {
     staged: Vec<Staged>,
 }
 
-fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active)?;
+fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Arranged> {
+    let staged = staged_mods(ctx, active, excluded)?;
     let previous = previous_manifest(ctx, active);
     let owned = owned_folders(previous.as_ref());
     let mut by_id: HashMap<String, Row> = HashMap::new();
@@ -267,7 +267,7 @@ fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     let loaded: Vec<(String, BTreeMap<String, u64>, bool)> = arranged
         .rows
         .iter()
@@ -306,7 +306,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.clone()).collect();
     let want: Vec<String> = names.iter().map(|name| kcd::sanitize_mod_id(name)).filter(|id| !id.is_empty()).collect();
     let mut want_sorted = want.clone();
@@ -325,8 +325,9 @@ pub(crate) fn order_file(
     ctx: &AppCtx,
     active: &ActiveGame,
     dir: &Path,
+    excluded: &HashSet<ModId>,
 ) -> CmdResult<Option<GeneratedFile>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, excluded)?;
     let managed = arranged.staged.iter().filter(|item| item.enabled).any(|item| !mods_in(&item.staging_dir, &item.name).is_empty());
     if !managed {
         return Ok(None);
@@ -349,7 +350,7 @@ pub(crate) fn order_file(
 }
 
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     let mut ids: HashMap<String, Vec<String>> = HashMap::new();
     let mut cfg_names = Vec::new();
     for item in arranged.staged.iter().filter(|item| item.enabled) {

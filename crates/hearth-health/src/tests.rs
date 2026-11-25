@@ -42,13 +42,16 @@ pub(super) fn game(id: &str) -> GameDef {
         } else {
             GameFamily::Bethesda
         },
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds::default(),
         executable: executable.into(),
+        required_files: vec![],
         mod_dir: if id == "stardewvalley" {
             "Mods".into()
         } else {
             "Data".into()
         },
+        install_rules: Default::default(),
         script_extender: Some(extender.into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -205,6 +208,32 @@ struct Fixture {
     game: GameDef,
     game_root: PathBuf,
     staging: PathBuf,
+}
+
+#[test]
+fn imported_bepinex_plugins_warn_until_a_core_file_is_present() {
+    use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, RuleMatch, RuleTarget, StripFolders};
+
+    let mut fixture = Fixture::new("stardewvalley");
+    fixture.game.id = GameId::new("test-bepinex");
+    fixture.game.support = hearth_core::GameSupport::Basic;
+    fixture.game.mod_dir = "BepInEx/plugins".into();
+    fixture.game.install_rules.rules = vec![InstallRule {
+        priority: 10,
+        matcher: RuleMatch::Extension("dll".into()),
+        target: RuleTarget::Fixed(InstallLocation { base: DeployTarget::ModDir, path: ".".into() }),
+        strip: StripFolders::None,
+        framework: Some(Framework::BepInEx),
+    }];
+    let mut check = fixture.check_mod();
+    check.target = DeployTarget::GameRoot;
+    write(&fixture.staging, "BepInEx/plugins/Example.dll", []);
+    assert!(check_mod(&check).iter().any(|issue| issue.title == "This mod needs BepInEx"
+        && matches!(&issue.fix, Some(Fix::OpenUrl { url }) if url.starts_with("https://docs.bepinex.dev/"))));
+    write(&fixture.game_root, "winhttp.dll", []);
+    assert_eq!(check_mod(&check).len(), 1);
+    write(&fixture.game_root, "BepInEx/core/BepInEx.Core.dll", []);
+    assert!(check_mod(&check).is_empty());
 }
 
 impl Fixture {

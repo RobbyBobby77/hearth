@@ -314,6 +314,21 @@ impl Store {
         Ok(())
     }
 
+    /// Commits an uninstall batch after deployment and staging cleanup. Mods
+    /// whose staging cleanup failed remain installed and off in this profile.
+    pub fn finish_mod_removal(&mut self, profile: ProfileId, removed: &[ModId], disabled: &[ModId]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut delete = tx.prepare("DELETE FROM mods WHERE id = ?1")?;
+            for id in removed {
+                delete.execute([id])?;
+            }
+        }
+        Self::update_profile_enabled(&tx, profile, disabled, false)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn mod_by_id(&self, id: ModId) -> Result<Option<ModRecord>> {
         let mut stmt = self.conn.prepare(&format!("{MOD_SELECT} WHERE id = ?1"))?;
         let mut rows = stmt.query_map([id], map_mod_row)?;
@@ -490,6 +505,26 @@ impl Store {
         Ok(())
     }
 
+    /// Turns the given mods on or off in one profile, in one transaction.
+    /// Returns how many rows changed. Mods not in the profile are skipped.
+    pub fn set_profile_enabled(&mut self, profile: ProfileId, mods: &[ModId], enabled: bool) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let changed = Self::update_profile_enabled(&tx, profile, mods, enabled)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    fn update_profile_enabled(conn: &Connection, profile: ProfileId, mods: &[ModId], enabled: bool) -> Result<usize> {
+        let mut update = conn.prepare(
+            "UPDATE profile_mods SET enabled = ?3 WHERE profile = ?1 AND mod_id = ?2 AND enabled <> ?3",
+        )?;
+        let mut changed = 0;
+        for mod_id in mods {
+            changed += update.execute(params![profile, mod_id, enabled])?;
+        }
+        Ok(changed)
+    }
+
     /// Rewrites priorities so `order[0]` is lowest and `order[last]` highest.
     pub fn reorder_profile(&mut self, profile: ProfileId, order: &[ModId]) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -631,5 +666,78 @@ mod tests {
         s.set_setting("nexus.api_key", &"abc").unwrap();
         assert_eq!(s.get_setting::<String>("nexus.api_key").unwrap().as_deref(), Some("abc"));
         assert!(s.settings().unwrap().iter().any(|(key, _)| key == "nexus.api_key"));
+    }
+
+    #[test]
+    fn set_profile_enabled_switches_only_listed_mods_in_that_profile() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let mut ids = Vec::new();
+        for name in ["A", "B", "C"] {
+            let m = s
+                .insert_mod(&NewMod {
+                    game: game.clone(),
+                    name: name.into(),
+                    version: None,
+                    author: None,
+                    source: None,
+                    staging_dir: format!("C:/mods/{name}").into(),
+                    target: DeployTarget::ModDir,
+                    installed_at: 1,
+                })
+                .unwrap();
+            ids.push(m.id);
+        }
+        let p = s.create_profile(&game, "Default").unwrap();
+        let other = s.create_profile(&game, "Other").unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            for profile in [p.id, other.id] {
+                s.set_profile_mod(&ProfileMod { profile, mod_id: *id, enabled: i != 2, priority: i as i64 }).unwrap();
+            }
+        }
+        // A and B are on, C was deliberately off. Turning A and B off changes 2 rows.
+        assert_eq!(s.set_profile_enabled(p.id, &[ids[0], ids[1], ids[1], -1], false).unwrap(), 2);
+        assert!(s.profile_mods(p.id).unwrap().iter().all(|row| !row.enabled));
+        // The other profile is untouched.
+        assert_eq!(s.profile_mods(other.id).unwrap().iter().filter(|row| row.enabled).count(), 2);
+        // Restoring A and B leaves C off, and repeating changes nothing.
+        assert_eq!(s.set_profile_enabled(p.id, &ids[..2], true).unwrap(), 2);
+        assert_eq!(s.set_profile_enabled(p.id, &ids[..2], true).unwrap(), 0);
+        let on: Vec<_> = s.profile_mods(p.id).unwrap().into_iter().filter(|row| row.enabled).map(|row| row.mod_id).collect();
+        assert_eq!(on.len(), 2);
+        assert!(!on.contains(&ids[2]));
+    }
+
+    #[test]
+    fn finish_mod_removal_cascades_successes_and_only_disables_failures_in_the_active_profile() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let active = s.create_profile(&game, "Default").unwrap();
+        let other = s.create_profile(&game, "Other").unwrap();
+        let ids: Vec<_> = ["A", "B", "C"].into_iter().map(|name| {
+            let new = NewMod {
+                game: game.clone(),
+                name: name.into(),
+                version: None,
+                author: None,
+                source: None,
+                staging_dir: Path::new("mods").join(name),
+                target: DeployTarget::ModDir,
+                installed_at: 1,
+            };
+            s.insert_mod_for_profiles::<()>(&new, active.id, None, None).unwrap().0.id
+        }).collect();
+        s.set_profile_enabled(other.id, &ids, true).unwrap();
+
+        s.finish_mod_removal(active.id, &ids[..2], &ids[2..]).unwrap();
+
+        assert!(s.mod_by_id(ids[0]).unwrap().is_none());
+        assert!(s.mod_by_id(ids[1]).unwrap().is_none());
+        for (profile, enabled) in [(active.id, false), (other.id, true)] {
+            let rows = s.profile_mods(profile).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].mod_id, ids[2]);
+            assert_eq!(rows[0].enabled, enabled);
+        }
     }
 }

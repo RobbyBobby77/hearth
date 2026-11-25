@@ -1,6 +1,7 @@
 // Collection install e2e against the mock Nexus server.
 // Usage: node e2e-collections.mjs <fixture dir> <screenshot dir> <hearth-app.exe> <app pid>
-import { connectDesktop, debuggerUrl } from "./desktop.mjs";
+import { connectDesktop, debuggerUrl, sandboxDesktopEnv } from "./desktop.mjs";
+import { mockNexusUrl as MOCK, viteUrl } from "./ports.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,6 @@ if (!/^\d+$/.test(initialPid)) throw new Error("Run through run.ps1 so the suite
 const data = path.join(fixture, "game", "Skyrim Special Edition", "Data");
 const game = path.dirname(data);
 const pluginsTxt = path.join(fixture, "localappdata", "Skyrim Special Edition", "plugins.txt");
-const MOCK = "http://127.0.0.1:9444";
 const LINK = "https://www.nexusmods.com/games/skyrimspecialedition/collections/testcol";
 fs.mkdirSync(shots, { recursive: true });
 
@@ -23,13 +23,7 @@ const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
 const checkpoint = path.join(fixture, "hearth-data", "collections.json");
 const cache = path.join(fixture, "hearth-data", "tmp", "collections", "testcol-1");
-const sandboxEnv = {
-  ...process.env,
-  HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-  LOCALAPPDATA: path.join(fixture, "localappdata"),
-  HEARTH_NEXUS_API_BASE: `${MOCK}/v1`,
-  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333",
-};
+const sandboxEnv = sandboxDesktopEnv(fixture);
 let browser, page, restarted;
 let appPid = Number(initialPid);
 process.once("exit", () => {
@@ -39,7 +33,7 @@ process.once("exit", () => {
 });
 async function connect() {
   await waitUntil(async () => (await fetch(`${debuggerUrl}/json/list`).then((r) => r.json()))
-    .some((target) => target.url.includes("localhost:5199")), "main webview");
+    .some((target) => target.url.startsWith(`${viteUrl}/`)), "main webview");
   ({ browser, page } = await connectDesktop());
 }
 

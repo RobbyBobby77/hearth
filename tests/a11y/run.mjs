@@ -83,6 +83,12 @@ try {
     await audit(name);
   }
   await openView("mods");
+  await page.getByRole("checkbox", { name: "Select all visible mods" }).click();
+  await audit("mods-selection");
+  await page.getByRole("button", { name: "Remove…" }).click();
+  await page.getByRole("dialog", { name: /Remove \d+ mods\?/ }).waitFor();
+  await audit("mods-remove");
+  await openView("mods");
   await page.getByRole("button", { name: "Ask Hearth" }).click();
   await page.getByRole("dialog", { name: "Ask Hearth" }).waitFor();
   await audit("assistant");
@@ -147,12 +153,27 @@ try {
     const toggle = first.getByRole("switch");
     await first.focus();
     await press("Tab");
+    const select = first.getByRole("checkbox");
+    await focusIs(select);
+    await press("Space");
+    assert.equal(await select.isChecked(), true);
+    const selectAll = page.getByRole("checkbox", { name: "Select all visible mods" });
+    assert.equal(await selectAll.evaluate((checkbox) => checkbox.indeterminate), true);
+    await press("Control+a");
+    assert.equal(await selectAll.isChecked(), true);
+    await press("Escape");
+    assert.equal(await select.isChecked(), false);
+    await focusIs(select);
+    await press("Tab");
     await focusIs(toggle);
     const checked = await toggle.getAttribute("aria-checked");
     await press("Space");
+    await select.click();
+    await toggle.focus();
     await press("Alt+ArrowDown");
     await page.locator("[data-reorder-row]").nth(1).and(first).waitFor();
     await page.getByRole("status").filter({ hasText: /moved to position 2 of/ }).waitFor();
+    assert.equal(await select.isChecked(), true, "selection follows the mod after reordering");
     // The preview's void IPC response is undefined. Reordering re-reads the
     // in-memory backend, so the switch state here confirms the toggle saved.
     assert.notEqual(await toggle.getAttribute("aria-checked"), checked);
@@ -160,6 +181,11 @@ try {
     await press("Alt+ArrowUp");
     await page.locator("[data-reorder-row]").first().and(first).waitFor();
     await page.getByRole("status").filter({ hasText: /moved to position 1 of/ }).waitFor();
+    await page.getByRole("textbox", { name: "Search mods" }).fill("no mods match this");
+    await page.getByText("Nothing matches.").waitFor();
+    await page.getByRole("textbox", { name: "Search mods" }).clear();
+    await first.waitFor();
+    assert.equal(await select.isChecked(), false, "filtering out a mod clears its selection");
 
     const actions = first.getByRole("button", { name: /^Actions for / });
     await actions.focus();

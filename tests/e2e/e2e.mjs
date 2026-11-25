@@ -1,14 +1,14 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
-import { connectDesktop } from "./desktop.mjs";
+import { connectDesktop, sandboxDesktopEnv } from "./desktop.mjs";
+import { mockNexusUrl as mock } from "./ports.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const [fixture, shots, appExe] = process.argv.slice(2);
-const mock = "http://127.0.0.1:9444";
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -146,6 +146,75 @@ await settle(900);
 await waitIdle();
 check(read(path.join(data, "Wrapped.esp")) === null, "disabled mod's plugin removed from Data");
 
+// 7b. Disable all, then Restore: exactly the mods that were on come back, and
+// a mod the user had turned off stays off.
+const onBefore = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+const offBefore = await hearth(() => window.__hearth.mods.filter((m) => !m.enabled).map((m) => m.id));
+check(offBefore.length > 0, "a mod is deliberately off before Disable all");
+await hearth(() => window.__hearth.disableAllMods());
+await settle(900);
+await waitIdle();
+check(await hearth(() => window.__hearth.mods.every((m) => !m.enabled)), "Disable all turns every mod off");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === null, "Disable all removes mod files from the game folder");
+check((await hearth(() => window.__hearth.restorable)) === onBefore.length, "Restore offers exactly the mods that were on");
+await hearth(() => window.__hearth.restoreDisabledMods());
+await settle(900);
+await waitIdle();
+const onAfter = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+check(JSON.stringify(onAfter) === JSON.stringify(onBefore), "Restore turns back on exactly the same mods");
+check(await hearth((ids) => window.__hearth.mods.filter((m) => ids.includes(m.id)).every((m) => !m.enabled), offBefore), "a mod that was off before stays off");
+check((await hearth(() => window.__hearth.restorable)) === null, "nothing is left to restore");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === "better iron", "Restore redeploys the mods' files");
+
+// 7c. Select a range in the Mods list and manage it as a batch.
+await page.getByRole("switch", { name: "Enable Wrapped Mod", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((mod) => mod.name === "Wrapped Mod" && mod.enabled));
+await waitIdle();
+const wrappedSelect = page.getByRole("checkbox", { name: "Select Wrapped Mod", exact: true });
+const lightingSelect = page.getByRole("checkbox", { name: "Select Lighting Overhaul", exact: true });
+const armorSelect = page.getByRole("checkbox", { name: "Select Better Armor", exact: true });
+const selectAll = page.getByRole("checkbox", { name: "Select all visible mods" });
+const selectedBar = page.getByRole("group", { name: "Selected mod actions" });
+await armorSelect.click();
+await lightingSelect.click({ modifiers: ["Shift"] });
+await selectedBar.getByText("3 selected", { exact: true }).waitFor();
+check(await wrappedSelect.isChecked() && await lightingSelect.isChecked() && await armorSelect.isChecked()
+  && await selectAll.evaluate((checkbox) => checkbox.indeterminate), "Shift-click includes the middle row and marks the header checkbox mixed");
+await page.getByText("Better Armor", { exact: true }).click({ modifiers: ["Control"] });
+await selectedBar.getByText("2 selected", { exact: true }).waitFor();
+check(!(await armorSelect.isChecked()), "Ctrl-click on a row toggles its selection");
+
+const selectedFiles = ["Wrapped.esp", "LightingCore.esm"].map((name) => path.join(data, name));
+const otherFile = path.join(data, "BetterArmor.esp");
+const otherContents = read(otherFile);
+const originalFile = path.join(data, "Skyrim.esm");
+const originalContents = read(originalFile);
+check(otherContents !== null && originalContents !== null, "the unselected mod and original game plugin are present");
+await selectedBar.getByRole("button", { name: "Turn off" }).click();
+await page.getByText("Turned 2 mods off", { exact: true }).waitFor();
+await waitIdle();
+check(selectedFiles.every((file) => read(file) === null) && read(otherFile) === otherContents,
+  "bulk turn off removes the selected mods' files and keeps the other mod deployed");
+await selectedBar.getByRole("button", { name: "Turn on" }).click();
+await page.getByText("Turned 2 mods on", { exact: true }).waitFor();
+await waitIdle();
+check(selectedFiles.every((file) => read(file) !== null) && read(otherFile) === otherContents,
+  "bulk turn on deploys both selected mods again");
+
+await selectedBar.getByRole("button", { name: "Remove…" }).click();
+const removeBatch = page.getByRole("dialog", { name: "Remove 2 mods?" });
+await removeBatch.waitFor();
+check(await removeBatch.getByRole("listitem").allTextContents().then((names) => names.join(",") === "Wrapped Mod,Lighting Overhaul"),
+  "one confirmation lists both mods in display order");
+await removeBatch.getByRole("button", { name: "Remove", exact: true }).click();
+await removeBatch.waitFor({ state: "hidden" });
+check(await wrappedSelect.count() === 0 && await lightingSelect.count() === 0 && await selectedBar.count() === 0,
+  "bulk removal drops both mods and clears their selection");
+check(selectedFiles.every((file) => read(file) === null) && read(otherFile) === otherContents && read(originalFile) === originalContents,
+  "bulk removal removes the selected files and preserves the other mod and the original game file");
+check(fs.existsSync(path.join(archives, "Wrapped Mod.zip")) && fs.existsSync(path.join(archives, "Lighting FOMOD.zip")),
+  "bulk removal leaves the source archives in place");
+
 // 8. Load order view.
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(800);
@@ -181,12 +250,7 @@ await hearth(() => (window.__hearth.healthOpen = false));
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
 for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
-    env: {
-      ...process.env,
-      HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-      LOCALAPPDATA: path.join(fixture, "localappdata"),
-      HEARTH_NEXUS_API_BASE: `${mock}/v1`,
-    },
+    env: sandboxDesktopEnv(fixture),
     timeout: 20000,
   });
   if (fileId === 51) {

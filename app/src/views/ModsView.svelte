@@ -8,13 +8,15 @@
     MoreHorizontal,
     PackagePlus,
     Pencil,
+    PowerOff,
+    Undo2,
     RefreshCw,
     Search,
     Trash2,
     TriangleAlert,
   } from "@lucide/svelte";
   import { tick } from "svelte";
-  import { api, isTauri, type ModView } from "../lib/api";
+  import { api, isTauri, type ModView, type RemoveModsResult } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
@@ -27,7 +29,14 @@
   let query = $state("");
   let menuFor = $state<{ mod: ModView; x: number; y: number; trigger: HTMLButtonElement } | null>(null);
   let renaming = $state<{ mod: ModView; name: string } | null>(null);
-  let removing = $state<ModView | null>(null);
+  let removing = $state<ModView[] | null>(null);
+  let removalResult = $state<RemoveModsResult | null>(null);
+  let bulkBusy = $state(false);
+  let removingMods = $state(false);
+  let selectedIds = $state.raw<Set<number>>(new Set());
+  let selectionAnchor = $state<number>();
+  let selectAll = $state<HTMLInputElement>();
+  let confirmDisableAll = $state(false);
   let list = $state<HTMLElement>();
   let reorderAnnouncement = $state("");
   let keyboardReordering = false;
@@ -55,6 +64,81 @@
       ...matching.filter((m) => app.currentModUpdates.get(m.id)?.collection),
     ];
   });
+
+  const selected = $derived(shown.filter((mod) => selectedIds.has(mod.id)));
+  const allSelected = $derived(shown.length > 0 && selected.length === shown.length);
+  const removalNames = $derived(new Map(removing?.map((mod) => [mod.id, mod.name])));
+
+  $effect(() => {
+    // Filtered-out and uninstalled mods no longer take part in bulk actions.
+    if (selected.length !== selectedIds.size) selectedIds = new Set(selected.map((mod) => mod.id));
+    if (selectionAnchor !== undefined && !shown.some((mod) => mod.id === selectionAnchor)) selectionAnchor = undefined;
+  });
+
+  function selectRow(event: MouseEvent, mod: ModView) {
+    const anchor = shown.findIndex((item) => item.id === selectionAnchor);
+    if (event.shiftKey && anchor !== -1) {
+      const end = shown.findIndex((item) => item.id === mod.id);
+      const range = shown.slice(Math.min(anchor, end), Math.max(anchor, end) + 1);
+      const next = new Set(event.ctrlKey || event.metaKey ? selectedIds : []);
+      for (const item of range) next.add(item.id);
+      selectedIds = next;
+      return;
+    }
+
+    const next = new Set(selectedIds);
+    if (event.shiftKey || !next.delete(mod.id)) next.add(mod.id);
+    selectedIds = next;
+    selectionAnchor = mod.id;
+  }
+
+  function onRowClick(event: MouseEvent, mod: ModView) {
+    if (event.target instanceof Element && event.target.closest("button, input, a, [data-mod-grip]")) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      event.preventDefault();
+      selectRow(event, mod);
+    } else {
+      selectionAnchor = mod.id;
+    }
+  }
+
+  async function restoreListFocus() {
+    await tick();
+    if (document.activeElement === document.body) {
+      if (selectAll && !selectAll.disabled) selectAll.focus();
+      else document.getElementById("mod-search")?.focus();
+    }
+  }
+
+  function clearSelection() {
+    selectedIds = new Set();
+    selectionAnchor = undefined;
+    void restoreListFocus();
+  }
+
+  function selectVisible() {
+    selectedIds = new Set(shown.map((mod) => mod.id));
+  }
+
+  function onListKey(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selectVisible();
+    } else if (event.key === "Escape" && selected.length) {
+      event.preventDefault();
+      clearSelection();
+    }
+  }
+
+  async function setSelectedEnabled(enabled: boolean) {
+    bulkBusy = true;
+    try {
+      await app.setModsEnabled(selected, enabled);
+    } finally {
+      bulkBusy = false;
+      void restoreListFocus();
+    }
+  }
 
   // Reordering only makes sense on the full, unfiltered list: priority is global.
   const canReorder = $derived(filter === "all" && !query.trim());
@@ -145,15 +229,31 @@
       }
     } else if (e.key === "Delete") {
       e.preventDefault();
-      removing = mod;
+      removing = [mod];
     }
   }
 
-  async function removeMod(mod: ModView) {
+  function closeRemove() {
+    if (removingMods) return;
     removing = null;
-    await app.removeMod(mod);
-    await tick();
-    if (document.activeElement === document.body) document.getElementById("mod-search")?.focus();
+    removalResult = null;
+    void restoreListFocus();
+  }
+
+  async function confirmRemove(mods: ModView[]) {
+    removingMods = true;
+    try {
+      const result = await app.removeMods(mods);
+      if (!result) return;
+      if (result.failures.length) {
+        removalResult = result;
+        await tick();
+        document.getElementById("remove-mod-done")?.focus();
+      }
+    } finally {
+      removingMods = false;
+    }
+    if (!removalResult) closeRemove();
   }
 
   function nexusUrl(m: ModView) {
@@ -185,6 +285,15 @@
       <Search size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-mute" />
       <input id="mod-search" class="field w-60 pl-8" placeholder="Search mods" bind:value={query} aria-label="Search mods" aria-keyshortcuts="Control+F" title="Search mods (Ctrl+F)" />
     </label>
+    {#if app.restorable}
+      <button class="btn btn-outline" onclick={() => app.restoreDisabledMods()} title="Turn back on the mods that were on before Disable all">
+        <Undo2 size={15} /> Restore {app.restorable} mod{app.restorable === 1 ? "" : "s"}
+      </button>
+    {:else if counts.enabled > 0}
+      <button class="btn btn-ghost" onclick={() => (confirmDisableAll = true)} title="Turn every mod off, for testing the game without mods">
+        <PowerOff size={15} /> Disable all
+      </button>
+    {/if}
     <button class="btn btn-ghost" disabled={app.checkingModUpdates} onclick={() => app.checkModUpdates()}>
       <RefreshCw size={15} class={app.checkingModUpdates ? "animate-spin" : ""} />
       {app.checkingModUpdates ? "Checking…" : "Check for updates"}
@@ -235,14 +344,34 @@
       </div>
     </div>
   {:else}
-    <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface">
-      <div class="grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Handles shortcuts from focused list controls.) -->
+    <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface"
+      role="group" aria-label="Installed mods" aria-keyshortcuts="Control+A Escape" onkeydown={onListKey}>
+      <div class="grid grid-cols-[24px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+        <input type="checkbox" class="mod-checkbox" aria-label="Select all visible mods"
+          bind:this={selectAll} checked={allSelected} indeterminate={selected.length > 0 && !allSelected}
+          disabled={shown.length === 0} onclick={() => {
+            if (allSelected) clearSelection();
+            else selectVisible();
+          }} />
         <span></span><span></span><span>Name</span><span>Version</span><span>Conflicts</span><span class="text-right">Size</span><span class="text-right">Installed</span><span></span>
       </div>
-      <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="group" aria-label="Installed mods">
+      <div role="status" aria-live="polite" aria-atomic="true" class="sr-only">{selected.length} selected</div>
+      {#if selected.length}
+        <div class="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2"
+          role="group" aria-label="Selected mod actions">
+          <span class="mr-auto text-[12.5px] font-semibold" aria-hidden="true">{selected.length} selected</span>
+          <button class="btn btn-outline h-7" disabled={bulkBusy} onclick={() => setSelectedEnabled(true)}>Turn on</button>
+          <button class="btn btn-outline h-7" disabled={bulkBusy} onclick={() => setSelectedEnabled(false)}>Turn off</button>
+          <button class="btn bg-bad text-on-accent h-7" disabled={bulkBusy} onclick={() => (removing = selected)}>Remove…</button>
+          <button class="btn btn-ghost h-7" onclick={clearSelection}>Clear</button>
+        </div>
+      {/if}
+      <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list}>
         {#each shown as mod, i (mod.id)}
           {@const isDragging = reorder.dragging === mod.id}
           {@const update = app.currentModUpdates.get(mod.id)}
+          {@const isSelected = selectedIds.has(mod.id)}
           {#if filter === "updates" && update?.collection && (i === 0 || !app.currentModUpdates.get(shown[i - 1].id)?.collection)}
             <div class="border-b border-line bg-panel px-3 py-2 text-[12px] font-semibold text-dim">In collections</div>
           {/if}
@@ -262,9 +391,10 @@
                 openMenu(mod, trigger, e);
               }
             }}
+            onclick={(event) => onRowClick(event, mod)}
             onkeydown={(e) => onRowKey(e, mod)}
-            class="focus-inset group relative grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
-              {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
+            class="focus-inset group relative grid grid-cols-[24px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
+              {isSelected ? 'bg-hover' : ''} {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
           >
             {#if reorder.over === i && reorder.dragging !== null}
               <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>
@@ -272,8 +402,14 @@
             {#if reorder.over === shown.length && i === shown.length - 1 && reorder.dragging !== null}
               <div class="pointer-events-none absolute right-2 -bottom-px left-2 h-0.5 rounded-full bg-ember"></div>
             {/if}
+            <input type="checkbox" class="mod-checkbox" checked={isSelected} aria-label="Select {mod.name}"
+              onclick={(event) => {
+                selectRow(event, mod);
+                // A Shift range can keep this checkbox selected after its native click toggled it.
+                event.currentTarget.checked = selectedIds.has(mod.id);
+              }} />
             {#if canReorder}
-              <span class="grid h-7 w-6 cursor-grab place-items-center rounded text-mute hover:text-fg"
+              <span data-mod-grip class="grid h-7 w-6 cursor-grab place-items-center rounded text-mute hover:text-fg"
                 aria-hidden="true" title="Reorder (Alt+Up or Alt+Down)"
                 onpointerdown={(e) => list && !keyboardReordering && reorder.start(e, mod.id, app.mods.map((m) => m.id), list)}>
                 <GripVertical size={14} />
@@ -365,7 +501,7 @@
         </button>
       {/if}
       <div role="separator" class="my-1 h-px bg-line"></div>
-      <button role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-bad hover:bg-bad-lo" onclick={() => chooseMenuAction((mod) => (removing = mod))}>
+      <button role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-bad hover:bg-bad-lo" onclick={() => chooseMenuAction((mod) => (removing = [mod]))}>
         <Trash2 size={14} /> Remove
       </button>
     </div>
@@ -386,15 +522,63 @@
   {/if}
 </Modal>
 
-<Modal open={removing !== null} onclose={() => (removing = null)} labelledby="remove-mod-title" width="440px">
-  {#if removing}
+<Modal open={confirmDisableAll} onclose={() => (confirmDisableAll = false)} labelledby="disable-all-title" width="460px">
+  {#if confirmDisableAll}
     <div class="p-5">
-      <h2 id="remove-mod-title" class="font-display text-[16px] font-semibold">Remove {removing.name}?</h2>
-      <p class="mt-2 text-dim">Its files are removed from the game and deleted from Hearth's mod folder. The downloaded archive is kept, so you can reinstall it.</p>
+      <h2 id="disable-all-title" class="font-display text-[16px] font-semibold">Turn off all {counts.enabled} mods?</h2>
+      <p class="mt-2 text-dim">
+        Your game will start without mods, which is a quick way to check whether a problem comes from a mod.
+        Hearth remembers which mods were on, so <b class="text-fg">Restore</b> turns exactly those back on. Nothing is uninstalled.
+      </p>
       <div class="mt-5 flex justify-end gap-2">
-        <button class="btn btn-ghost" onclick={() => (removing = null)}>Cancel</button>
-        <button class="btn bg-bad text-on-accent" onclick={() => removeMod(removing!)}>Remove</button>
+        <button class="btn btn-ghost" onclick={() => (confirmDisableAll = false)}>Cancel</button>
+        <button class="btn btn-primary" onclick={() => { confirmDisableAll = false; app.disableAllMods(); }}>
+          <PowerOff size={15} /> Turn all off
+        </button>
       </div>
     </div>
   {/if}
 </Modal>
+
+<Modal open={removing !== null} onclose={closeRemove} labelledby="remove-mod-title" width="460px">
+  {#if removing}
+    <div class="min-h-0 overflow-y-auto p-5">
+      {#if removalResult}
+        <h2 id="remove-mod-title" class="font-display text-[16px] font-semibold">Removed {removalResult.removed.length} of {removing.length} mods</h2>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
+        <ul class="my-3 max-h-48 space-y-2 overflow-y-auto rounded-md border border-line p-3 text-dim" tabindex="0" aria-label="Mods that couldn't be removed">
+          {#each removalResult.failures as failure (failure.modId)}
+            <li class="break-words"><strong class="text-fg">{removalNames.get(failure.modId) ?? failure.modId}</strong><br />{failure.reason}</li>
+          {/each}
+        </ul>
+        <div class="flex justify-end"><button id="remove-mod-done" class="btn btn-outline" onclick={closeRemove}>Done</button></div>
+      {:else}
+        <h2 id="remove-mod-title" class="font-display text-[16px] font-semibold">Remove {removing.length === 1 ? removing[0].name : `${removing.length} mods`}?</h2>
+        <p class="mt-2 text-dim">Hearth removes the files it deployed to the game and deletes the installed mod files from Hearth. Any downloaded archives stay in Downloads so you can reinstall.</p>
+        {#if removing.length > 1}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
+          <ul class="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to remove">
+            {#each removing as mod (mod.id)}
+              <li class="break-words">{mod.name}</li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="mt-5 flex justify-end gap-2">
+          <!-- svelte-ignore a11y_autofocus (Start on the safe action in the confirmation dialog.) -->
+          <button class="btn btn-ghost" autofocus disabled={removingMods} onclick={closeRemove}>Cancel</button>
+          <button class="btn bg-bad text-on-accent" disabled={removingMods} onclick={() => confirmRemove(removing!)}>{removingMods ? "Removing…" : "Remove"}</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</Modal>
+
+<style>
+  .mod-checkbox {
+    width: 1rem;
+    height: 1rem;
+    justify-self: center;
+    accent-color: var(--color-ember);
+    cursor: pointer;
+  }
+</style>

@@ -5,7 +5,7 @@ use hearth_core::{GameDef, GameFamily, GameStore, oblivion_remastered as obr};
 
 use crate::GameError;
 
-/// True when `path/executable` is a file.
+/// True when the game executable and all required entries exist under `path`.
 pub fn verify_install(def: &GameDef, path: &Path) -> bool {
     if def.executable.is_empty() {
         return false;
@@ -17,6 +17,7 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
         }
     }
     game_executable(def, path).is_file()
+        && def.required_files.iter().all(|file| path.join(file).exists())
 }
 
 fn game_executable(def: &GameDef, install: &Path) -> PathBuf {

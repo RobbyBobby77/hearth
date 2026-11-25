@@ -6,6 +6,7 @@ mod elden_ring;
 mod hogwarts;
 pub mod fomod;
 mod generic;
+mod install_rules;
 mod kingdom_come;
 mod monster_hunter;
 mod oblivion_remastered;

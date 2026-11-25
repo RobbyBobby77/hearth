@@ -1,7 +1,20 @@
 import { chromium } from "playwright-core";
 import { setTimeout as delay } from "node:timers/promises";
+import path from "node:path";
+import { cdpPort, mockNexusUrl, viteUrl } from "./ports.mjs";
 
-export const debuggerUrl = "http://127.0.0.1:9333";
+export const debuggerUrl = `http://127.0.0.1:${cdpPort}`;
+
+export function sandboxDesktopEnv(fixture) {
+  return {
+    ...process.env,
+    HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
+    LOCALAPPDATA: path.join(fixture, "localappdata"),
+    WEBVIEW2_USER_DATA_FOLDER: path.join(fixture, "webview"),
+    HEARTH_NEXUS_API_BASE: `${mockNexusUrl}/v1`,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+  };
+}
 
 export async function connectDesktop() {
   const browser = await chromium.connectOverCDP(debuggerUrl);
@@ -9,7 +22,7 @@ export async function connectDesktop() {
   // CDP can report the target before Playwright sees its first navigation.
   while (Date.now() < deadline) {
     const page = browser.contexts().flatMap((context) => context.pages())
-      .find((candidate) => candidate.url().startsWith("http://localhost:5199/"));
+      .find((candidate) => candidate.url().startsWith(`${viteUrl}/`));
     if (page) {
       page.on("console", (message) => {
         if (message.type() === "error") console.log("  [ui error]", message.text());

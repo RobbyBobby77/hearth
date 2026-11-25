@@ -34,6 +34,7 @@ export interface GameView {
   name: string;
   nexusDomain: string;
   family: GameFamily;
+  support: "full" | "basic";
   managed: boolean;
   path: string | null;
   store: GameStore | null;
@@ -85,6 +86,12 @@ export interface ModView {
   sizeBytes: number;
   overwrites: number;
   overwrittenBy: number;
+}
+
+export interface RemoveModsResult {
+  removed: number[];
+  failures: { modId: number; reason: string }[];
+  deployment: DeploySummary | null;
 }
 
 export interface ArchiveOverride {
@@ -344,8 +351,16 @@ export const api = {
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),
   reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),
+  /** Turns every mod off; returns how many. Hearth remembers which were on. */
+  disableAllMods: () => call<number>("disable_all_mods"),
+  setModsEnabled: (modIds: number[], enabled: boolean) => call<number>("set_mods_enabled", { modIds, enabled }),
+  /** Turns back on exactly the mods that were on before Disable all. */
+  restoreDisabledMods: () => call<number>("restore_disabled_mods"),
+  /** How many mods Restore would turn on, or null when there is nothing to restore. */
+  disabledSnapshot: () => call<number | null>("disabled_snapshot"),
   renameMod: (modId: number, name: string) => call<void>("rename_mod", { modId, name }),
   removeMod: (modId: number) => call<void>("remove_mod", { modId }),
+  removeMods: (modIds: number[]) => call<RemoveModsResult>("remove_mods", { modIds }),
   openModFolder: (modId: number) => call<void>("open_mod_folder", { modId }),
 
   installArchive: (path: string) => call<InstallOutcome>("install_archive", { path }),

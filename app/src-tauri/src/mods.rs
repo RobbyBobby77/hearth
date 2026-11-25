@@ -1,11 +1,12 @@
 //! Installed mods within the active profile.
 
 use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, blocking, lock};
-use crate::dto::{ModView, NexusLinkView};
+use crate::dto::{ModView, NexusLinkView, RemoveModFailure, RemoveModsResult};
 use crate::error::{CmdError, CmdResult};
-use hearth_core::{ModId, ModRecord, ModSource, ProfileId, ProfileMod};
+use hearth_core::store::Store;
+use hearth_core::{GameId, ModId, ModRecord, ModSource, ProfileId, ProfileMod};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
@@ -122,6 +123,73 @@ pub fn set_mod_enabled(ctx: State<'_, Ctx>, mod_id: ModId, enabled: bool) -> Cmd
 }
 
 #[tauri::command]
+pub async fn set_mods_enabled(ctx: State<'_, Ctx>, mod_ids: Vec<ModId>, enabled: bool) -> CmdResult<usize> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let active = ctx.active()?;
+    Ok(ctx.store().set_profile_enabled(active.profile, &mod_ids, enabled)?)
+}
+
+/// Which mods were on before "Disable all", per profile, so "Restore" turns
+/// exactly those back on (not mods the user had deliberately left off).
+fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
+    format!("disabled_snapshot:{profile}")
+}
+
+/// Turns every mod in the active profile off and remembers which were on.
+/// Returns how many mods were turned off.
+#[tauri::command]
+pub fn disable_all_mods(ctx: State<'_, Ctx>) -> CmdResult<usize> {
+    let active = ctx.active()?;
+    let mut store = ctx.store();
+    let on: Vec<ModId> = store
+        .profile_mods(active.profile)?
+        .into_iter()
+        .filter(|row| row.enabled)
+        .map(|row| row.mod_id)
+        .collect();
+    if on.is_empty() {
+        return Err(CmdError::user("All mods are already off."));
+    }
+    let key = disabled_snapshot_key(active.profile);
+    // Keep the first snapshot: after "Disable all", turning a mod on to test
+    // and disabling all again should still restore the original set.
+    let mut snapshot: Vec<ModId> = store.get_setting(&key)?.unwrap_or_default();
+    if snapshot.is_empty() {
+        snapshot = on.clone();
+    }
+    store.set_setting(&key, &snapshot)?;
+    Ok(store.set_profile_enabled(active.profile, &on, false)?)
+}
+
+/// Turns back on exactly the mods that were on before "Disable all".
+/// Returns how many mods were turned on.
+#[tauri::command]
+pub fn restore_disabled_mods(ctx: State<'_, Ctx>) -> CmdResult<usize> {
+    let active = ctx.active()?;
+    let mut store = ctx.store();
+    let key = disabled_snapshot_key(active.profile);
+    let snapshot: Vec<ModId> = store
+        .get_setting(&key)?
+        .ok_or_else(|| CmdError::user("There's nothing to restore."))?;
+    let changed = store.set_profile_enabled(active.profile, &snapshot, true)?;
+    store.delete_setting(&key)?;
+    Ok(changed)
+}
+
+/// How many mods "Restore" would turn back on, if there is a snapshot.
+#[tauri::command]
+pub fn disabled_snapshot(ctx: State<'_, Ctx>) -> CmdResult<Option<usize>> {
+    let active = ctx.active()?;
+    let store = ctx.store();
+    let Some(snapshot) = store.get_setting::<Vec<ModId>>(&disabled_snapshot_key(active.profile))? else {
+        return Ok(None);
+    };
+    let present: std::collections::HashSet<ModId> =
+        store.profile_mods(active.profile)?.into_iter().map(|row| row.mod_id).collect();
+    Ok(Some(snapshot.iter().filter(|id| present.contains(id)).count()))
+}
+
+#[tauri::command]
 pub fn reorder_mods(ctx: State<'_, Ctx>, order: Vec<ModId>) -> CmdResult<()> {
     let active = ctx.active()?;
     let mut store = ctx.store();
@@ -146,43 +214,114 @@ pub fn rename_mod(ctx: State<'_, Ctx>, mod_id: ModId, name: String) -> CmdResult
     Ok(())
 }
 
-/// Removes a mod: purge-safe because the UI redeploys right after, and the
-/// deployer only removes files it can prove are still its own links.
+fn mods_to_remove(store: &Store, game: &GameId, ids: Vec<ModId>, result: &mut RemoveModsResult) -> Vec<ModRecord> {
+    let mut seen = HashSet::new();
+    ids.into_iter()
+        .filter(|id| seen.insert(*id))
+        .filter_map(|mod_id| {
+            let reason = match store.mod_by_id(mod_id) {
+                Ok(Some(m)) if &m.game == game => return Some(m),
+                Ok(Some(_)) => "That mod belongs to another game.".into(),
+                Ok(None) => "Mod not found.".into(),
+                Err(error) => error.to_string(),
+            };
+            result.failures.push(RemoveModFailure { mod_id, reason });
+            None
+        })
+        .collect()
+}
+
+fn delete_staging_dir(dir: &Path, root: &Path) -> CmdResult<()> {
+    // Installations use a dedicated child of the staging root for each mod.
+    let Some(name) = dir.file_name().filter(|_| dir.parent() == Some(root)) else {
+        return Err(CmdError::user("The mod folder is outside Hearth's staging folders."));
+    };
+    match dir.symlink_metadata() {
+        Ok(meta) => {
+            let expected = root.canonicalize()?.join(name);
+            if !meta.is_dir() || dir.canonicalize()? != expected {
+                return Err(CmdError::user("The mod folder is no longer a Hearth staging folder."));
+            }
+            std::fs::remove_dir_all(dir)?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn remove_mod(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
-    let ctx = ctx.inner().clone();
+    let result = remove_mod_batch(ctx.inner(), vec![mod_id]).await?;
+    if let Some(failure) = result.failures.into_iter().next() {
+        return Err(CmdError::user(failure.reason));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_mods(ctx: State<'_, Ctx>, mod_ids: Vec<ModId>) -> CmdResult<RemoveModsResult> {
+    remove_mod_batch(ctx.inner(), mod_ids).await
+}
+
+async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResult<RemoveModsResult> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
-    let m = ctx.store().mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
-    if m.game != active.def.id {
-        return Err(CmdError::user("That mod belongs to another game."));
+    let mut result = RemoveModsResult::default();
+    let mods = mods_to_remove(&ctx.store(), &active.def.id, mod_ids, &mut result);
+    if mods.is_empty() {
+        return Ok(result);
     }
-    // Disable everywhere and redeploy first so nothing in the game folder still
-    // links into the staging folder we're about to delete.
-    {
-        let store = ctx.store();
-        for p in store.profiles(&m.game)? {
-            if let Some(mut row) = store.profile_mods(p.id)?.into_iter().find(|r| r.mod_id == mod_id) {
-                row.enabled = false;
-                store.set_profile_mod(&row)?;
+
+    // Reconcile the game folder once using Hearth's ownership manifest before
+    // touching staging. Deleting each record also removes its rows in all profiles.
+    let ids = mods.iter().map(|m| m.id).collect();
+    match crate::deploy::run_locked_excluding(ctx, &active, ids).await {
+        Ok(summary) => result.deployment = Some(summary),
+        Err(error) => {
+            let reason = format!("Hearth couldn't update the game folder. {error}");
+            result.failures.extend(mods.iter().map(|m| RemoveModFailure {
+                mod_id: m.id,
+                reason: reason.clone(),
+            }));
+            return Ok(result);
+        }
+    }
+
+    let worker = ctx.clone();
+    let result = blocking(move || {
+        let mut disabled = Vec::new();
+        for m in mods {
+            let mod_id = m.id;
+            match delete_staging_dir(&m.staging_dir, &active.staging_root) {
+                Ok(()) => result.removed.push(mod_id),
+                Err(error) => {
+                    disabled.push(mod_id);
+                    result.failures.push(RemoveModFailure {
+                        mod_id,
+                        reason: format!("Couldn't delete the staged files. {error}"),
+                    });
+                }
             }
         }
-    }
-    crate::deploy::run_locked(&ctx, &active, None).await?;
-    ctx.store().delete_mod(mod_id)?;
-    lock(&ctx.stats).remove(&mod_id);
-    lock(&ctx.conflicts).remove(&mod_id);
-    crate::health::forget_mod(&ctx, mod_id);
-    let dir = m.staging_dir.clone();
-    let root = active.staging_root.clone();
-    blocking(move || {
-        // Only ever delete inside this game's staging root.
-        if dir.starts_with(&root) && dir != root && dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
+        if let Err(error) = worker.store().finish_mod_removal(active.profile, &result.removed, &disabled) {
+            let reason = format!("Hearth couldn't update the mod list. {error}");
+            result.failures.extend(result.removed.drain(..).map(|mod_id| RemoveModFailure {
+                mod_id,
+                reason: reason.clone(),
+            }));
         }
-        Ok(())
+        Ok(result)
     })
-    .await
+    .await?;
+    for id in &result.removed {
+        lock(&ctx.stats).remove(id);
+        lock(&ctx.conflicts).remove(id);
+        crate::health::forget_mod(ctx, *id);
+    }
+    let worker = ctx.clone();
+    tauri::async_runtime::spawn(async move { crate::health::check_setup(&worker).await });
+    Ok(result)
 }
 
 #[tauri::command]
@@ -192,4 +331,57 @@ pub fn open_mod_folder(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
         .opener()
         .open_path(m.staging_dir.display().to_string(), None::<&str>)
         .map_err(|e| CmdError::user(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_core::{DeployTarget, store::NewMod};
+
+    #[test]
+    fn bulk_removal_reports_unknown_and_other_game_ids_once() {
+        let store = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let install = |game: GameId| {
+            store.insert_mod(&NewMod {
+                game,
+                name: "Example Mod".into(),
+                version: None,
+                author: None,
+                source: None,
+                staging_dir: "mods/example".into(),
+                target: DeployTarget::ModDir,
+                installed_at: 1,
+            }).unwrap().id
+        };
+        let first = install(game.clone());
+        let second = install(game.clone());
+        let foreign = install(GameId::new("fallout4"));
+        let mut result = RemoveModsResult::default();
+        let mods = mods_to_remove(&store, &game, vec![first, -1, foreign, second, first, -1], &mut result);
+        assert_eq!(mods.iter().map(|m| m.id).collect::<Vec<_>>(), [first, second]);
+        assert_eq!(result.failures.len(), 2);
+        assert_eq!(result.failures[0].mod_id, -1);
+        assert_eq!(result.failures[0].reason, "Mod not found.");
+        assert_eq!(result.failures[1].mod_id, foreign);
+        assert_eq!(result.failures[1].reason, "That mod belongs to another game.");
+    }
+
+    #[test]
+    fn staging_cleanup_is_retryable_and_stays_inside_the_staging_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("staging");
+        let stage = root.join("mod");
+        let game = temp.path().join("game");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir(&game).unwrap();
+        std::fs::write(game.join("original.txt"), "original").unwrap();
+
+        assert!(delete_staging_dir(&game, &root).is_err());
+        assert!(delete_staging_dir(&root, &root).is_err());
+        delete_staging_dir(&stage, &root).unwrap();
+        delete_staging_dir(&stage, &root).unwrap();
+        assert!(!stage.exists());
+        assert_eq!(std::fs::read_to_string(game.join("original.txt")).unwrap(), "original");
+    }
 }
