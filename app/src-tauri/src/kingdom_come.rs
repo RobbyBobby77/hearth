@@ -95,7 +95,7 @@ fn is_mod_order(path: &Path) -> bool {
 fn hearth_owns_unedited_order(previous: Option<&Manifest>) -> bool {
     let Some(manifest) = previous else { return false };
     manifest.files().any(|file| file.target == DeployTarget::GameRoot && is_mod_order(&file.rel_path))
-        && !manifest.preserved().any(|path| is_mod_order(path))
+        && !manifest.preserved().any(is_mod_order)
 }
 
 fn find_manifests(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
