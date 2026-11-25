@@ -1,5 +1,8 @@
 # Handoff: profiles-saves
 
+This is the handoff for the original implementation. See [REVIEW-NOTES.md](REVIEW-NOTES.md)
+for current verification and [ARCHITECTURE.md](ARCHITECTURE.md) for the current implementation.
+
 Branch `profiles-saves`. First commit `cd0882f` is the feature. This commit fixes the last e2e failure that was found after that push. No pull request was opened.
 
 Do not read or write the real Documents, My Games, save folders, or game folders. Do not touch `%APPDATA%\Hearth`. Do not kill `hearth-app` processes you did not start. Ports 9333, 9444, 5199, and 9555 are shared with other agents. Wait until all four are free, then run e2e. A private sandbox avoids clobbering them:

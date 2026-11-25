@@ -216,7 +216,8 @@ Reference: `vortex/src/renderer/src/extensions/gamebryo_plugin_management`.
 
 Reads Bethesda save headers and says which of a save's plugins are missing or
 turned off. It never panics on corrupt input: a bad file is one unreadable
-row. The app sends a confirmed delete to the Recycle Bin; this crate only
+row. The Windows app sends a confirmed delete through the Shell's
+`ITransferSource::RecycleItem` method. This crate only
 returns the paths.
 
 ```rust
@@ -696,20 +697,24 @@ Profile copies live in `game-settings/<game>/profiles/<id>`. Switching
 profile or pressing Play writes the files that are live now back to the
 profile that owns them, then installs the destination profile. Turning the
 toggle off does that save-back and then restores the originals. Each
-replacement is a temp file in the same directory followed by a rename.
-`state.json` records the step in progress so a crash resumes there. A live
-file that matches neither the incoming copy nor the original is kept under
-`game-settings/<game>/kept` before it is replaced.
+replacement syncs a temp file in the same directory and renames it over the
+destination. `state.json` records the current phase so an interrupted swap
+can replay it. Hearth keeps any live INI that differs from the incoming
+file, the saved outgoing copy, and the originals under
+`game-settings/<game>/kept` before replacing it. On Windows Hearth checks
+that the game and its script extender have closed before changing the INIs.
 
 "Keep this profile's saves in their own folder" writes `SLocalSavePath` to
 an absolute path with a trailing backslash,
 `saves/<game>/<profile>/` under Hearth's data directory. The key is written
 into every INI that can win for that game, including `SkyrimCustom.ini` (and
 the Fallout, Enderal, and Starfield equivalents), because a Custom.ini
-overrides the main INI. The previous value is remembered per profile and put
-back when the toggle is turned off. Oblivion Remastered has no such key, so
-the toggle is hidden. Tests set `HEARTH_DOCUMENTS_DIR`; nothing in this path
-reads the real Documents folder.
+overrides the main INI. Hearth records each affected file before applying
+the override. It restores that file when the override comes off and keeps
+unrelated edits made while the override was in use. It removes an unchanged
+override file that it created. Oblivion Remastered has no such key, so the
+toggle is hidden. The desktop harness sets `HEARTH_DOCUMENTS_DIR` on every
+launch and restart and skips store install discovery.
 
 **Mod Organizer 2.** Local INIs are on by default for a new profile. The
 profile directory holds the authoritative ini files, and USVFS redirects

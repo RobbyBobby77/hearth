@@ -46,6 +46,7 @@ pub struct ProfileFiles {
     my_games: PathBuf,
     game_root: PathBuf,
     specs: Vec<IniSpec>,
+    live_layout: Vec<String>,
     /// Files that receive `SLocalSavePath`, highest priority first.
     save_path: Vec<String>,
     default_saves: &'static str,
@@ -54,6 +55,8 @@ pub struct ProfileFiles {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct DiskState {
+    #[serde(default)]
+    live_layout: Vec<String>,
     #[serde(default)]
     originals_secured: bool,
     #[serde(default)]
@@ -108,15 +111,18 @@ impl ProfileFiles {
         game_root: PathBuf,
     ) -> Option<Self> {
         let game = catalog(game_id, xbox)?;
-        Some(Self {
+        let mut files = Self {
             storage,
             my_games,
             game_root,
             specs: game.specs,
+            live_layout: Vec::new(),
             save_path: game.save_path,
             default_saves: game.default_saves,
             local_saves: game.local_saves,
-        })
+        };
+        files.live_layout = files.specs.iter().map(|spec| crate::util::path_key(&files.live_path(spec))).collect();
+        Some(files)
     }
 
     pub fn listings(&self) -> Vec<IniListing> {
@@ -541,6 +547,9 @@ impl ProfileFiles {
 
     fn recover_atomics(&self) -> Result<()> {
         recover_file(&self.state_path())?;
+        // Check the INI layout before touching any live replacements left by
+        // an earlier run. Documents redirection or a store change can move it.
+        self.load()?;
         for spec in &self.specs {
             recover_file(&self.live_path(spec))?;
             recover_file(&self.original(spec))?;
@@ -653,11 +662,18 @@ impl ProfileFiles {
 
     fn load(&self) -> Result<DiskState> {
         let path = self.state_path();
-        if !path.is_file() {
-            return Ok(DiskState::default());
+        let mut state: DiskState = match read_optional(&path)? {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None => DiskState::default(),
+        };
+        if state.live_layout.is_empty() {
+            state.live_layout.clone_from(&self.live_layout);
+        } else if state.live_layout != self.live_layout {
+            return Err(Error::Other(
+                "The game settings folder changed. Restore the previous location before changing profiles or playing through Hearth.".into(),
+            ));
         }
-        let text = fs::read_to_string(&path).map_err(|e| Error::io(&path, e))?;
-        serde_json::from_str(&text).map_err(Error::from)
+        Ok(state)
     }
 
     fn store(&self, state: &DiskState) -> Result<()> {
@@ -1164,6 +1180,21 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_live_folder_cannot_restore_another_folders_originals() {
+        let (dir, files) = sandbox();
+        files.engage(1).unwrap();
+        let redirected = dir.path().join("Redirected Documents \u{5c71}");
+        fs::create_dir(&redirected).unwrap();
+        let ini = redirected.join("Skyrim.ini");
+        let contents = b"[General]\r\nsTest=redirected\r\n";
+        fs::write(&ini, contents).unwrap();
+        let relocated = ProfileFiles::open("skyrimse", false, files.storage, redirected, files.game_root).unwrap();
+        let result = relocated.disarm();
+        assert_eq!(fs::read(ini).unwrap(), contents);
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn resuming_an_interrupted_seed_copies_the_remaining_shared_edits() {
         let (_dir, files) = sandbox();
         files.engage(1).unwrap();
@@ -1368,6 +1399,7 @@ mod tests {
         )
         .unwrap();
         let state = DiskState {
+            live_layout: files.live_layout.clone(),
             originals_secured: true,
             live_owner: Some(1),
             previous_save_paths: BTreeMap::new(),
