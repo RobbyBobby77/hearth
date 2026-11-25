@@ -526,12 +526,15 @@ fn monster_hunter_wilds() -> GameDef {
         name: "Monster Hunter Wilds".into(),
         nexus_domain: "monsterhunterwilds".into(),
         family: GameFamily::ReEngine,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![2_246_340, 3_424_520],
             ..StoreIds::default()
         },
         executable: "MonsterHunterWilds.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -549,12 +552,15 @@ fn elden_ring() -> GameDef {
         name: "Elden Ring".into(),
         nexus_domain: "eldenring".into(),
         family: GameFamily::EldenRing,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_245_620],
             ..StoreIds::default()
         },
         executable: "Game/eldenring.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -571,13 +577,16 @@ fn hogwarts_legacy() -> GameDef {
         name: "Hogwarts Legacy".into(),
         nexus_domain: "hogwartslegacy".into(),
         family: GameFamily::HogwartsLegacy,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![990_080],
             epic: vec!["fa4240e57a3c46b39f169041b7811293".into()],
             ..StoreIds::default()
         },
         executable: "HogwartsLegacy.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,

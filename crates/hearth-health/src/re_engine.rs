@@ -172,11 +172,14 @@ mod tests {
             name: "Monster Hunter Wilds".into(),
             nexus_domain: "monsterhunterwilds".into(),
             family: GameFamily::ReEngine,
+            support: hearth_core::GameSupport::Full,
             store_ids: StoreIds {
                 steam: vec![2_246_340, 3_424_520],
                 ..StoreIds::default()
             },
             executable: "MonsterHunterWilds.exe".into(),
+            required_files: vec![],
+            install_rules: Default::default(),
             mod_dir: String::new(),
             script_extender: None,
             local_app_data_dir: None,
