@@ -108,9 +108,12 @@ check(!(await panel().innerText()).includes(KEY), "the saved key is not shown ag
 
 await panel().getByLabel("Message Ask Hearth").fill("Why does the game crash at the main menu?");
 await panel().getByRole("button", { name: "Send" }).click();
-await panel().getByText("Install Better Armor 1.2 from Nexus?").waitFor({ timeout: 90000 });
+// The fake model claims version 1.2; Nexus says file 11 is 1.0. The card must
+// describe what will really be downloaded, never the model's wording.
+await panel().getByText("Install Better Armor 1.0 from Nexus Mods?").waitFor({ timeout: 90000 });
 await waitIdle();
 await shot("a01-confirm");
+check(!(await panel().innerText()).includes("Better Armor 1.2"), "the confirmation card ignores the model's claimed version");
 
 const shape = await fetch(`${ANTHROPIC}/__last`).then((r) => r.json());
 check(shape.headers?.anthropicVersion === "2026-10-21", "request uses anthropic-version 2026-10-21");
@@ -147,6 +150,26 @@ const saved = fs.readFileSync(chatFile, "utf8");
 check(saved.includes("sig-e2e-list-01"), "the chat file keeps the thinking signature");
 check(saved.includes("The user declined."), "a decline is stored as the tool result");
 check((await panel().innerText()).includes("Cancelled"), "the card shows it was cancelled");
+
+// An approval belongs to the profile it was asked in: after switching profile,
+// clicking Install on the old card must not run anything.
+await panel().getByLabel("Message Ask Hearth").fill("Please install Better Armor");
+await panel().getByRole("button", { name: "Send" }).click();
+await panel().getByRole("button", { name: "Install" }).waitFor({ timeout: 90000 });
+await waitIdle();
+const homeProfile = await hearth(() => window.__hearth.game.activeProfile);
+await hearth(() => window.__hearth.createProfile("Scope test"));
+const otherProfile = await hearth(() => window.__hearth.game.profiles.find((p) => p.name === "Scope test")?.id);
+await hearth((id) => window.__hearth.switchProfile(id), otherProfile);
+await settle(800);
+check((await hearth(() => window.__hearth.game.activeProfile)) === otherProfile, "switched to another profile");
+const downloadsBefore = (await invoke("list_downloads", {})).length;
+await panel().getByRole("button", { name: "Install" }).click();
+await panel().getByText("The earlier confirmation expired").waitFor({ timeout: 30000 });
+await waitIdle();
+check((await invoke("list_downloads", {})).length === downloadsBefore, "an approval from another profile does not run");
+await hearth((id) => window.__hearth.switchProfile(id), homeProfile);
+await settle(800);
 
 await panel().getByLabel("Message Ask Hearth").fill("Please install Better Armor");
 await panel().getByRole("button", { name: "Send" }).click();

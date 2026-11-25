@@ -43,6 +43,10 @@ fn keyring() -> Result<keyring::Entry, CmdError> {
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
+pub(crate) fn saved_key() -> Option<String> {
+    keyring().ok()?.get_password().ok()
+}
+
 /// Turns API errors into messages a user can act on.
 pub fn friendly(e: NexusError) -> CmdError {
     CmdError::user(match e {

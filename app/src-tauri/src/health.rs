@@ -334,29 +334,27 @@ pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
     issue_views(&health)
 }
 
-pub fn issue_title(ctx: &AppCtx, id: &str) -> Option<String> {
-    let health = ctx.app.state::<Health>();
-    all_issues(&health)
-        .into_iter()
-        .find(|issue| issue_id(issue) == id)
-        .map(|issue| issue.title)
+pub(crate) fn current_fix(ctx: &AppCtx, id: &str) -> Option<(String, String, Fix)> {
+    let issue = all_issues(&ctx.app.state::<Health>())
+        .into_iter().find(|issue| issue_id(issue) == id)?;
+    let fix = issue.fix?;
+    Some((issue.title, fix_label(&fix), fix))
 }
 
-/// Applies the one-click fix for `id`, the same action as the Health panel.
 pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
-    let health = ctx.app.state::<Health>();
-    let fix = all_issues(&health)
-        .into_iter()
-        .find(|i| issue_id(i) == id)
-        .and_then(|i| i.fix)
+    let active = ctx.active()?;
+    let (_, _, fix) = current_fix(ctx, id)
         .ok_or_else(|| CmdError::user("That problem has already been resolved."))?;
+    run_fix(ctx, &active, fix).await
+}
+
+pub(crate) async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
     match fix {
         Fix::EnablePlugin { name } => {
             let c = ctx.clone();
-            crate::plugins::with_mutation(c, move |pm| Ok(pm.set_active(&name, true)?)).await?;
+            crate::plugins::with_game_mutation(c, active.clone(), move |pm| Ok(pm.set_active(&name, true)?)).await?;
         }
         Fix::EnableMod { mod_id } => {
-            let active = ctx.active()?;
             {
                 let store = ctx.store();
                 if let Some(mut row) = store
@@ -368,14 +366,14 @@ pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
                     store.set_profile_mod(&row)?;
                 }
             }
-            crate::deploy::run(ctx.clone()).await?;
+            crate::deploy::run_if_active(ctx, active).await?;
             ctx.emit("mods-changed", ());
         }
         Fix::SortPlugins => {
-            crate::plugins::sort(ctx.clone()).await?;
+            crate::plugins::sort_for(ctx.clone(), active.clone()).await?;
         }
         Fix::Redeploy => {
-            crate::deploy::run(ctx.clone()).await?;
+            crate::deploy::run_if_active(ctx, active).await?;
         }
         Fix::OpenNexusMod { domain, mod_id, .. } => {
             #[derive(Serialize, Clone)]

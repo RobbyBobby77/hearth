@@ -802,7 +802,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         },
         {
           kind: "confirm",
-          text: "Install Better Armor 1.2 from Nexus?",
+          text: "Install Better Armor 1.2 from Nexus Mods?",
           name: "install_nexus_file",
           toolUseId: "tool_install",
           button: "Install",
