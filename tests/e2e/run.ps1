@@ -8,7 +8,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-basic", "e2e-oauth"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-basic", "e2e-oauth"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -107,11 +107,17 @@ function Reset-Sandbox {
 }
 
 function Start-App([string]$AnthropicBase, [switch]$OAuth) {
+  # The mock is an HTTP server with no proxy forwarding. WebView2 bypasses
+  # proxies for loopback, so Vite and the fixture servers are still reachable.
+  $webviewArgs = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT --proxy-server=$MockUrl"
   $sandbox = @{
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
+    HEARTH_E2E_FIXTURE = $Fixture
+    HEARTH_SKIP_INSTALL_DISCOVERY = "1"
+    APPDATA = Join-Path $Fixture "appdata"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT"
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $webviewArgs
     HEARTH_NEXUS_API_BASE = "$MockUrl/v1"
     HEARTH_ANTHROPIC_API_BASE = $null
     HEARTH_CHAT_COMPLETIONS_API_BASE = $null
@@ -193,7 +199,6 @@ try {
     $previousEnv[$key] = [Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key, [string]($Base + $index))
   }
-  $previousEnv["HEARTH_KEYRING_SERVICE"] = $env:HEARTH_KEYRING_SERVICE
   $ViteUrl = "http://localhost:$env:HEARTH_E2E_VITE_PORT"
   $MockUrl = "http://127.0.0.1:$env:HEARTH_E2E_MOCK_PORT"
   $AnthropicUrl = "http://127.0.0.1:$env:HEARTH_E2E_ANTHROPIC_PORT"
@@ -228,7 +233,6 @@ try {
     $name = $suite -replace '\.mjs$', ''
     Write-Host "===== $name" -ForegroundColor Cyan
     Reset-Sandbox
-    $env:HEARTH_KEYRING_SERVICE = "Hearth E2E $name $([guid]::NewGuid())"
     $mock = $null
     $anthropic = $null
     $app = $null

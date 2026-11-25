@@ -312,23 +312,14 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
     Ok(prepared)
 }
 
-#[tauri::command]
-pub async fn collection_preview(
-    ctx: State<'_, Ctx>,
-    input: String,
-) -> CmdResult<CollectionPreview> {
-    let ctx = ctx.inner().clone();
-    let r = hearth_nexus::parse_collection_url(&input)
-        .ok_or_else(|| CmdError::user("That doesn't look like a Nexus Mods collection link."))?;
-    let p = prepare(&ctx, &r.slug, r.revision).await?;
-
+fn preview_of(ctx: &Ctx, p: &Prepared) -> CmdResult<CollectionPreview> {
     // Preview everything, optional mods included, and what's already installed.
     let all_optional: HashSet<ModKey> = p.manifest.mod_keys().into_iter().collect();
     let full = hearth_collections::plan(&p.manifest, &all_optional)?;
     let required = hearth_collections::plan(&p.manifest, &HashSet::new())?;
     let installed: HashSet<String> = hearth_collections::match_existing(
         &full,
-        &installed_infos(&staged_mods(&ctx, &p.game.id)?),
+        &installed_infos(&staged_mods(ctx, &p.game.id)?),
     )
     .into_iter()
     .map(|(k, _)| k.0)
@@ -369,8 +360,71 @@ pub async fn collection_preview(
         adult: p.adult,
         total_bytes: hearth_collections::requirements_summary(&required).total_download_bytes,
         mods,
-        can_auto_download: crate::nexus::is_premium(&ctx),
+        can_auto_download: crate::nexus::is_premium(ctx),
     })
+}
+
+#[tauri::command]
+pub async fn collection_preview(ctx: State<'_, Ctx>, input: String) -> CmdResult<CollectionPreview> {
+    let ctx = ctx.inner().clone();
+    let r = hearth_nexus::parse_collection_url(&input)
+        .ok_or_else(|| CmdError::user("That doesn't look like a Nexus Mods collection link."))?;
+    let p = prepare(&ctx, &r.slug, r.revision).await?;
+    preview_of(&ctx, &p)
+}
+
+/// Opens a collection archive saved on disk (a Hearth export, or a Vortex zip/7z).
+#[tauri::command]
+pub async fn collection_open_file(ctx: State<'_, Ctx>, path: String) -> CmdResult<CollectionPreview> {
+    let ctx = ctx.inner().clone();
+    let archive = PathBuf::from(path.trim());
+    if !archive.is_file() {
+        return Err(CmdError::user("That collection file is missing."));
+    }
+    let slug = format!("local-{}", uuid::Uuid::new_v4().simple());
+    let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
+    let parent = extracted.parent().expect("extracted archive has a parent").to_path_buf();
+    let archive_for_extract = archive.clone();
+    let sink = ctx.progress_sink();
+    blocking(move || {
+        std::fs::create_dir_all(&parent)?;
+        hearth_install::extract(&archive_for_extract, &extracted, sink, &std::sync::atomic::AtomicBool::new(false))?;
+        Ok(())
+    })
+    .await?;
+    let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
+    let manifest_path = find_manifest(&extracted)
+        .ok_or_else(|| CmdError::user("This collection's archive has no collection.json."))?;
+    let manifest = hearth_collections::parse_manifest(&std::fs::read(&manifest_path)?)?;
+    let domain = manifest.info.domain_name.trim().to_ascii_lowercase();
+    let game = if domain.is_empty() {
+        ctx.active()?.def
+    } else {
+        ctx.games
+            .iter()
+            .find(|game| game.nexus_domain.eq_ignore_ascii_case(&domain))
+            .cloned()
+            .ok_or_else(|| CmdError::user(format!("Hearth doesn't support this collection's game ({domain}) yet.")))?
+    };
+    if ctx.store().install(&game.id)?.is_none() {
+        return Err(CmdError::user(format!("Set up {} before installing this collection.", game.name)));
+    }
+    let prepared = Arc::new(Prepared {
+        slug: slug.clone(),
+        revision: 1,
+        domain: if domain.is_empty() { game.nexus_domain.clone() } else { domain },
+        game,
+        name: manifest.info.name.clone(),
+        author: manifest.info.author.clone(),
+        summary: manifest.info.description.clone(),
+        image: None,
+        adult: false,
+        manifest,
+        extracted,
+    });
+    lock(&ctx.app.state::<Collections>().prepared)
+        .insert((prepared.slug.clone(), prepared.revision), prepared.clone());
+    preview_of(&ctx, &prepared)
 }
 
 // ---- install ---------------------------------------------------------------

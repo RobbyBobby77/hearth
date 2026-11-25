@@ -2,7 +2,7 @@ use crate::collections::{self, CollectionRevision, CollectionSearch};
 use crate::error::{NexusError, message_from_body};
 use crate::nxm::NxmKey;
 use crate::oauth::{self, OAuthTokens};
-use crate::types::{DownloadLink, FileInfo, Md5Match, ModInfo, RateLimits, User};
+use crate::types::{DownloadLink, FileInfo, GameInfo, Md5Match, ModInfo, RateLimits, User};
 use crate::updates::{ModFiles, RecentUpdate, UpdatePeriod};
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -285,6 +285,12 @@ impl NexusClient {
     /// `GET /users/validate.json`.
     pub async fn validate(&self) -> Result<User, NexusError> {
         self.get_json("users/validate.json", &[], false).await
+    }
+
+    /// `GET /games/{domain}.json`, including that game's category list.
+    pub async fn game(&self, domain: &str) -> Result<GameInfo, NexusError> {
+        let path = format!("games/{}.json", encode_segment(domain)?);
+        self.get_json(&path, &[], false).await
     }
 
     /// `GET /games/{domain}/mods/{id}.json`.

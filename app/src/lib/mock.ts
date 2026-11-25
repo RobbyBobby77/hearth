@@ -5,6 +5,9 @@
 import type {
   AppState,
   AssistantProvider,
+  AuthoredCollectionView,
+  SaveCollectionInput,
+  CategoryView,
   CollectionProgress,
   DownloadView,
   FomodView,
@@ -222,6 +225,18 @@ const names: [string, string, string, number, number][] = [
   ["Lux", "Pinkfluf", "1.6", 88, 0],
 ];
 
+let authored: AuthoredCollectionView[] = [];
+
+const categories: CategoryView[] = [
+  { id: 1, name: "Utilities", kind: "nexus", nexusId: 39, renamed: false },
+  { id: 2, name: "User Interface", kind: "nexus", nexusId: 42, renamed: false },
+  { id: 3, name: "Armour", kind: "nexus", nexusId: 29, renamed: false },
+  { id: 4, name: "Visuals", kind: "nexus", nexusId: 78, renamed: false },
+  { id: 5, name: "Bug Fixes", kind: "nexus", nexusId: 54, renamed: false },
+  { id: 6, name: "Gameplay", kind: "nexus", nexusId: 60, renamed: false },
+  { id: 7, name: "Uncategorized", kind: "uncategorized", nexusId: null, renamed: false },
+];
+
 const mods: ModView[] = names.map(([name, author, version, overwrites, overwrittenBy], i) => ({
   id: i + 1,
   name,
@@ -236,6 +251,9 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
   sizeBytes: (2 + ((i * 131) % 700)) * 1_048_576,
   overwrites,
   overwrittenBy,
+  categoryId: categories[i % 6].id,
+  categoryName: categories[i % 6].name,
+  categoryPending: false,
 }));
 
 let modUpdates: ModUpdate[] = [
@@ -546,6 +564,116 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "list_mods":
       return state.activeGame === "skyrimse" ? structuredClone(mods) : [];
+    case "collection_draft":
+      return {
+        pluginsKnown: true,
+        plugins: [
+          { name: "Skyrim.esm", enabled: true },
+          { name: "Update.esm", enabled: true },
+          { name: "SkyUI_SE.esp", enabled: true },
+          { name: "Immersive Armors.esp", enabled: false },
+        ],
+        mods: mods.map((mod, index) => ({
+          id: mod.id,
+          name: mod.name,
+          version: mod.version ?? "",
+          author: mod.author,
+          enabled: mod.enabled,
+          priority: mod.priority,
+          categoryName: mod.categoryName,
+          source: index === 0 ? "bundle" : mod.nexus?.fileId ? "nexus" : "missing",
+          nexusModId: index === 0 ? null : mod.nexus?.modId ?? null,
+          nexusFileId: index === 0 ? null : mod.nexus?.fileId ?? null,
+          archiveName: index === 0 ? "SKSE64.7z" : null,
+          hasFomod: mod.name === "Enhanced Lights and FX",
+        })),
+      };
+    case "list_authored_collections":
+      return structuredClone(authored);
+    case "save_authored_collection": {
+      const input = args.input as SaveCollectionInput;
+      const now = Math.floor(Date.now() / 1000);
+      let row = input.collectionId ? authored.find((item) => item.id === input.collectionId) : undefined;
+      if (!row) {
+        row = {
+          id: authored.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+          name: input.name,
+          author: input.author,
+          summary: input.summary,
+          version: input.version,
+          revision: 0,
+          imagePath: input.imagePath,
+          exports: [],
+          mods: [],
+        };
+        authored.push(row);
+      }
+      row.name = input.name;
+      row.author = input.author;
+      row.summary = input.summary;
+      row.version = input.version;
+      row.revision += 1;
+      row.imagePath = input.imagePath ?? row.imagePath;
+      row.mods = input.mods;
+      row.exports.push({ revision: row.revision, path: `collections/authored/${row.id}/r${row.revision}.zip`, createdAt: now });
+      return structuredClone(row);
+    }
+    case "collection_open_file":
+      return {
+        slug: "local-preview",
+        revision: 1,
+        name: "Riverhold",
+        author: "Curator",
+        summary: "A collection opened from a saved file.",
+        image: null,
+        gameId: "skyrimse",
+        gameName: "Skyrim Special Edition",
+        adult: false,
+        totalBytes: 0,
+        canAutoDownload: false,
+        mods: [
+          { key: "lighting", name: "Enhanced Lights and FX", version: "1.3", author: "anamorfus", optional: false, source: "bundle", sizeBytes: null, phase: 0, instructions: "Dark preset.", alreadyInstalled: false },
+          { key: "snow", name: "Optional Snow", version: "1.1", author: null, optional: true, source: "nexus", sizeBytes: 80, phase: 666, instructions: null, alreadyInstalled: false },
+        ],
+      };
+    case "list_categories":
+      return state.activeGame ? structuredClone(categories) : [];
+    case "create_category": {
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("Category name can't be empty.");
+      if (categories.some((category) => category.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`There's already a category named ${name}.`);
+      }
+      const created: CategoryView = { id: Math.max(...categories.map((category) => category.id)) + 1, name, kind: "user", nexusId: null, renamed: false };
+      categories.push(created);
+      return created;
+    }
+    case "rename_category": {
+      const category = categories.find((item) => item.id === args.id);
+      if (!category) throw new Error("That category is gone.");
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("Category name can't be empty.");
+      if (categories.some((item) => item.id !== category.id && item.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`There's already a category named ${name}.`);
+      }
+      category.name = name;
+      if (category.kind !== "user") category.renamed = true;
+      for (const mod of mods) if (mod.categoryId === category.id) mod.categoryName = name;
+      return structuredClone(category);
+    }
+    case "set_mods_category": {
+      const category = categories.find((item) => item.id === args.categoryId);
+      if (!category) throw new Error("That category is gone.");
+      for (const id of args.modIds as number[]) {
+        const mod = mods.find((item) => item.id === id);
+        if (mod) {
+          mod.categoryId = category.id;
+          mod.categoryName = category.name;
+          mod.categoryPending = false;
+        }
+      }
+      return;
+    }
     case "list_mod_updates":
       return structuredClone(modUpdates);
     case "check_mod_updates":

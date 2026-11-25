@@ -2,6 +2,10 @@
 //! tree + LevelDB: rows are read and written individually, so nothing is ever
 //! diffed or re-serialized wholesale.
 
+use crate::categories::{
+    Category, CategoryEdit, CategoryId, CategoryKind, RemoteCategory, UNCATEGORIZED_NAME,
+    plan_category_sync,
+};
 use crate::game::{GameId, GameStore};
 use crate::model::{DeployTarget, ModId, ModRecord, ModSource, Profile, ProfileId, ProfileMod};
 use crate::{Error, Result};
@@ -81,6 +85,50 @@ PRAGMA user_version = 3;
 COMMIT;
 "#;
 
+/// Category tables. Applied whenever they are missing, including when another
+/// migration has already moved `user_version` past 3, so this change does not
+/// depend on owning the next version number.
+const CATEGORY_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS categories (
+    id         INTEGER PRIMARY KEY,
+    game       TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    nexus_id   INTEGER,
+    nexus_name TEXT,
+    renamed    INTEGER NOT NULL DEFAULT 0,
+    kind       TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS categories_game_nexus
+    ON categories(game, nexus_id) WHERE nexus_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS categories_game ON categories(game);
+"#;
+
+/// Authored collections and the files each save produced. Applied whenever the
+/// tables are missing, including when another migration already moved
+/// `user_version` past 4.
+const AUTHORED_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS authored_collections (
+    id INTEGER PRIMARY KEY,
+    game TEXT NOT NULL,
+    name TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL,
+    image_path TEXT,
+    revision INTEGER NOT NULL,
+    draft_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS authored_collections_game ON authored_collections(game);
+CREATE TABLE IF NOT EXISTS authored_exports (
+    collection_id INTEGER NOT NULL REFERENCES authored_collections(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, revision)
+);
+"#;
+
 /// A game install the user manages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameInstall {
@@ -104,6 +152,9 @@ pub struct NewMod {
     pub staging_dir: PathBuf,
     pub target: DeployTarget,
     pub installed_at: i64,
+    /// `Some` assigns that category. `None` leaves a Nexus mod pending and
+    /// gives every other mod the game's Uncategorized category.
+    pub category_id: Option<CategoryId>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +172,43 @@ pub struct CollectionMembership {
     pub revision: Option<u64>,
     pub name: String,
     pub tested_version: Option<String>,
+}
+
+/// A collection the user created from their own setup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthoredCollection {
+    pub id: i64,
+    pub game: GameId,
+    pub name: String,
+    pub summary: String,
+    pub version: String,
+    pub image_path: Option<String>,
+    pub revision: i64,
+    pub draft_json: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Fields for the first save of an authored collection. `revision` starts at 1.
+#[derive(Debug, Clone)]
+pub struct NewAuthored {
+    pub game: GameId,
+    pub name: String,
+    pub summary: String,
+    pub version: String,
+    pub image_path: Option<String>,
+    pub revision: i64,
+    pub draft_json: String,
+    pub updated_at: i64,
+}
+
+/// One exported archive kept after a save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthoredExport {
+    pub collection_id: i64,
+    pub revision: i64,
+    pub path: String,
+    pub created_at: i64,
 }
 
 pub struct Store {
@@ -153,6 +241,8 @@ impl Store {
         if version < 3 {
             conn.execute_batch(MIGRATION_3)?;
         }
+        ensure_categories(&conn)?;
+        ensure_authored(&conn)?;
         Ok(Self { conn })
     }
 
@@ -245,9 +335,14 @@ impl Store {
     // ---- mods -----------------------------------------------------------
 
     pub fn insert_mod(&self, m: &NewMod) -> Result<ModRecord> {
+        let category_id = match m.category_id {
+            Some(id) => Some(id),
+            None if source_is_nexus(&m.source) => None,
+            None => Some(self.ensure_uncategorized(&m.game)?.id),
+        };
         self.conn.execute(
-            "INSERT INTO mods(game, name, version, author, source, staging_dir, target, installed_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO mods(game, name, version, author, source, staging_dir, target, installed_at, category_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 m.game.as_str(),
                 m.name,
@@ -257,6 +352,7 @@ impl Store {
                 path_str(&m.staging_dir),
                 serde_json::to_string(&m.target)?,
                 m.installed_at,
+                category_id,
             ],
         )?;
         let id = self.conn.last_insert_rowid();
@@ -438,6 +534,152 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
+    /// Apply a backfill result only if the mod still needs a category.
+    pub fn set_pending_mod_category(&self, id: ModId, category: CategoryId) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE mods SET category_id = ?2 WHERE id = ?1 AND category_id IS NULL",
+            params![id, category],
+        )?;
+        Ok(changed != 0)
+    }
+
+    pub fn set_mods_category(&self, ids: &[ModId], category: CategoryId) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            let changed = tx.execute(
+                "UPDATE mods SET category_id = ?2 WHERE id = ?1",
+                params![id, category],
+            )?;
+            if changed == 0 {
+                return Err(Error::NotFound(format!("mod {id}")));
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Nexus mods that still have no category. Local mods are assigned on insert.
+    pub fn mods_pending_category(&self, game: &GameId) -> Result<Vec<ModRecord>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{MOD_SELECT} WHERE game = ?1 AND category_id IS NULL ORDER BY id"
+        ))?;
+        let rows = stmt.query_map([game.as_str()], map_mod_row)?;
+        rows.map(|row| finish_mod_row(row?)).collect()
+    }
+
+    // ---- categories -----------------------------------------------------
+
+    pub fn categories(&self, game: &GameId) -> Result<Vec<Category>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, game, name, nexus_id, nexus_name, renamed, kind
+             FROM categories WHERE game = ?1 ORDER BY name, id",
+        )?;
+        let rows = stmt.query_map([game.as_str()], map_category)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Error::from)
+    }
+
+    pub fn category_by_id(&self, id: CategoryId) -> Result<Option<Category>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, game, name, nexus_id, nexus_name, renamed, kind FROM categories WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query_map([id], map_category)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    pub fn ensure_uncategorized(&self, game: &GameId) -> Result<Category> {
+        if let Some(existing) = self.categories(game)?.into_iter().find(|category| category.kind == CategoryKind::Uncategorized) {
+            return Ok(existing);
+        }
+        self.insert_category(game, UNCATEGORIZED_NAME, None, None, false, CategoryKind::Uncategorized)
+    }
+
+    pub fn create_user_category(&self, game: &GameId, name: &str) -> Result<Category> {
+        let name = crate::normalize_category_name(name);
+        if name.is_empty() {
+            return Err(Error::Other("Category name can't be empty.".into()));
+        }
+        self.reject_duplicate_name(game, None, &name)?;
+        self.insert_category(game, &name, None, None, false, CategoryKind::User)
+    }
+
+    pub fn rename_category(&self, id: CategoryId, name: &str) -> Result<Category> {
+        let name = crate::normalize_category_name(name);
+        if name.is_empty() {
+            return Err(Error::Other("Category name can't be empty.".into()));
+        }
+        let category = self.category_by_id(id)?.ok_or_else(|| Error::NotFound(format!("category {id}")))?;
+        self.reject_duplicate_name(&category.game, Some(id), &name)?;
+        let renamed = match category.kind {
+            CategoryKind::User => false,
+            _ => category.nexus_name.as_deref() != Some(name.as_str()),
+        };
+        self.conn.execute(
+            "UPDATE categories SET name = ?2, renamed = ?3 WHERE id = ?1",
+            params![id, name, i64::from(renamed)],
+        )?;
+        self.category_by_id(id)?.ok_or_else(|| Error::NotFound(format!("category {id}")))
+    }
+
+    /// Applies a Nexus category list. Renames the user already made stay put.
+    pub fn sync_categories(&self, game: &GameId, remote: &[RemoteCategory]) -> Result<Vec<Category>> {
+        self.ensure_uncategorized(game)?;
+        let existing = self.categories(game)?;
+        let edits = plan_category_sync(&existing, remote);
+        let tx = self.conn.unchecked_transaction()?;
+        for edit in edits {
+            match edit {
+                CategoryEdit::Insert { name, nexus_id, nexus_name } => {
+                    tx.execute(
+                        "INSERT INTO categories(game, name, nexus_id, nexus_name, renamed, kind)
+                         VALUES (?1, ?2, ?3, ?4, 0, 'nexus')",
+                        params![game.as_str(), name, i64::try_from(nexus_id).ok(), nexus_name],
+                    )?;
+                }
+                CategoryEdit::Refresh { id, name, nexus_name, renamed } => {
+                    tx.execute(
+                        "UPDATE categories SET name = ?2, nexus_name = ?3, renamed = ?4 WHERE id = ?1",
+                        params![id, name, nexus_name, i64::from(renamed)],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        self.categories(game)
+    }
+
+    fn reject_duplicate_name(&self, game: &GameId, except: Option<CategoryId>, name: &str) -> Result<()> {
+        if self.categories(game)?.iter().any(|category| {
+            Some(category.id) != except && category.name.eq_ignore_ascii_case(name)
+        }) {
+            return Err(Error::Other(format!("There's already a category named {name}.")));
+        }
+        Ok(())
+    }
+
+    fn insert_category(
+        &self,
+        game: &GameId,
+        name: &str,
+        nexus_id: Option<u64>,
+        nexus_name: Option<&str>,
+        renamed: bool,
+        kind: CategoryKind,
+    ) -> Result<Category> {
+        self.conn.execute(
+            "INSERT INTO categories(game, name, nexus_id, nexus_name, renamed, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                game.as_str(),
+                name,
+                nexus_id.and_then(|id| i64::try_from(id).ok()),
+                nexus_name,
+                i64::from(renamed),
+                kind_str(kind),
+            ],
+        )?;
+        let id = self.conn.last_insert_rowid();
+        self.category_by_id(id)?.ok_or_else(|| Error::NotFound(format!("category {id}")))
+    }
+
     pub fn mod_counts(&self, game: &GameId, profile: Option<ProfileId>) -> Result<(u64, u64)> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*), COUNT(pm.mod_id)
@@ -538,6 +780,100 @@ impl Store {
         Ok(())
     }
 
+    pub fn insert_authored(&self, row: &NewAuthored) -> Result<AuthoredCollection> {
+        self.conn.execute(
+            "INSERT INTO authored_collections(
+                game, name, summary, version, image_path, revision, draft_json, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+            params![
+                row.game.as_str(),
+                row.name,
+                row.summary,
+                row.version,
+                row.image_path,
+                row.revision,
+                row.draft_json,
+                row.updated_at,
+            ],
+        )?;
+        self.authored_by_id(self.conn.last_insert_rowid())?
+            .ok_or_else(|| Error::NotFound("authored collection".into()))
+    }
+
+    pub fn update_authored(&self, row: &AuthoredCollection) -> Result<AuthoredCollection> {
+        let changed = self.conn.execute(
+            "UPDATE authored_collections
+             SET name = ?2, summary = ?3, version = ?4, image_path = ?5,
+                 revision = ?6, draft_json = ?7, updated_at = ?8
+             WHERE id = ?1",
+            params![
+                row.id,
+                row.name,
+                row.summary,
+                row.version,
+                row.image_path,
+                row.revision,
+                row.draft_json,
+                row.updated_at,
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::NotFound(format!("authored collection {}", row.id)));
+        }
+        Ok(row.clone())
+    }
+
+    /// Removes a collection that was inserted before its archive could be written.
+    pub fn delete_authored(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM authored_collections WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn authored_by_id(&self, id: i64) -> Result<Option<AuthoredCollection>> {
+        self.conn
+            .query_row(
+                "SELECT id, game, name, summary, version, image_path, revision, draft_json, created_at, updated_at
+                 FROM authored_collections WHERE id = ?1",
+                [id],
+                map_authored,
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn authored_collections(&self, game: &GameId) -> Result<Vec<AuthoredCollection>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, game, name, summary, version, image_path, revision, draft_json, created_at, updated_at
+             FROM authored_collections WHERE game = ?1 ORDER BY updated_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([game.as_str()], map_authored)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn add_authored_export(&self, collection_id: i64, revision: i64, path: &str, created_at: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO authored_exports(collection_id, revision, path, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![collection_id, revision, path, created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn authored_exports(&self, collection_id: i64) -> Result<Vec<AuthoredExport>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT collection_id, revision, path, created_at FROM authored_exports
+             WHERE collection_id = ?1 ORDER BY revision ASC",
+        )?;
+        let rows = stmt.query_map([collection_id], |row| {
+            Ok(AuthoredExport {
+                collection_id: row.get(0)?,
+                revision: row.get(1)?,
+                path: row.get(2)?,
+                created_at: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     /// Next priority value (above all existing) for a profile.
     pub fn next_priority(&self, profile: ProfileId) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -549,9 +885,20 @@ impl Store {
 }
 
 const MOD_SELECT: &str =
-    "SELECT id, game, name, version, author, source, staging_dir, target, installed_at FROM mods";
+    "SELECT id, game, name, version, author, source, staging_dir, target, installed_at, category_id FROM mods";
 
-type ModRow = (i64, String, String, Option<String>, Option<String>, Option<String>, String, String, i64);
+type ModRow = (
+    i64,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    String,
+    i64,
+    Option<i64>,
+);
 
 fn map_mod_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModRow> {
     Ok((
@@ -564,11 +911,12 @@ fn map_mod_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ModRow> {
         r.get(6)?,
         r.get(7)?,
         r.get(8)?,
+        r.get(9)?,
     ))
 }
 
 fn finish_mod_row(row: ModRow) -> Result<ModRecord> {
-    let (id, game, name, version, author, source, staging, target, installed_at) = row;
+    let (id, game, name, version, author, source, staging, target, installed_at, category_id) = row;
     Ok(ModRecord {
         id,
         game: GameId(game),
@@ -579,7 +927,130 @@ fn finish_mod_row(row: ModRow) -> Result<ModRecord> {
         staging_dir: PathBuf::from(staging),
         target: serde_json::from_str(&target)?,
         installed_at,
+        category_id,
     })
+}
+
+fn map_category(row: &rusqlite::Row<'_>) -> rusqlite::Result<Category> {
+    let nexus_id: Option<i64> = row.get(3)?;
+    let kind: String = row.get(6)?;
+    Ok(Category {
+        id: row.get(0)?,
+        game: GameId(row.get(1)?),
+        name: row.get(2)?,
+        nexus_id: nexus_id.and_then(|id| u64::try_from(id).ok()),
+        nexus_name: row.get(4)?,
+        renamed: row.get::<_, i64>(5)? != 0,
+        kind: match kind.as_str() {
+            "nexus" => CategoryKind::Nexus,
+            "uncategorized" => CategoryKind::Uncategorized,
+            _ => CategoryKind::User,
+        },
+    })
+}
+
+fn kind_str(kind: CategoryKind) -> &'static str {
+    match kind {
+        CategoryKind::Nexus => "nexus",
+        CategoryKind::User => "user",
+        CategoryKind::Uncategorized => "uncategorized",
+    }
+}
+
+fn source_is_nexus(source: &Option<ModSource>) -> bool {
+    matches!(source, Some(ModSource::Nexus(_)))
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name?.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn ensure_authored(conn: &Connection) -> Result<()> {
+    conn.execute_batch(AUTHORED_SCHEMA)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 5 {
+        conn.pragma_update(None, "user_version", 5i64)?;
+    }
+    Ok(())
+}
+
+fn map_authored(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuthoredCollection> {
+    Ok(AuthoredCollection {
+        id: row.get(0)?,
+        game: GameId(row.get(1)?),
+        name: row.get(2)?,
+        summary: row.get(3)?,
+        version: row.get(4)?,
+        image_path: row.get(5)?,
+        revision: row.get(6)?,
+        draft_json: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn ensure_categories(conn: &Connection) -> Result<()> {
+    conn.execute_batch(CATEGORY_SCHEMA)?;
+    if !has_column(conn, "mods", "category_id")? {
+        conn.execute(
+            "ALTER TABLE mods ADD COLUMN category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL",
+            [],
+        )?;
+    }
+    backfill_local_categories(conn)?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version < 4 {
+        conn.pragma_update(None, "user_version", 4i64)?;
+    }
+    Ok(())
+}
+
+/// Gives every already-installed non-Nexus mod an Uncategorized category.
+/// Nexus mods stay unset so the rate-limited backfill can look them up.
+fn backfill_local_categories(conn: &Connection) -> Result<()> {
+    let games: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT game FROM mods WHERE category_id IS NULL
+             AND (source IS NULL OR instr(source, '\"kind\":\"nexus\"') = 0)",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()?
+    };
+    for game in games {
+        let id = uncategorized_id(conn, &game)?;
+        conn.execute(
+            "UPDATE mods SET category_id = ?1
+             WHERE game = ?2 AND category_id IS NULL
+               AND (source IS NULL OR instr(source, '\"kind\":\"nexus\"') = 0)",
+            params![id, game],
+        )?;
+    }
+    Ok(())
+}
+
+fn uncategorized_id(conn: &Connection, game: &str) -> Result<i64> {
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM categories WHERE game = ?1 AND kind = 'uncategorized'",
+            [game],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO categories(game, name, renamed, kind) VALUES (?1, ?2, 0, 'uncategorized')",
+        params![game, UNCATEGORIZED_NAME],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 fn path_str(p: &Path) -> String {
@@ -607,6 +1078,7 @@ mod tests {
             staging_dir: "mods/example".into(),
             target: DeployTarget::ModDir,
             installed_at: 1,
+            category_id: None,
         };
         let collection = CollectionMembership {
             slug: Some("example".into()),
@@ -652,6 +1124,7 @@ mod tests {
                 staging_dir: "C:/mods/skyui".into(),
                 target: DeployTarget::ModDir,
                 installed_at: 1,
+                category_id: None,
             })
             .unwrap();
         let p = s.create_profile(&game, "Default").unwrap();
@@ -661,11 +1134,174 @@ mod tests {
         s.reorder_profile(p.id, &[m.id]).unwrap();
         assert_eq!(s.profile_mods(p.id).unwrap().len(), 1);
         assert_eq!(s.mods_for_game(&game).unwrap()[0], m);
+        assert!(m.category_id.is_none(), "a nexus mod waits for the backfill");
         s.delete_mod(m.id).unwrap();
         assert!(s.profile_mods(p.id).unwrap().is_empty(), "cascade");
         s.set_setting("nexus.api_key", &"abc").unwrap();
         assert_eq!(s.get_setting::<String>("nexus.api_key").unwrap().as_deref(), Some("abc"));
         assert!(s.settings().unwrap().iter().any(|(key, _)| key == "nexus.api_key"));
+    }
+
+    #[test]
+    fn migration_assigns_local_mods_and_leaves_nexus_mods_pending() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.execute_batch(MIGRATION_2).unwrap();
+        conn.execute_batch(MIGRATION_3).unwrap();
+        let nexus = serde_json::to_string(&ModSource::Nexus(crate::NexusRef {
+            domain: "skyrimspecialedition".into(),
+            mod_id: 1,
+            file_id: Some(2),
+        }))
+        .unwrap();
+        let archive = serde_json::to_string(&ModSource::Archive { path: "local.zip".into() }).unwrap();
+        for (name, source) in [("SkyUI", Some(nexus)), ("Local", Some(archive)), ("Plain", None)] {
+            conn.execute(
+                "INSERT INTO mods(game, name, version, author, source, staging_dir, target, installed_at)
+                 VALUES ('skyrimse', ?1, NULL, NULL, ?2, ?1, '\"mod_dir\"', 1)",
+                params![name, source],
+            )
+            .unwrap();
+        }
+        let version_before: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version_before, 3);
+
+        let store = Store::init(conn).unwrap();
+        let mods = store.mods_for_game(&GameId::new("skyrimse")).unwrap();
+        let by_name = |name: &str| mods.iter().find(|mod_record| mod_record.name == name).unwrap();
+        assert_eq!(by_name("SkyUI").category_id, None);
+        let local = by_name("Local").category_id.unwrap();
+        let plain = by_name("Plain").category_id.unwrap();
+        assert_eq!(local, plain);
+        let category = store.category_by_id(local).unwrap().unwrap();
+        assert_eq!(category.kind, CategoryKind::Uncategorized);
+        assert_eq!(category.name, UNCATEGORIZED_NAME);
+        assert!(store.mods_pending_category(&GameId::new("skyrimse")).unwrap().iter().all(|mod_record| mod_record.name == "SkyUI"));
+
+        let version: i64 = store.conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 5);
+        // Opening again does not duplicate Uncategorized or move the Nexus mod.
+        let again = Store::init(store.conn).unwrap();
+        assert_eq!(
+            again.categories(&GameId::new("skyrimse")).unwrap().iter().filter(|category| category.kind == CategoryKind::Uncategorized).count(),
+            1
+        );
+        assert_eq!(again.mods_pending_category(&GameId::new("skyrimse")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rename_survives_a_category_refresh_and_reassignment_ends_the_backfill() {
+        let store = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let synced = store
+            .sync_categories(
+                &game,
+                &[RemoteCategory { nexus_id: 29, name: "Armour".into() }],
+            )
+            .unwrap();
+        let armour = synced.iter().find(|category| category.nexus_id == Some(29)).unwrap();
+        let renamed = store.rename_category(armour.id, "Clothing").unwrap();
+        assert!(renamed.renamed);
+        let custom = store.create_user_category(&game, "My tweaks").unwrap();
+        assert!(store.create_user_category(&game, " clothing ").is_err());
+
+        let refreshed = store
+            .sync_categories(
+                &game,
+                &[
+                    RemoteCategory { nexus_id: 29, name: "Armor".into() },
+                    RemoteCategory { nexus_id: 30, name: "Magic".into() },
+                ],
+            )
+            .unwrap();
+        let clothing = refreshed.iter().find(|category| category.id == renamed.id).unwrap();
+        assert_eq!(clothing.name, "Clothing");
+        assert_eq!(clothing.nexus_name.as_deref(), Some("Armor"));
+        assert!(refreshed.iter().any(|category| category.name == "Magic"));
+        assert!(refreshed.iter().any(|category| category.id == custom.id));
+
+        let pending = store
+            .insert_mod(&NewMod {
+                game: game.clone(),
+                name: "SkyUI".into(),
+                version: None,
+                author: None,
+                source: Some(ModSource::Nexus(crate::NexusRef {
+                    domain: "skyrimspecialedition".into(),
+                    mod_id: 12604,
+                    file_id: Some(1),
+                })),
+                staging_dir: "mods/skyui".into(),
+                target: DeployTarget::ModDir,
+                installed_at: 1,
+                category_id: None,
+            })
+            .unwrap();
+        assert!(pending.category_id.is_none());
+        let mapped = crate::category_for_mod(&refreshed, Some(29)).unwrap();
+        store.set_mods_category(&[pending.id], mapped).unwrap();
+        assert!(store.mods_pending_category(&game).unwrap().is_empty());
+        assert_eq!(store.mod_by_id(pending.id).unwrap().unwrap().category_id, Some(mapped));
+
+        let local = store
+            .insert_mod(&NewMod {
+                game,
+                name: "Loose files".into(),
+                version: None,
+                author: None,
+                source: Some(ModSource::Archive { path: "loose.zip".into() }),
+                staging_dir: "mods/loose".into(),
+                target: DeployTarget::ModDir,
+                installed_at: 2,
+                category_id: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store.category_by_id(local.category_id.unwrap()).unwrap().unwrap().kind,
+            CategoryKind::Uncategorized
+        );
+    }
+
+    #[test]
+    fn authored_collections_keep_revision_history_and_apply_beside_a_later_version() {
+        let game = GameId::new("skyrimse");
+        let store = Store::open_in_memory().unwrap();
+        let created = store
+            .insert_authored(&NewAuthored {
+                game: game.clone(),
+                name: "Riverhold".into(),
+                summary: "Lights".into(),
+                version: "1.0.0".into(),
+                image_path: None,
+                revision: 1,
+                draft_json: r#"{"mods":[]}"#.into(),
+                updated_at: 10,
+            })
+            .unwrap();
+        store.add_authored_export(created.id, 1, "r1.zip", 10).unwrap();
+        let mut next = created.clone();
+        next.revision = 2;
+        next.version = "1.1.0".into();
+        next.draft_json = r#"{"mods":[{"modId":1}]}"#.into();
+        next.updated_at = 20;
+        store.update_authored(&next).unwrap();
+        store.add_authored_export(created.id, 2, "r2.zip", 20).unwrap();
+        let saved = store.authored_collections(&game).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].revision, 2);
+        assert_eq!(saved[0].draft_json, next.draft_json);
+        let exports = store.authored_exports(created.id).unwrap();
+        assert_eq!(exports.iter().map(|row| row.revision).collect::<Vec<_>>(), [1, 2]);
+
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.pragma_update(None, "user_version", 9i64).unwrap();
+        let later = Store::init(conn).unwrap();
+        let version: i64 = later.conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 9);
+        assert_eq!(later.authored_collections(&game).unwrap().len(), 0);
+        let again = Store::init(later.conn).unwrap();
+        assert_eq!(again.authored_collections(&game).unwrap().len(), 0);
     }
 
     #[test]
@@ -684,6 +1320,7 @@ mod tests {
                     staging_dir: format!("C:/mods/{name}").into(),
                     target: DeployTarget::ModDir,
                     installed_at: 1,
+                     category_id: None,
                 })
                 .unwrap();
             ids.push(m.id);
@@ -714,6 +1351,7 @@ mod tests {
         let game = GameId::new("skyrimse");
         let active = s.create_profile(&game, "Default").unwrap();
         let other = s.create_profile(&game, "Other").unwrap();
+        let category = s.create_user_category(&game, "Examples").unwrap();
         let ids: Vec<_> = ["A", "B", "C"].into_iter().map(|name| {
             let new = NewMod {
                 game: game.clone(),
@@ -724,6 +1362,7 @@ mod tests {
                 staging_dir: Path::new("mods").join(name),
                 target: DeployTarget::ModDir,
                 installed_at: 1,
+                category_id: Some(category.id),
             };
             s.insert_mod_for_profiles::<()>(&new, active.id, None, None).unwrap().0.id
         }).collect();
@@ -733,6 +1372,8 @@ mod tests {
 
         assert!(s.mod_by_id(ids[0]).unwrap().is_none());
         assert!(s.mod_by_id(ids[1]).unwrap().is_none());
+        assert_eq!(s.mod_by_id(ids[2]).unwrap().unwrap().category_id, Some(category.id));
+        assert_eq!(s.category_by_id(category.id).unwrap().unwrap().name, "Examples");
         for (profile, enabled) in [(active.id, false), (other.id, true)] {
             let rows = s.profile_mods(profile).unwrap();
             assert_eq!(rows.len(), 1);

@@ -67,6 +67,30 @@ impl From<RawUser> for User {
     }
 }
 
+/// One entry from `games/{domain}.json` `categories`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GameCategory {
+    #[serde(default, deserialize_with = "de::u64_lenient")]
+    pub category_id: u64,
+    #[serde(default, deserialize_with = "de::string_lenient")]
+    pub name: String,
+}
+
+/// Game page from `games/{domain}.json`, including the category list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GameInfo {
+    #[serde(default, deserialize_with = "de::u64_lenient")]
+    pub id: u64,
+    #[serde(default, deserialize_with = "de::string_lenient")]
+    pub name: String,
+    #[serde(default)]
+    pub domain_name: Option<String>,
+    #[serde(default)]
+    pub categories: Vec<GameCategory>,
+}
+
 /// Mod page metadata from `games/{domain}/mods/{id}.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]

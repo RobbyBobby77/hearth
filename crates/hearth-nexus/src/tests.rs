@@ -1,6 +1,6 @@
 use crate::{
-    CollectionRevision, CollectionSearch, DownloadLink, FileInfo, ModInfo, NexusClient, NexusError,
-    NxmKey, RateLimits, UpdatePeriod, User,
+    CollectionRevision, CollectionSearch, DownloadLink, FileInfo, GameCategory, GameInfo, ModInfo,
+    NexusClient, NexusError, NxmKey, RateLimits, UpdatePeriod, User,
 };
 use serde_json::json;
 use wiremock::matchers::{method, path, query_param};
@@ -169,6 +169,39 @@ async fn validate_parses_the_user_and_records_rate_limits() {
             .to_str()
             .unwrap(),
         "1.2.3"
+    );
+}
+
+#[tokio::test]
+async fn game_info_lists_categories() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/skyrimspecialedition.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 1704,
+            "name": "Skyrim Special Edition",
+            "domain_name": "skyrimspecialedition",
+            "categories": [
+                { "category_id": 29, "name": "Armour", "parent_category": false },
+                { "category_id": "42", "name": "User Interface" }
+            ],
+            "unused": true
+        })))
+        .mount(&server)
+        .await;
+    let client = client(&server).await;
+    let game = client.game("skyrimspecialedition").await.unwrap();
+    assert_eq!(
+        game,
+        GameInfo {
+            id: 1704,
+            name: "Skyrim Special Edition".into(),
+            domain_name: Some("skyrimspecialedition".into()),
+            categories: vec![
+                GameCategory { category_id: 29, name: "Armour".into() },
+                GameCategory { category_id: 42, name: "User Interface".into() },
+            ],
+        }
     );
 }
 

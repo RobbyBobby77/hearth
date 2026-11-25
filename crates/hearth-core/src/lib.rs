@@ -6,6 +6,7 @@
 //! deploy, plugins) depend on this and never on each other; the Tauri app is
 //! the only place they are wired together.
 
+pub mod categories;
 pub mod error;
 pub mod game;
 pub mod install_rules;
@@ -17,6 +18,11 @@ pub mod progress;
 pub mod stardew;
 pub mod store;
 
+pub use categories::{
+    BackfillBudget, Category, CategoryEdit, CategoryId, CategoryKind, RemoteCategory,
+    UNCATEGORIZED_NAME, backfill_budget, category_for_mod, category_sync_key, list_is_fresh,
+    normalize_category_name, plan_category_sync,
+};
 pub use error::{Error, Result};
 pub use game::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use model::{

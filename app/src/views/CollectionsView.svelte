@@ -16,14 +16,19 @@
   } from "@lucide/svelte";
   import {
     api,
+    type AuthoredCollectionView,
     type CollectionItemProgress,
     type CollectionProgress,
   } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Progress from "../lib/components/Progress.svelte";
+  import CollectionAuthor from "./CollectionAuthor.svelte";
   import { app, formatBytes } from "../lib/state.svelte";
 
   let input = $state("");
+  let creating = $state((globalThis as { __HEARTH_AUTHORING?: boolean }).__HEARTH_AUTHORING === true);
+  let editingId = $state<number | null>(null);
+  let authored = $state<AuthoredCollectionView[]>([]);
   let optional = $state<Set<string>>(new Set());
   let starting = $state(false);
   let resuming = $state<string | null>(null);
@@ -31,6 +36,21 @@
   // The preview lives in app state so links caught in the embedded browser can open it.
   const preview = $derived(app.collectionPreview);
   const loading = $derived(app.collectionLoading);
+
+  $effect(() => {
+    app.authoringOpen = creating;
+  });
+
+  $effect(() => {
+    if (app.view !== "collections" || !app.game) return;
+    void api.listAuthoredCollections().then((rows) => (authored = rows)).catch(() => (authored = []));
+  });
+
+  function savedCollection() {
+    creating = false;
+    editingId = null;
+    void api.listAuthoredCollections().then((rows) => (authored = rows)).catch(() => {});
+  }
 
   $effect(() => {
     const p = app.collectionPreview;
@@ -132,6 +152,11 @@
     </button>
   </form>
   <div class="mx-6 mt-3 flex items-center gap-3">
+    <button class="btn btn-primary" onclick={() => { editingId = null; creating = true; }}>
+      <Package size={15} /> New collection
+      <span class="rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-semibold">Beta</span>
+    </button>
+    <button class="btn btn-outline" onclick={() => app.openCollectionFile()}>Open a collection file</button>
     <button class="btn btn-outline" onclick={browseCollections}>
       <Compass size={15} class="text-ember" /> Browse collections on Nexus Mods
     </button>
@@ -216,6 +241,23 @@
       </article>
   {/snippet}
 
+  {#if authored.length}
+    <div class="mx-6 mt-6">
+      <h2 class="font-display text-[15px] font-semibold">Your collections</h2>
+      <ul class="mt-2 flex flex-col gap-2">
+        {#each authored as item (item.id)}
+          <li class="flex items-center gap-3 rounded-[12px] border border-line bg-surface px-4 py-3">
+            <div class="min-w-0 flex-1">
+              <div class="truncate font-medium">{item.name}</div>
+              <div class="text-[12px] text-mute">Version {item.version} · revision {item.revision} · {item.exports.length} saved file{item.exports.length === 1 ? "" : "s"}</div>
+            </div>
+            <button class="btn btn-outline h-8" onclick={() => { editingId = item.id; creating = true; }}>Save again</button>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
   <div class="mx-6 mt-6 mb-6 flex flex-col gap-4">
     {#each current as c (c.session)}
       {@render collection(c)}
@@ -234,6 +276,13 @@
     {/if}
   </div>
 </section>
+
+<CollectionAuthor
+  open={creating}
+  collectionId={editingId}
+  onclose={() => { creating = false; editingId = null; }}
+  onsaved={savedCollection}
+/>
 
 <Modal open={preview !== null} onclose={() => (app.collectionPreview = null)} label="Collection preview" width="640px">
   {#if preview}

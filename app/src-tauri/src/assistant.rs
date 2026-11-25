@@ -211,7 +211,7 @@ fn saved_key(provider: Preset) -> Option<String> {
 }
 
 fn keyring_entry(provider: Preset) -> Result<keyring::Entry, keyring::Error> {
-    keyring::Entry::new(&crate::nexus::credential_service(), &format!("{}-api-key", provider.id()))
+    crate::nexus::credential_entry(&format!("{}-api-key", provider.id()))
 }
 
 fn model_setting(provider: Preset) -> String {
