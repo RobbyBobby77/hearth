@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { relativePath, scan } from "./scan.mjs";
+import { relativePath, scan, scanExtension } from "./scan.mjs";
 
 test("reads imported constants and store facts without executing the extension", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "hearth-vortex-scan-"));
@@ -58,4 +58,27 @@ test("accepts relative deploy folders and rejects paths that escape on Windows",
   for (const input of ["/Mods", "\\Mods", "C:Mods", "../Mods", "Data/.. /Mods", "Data//Mods"]) {
     assert.equal(relativePath(input), null, input);
   }
+});
+
+test("reads a standalone community extension with a root index.js", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "hearth-vortex-community-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(path.join(root, "index.js"), `
+    const prefix = "example";
+    const exe = \`\${prefix}.exe\`;
+    function main(context) {
+      context.registerGame({
+        id: "example",
+        name: "Example",
+        queryModPath: () => ".",
+        executable: () => exe,
+        requiredFiles: [exe],
+        details: { epicAppId: "ExampleEpicApp" },
+      });
+    }
+  `);
+  const result = scanExtension(path.dirname(root), path.basename(root), { community: true });
+  assert.equal(result.confidence, "high");
+  assert.equal(result.registrations[0].executable, "example.exe");
+  assert.deepEqual(result.registrations[0].storeIds.epic, ["ExampleEpicApp"]);
 });

@@ -209,7 +209,8 @@ const bundled = read(snapshot).split("\n## Community extensions\n")[0].trimEnd()
 const escape = (value) => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/([\[\]\\])/g, "\\$1");
 const reportLines = rows.map((row) => {
   const name = `[${escape(row.name)}](${row.nexusPage})`;
-  const provenance = row.source ? `[source](${row.source}), ${escape(row.license)}, ${row.confidence} confidence` : "no public source found";
+  const provenance = row.source ? `[source](${row.source}), ${escape(row.license)}, ${row.confidence} confidence`
+    : "no public source found, license unavailable";
   const conflicts = row.alternatives.length ? `. Newer catalog entry preferred over ${row.alternatives.map((id) =>
     `[legacy #${id}](https://www.nexusmods.com/site/mods/${id})`).join(", ")}` : "";
   const competing = row.competingSources > 1 ? ". Selected the strongest source match, preferring the newest checkout on ties" : "";
