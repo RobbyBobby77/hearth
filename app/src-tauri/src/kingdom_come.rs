@@ -13,7 +13,7 @@ use hearth_core::{DeployTarget, ModId, ProfileId};
 use hearth_core::kcd;
 use hearth_deploy::{GeneratedFile, Manifest};
 use hearth_health::{ArchiveOverride, Issue};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 const EXTERNAL: &str = "Not from a Hearth mod";
@@ -268,7 +268,7 @@ fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
     let arranged = arrange(ctx, active)?;
-    let loaded: Vec<(String, std::collections::BTreeSet<String>, bool)> = arranged
+    let loaded: Vec<(String, BTreeMap<String, u64>, bool)> = arranged
         .rows
         .iter()
         .map(|row| {
@@ -276,7 +276,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
             (row.id.clone(), paths, unreadable)
         })
         .collect();
-    let refs: Vec<(&str, &std::collections::BTreeSet<String>)> = loaded.iter().map(|(id, paths, _)| (id.as_str(), paths)).collect();
+    let refs: Vec<(&str, &BTreeMap<String, u64>)> = loaded.iter().map(|(id, paths, _)| (id.as_str(), paths)).collect();
     let pairs = hearth_health::pak_pairs(&refs);
     Ok(arranged
         .rows
@@ -365,7 +365,7 @@ pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<I
     }
     let groups: Vec<(String, Vec<String>)> = ids.into_iter().collect();
     let mut issues = hearth_health::duplicate_mod_id_issues(&groups);
-    let loaded: Vec<(String, std::collections::BTreeSet<String>)> = arranged
+    let loaded: Vec<(String, BTreeMap<String, u64>)> = arranged
         .rows
         .iter()
         .map(|row| {
