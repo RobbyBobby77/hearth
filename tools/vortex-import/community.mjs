@@ -115,14 +115,16 @@ const importedDomains = new Set();
 const importedIds = new Set();
 
 function domainsOf(source) {
-  return [source.claimedGame, ...source.registrations.flatMap(({ id, nexusDomain }) => [id, nexusDomain])]
+  return [source.info.id, source.claimedGame, ...Object.keys(source.info.contributes?.games ?? {}),
+    ...source.registrations.flatMap(({ id, nexusDomain }) => [id, nexusDomain])]
     .filter(Boolean);
 }
 
 function matchStrength(source, entry, domain, links) {
   // An explicit mod ID in the extension's own manifest is the strongest match.
   if (source.declared === entry.mod_id) return 3;
-  const gameMatches = domainsOf(source).includes(domain);
+  const gameMatches = domainsOf(source).includes(domain)
+    || String(source.info.gameId ?? "") === entry.game_id;
   if (gameMatches && source.ids.has(entry.mod_id)) return 2;
   if (!gameMatches || source.declared) return 0;
   const repo = source.remote.toLowerCase();
@@ -152,7 +154,11 @@ function result(entry, sources) {
     && domain && item.gameId === domain && Date.parse(entry.uploaded_at) > Number(item.timestamp) * 1000);
   const row = { name: entry.name, domain, nexusPage: nexusPage(entry), author: entry.author_name,
     alternatives: alternatives.map((item) => String(item.modId)), competingSources: matches.length };
-  if (!source) return { ...row, status: "source not public", reasons: ["no matching public source located"] };
+  if (!source) {
+    const reasons = ["no matching public source located"];
+    if (existing.has(domain)) reasons.push("already supported");
+    return { ...row, status: "source not public", reasons };
+  }
   const { registrations, confidence, simple, reasons } = source;
   const prepared = { ...row, source: source.source, license: licenseAt(source.checkout, source.folder),
     registrations, confidence };

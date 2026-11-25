@@ -34,3 +34,23 @@ only the domains relevant to the scan. Generation and tests work offline.
 Run `node tools/vortex-import/report.mjs <Vortex-checkout>` to regenerate
 `docs/vortex-import-report.md`. Run `node --test tools/vortex-import/scan.test.mjs`
 to check extraction and classification against synthetic extensions.
+
+## Community game extensions
+
+Use an external cache directory. Cache the public catalogs and the GitHub
+source revisions cited in the report, then scan the local files:
+
+```sh
+python tools/vortex-import/cache-community.py <community-cache>
+node tools/vortex-import/community.mjs <community-cache> <cached-games.json>
+```
+
+The current Vortex catalog provides the list of game extensions. Legacy
+GitHub manifest links, public GitHub repository searches, and extension-owned
+`info.json` files help identify source. Put newly verified public sparse
+checkouts in the cache's `repos/` directory and create a `.source-ready` file
+at the checkout root. Keep the Nexus games list in a separate local file.
+The scanner emits Rust facts, a Markdown report and a JSON analysis in the
+cache. Pass an optional entry limit followed by `--cached` to publish a
+checkpoint from that analysis without rescanning. The helper uses public
+metadata and source only.

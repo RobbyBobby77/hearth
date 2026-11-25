@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { scan } from "./scan.mjs";
@@ -104,6 +104,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const report = scan(vortexRoot);
   if (publicCatalog) {
     const candidateDomains = new Set(report.flatMap(({ registrations }) => registrations.map((game) => game.nexusDomain)));
+    const community = repoFile("crates/hearth-games/src/community_imported.rs");
+    if (existsSync(community)) {
+      for (const [, domain] of readFileSync(community, "utf8").matchAll(/\bnexus_domain: "([^"]+)"/g)) {
+        candidateDomains.add(domain);
+      }
+    }
     const catalog = JSON.parse(readFileSync(publicCatalog, "utf8"));
     const matchingDomains = catalog.map((game) => game.domain_name)
       .filter((domain) => candidateDomains.has(domain));
