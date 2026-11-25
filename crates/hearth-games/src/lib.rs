@@ -10,6 +10,7 @@
 mod defs;
 mod epic;
 mod error;
+mod ini_profile;
 mod launch;
 mod sims;
 mod steam;
@@ -25,6 +26,7 @@ mod winutil;
 pub use defs::{
     StoreLayout, builtin_games, find_game, local_app_data_dir, my_games_dir, store_layout,
 };
+pub use ini_profile::{ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, StoreIds};
 pub use launch::{launch, launch_for_store, verify_install};
@@ -36,7 +38,13 @@ use std::path::PathBuf;
 use crate::util::identity_key;
 
 /// Resolve Windows' known folder, including a redirected Documents folder.
+///
+/// `HEARTH_DOCUMENTS_DIR` replaces that folder for tests and portable runs so
+/// Hearth never reads the real Documents directory while a fixture is in use.
 pub fn documents_directory() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("HEARTH_DOCUMENTS_DIR").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
     dirs::document_dir()
 }
 

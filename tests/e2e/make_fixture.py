@@ -121,7 +121,54 @@ def main():
     make_collection(out, arch)
     make_cyberpunk(out)
     make_oblivion_remastered(out)
+    make_skyrim_documents(out)
     print(out)
+
+
+def wstr(text: str) -> bytes:
+    raw = text.encode("utf-8")
+    return struct.pack("<H", len(raw)) + raw
+
+
+def skyrim_se_save() -> bytes:
+    """Uncompressed Skyrim SE .ess. Magic is the 13-byte UESP form, no extra NUL.
+
+    Header size counts the fields after that u32, including the SE compression
+    word. formVersion 74 has no light-plugin block. Screenshot is 1x1 RGBA.
+    """
+    fields = b"".join([
+        struct.pack("<I", 12),
+        struct.pack("<I", 7),
+        wstr("Hearth"),
+        struct.pack("<I", 12),
+        wstr("Whiterun"),
+        wstr("1.05.00"),
+        wstr("Nord"),
+        struct.pack("<H", 1),
+        struct.pack("<f", 0.0),
+        struct.pack("<f", 100.0),
+        struct.pack("<Q", (1_577_836_800 + 11_644_473_600) * 10_000_000),
+        struct.pack("<I", 1),
+        struct.pack("<I", 1),
+        struct.pack("<H", 0),
+    ])
+    plugins = ["Skyrim.esm", "BetterArmor.esp", "Ghost.esp"]
+    info = bytes([len(plugins)]) + b"".join(wstr(name) for name in plugins)
+    body = bytes([74]) + struct.pack("<I", len(info)) + info
+    return b"TESV_SAVEGAME" + struct.pack("<I", len(fields)) + fields + bytes([0x3C, 0x3C, 0x3C, 0x3C]) + body
+
+
+def make_skyrim_documents(out: Path):
+    """INI files and saves under the sandbox Documents folder, never the real one."""
+    docs = out / "documents" / "My Games" / "Skyrim Special Edition"
+    saves = docs / "Saves"
+    saves.mkdir(parents=True)
+    (docs / "Skyrim.ini").write_text("[General]\nsTest=shared\n", encoding="utf-8")
+    (docs / "SkyrimPrefs.ini").write_text("[Display]\niSize W=1920\niSize H=1080\n", encoding="utf-8")
+    (docs / "SkyrimCustom.ini").write_text("[General]\n", encoding="utf-8")
+    (saves / "Quicksave.ess").write_bytes(skyrim_se_save())
+    (saves / "Quicksave.skse").write_bytes(b"SKSE")
+    (saves / "Broken.ess").write_bytes(b"this is not a save\x00\xff")
 
 
 def red_archive(hashes):

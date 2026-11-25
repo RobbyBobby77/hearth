@@ -56,7 +56,15 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
                 .filter(|d| d.game == def.id)
                 .map(|d| DetectedInstallView { path: d.path.display().to_string(), store: d.store })
                 .collect(),
-            profiles: profiles.iter().map(|p| ProfileView { id: p.id, name: p.name.clone() }).collect(),
+            profiles: profiles
+                .iter()
+                .map(|p| ProfileView {
+                    id: p.id,
+                    name: p.name.clone(),
+                    separate_settings: p.separate_inis,
+                    local_saves: p.local_saves,
+                })
+                .collect(),
             active_profile: install.and_then(|i| i.active_profile),
             has_script_extender: has_se,
             script_extender_name: extender_name(def),
@@ -68,6 +76,8 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
                     .to_string()
             }),
             steam_app_id: def.store_ids.steam.first().copied(),
+            manages_inis: hearth_games::manages_inis(def.id.as_str()),
+            manages_local_saves: hearth_games::manages_local_saves(def.id.as_str()),
         });
     }
     // Managed games first, then detected, then the rest; stable by name.
@@ -279,7 +289,7 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
     if name.is_empty() {
         return Err(CmdError::user("Profile name can't be empty."));
     }
-    {
+    let new_id = {
         let store = ctx.store();
         if store.profiles(&active.def.id)?.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
             return Err(CmdError::user("A profile with that name already exists."));
@@ -298,7 +308,10 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
         let mut install = active.install.clone();
         install.active_profile = Some(profile.id);
         store.upsert_install(&install)?;
-    }
+        profile.id
+    };
+    // The new profile does not keep its own settings, so shared INIs come back.
+    crate::saves::sync_profile(&ctx, &active.def.id, new_id)?;
     build_state(&ctx)
 }
 
@@ -315,13 +328,17 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
         store.upsert_install(&install)?;
     }
     lock(&ctx.conflicts).clear();
+    crate::saves::sync_profile(&ctx, &active.def.id, profile)?;
     build_state(&ctx)
 }
 
 #[tauri::command]
 pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdResult<()> {
     let active = ctx.active()?;
+    let app = ctx.inner().clone();
     let pid = blocking(move || {
+        // Save the owning profile's INIs back before the game can edit them.
+        crate::saves::sync_profile(&app, &active.def.id, active.profile)?;
         hearth_games::launch_for_store(&active.def, &active.install.path, active.install.store, use_script_extender)
             .map_err(|e| CmdError::user(e.to_string()))
     })

@@ -52,6 +52,12 @@ pub struct Profile {
     pub id: ProfileId,
     pub game: GameId,
     pub name: String,
+    /// When set, this profile keeps its own copies of the game's INI files.
+    #[serde(default)]
+    pub separate_inis: bool,
+    /// When set, this profile's saves live in Hearth's data folder.
+    #[serde(default)]
+    pub local_saves: bool,
 }
 
 /// A mod's state inside one profile. Higher `priority` wins file conflicts.

@@ -153,6 +153,11 @@ impl Store {
         if version < 3 {
             conn.execute_batch(MIGRATION_3)?;
         }
+        // Added beside whatever user_version another branch may have reached,
+        // so a higher version cannot skip these columns and this cannot skip
+        // theirs. SQLite accepts NOT NULL here because a default is present.
+        ensure_profile_column(&conn, "separate_inis")?;
+        ensure_profile_column(&conn, "local_saves")?;
         Ok(Self { conn })
     }
 
@@ -441,16 +446,42 @@ impl Store {
             "INSERT INTO profiles(game, name) VALUES (?1, ?2)",
             params![game.as_str(), name],
         )?;
-        Ok(Profile { id: self.conn.last_insert_rowid(), game: game.clone(), name: name.into() })
+        Ok(Profile {
+            id: self.conn.last_insert_rowid(),
+            game: game.clone(),
+            name: name.into(),
+            separate_inis: false,
+            local_saves: false,
+        })
     }
 
     pub fn profiles(&self, game: &GameId) -> Result<Vec<Profile>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, name FROM profiles WHERE game = ?1 ORDER BY id")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, separate_inis, local_saves FROM profiles WHERE game = ?1 ORDER BY id",
+        )?;
         let rows = stmt.query_map([game.as_str()], |r| {
-            Ok(Profile { id: r.get(0)?, game: game.clone(), name: r.get(1)? })
+            Ok(Profile {
+                id: r.get(0)?,
+                game: game.clone(),
+                name: r.get(1)?,
+                separate_inis: r.get::<_, i64>(2)? != 0,
+                local_saves: r.get::<_, i64>(3)? != 0,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_profile_separate_inis(&self, id: ProfileId, enabled: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET separate_inis = ?2 WHERE id = ?1",
+            params![id, enabled],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_profile_local_saves(&self, id: ProfileId, enabled: bool) -> Result<()> {
+        self.conn.execute("UPDATE profiles SET local_saves = ?2 WHERE id = ?1", params![id, enabled])?;
+        Ok(())
     }
 
     pub fn rename_profile(&self, id: ProfileId, name: &str) -> Result<()> {
@@ -513,6 +544,20 @@ impl Store {
     }
 }
 
+fn ensure_profile_column(conn: &Connection, name: &str) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(profiles)")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let column: String = row.get(1)?;
+        if column.eq_ignore_ascii_case(name) {
+            return Ok(());
+        }
+    }
+    let ddl = format!("ALTER TABLE profiles ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0");
+    conn.execute(&ddl, [])?;
+    Ok(())
+}
+
 const MOD_SELECT: &str =
     "SELECT id, game, name, version, author, source, staging_dir, target, installed_at FROM mods";
 
@@ -554,6 +599,24 @@ fn path_str(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_flags_are_added_even_when_another_migration_raised_the_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.execute_batch(MIGRATION_2).unwrap();
+        conn.execute_batch(MIGRATION_3).unwrap();
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        let store = Store::init(conn).unwrap();
+        let game = GameId::new("skyrimse");
+        let profile = store.create_profile(&game, "Default").unwrap();
+        assert!(!profile.separate_inis);
+        assert!(!profile.local_saves);
+        store.set_profile_separate_inis(profile.id, true).unwrap();
+        store.set_profile_local_saves(profile.id, true).unwrap();
+        let again = store.profiles(&game).unwrap();
+        assert!(again[0].separate_inis && again[0].local_saves);
+    }
 
     #[test]
     fn collection_membership_migrates_and_stays_with_the_installed_mod() {

@@ -18,6 +18,7 @@
     Play,
     Plus,
     RotateCw,
+    Save,
     Settings,
     Sparkles,
     Square,
@@ -31,6 +32,7 @@
   import { updates } from "../updates.svelte";
   import GameArt from "./GameArt.svelte";
   import { menuKeyboard } from "./menuKeyboard";
+  import Toggle from "./Toggle.svelte";
 
   let { setup = false }: { setup?: boolean } = $props();
 
@@ -54,6 +56,7 @@
     { id: "browse", label: "Browse Nexus", icon: Compass },
     { id: "plugins", label: "Load order", icon: ListOrdered, show: () => LOAD_ORDER_FAMILIES.includes(app.game?.family ?? "") },
     { id: "downloads", label: "Downloads", icon: Download },
+    { id: "saves", label: "Saves", icon: Save, show: () => app.game?.managesInis === true },
   ];
 
   const managed = $derived(app.state?.games.filter((g) => g.managed) ?? []);
@@ -134,7 +137,7 @@
       document.getElementById("mod-search")?.focus();
       return;
     }
-    if (!/^[1-6]$/.test(event.key)) return;
+    if (!/^[1-7]$/.test(event.key)) return;
     const item = nav[Number(event.key) - 1];
     if (!visibleNav.includes(item)) return;
     event.preventDefault();
@@ -224,6 +227,19 @@
                 role="menuitem" tabindex="-1" aria-expanded={newProfile !== null} aria-controls={newProfile !== null ? "new-profile-form" : undefined} onclick={editProfile}>
                 <Plus size={14} /> New profile
               </button>
+              {#if app.game.managesInis && profile}
+                <div role="separator" class="my-1 h-px bg-line"></div>
+                <div class="flex items-start gap-2 px-2 py-1.5">
+                  <span class="flex-1 text-[12.5px] leading-snug" id="separate-settings-label">Use separate game settings for this profile</span>
+                  <Toggle checked={profile.separateSettings} label="Use separate game settings for this profile" onchange={(value) => app.setSeparateSettings(value)} />
+                </div>
+                {#if app.game.managesLocalSaves}
+                  <div class="flex items-start gap-2 px-2 py-1.5">
+                    <span class="flex-1 text-[12.5px] leading-snug">Keep this profile's saves in their own folder</span>
+                    <Toggle checked={profile.localSaves} label="Keep this profile's saves in their own folder" onchange={(value) => app.setLocalSaves(value)} />
+                  </div>
+                {/if}
+              {/if}
             {/if}
           </div>
           {#if newProfile !== null}

@@ -188,6 +188,9 @@ try {
     await press("Space");
     const optionsMenu = page.getByRole("menu", { name: /^More options for / });
     await focusIs(optionsMenu.getByRole("menuitem", { name: "Open game folder" }));
+    // Up from the first item wraps. Skyrim's menu ends with the INI editor.
+    await press("ArrowUp");
+    await focusIs(optionsMenu.getByRole("menuitem", { name: "Game INI files…" }));
     await press("ArrowUp");
     await focusIs(optionsMenu.getByRole("menuitem", { name: "Game settings" }));
     await press("Escape");

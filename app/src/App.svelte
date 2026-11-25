@@ -19,6 +19,8 @@
   import ModsView from "./views/ModsView.svelte";
   import PluginsView from "./views/PluginsView.svelte";
   import RootPicker from "./views/RootPicker.svelte";
+  import IniEditor from "./views/IniEditor.svelte";
+  import SavesView from "./views/SavesView.svelte";
   import SettingsView from "./views/SettingsView.svelte";
   import Welcome from "./views/Welcome.svelte";
 
@@ -76,6 +78,7 @@
       {:else if app.view === "collections"}<CollectionsView />
       {:else if app.view === "plugins"}<PluginsView />
       {:else if app.view === "downloads"}<DownloadsView />
+      {:else if app.view === "saves"}<SavesView />
       {:else}<SettingsView />{/if}
     </main>
   {/if}
@@ -153,4 +156,5 @@
 <AssistantPanel />
 <RootPicker />
 <ReportDialog />
+<IniEditor />
 <Toasts />

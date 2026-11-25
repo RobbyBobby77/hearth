@@ -198,6 +198,9 @@
                         <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, false)}><FolderOpen size={14} /> Open game folder</button>
                         <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => openFolder(game, true)}><FolderOpen size={14} /> Open mods folder</button>
                         <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" disabled={busy} onclick={() => openSettings(game)}><Settings size={14} /> Game settings</button>
+                        {#if game.managesInis}
+                          <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => { closeMenu(true); app.openIniEditor(game.id); }}>Game INI files…</button>
+                        {/if}
                       </div>
                     {/if}
                   </div>

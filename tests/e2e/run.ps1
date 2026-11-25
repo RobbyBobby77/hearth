@@ -8,7 +8,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-oblivion-remastered", "e2e-collections", "e2e-assistant"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-oblivion-remastered", "e2e-collections", "e2e-assistant", "e2e-saves"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -70,6 +70,7 @@ function Reset-Sandbox {
 function Start-App([string]$AnthropicBase) {
   $sandbox = @{
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
+    HEARTH_DOCUMENTS_DIR = Join-Path $Fixture "documents"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
     HEARTH_NEXUS_API_BASE = "http://127.0.0.1:9444/v1"

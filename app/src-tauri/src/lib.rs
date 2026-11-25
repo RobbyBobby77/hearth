@@ -20,6 +20,7 @@ mod nxm;
 mod plugins;
 mod redact;
 mod report;
+mod saves;
 
 use ctx::{AppCtx, Ctx, lock};
 use hearth_core::AppPaths;
@@ -144,6 +145,15 @@ pub fn run() {
             games::switch_profile,
             games::launch_game,
             games::open_url,
+            saves::list_saves,
+            saves::enable_save_plugins,
+            saves::delete_save,
+            saves::backup_save,
+            saves::list_game_inis,
+            saves::read_game_ini,
+            saves::write_game_ini,
+            saves::set_profile_separate_inis,
+            saves::set_profile_local_saves,
             mods::list_mods,
             mods::set_mod_enabled,
             mods::reorder_mods,

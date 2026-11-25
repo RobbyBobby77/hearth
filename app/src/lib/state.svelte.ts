@@ -25,7 +25,7 @@ import {
 
 export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
 
-export type View = "games" | "browse" | "mods" | "collections" | "plugins" | "downloads" | "settings";
+export type View = "games" | "browse" | "mods" | "collections" | "plugins" | "downloads" | "saves" | "settings";
 
 export interface Toast {
   id: number;
@@ -80,6 +80,11 @@ class App {
   /** Ask Hearth's side panel is open (also hides the native browser view). */
   assistantOpen = $state(false);
   topBarMenuOpen = $state(false);
+  /** Game INI editor. While set, the native browser view must hide. */
+  iniEditor = $state(false);
+  iniGame = $state<string | null>(null);
+  /** Save deletion confirm. While set, the native browser view must hide. */
+  savePrompt = $state(false);
   /** Problem-report preview. While set, the native browser view must hide. */
   report = $state<ReportPreview | null>(null);
   reportBusy = $state(false);
@@ -88,7 +93,7 @@ class App {
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
-    this.report !== null || this.assistantOpen,
+    this.report !== null || this.assistantOpen || this.iniEditor || this.savePrompt,
   );
 
   game: GameView | null = $derived(
@@ -109,6 +114,10 @@ class App {
     if (previewView) this.view = previewView;
     try {
       this.state = await api.appState();
+      if ((globalThis as { __HEARTH_INI?: boolean }).__HEARTH_INI) {
+        this.iniGame = this.game?.id ?? "skyrimse";
+        this.iniEditor = true;
+      }
       await listen<ProgressEvent>("progress", (p) => {
         if (p.total !== null && p.done >= p.total) {
           const { [p.op]: _, ...rest } = this.progress;
@@ -343,6 +352,30 @@ class App {
       this.state = s;
       await this.refreshAll();
     }
+  }
+
+  openIniEditor(gameId: string) {
+    this.iniGame = gameId;
+    this.iniEditor = true;
+  }
+
+  async setSeparateSettings(enabled: boolean) {
+    const s = await this.guard("Couldn't update game settings", () => api.setSeparateSettings(enabled));
+    if (s) this.state = s;
+  }
+
+  async setLocalSaves(enabled: boolean) {
+    const s = await this.guard("Couldn't update save folders", () => api.setLocalSaves(enabled));
+    if (s) this.state = s;
+  }
+
+  async enableSavePlugins(names: string[]) {
+    const rows = await this.guard("Couldn't enable mods", () => api.enableSavePlugins(names));
+    if (rows) {
+      await this.refreshMods();
+      this.scheduleDeploy(0);
+    }
+    return rows;
   }
 
   // ---- mods --------------------------------------------------------------
