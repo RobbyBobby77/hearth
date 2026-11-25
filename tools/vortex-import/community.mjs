@@ -205,7 +205,7 @@ const verified = imported.map((row) => row.registrations[0].nexusDomain);
 const publicDomains = new Set(catalog.map((game) => game.domain_name));
 if (verified.some((domain) => !publicDomains.has(domain))) throw new Error("Imported domain is missing from the catalog");
 const snapshot = repoFile("docs/vortex-import-report.md");
-const bundled = read(snapshot).split("\n## Community extensions\n")[0].trimEnd();
+const bundled = read(snapshot).replaceAll("\r\n", "\n").split("\n## Community extensions\n")[0].trimEnd();
 const escape = (value) => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/([\[\]\\])/g, "\\$1");
 const reportLines = rows.map((row) => {
   const name = `[${escape(row.name)}](${row.nexusPage})`;

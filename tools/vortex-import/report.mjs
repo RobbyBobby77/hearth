@@ -47,6 +47,6 @@ ${groups.map(([heading, matches]) => {
 }).join("\n\n")}
 `;
 const output = new URL("../../docs/vortex-import-report.md", import.meta.url);
-const previous = existsSync(output) ? readFileSync(output, "utf8") : "";
+const previous = existsSync(output) ? readFileSync(output, "utf8").replaceAll("\r\n", "\n") : "";
 const community = previous.indexOf("\n## Community extensions\n");
 writeFileSync(output, community < 0 ? markdown : markdown + previous.slice(community));
