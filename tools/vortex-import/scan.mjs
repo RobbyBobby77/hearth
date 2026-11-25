@@ -224,9 +224,12 @@ const features = new Map([
   ["registerModTypes", "mod types"],
   ["registerLoadOrder", "load order"],
   ["registerLoadOrderPage", "load order"],
+  ["registerLoadOrderEntry", "load order"],
   ["registerDeploymentMethod", "custom deployment"],
   ["registerModActivator", "custom deployment"],
   ["requireExtension", "extension dependency"],
+  ["bepinexAddGame", "extension dependency"],
+  ["ummAddGame", "extension dependency"],
   ["RegGetValue", "registry lookup"],
 ]);
 
@@ -242,6 +245,9 @@ function scanExtension(dir, extension) {
       const name = ts.isPropertyAccessExpression(node.expression)
         ? node.expression.name.text : propertyName(node.expression);
       if (features.has(name)) reasons.add(features.get(name));
+      if (name === "registerMainPage" && constant(node.arguments[1], indexes) === "Load Order") {
+        reasons.add("load order");
+      }
       if (name === "on" && /deploy/i.test(constant(node.arguments[0], indexes) ?? "")) {
         reasons.add("custom deployment");
       }

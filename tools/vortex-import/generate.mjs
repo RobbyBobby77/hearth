@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { scan } from "./scan.mjs";
 
 const repoFile = (name) => fileURLToPath(new URL(`../../${name}`, import.meta.url));
@@ -81,23 +81,31 @@ ${definitions.join("\n")}
 `;
 }
 
-const [, , vortexRoot, publicCatalog] = process.argv;
-if (!vortexRoot || process.argv.length > 4) {
-  throw new Error("Usage: node tools/vortex-import/generate.mjs <Vortex checkout> [cached public games.json]");
+export function readDomains() {
+  return new Set(JSON.parse(readFileSync(fixture, "utf8")).domains);
 }
-const report = scan(vortexRoot);
-if (publicCatalog) {
-  const candidateDomains = new Set(report.flatMap(({ registrations }) => registrations.map((game) => game.nexusDomain)));
-  const catalog = JSON.parse(readFileSync(publicCatalog, "utf8"));
-  const matchingDomains = catalog.map((game) => game.domain_name)
-    .filter((domain) => candidateDomains.has(domain));
-  if (!matchingDomains.length) throw new Error("The Nexus catalog did not contain any candidate domains");
-  writeFileSync(fixture, JSON.stringify({
-    source: "https://data.nexusmods.com/file/nexus-data/games.json",
-    domains: [...new Set(matchingDomains)].sort(),
-  }, null, 2) + "\n");
+
+export function vortexRevision(vortexRoot) {
+  return execFileSync("git", ["-C", vortexRoot, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 }
-const domains = new Set(JSON.parse(readFileSync(fixture, "utf8")).domains);
-const classified = classify(report, domains);
-const revision = execFileSync("git", ["-C", vortexRoot, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-writeFileSync(repoFile("crates/hearth-games/src/imported.rs"), renderRust(classified, revision));
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [, , vortexRoot, publicCatalog] = process.argv;
+  if (!vortexRoot || process.argv.length > 4) {
+    throw new Error("Usage: node tools/vortex-import/generate.mjs <Vortex checkout> [cached public games.json]");
+  }
+  const report = scan(vortexRoot);
+  if (publicCatalog) {
+    const candidateDomains = new Set(report.flatMap(({ registrations }) => registrations.map((game) => game.nexusDomain)));
+    const catalog = JSON.parse(readFileSync(publicCatalog, "utf8"));
+    const matchingDomains = catalog.map((game) => game.domain_name)
+      .filter((domain) => candidateDomains.has(domain));
+    if (!matchingDomains.length) throw new Error("The Nexus catalog did not contain any candidate domains");
+    writeFileSync(fixture, JSON.stringify({
+      source: "https://data.nexusmods.com/file/nexus-data/games.json",
+      domains: [...new Set(matchingDomains)].sort(),
+    }, null, 2) + "\n");
+  }
+  const classified = classify(report, readDomains());
+  writeFileSync(repoFile("crates/hearth-games/src/imported.rs"), renderRust(classified, vortexRevision(vortexRoot)));
+}
