@@ -166,6 +166,8 @@ await page.waitForFunction(() => {
 check(read(liveIni)?.includes("sTest=shared"), "turning separate settings off restores the shared INI");
 check(read(profileIni)?.includes("sTest=alpha"), "turning it off does not delete the profile copy");
 
+// The switch click leaves the game menu open. Clicking the opener again closes it.
+await page.keyboard.press("Escape");
 const localDir = path.join(hearth, "saves", "skyrimse", String(profileId));
 await menu().click();
 await page.locator("#game-switch-menu").getByRole("switch", { name: "Keep this profile's saves in their own folder" }).click();
