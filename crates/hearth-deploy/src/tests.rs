@@ -100,6 +100,23 @@ fn basic_deploy_and_atomic_manifest_round_trip() {
 }
 
 #[test]
+fn a_different_install_can_deploy_after_a_clean_purge() {
+    let first = Fixture::new();
+    let second = Fixture::new();
+    let staged = first.staged(1, &[("Example.esp", "mod")]);
+    let original = first.deploy(&first.plan(vec![staged.clone()]), None);
+    let other = second.plan(vec![staged]);
+    assert!(matches!(
+        deploy(&other, None, &first.backup, noop_sink()),
+        Err(DeployError::WrongGame(_))
+    ));
+    first.purge(&original);
+    deploy(&other, None, &first.backup, noop_sink()).unwrap();
+    assert!(!first.root.join("Data/Example.esp").exists());
+    assert_eq!(read(&second.root.join("Data/Example.esp")), "mod");
+}
+
+#[test]
 fn manager_redating_keeps_ownership_but_content_edits_are_preserved() {
     let f = Fixture::new();
     let mod_files = f.staged(1, &[("Ordered.esp", "original"), ("Changed.esp", "before")]);

@@ -3,10 +3,10 @@
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
 use crate::dto::DeploySummary;
 use crate::error::CmdResult;
-use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord, oblivion_remastered as obr};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Instant, UNIX_EPOCH};
 use tauri::State;
@@ -127,6 +127,20 @@ fn is_plugin(rel: &str) -> bool {
         && [".esp", ".esm", ".esl"].iter().any(|ext| rel.ends_with(ext))
 }
 
+fn deployed_plugins(def: &GameDef, keys: impl IntoIterator<Item = FileKey>) -> Vec<String> {
+    let data_prefix = format!("{}/", def.mod_dir.to_ascii_lowercase());
+    keys.into_iter().filter_map(|(in_mod_dir, rel)| {
+        let name = if in_mod_dir { &rel } else { rel.strip_prefix(&data_prefix)? };
+        is_plugin(name).then(|| name.to_owned())
+    }).collect()
+}
+
+fn plan(input: &DeployInput, family: GameFamily) -> CmdResult<hearth_deploy::DeployPlan> {
+    let redirect = (family == GameFamily::OblivionRemastered && obr::is_xbox(&input.game_root))
+        .then_some((Path::new(obr::WIN64), Path::new(obr::WINGDK)));
+    Ok(hearth_deploy::plan_with_game_root_redirect(input, redirect)?)
+}
+
 /// Deploys the active profile. Serialized: concurrent callers wait their turn.
 pub async fn run(ctx: Ctx) -> CmdResult<DeploySummary> {
     let _guard = ctx.deploy_lock.lock().await;
@@ -149,7 +163,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
     let modlist_dir = ctx.paths.temp().join(active.def.id.as_str());
     let started = Instant::now();
 
-    let (summary, added, conflicts) = blocking(move || {
+    let (summary, added, removed, conflicts) = blocking(move || {
         let mut now = HashSet::new();
         let mut before = HashSet::new();
         let mut conflict_count = 0;
@@ -179,7 +193,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             if location.external {
                 std::fs::create_dir_all(&location.input.game_root)?;
             }
-            let plan = hearth_deploy::plan(&location.input)?;
+            let plan = plan(&location.input, family)?;
             let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;
             if let Some(dir) = location.manifest.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -198,41 +212,43 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             merge_conflicts(&mut conflicts, &plan);
         }
         let added: Vec<_> = now.difference(&before).cloned().collect();
+        let removed: Vec<_> = before.difference(&now).cloned().collect();
         let summary = DeploySummary {
             files: now.len() as u64,
             added: added.len() as u64,
-            removed: before.difference(&now).count() as u64,
+            removed: removed.len() as u64,
             copied,
             conflicts: conflict_count,
             duration_ms: started.elapsed().as_millis() as u64,
             preserved,
         };
-        Ok((summary, added, conflicts))
+        Ok((summary, added, removed, conflicts))
     })
     .await?;
 
     *lock(&ctx.conflicts) = conflicts;
 
     // Newly deployed plugins become active, like any mod manager users know.
-    if active.def.family == GameFamily::Bethesda {
-        let data_prefix = format!("{}/", active.def.mod_dir.to_ascii_lowercase());
-        let new_plugins: Vec<String> = added
-            .iter()
-            .filter_map(|(in_mod_dir, rel)| {
-                let name = if *in_mod_dir { rel } else { rel.strip_prefix(&data_prefix)? };
-                is_plugin(name).then(|| name.to_owned())
-            })
-            .collect();
-        if !new_plugins.is_empty() {
+    if active.def.family.uses_bethesda_plugins() {
+        let new_plugins = deployed_plugins(&active.def, added);
+        let removed_plugins = if family == GameFamily::OblivionRemastered {
+            deployed_plugins(&active.def, removed)
+        } else {
+            Vec::new()
+        };
+        if !new_plugins.is_empty() || !removed_plugins.is_empty() {
             let active2 = active.clone();
             let ctx2 = ctx.clone();
             let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
-                let listed = pm.load()?;
-                for name in &new_plugins {
-                    if let Some(p) = listed.iter().find(|p| p.name.eq_ignore_ascii_case(name))
-                        && !p.active {
-                            pm.set_active(&p.name, true)?;
-                        }
+                pm.prune_removed(&removed_plugins)?;
+                if !new_plugins.is_empty() {
+                    let listed = pm.load()?;
+                    for name in &new_plugins {
+                        if let Some(p) = listed.iter().find(|p| p.name.eq_ignore_ascii_case(name))
+                            && !p.active {
+                                pm.set_active(&p.name, true)?;
+                            }
+                    }
                 }
                 Ok(())
             }))
@@ -245,7 +261,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    if active.def.family == GameFamily::RedEngine {
+    if matches!(family, GameFamily::RedEngine | GameFamily::OblivionRemastered) {
         ctx.emit("plugins-changed", ());
     }
     if replacement.is_none() {
@@ -261,7 +277,8 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
     let locations = locations(&ctx, &active, None)?;
     let ctx2 = ctx.clone();
-    let family = active.def.family;
+    let active2 = active.clone();
+    let family = active2.def.family;
     let preserved = blocking(move || {
         let mut preserved = 0;
         for location in locations {
@@ -274,12 +291,20 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
             if family == GameFamily::BaldursGate3 && location.external {
                 crate::baldurs_gate_3::sync(&ctx2, manifest.game_root(), &HashSet::new())?;
             }
+            if family == GameFamily::OblivionRemastered {
+                let removed = deployed_plugins(&active2.def, file_keys(&manifest));
+                let mut pm = hearth_plugins::PluginManager::new(&active2.def, manifest.game_root())?;
+                pm.prune_removed(&removed)?;
+            }
             std::fs::remove_file(&location.manifest)?;
         }
         Ok(preserved)
     })
     .await?;
     lock(&ctx.conflicts).clear();
+    if family == GameFamily::OblivionRemastered {
+        ctx.emit("plugins-changed", ());
+    }
     if preserved > 0 {
         ctx.toast(
             "info",
@@ -298,7 +323,7 @@ pub fn planned_conflicts(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<hea
         if location.external && !location.input.game_root.is_dir() {
             location.input.game_root = active.install.path.clone();
         }
-        out.extend(hearth_deploy::plan(&location.input)?.conflicts().iter().cloned());
+        out.extend(plan(&location.input, active.def.family)?.conflicts().iter().cloned());
     }
     Ok(out)
 }
@@ -314,7 +339,7 @@ pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
                 // With no Mods folder yet, only relative paths matter.
                 location.input.game_root = active.install.path.clone();
             }
-            merge_conflicts(&mut combined, &hearth_deploy::plan(&location.input)?);
+            merge_conflicts(&mut combined, &plan(&location.input, active.def.family)?);
         }
         Ok(combined)
     }).await?;

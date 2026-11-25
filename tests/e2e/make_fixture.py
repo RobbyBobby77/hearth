@@ -8,15 +8,17 @@ import zipfile
 from pathlib import Path
 
 
-def plugin(masters=(), master_flag=False, light=False):
-    """Minimal valid Skyrim SE plugin: a TES4 record with HEDR (+ MAST/DATA pairs)."""
-    sub = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fII", 1.71, 0, 0x800)
+def plugin(masters=(), master_flag=False, light=False, oblivion=False):
+    """Minimal TES4 record with HEDR and MAST/DATA pairs."""
+    sub = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fII", 1.0 if oblivion else 1.71, 0, 0x800)
     for m in masters:
         name = m.encode("cp1252") + b"\0"
         sub += b"MAST" + struct.pack("<H", len(name)) + name
         sub += b"DATA" + struct.pack("<H", 8) + struct.pack("<Q", 0)
     flags = (0x1 if master_flag else 0) | (0x200 if light else 0)
-    header = b"TES4" + struct.pack("<IIIIHH", len(sub), flags, 0, 0, 44, 0)
+    header = b"TES4" + struct.pack("<IIII", len(sub), flags, 0, 0)
+    if not oblivion:
+        header += struct.pack("<HH", 44, 0)
     return header + sub
 
 
@@ -118,6 +120,7 @@ def main():
     })
     make_collection(out, arch)
     make_cyberpunk(out)
+    make_oblivion_remastered(out)
     print(out)
 
 
@@ -153,6 +156,54 @@ def make_cyberpunk(out: Path):
     write_zip(cp / "Cyber Engine Tweaks.zip", {
         "bin/x64/plugins/cyber_engine_tweaks.asi": b"CET loader",
         "bin/x64/plugins/cyber_engine_tweaks/scripts/autoexec.lua": b"-- cet",
+    })
+
+
+def make_oblivion_remastered(out: Path):
+    steam = out / "game" / "Oblivion Remastered"
+    xbox = out / "game" / "Xbox Oblivion Remastered" / "Content"
+    for root, platform in [(steam, "Win64"), (xbox, "WinGDK")]:
+        unreal = root / "OblivionRemastered"
+        binaries = unreal / "Binaries" / platform
+        binaries.mkdir(parents=True)
+        (binaries / f"OblivionRemastered-{platform}-Shipping.exe").write_bytes(b"MZ fixture")
+        data = unreal / "Content" / "Dev" / "ObvData" / "Data"
+        data.mkdir(parents=True)
+        (data / "Oblivion.esm").write_bytes(plugin(master_flag=True, oblivion=True))
+        (data / "Knights.esp").write_bytes(plugin(["Oblivion.esm"], oblivion=True))
+        (data / "Plugins.txt").write_bytes(b"Oblivion.esm\r\nKnights.esp\r\n")
+        paks = unreal / "Content" / "Paks"
+        paks.mkdir()
+        (paks / "pakchunk0-Windows.pak").write_bytes(b"base game pak")
+    (steam / "OblivionRemastered.exe").write_bytes(b"MZ fixture")
+    (xbox / "gamelaunchhelper.exe").write_bytes(b"MZ fixture")
+    (steam / "OblivionRemastered" / "Content" / "Paks" / "Misplaced.pak").write_bytes(b"external mod")
+    arch = out / "archives" / "oblivionremastered"
+    arch.mkdir()
+    write_zip(arch / "Hybrid.zip", {
+        "Hybrid/Data/Trails.esp": plugin(["Oblivion.esm"], oblivion=True),
+        "Hybrid/Data/Trails.bsa": b"archive",
+        "Hybrid/Data/Plugins.txt": b"packaged list must never replace the active list",
+        "Hybrid/Content/Paks/Trails.pak": b"UE asset",
+        "Hybrid/Content/Paks/Trails.utoc": b"container index",
+        "Hybrid/Content/Paks/Trails.ucas": b"container data",
+        "Hybrid/Mods/TrailMenu/Scripts/main.lua": b"-- fixture LUA",
+        "Hybrid/Mods/TrailBackend/dlls/main.dll": b"fixture DLL",
+        "Hybrid/Data/MagicLoader/Trails.json": b"{}",
+    })
+    write_zip(arch / "Missing Master.zip", {
+        "Roads.esm": plugin(["Oblivion.esm", "Absent.esm"], master_flag=True, oblivion=True),
+    })
+    write_zip(arch / "OBSE Addon.zip", {
+        "OBSE/Plugins/TrailOBSE.dll": b"fixture OBSE DLL",
+    })
+    write_zip(arch / "UE4SS.zip", {
+        "dwmapi.dll": b"fixture proxy",
+        "ue4ss/UE4SS.dll": b"fixture framework",
+    })
+    write_zip(arch / "OBSE64.zip", {
+        "obse64_loader.exe": b"MZ fixture",
+        "obse64_1_2.dll": b"fixture runtime",
     })
 
 

@@ -11,7 +11,8 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
 (family `generic`), **The Sims 4** (family `sims4`), and
-**Cyberpunk 2077** (family `red_engine`).
+**Cyberpunk 2077** (family `red_engine`), and **The Elder Scrolls IV:
+Oblivion Remastered** (family `oblivion_remastered`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -303,6 +304,59 @@ setting. As with Fallout 3, a text-only order is [insufficient](https://github.c
 why some loose texture replacements still need the framework. The Nexus Mods
 App has no classic Oblivion implementation.
 
+### Oblivion Remastered
+
+The remaster runs Gamebryo gameplay alongside Unreal Engine 5. Hearth uses
+Nexus domain `oblivionremastered`, Steam app ID `2623190`, and Xbox package
+identity `BethesdaSoftworks.ProjectAltar` (Xbox store product `9NQR437K7PQH`).
+For an Xbox app install, Hearth manages the content inside the outer
+`XboxGames/<game>/Content` folder and prefers `gamelaunchhelper.exe`.
+Steam can use the root `OblivionRemastered.exe`, the Win64 shipping
+executable, or OBSE64 from the shipping executable's directory. Xbox uses
+WinGDK and [OBSE64 upstream supports Steam](https://github.com/ianpatt/obse64).
+See [Vortex's store definitions](https://github.com/Nexus-Mods/game-oblivionremastered/blob/main/src/common.ts),
+[Steam](https://store.steampowered.com/app/2623190/), and
+[the Xbox store](https://www.xbox.com/en-gb/games/store/the-elder-scrolls-iv-oblivion-remastered/9nqr437k7pqh).
+
+Both PC releases load ESPs, ESMs and BSAs from
+`OblivionRemastered/Content/Dev/ObvData/Data`. The game reads active plugin
+names one per line from that directory's `Plugins.txt`. File order governs
+loading, including for master-flagged plugins. Hearth keeps `Oblivion.esm`
+first and active. The bundled libloadorder reads and writes the active list
+in Windows-1252 and keeps a companion `loadorder.txt` with disabled entries.
+Deploy activates newly installed plugins and purge removes references to
+removed plugins. LOOT sorts by dependencies and draws metadata from the
+shared `loot/oblivion` masterlist. See [LOOT's runtime tests](https://github.com/loot/loot/issues/2084),
+[libloadorder's path and format handling](https://github.com/Ortham/libloadorder/blob/18.8.2/src/game_settings.rs),
+and [LOOT's masterlist selection](https://github.com/loot/loot/blob/master/src/gui/state/game/game_settings.cpp).
+
+[Vortex](https://github.com/Nexus-Mods/game-oblivionremastered/blob/main/README.md)
+uses dedicated installers. Its README describes the global `mods.txt`,
+while [the current extension](https://github.com/Nexus-Mods/game-oblivionremastered/blob/main/src/modsFile.ts)
+edits UE4SS's global `Mods/mods.json`.
+[MO2](https://github.com/ModOrganizer2/modorganizer-basic_games/wiki/Game:-Elder-Scrolls-IV:-Oblivion-Remastered)
+virtualizes game files and offers separate plugin, pak, and UE4SS controls.
+Its UE4SS guide describes extra loader setup for a virtual install. The
+[Nexus Mods App](https://github.com/Nexus-Mods/NexusMods.App) has no remaster
+implementation. Hearth splits mixed archives file by file and deploys
+them physically. Unreal `.pak`, `.ucas`, and `.utoc` containers stay together
+in `OblivionRemastered/Content/Paks/~mods`, with an explicit `LogicMods`
+folder reserved for UE4SS Blueprints. UE4SS loads Lua and native modules
+from `Binaries/<Win64|WinGDK>/ue4ss/Mods`. Hearth deploys a per-mod
+`enabled.txt` where a packaged module has an entry point, and the UE4SS
+distribution supplies its own bundled mod defaults. OBSE64 plugins use
+`Binaries/Win64/OBSE/Plugins`. Hearth warns when a mod needs an absent
+loader or when a non-stock pak sits outside the mod folders. See
+[UE4SS's game-specific instructions](https://www.nexusmods.com/oblivionremastered/mods/32?tab=docs),
+[UE4SS activation](https://github.com/UE4SS-RE/RE-UE4SS/blob/main/UE4SS/src/UE4SSProgram.cpp),
+and [OBSE64's plugin discovery](https://github.com/ianpatt/obse64/blob/master/obse64/PluginManager.cpp).
+
+[MagicLoader's guide](https://www.nexusmods.com/oblivionremastered/articles/266)
+places mod JSON under `Data/MagicLoader`. Hearth recognizes that folder and
+loose JSON with fields from [MagicLoader's schema](https://www.nexusmods.com/oblivionremastered/articles/270).
+For the tool itself, use
+[MagicLoader's launch instructions](https://www.nexusmods.com/oblivionremastered/articles/261).
+
 ### Starfield
 
 [Vortex's Starfield extension](https://github.com/Nexus-Mods/game-starfield)
@@ -568,8 +622,9 @@ with `reqwest`.
   against a fake game install and a fake Nexus API
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
-  load order, health and purge; Cyberpunk placement, archive load order and
-  framework checks; collections on premium and free accounts, including a
+  load order, health and purge; Oblivion Remastered mixed archives, plugin
+  lists and Steam and Xbox deployment; Cyberpunk placement, archive load
+  order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
   replays a read-only tool call, a confirmation, a decline, and an approve.

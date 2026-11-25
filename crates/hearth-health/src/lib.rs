@@ -1,6 +1,7 @@
 //! Read-only, plain-language checks for installed mods and deployed setups.
 
 mod extenders;
+mod oblivion_remastered;
 mod plugin_header;
 mod red_engine;
 mod sims4;
@@ -213,6 +214,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     if input.game.family == GameFamily::Sims4 {
         sims4::check_mod(input, &mut issues);
     }
+    if input.game.family == GameFamily::OblivionRemastered {
+        oblivion_remastered::check_mod(input, &mut issues);
+    }
     if input.game.family == GameFamily::Bethesda {
         let plugins: Vec<_> = entries
             .iter()
@@ -399,7 +403,7 @@ pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
     if input.game.id.as_str() == "witcher3" {
         return witcher::check_setup(input.game_root);
     }
-    if input.game.family != GameFamily::Bethesda {
+    if !input.game.family.uses_bethesda_plugins() {
         return Vec::new();
     }
     let mut issues = Vec::new();
@@ -477,7 +481,11 @@ pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
             format!("You have {medium} medium plugins enabled, and the game can load only 256. Turn off at least {} medium plugins before playing.", medium - 256),
         ));
     }
-    issues.extend(extenders::check_setup(input));
+    if input.game.family == GameFamily::OblivionRemastered {
+        oblivion_remastered::check_setup(input, &mut issues);
+    } else {
+        issues.extend(extenders::check_setup(input));
+    }
     sorted_issues(issues)
 }
 

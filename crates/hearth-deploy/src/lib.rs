@@ -297,6 +297,15 @@ pub struct PurgeReport {
 }
 
 pub fn plan(input: &DeployInput) -> Result<DeployPlan> {
+    plan_with_game_root_redirect(input, None)
+}
+
+/// Redirect a game-root subdirectory before computing conflicts and ownership.
+/// The staging tree remains reusable across installations.
+pub fn plan_with_game_root_redirect(
+    input: &DeployInput,
+    redirect: Option<(&Path, &Path)>,
+) -> Result<DeployPlan> {
     let game_root =
         fs::canonicalize(&input.game_root).map_err(|error| io(&input.game_root, error))?;
     filesystem::directory_id(&game_root)?;
@@ -318,7 +327,7 @@ pub fn plan(input: &DeployInput) -> Result<DeployPlan> {
     let files: Vec<_> = input
         .mods
         .par_iter()
-        .map(|item| staged_files(item, &game_root))
+        .map(|item| staged_files(item, &game_root, redirect))
         .collect();
     let mut candidates = BTreeMap::<_, (PlannedFile, Vec<ModId>)>::new();
     for files in files {
@@ -401,7 +410,11 @@ fn generated_file(item: &GeneratedFile, game_root: &Path) -> Result<PlannedFile>
     })
 }
 
-fn staged_files(item: &DeployMod, game_root: &Path) -> Result<BTreeMap<String, PlannedFile>> {
+fn staged_files(
+    item: &DeployMod,
+    game_root: &Path,
+    redirect: Option<(&Path, &Path)>,
+) -> Result<BTreeMap<String, PlannedFile>> {
     use walkdir::WalkDir;
     let root = fs::canonicalize(&item.staging_dir).map_err(|error| io(&item.staging_dir, error))?;
     filesystem::directory_id(&root)?;
@@ -429,11 +442,17 @@ fn staged_files(item: &DeployMod, game_root: &Path) -> Result<BTreeMap<String, P
         let rel_path = path
             .strip_prefix(&root)
             .map_err(|_| DeployError::UnsafePath(path.into()))?;
-        validate_relative(rel_path)?;
+        let rel_path = match redirect {
+            Some((from, to)) if item.target == DeployTarget::GameRoot => rel_path
+                .strip_prefix(from)
+                .map_or_else(|_| rel_path.to_path_buf(), |rest| to.join(rest)),
+            _ => rel_path.to_path_buf(),
+        };
+        validate_relative(&rel_path)?;
         files.insert(
-            key(rel_path),
+            key(&rel_path),
             PlannedFile {
-                rel_path: rel_path.to_path_buf(),
+                rel_path,
                 target: item.target,
                 mod_id: item.id,
                 source: path.to_path_buf(),

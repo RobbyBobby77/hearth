@@ -134,13 +134,22 @@ fn fomod_env(ctx: &AppCtx, active: &ActiveGame) -> FomodEnv {
     let mut env = FomodEnv::default();
     let manifest = ctx.paths.deploy_manifests().join(format!("{}.json", active.def.id));
     if let Ok(m) = hearth_deploy::Manifest::load(&manifest) {
+        let data_prefix = format!("{}/", active.def.mod_dir.to_ascii_lowercase());
         env.installed_files = m
             .files()
-            .filter(|f| f.target == hearth_core::DeployTarget::ModDir)
-            .map(|f| f.rel_path.to_string_lossy().replace('\\', "/").to_lowercase())
+            .filter_map(|f| {
+                let path = f.rel_path.to_string_lossy().replace('\\', "/").to_lowercase();
+                if f.target == hearth_core::DeployTarget::ModDir {
+                    Some(path)
+                } else if active.def.family == GameFamily::OblivionRemastered {
+                    Some(path.strip_prefix(&data_prefix).unwrap_or(&path).to_owned())
+                } else {
+                    None
+                }
+            })
             .collect();
     }
-    if active.def.family == GameFamily::Bethesda
+    if active.def.family.uses_bethesda_plugins()
         && let Ok(mut pm) = crate::plugins::manager(ctx, active)
             && let Ok(list) = pm.load() {
                 env.active_plugins =
@@ -546,7 +555,7 @@ pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: I
                 Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
             };
             if let Some(sel) = selections {
-                match fomod::resolve(&config, &base, &sel, &env) {
+                match fomod::resolve_for_game(&config, &base, &sel, &env, &active.def) {
                     Ok(plan) => {
                         meta.fomod_choices = recorded_choices(&config, &sel, &env);
                         let res = finalize(&ctx, &active, plan, meta).await;
@@ -634,7 +643,7 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         );
         return Err(CmdError::user(msg));
     }
-    let res = match fomod::resolve(&config, &base, &sel, &env) {
+    let res = match fomod::resolve_for_game(&config, &base, &sel, &env, &active.def) {
         Ok(plan) => {
             let mut meta = s.meta;
             meta.fomod_choices = recorded_choices(&config, &sel, &env);

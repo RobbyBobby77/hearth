@@ -53,7 +53,7 @@ pub(super) fn check(
     available: &HashSet<UniCase<&str>>,
     issues: &mut Vec<Issue>,
 ) {
-    if matches!(game.id.as_str(), "oblivion" | "fallout3" | "skyrim")
+    if matches!(game.id.as_str(), "oblivion" | "oblivionremastered" | "fallout3" | "skyrim")
         && path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("esl"))

@@ -79,6 +79,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         fallout_nv(),
         fallout_3(),
         oblivion(),
+        oblivion_remastered(),
         starfield(),
         skyrim_legendary(),
         enderal_se(),
@@ -292,6 +293,28 @@ fn oblivion() -> GameDef {
         local_app_data: "Oblivion",
         my_games: "Oblivion",
     })
+}
+
+fn oblivion_remastered() -> GameDef {
+    use hearth_core::oblivion_remastered as obr;
+
+    // https://github.com/Nexus-Mods/game-oblivionremastered/blob/main/src/common.ts
+    GameDef {
+        id: GameId::new("oblivionremastered"),
+        name: "The Elder Scrolls IV: Oblivion Remastered".into(),
+        nexus_domain: "oblivionremastered".into(),
+        family: GameFamily::OblivionRemastered,
+        store_ids: StoreIds {
+            steam: vec![2_623_190],
+            xbox: vec!["BethesdaSoftworks.ProjectAltar".into()],
+            ..StoreIds::default()
+        },
+        executable: "OblivionRemastered.exe".into(),
+        mod_dir: obr::DATA.into(),
+        script_extender: Some(obr::OBSE_LOADER.into()),
+        local_app_data_dir: None,
+        my_games_dir: Some("Oblivion Remastered".into()),
+    }
 }
 
 fn starfield() -> GameDef {
