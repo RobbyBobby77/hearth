@@ -83,7 +83,32 @@ pub fn read_manifest(path: &Path) -> Option<ModInfo> {
     if bytes.len() > 256 * 1024 {
         return None;
     }
-    parse_manifest(&String::from_utf8_lossy(&bytes))
+    parse_manifest(&decode_xml_bytes(&bytes))
+}
+
+/// Manifests are XML. Editors save them as UTF-8, UTF-8 with a BOM, or UTF-16.
+/// UTF-16 is also valid UTF-8 because of the embedded NULs, so it has to be
+/// detected first or `<modid>` never matches and the folder name is used instead.
+pub fn decode_xml_bytes(bytes: &[u8]) -> String {
+    let (body, little_endian) = if let Some(body) = bytes.strip_prefix(b"\xff\xfe") {
+        (body, true)
+    } else if let Some(body) = bytes.strip_prefix(b"\xfe\xff") {
+        (body, false)
+    } else if bytes.starts_with(b"<\0") {
+        (bytes, true)
+    } else if bytes.starts_with(b"\0<") {
+        (bytes, false)
+    } else {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        return String::from_utf8_lossy(bytes).into_owned();
+    };
+    let (pairs, _) = body.as_chunks::<2>();
+    let units: Vec<u16> = pairs
+        .iter()
+        .copied()
+        .map(|pair| if little_endian { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+        .collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// A manifest Hearth writes when an archive has `Data/*.pak` and no manifest.

@@ -918,6 +918,27 @@ fn kingdom_come_asks_for_a_folder_when_the_archive_is_ambiguous() {
     assert!(kcd_manual(bare.path()));
 }
 
+fn utf16_le(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn kingdom_come_reads_a_utf16_manifest_modid() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Wrapper/Data/a.pak"]);
+    fs::write(temp.path().join("Wrapper/mod.manifest"), utf16_le(&kcd_manifest("real_mod", "Real Mod"))).unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        ["Mods/real_mod/Data/a.pak", "Mods/real_mod/mod.manifest"]
+    );
+    let decoded = hearth_core::kcd::read_manifest(&temp.path().join("Wrapper/mod.manifest"));
+    assert_eq!(decoded.as_ref().map(|info| info.id.as_str()), Some("real_mod"));
+}
+
 #[test]
 fn kingdom_come_still_opens_a_fomod() {
     let temp = tempfile::tempdir().unwrap();

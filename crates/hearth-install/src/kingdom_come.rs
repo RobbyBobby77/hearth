@@ -289,5 +289,5 @@ fn read_text(path: &Path) -> Result<Option<String>, InstallError> {
     if bytes.len() > 256 * 1024 {
         return Ok(None);
     }
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    Ok(Some(kcd::decode_xml_bytes(&bytes)))
 }
