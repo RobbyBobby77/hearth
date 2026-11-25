@@ -617,6 +617,38 @@ with `reqwest`.
 
 ## Testing
 
+### CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and on pull
+requests to `main`, on `windows-latest`. The check job runs `cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo test --workspace`, `npm ci`
+and `npx svelte-check --threshold warning` in `app/`, and
+`tools/check-privacy.ps1`.
+
+`cargo fmt --check` is not part of the job. The tree is not currently
+formatted, and CI does not reformat it. Add that step once `cargo fmt --all
+-- --check` is clean.
+
+There is no `rust-toolchain.toml`. The workspace MSRV in `Cargo.toml` is
+1.89. CI installs stable Rust, which is newer, and Node 22 for the npm
+lockfile. Cargo and npm are cached. The workflow has `permissions: contents:
+read` and cancels a superseded run on the same ref. It has no secrets. The
+updater signing key is never used in CI. Publishing stays a manual
+`tools/release.ps1` run.
+
+`tools/check-privacy.ps1` fails the job when a tracked file contains an email
+address other than a GitHub noreply address (`@users.noreply.github.com`) or
+an RFC 2606 example domain (`example.com`, `example.org`, `example.net`), or
+a Windows profile path (`C:\Users\<name>`, either slash style, including a
+source-escaped backslash). The redaction tests use the fictional account
+Casey Quinn with `casey.quinn@example.com`. That account is the one allowed
+profile name. Any other account fails the check.
+
+The desktop suites (`tests/e2e/run.ps1`) need WebView2 and an interactive
+session. They are a separate job that runs only from `workflow_dispatch`,
+with `continue-on-error`, so they do not block pull requests. The job logs
+whether WebView2 is installed and which Windows session it landed in.
+
 - `cargo test --workspace`: unit and integration tests per crate.
 - `powershell -File tests/e2e/run.ps1`: builds and launches the real app
   against a fake game install and a fake Nexus API

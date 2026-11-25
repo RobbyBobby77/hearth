@@ -1,0 +1,144 @@
+# Checks for Hearth. The updater signing key is not available here and must
+# not be added. Releases stay manual through tools/release.ps1.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # Cargo and npm caches use the Actions cache API. Setting any permission
+  # clears the others, so contents: read alone would reject the cache save.
+  actions: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Clippy, test, svelte-check, privacy
+    runs-on: windows-latest
+    # A manual run is only the desktop experiment below.
+    if: github.event_name != 'workflow_dispatch'
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        # No rust-toolchain.toml. Cargo.toml rust-version (MSRV) is 1.89.
+        # Stable is newer than that, matching local development.
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      # cargo fmt --check is omitted. The tree is not formatted, and this
+      # workflow does not reformat it. Add the step once
+      # `cargo fmt --all -- --check` is clean.
+
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Cargo test
+        run: cargo test --workspace
+
+      - name: Install UI dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: svelte-check
+        working-directory: app
+        run: npx svelte-check --threshold warning
+
+      - name: Privacy check
+        shell: powershell
+        run: .\tools\check-privacy.ps1
+
+  e2e:
+    name: Desktop end-to-end
+    runs-on: windows-latest
+    # WebView2 and a desktop session. Not part of pull requests.
+    # The push clause is a one-shot probe (commit message [e2e-probe]) so this
+    # branch can record a hosted run before the workflow exists on main.
+    # The follow-up commit removes it. After that, only workflow_dispatch runs.
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[e2e-probe]'))
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            tests/e2e/package-lock.json
+
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install UI dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Install end-to-end dependencies
+        working-directory: tests/e2e
+        run: npm ci
+
+      - name: Report desktop runtime
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          Write-Host "SESSIONNAME=$env:SESSIONNAME"
+          query user
+          $guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $keys = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid",
+            "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$guid"
+          )
+          $found = $false
+          foreach ($key in $keys) {
+            if (Test-Path $key) {
+              $found = $true
+              $props = Get-ItemProperty $key
+              Write-Host "WebView2 $key pv=$($props.pv)"
+            }
+          }
+          if (-not $found) { Write-Host "WebView2 runtime is not registered" }
+
+      - name: Desktop suites
+        shell: powershell
+        run: .\tests\e2e\run.ps1
