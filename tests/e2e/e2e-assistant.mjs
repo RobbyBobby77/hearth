@@ -1,6 +1,7 @@
 // Ask Hearth e2e against the fake Anthropic server and the fake Nexus server.
 // Usage: node e2e-assistant.mjs <fixture dir> <screenshot dir> <hearth-app.exe> [app pid]
 import { connectDesktop } from "./desktop.mjs";
+import { mockAnthropicUrl as ANTHROPIC, mockNexusUrl as MOCK } from "./ports.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,8 +22,6 @@ process.on("unhandledRejection", reportCrash);
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const archives = path.join(fixture, "archives");
 const chatFile = path.join(fixture, "hearth-data", "assistant", "skyrimse.json");
-const MOCK = "http://127.0.0.1:9444";
-const ANTHROPIC = "http://127.0.0.1:9555";
 const KEY = "sk-ant-e2e-assistant-key-0123456789";
 fs.mkdirSync(shots, { recursive: true });
 
