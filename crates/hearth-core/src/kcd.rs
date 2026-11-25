@@ -204,9 +204,17 @@ pub fn commented_ids(text: &str) -> Vec<String> {
     ids
 }
 
-/// `saved` is a drag order and wins. Otherwise `on_disk` keeps its sequence.
-/// `#id` stays disabled. Ids in `present` that are not listed yet are appended,
-/// so a whitelist does not drop a mod the scan missed.
+/// `saved` is a drag order and wins. `on_disk` is the current `mod_order.txt`.
+/// `hearth_owns_unedited` is true when the previous deploy wrote that file and
+/// the player has not changed it since. `present` is workshop, then other local
+/// mods, then enabled managed mods from low priority to high. `managed` is the
+/// enabled managed ids inside `present`.
+///
+/// A file Hearth wrote is not a drag order: reading it back would freeze
+/// priority changes. Non-managed ids stay in their file order, including ones
+/// the scan did not see, and managed ids are appended in priority order.
+/// `#id` stays disabled. A file Hearth does not own keeps its sequence, and
+/// new ids are appended.
 pub fn merge_load_order(
     saved: Option<&[String]>,
     on_disk: &str,
@@ -215,14 +223,33 @@ pub fn merge_load_order(
     managed: &[String],
     disabled: &[String],
 ) -> Vec<String> {
-    let _ = (hearth_owns_unedited, managed);
     if let Some(saved) = saved {
         return resolve_order(saved, present, disabled);
     }
-    let explicit = parse_order(on_disk);
     let mut skip = disabled.to_vec();
     skip.extend(commented_ids(on_disk));
-    resolve_order(&explicit, present, &skip)
+    if !hearth_owns_unedited {
+        let explicit = parse_order(on_disk);
+        return resolve_order(&explicit, present, &skip);
+    }
+    let managed_set: HashSet<String> = managed.iter().map(|id| sanitize_mod_id(id)).filter(|id| !id.is_empty()).collect();
+    let disabled_set: HashSet<String> = skip.iter().map(|id| id.to_ascii_lowercase()).collect();
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for id in parse_order(on_disk) {
+        if managed_set.contains(&id) || disabled_set.contains(&id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(id);
+    }
+    for id in present {
+        let id = sanitize_mod_id(id);
+        if id.is_empty() || disabled_set.contains(&id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(id);
+    }
+    out
 }
 
 /// File body. `None` when there is nothing to write. No trailing newline, so
@@ -402,6 +429,24 @@ mod tests {
         assert!(order_text(&[]).is_none());
         let fresh = resolve_order(&[], &present, &[]);
         assert_eq!(fresh, ["tourist_mod", "loose"]);
+    }
+
+    #[test]
+    fn a_file_hearth_wrote_does_not_freeze_priority() {
+        let on_disk = "workshop_example\nunknown_mod\ntourist_mod\nloose";
+        let present = vec!["workshop_example".into(), "loose".into(), "tourist_mod".into()];
+        let managed = vec!["loose".into(), "tourist_mod".into()];
+        let order = merge_load_order(None, on_disk, true, &present, &managed, &[]);
+        assert_eq!(order, ["workshop_example", "unknown_mod", "loose", "tourist_mod"]);
+        let hidden = merge_load_order(
+            None,
+            "alpha\n#beta\nmanaged_old\n",
+            true,
+            &["alpha".into(), "managed_new".into(), "beta".into()],
+            &["managed_old".into(), "managed_new".into()],
+            &[],
+        );
+        assert_eq!(hidden, ["alpha", "managed_new"]);
     }
 
     #[test]
