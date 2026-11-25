@@ -36,6 +36,9 @@ pub enum GameFamily {
     /// The Sims 4 reads packages and scripts from a Documents folder.
     #[serde(rename = "sims4")]
     Sims4,
+    /// Kingdom Come: Deliverance II. Each mod is `Mods/<modid>` and
+    /// `Mods/mod_order.txt` is a whitelist. The last line wins.
+    KingdomCome,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

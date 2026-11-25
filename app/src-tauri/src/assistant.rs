@@ -773,6 +773,7 @@ fn family_note(family: GameFamily) -> &'static str {
         GameFamily::BaldursGate3 => "Baldur's Gate 3 pak load order",
         GameFamily::RedEngine => "Cyberpunk archive load order",
         GameFamily::Sims4 => "packages and scripts, no plugin list",
+        GameFamily::KingdomCome => "Kingdom Come mod order (mod_order.txt, last line wins)",
         GameFamily::Generic => "a mod folder, no plugin list",
     }
 }

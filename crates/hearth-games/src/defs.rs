@@ -87,6 +87,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         witcher_3(),
         sims_4(),
         cyberpunk_2077(),
+        kingdom_come_2(),
     ]
 }
 
@@ -437,6 +438,34 @@ fn sims_4() -> GameDef {
     }
 }
 
+fn kingdom_come_2() -> GameDef {
+    // Steam app 1771300, GOG product 1248083010, Epic catalog
+    // 278984b84235407d922da634b9d7d247. Executables differ by store:
+    // Bin/Win64MasterMasterSteamPGO, EpicPGO, and GogPGO, each with
+    // KingdomCome.exe. The Game Pass package is DeepSilver.77536C3FE941 and
+    // starts through gamelaunchhelper.exe; that build reads mods from
+    // Documents\kingdomcome_mods, which Hearth does not deploy to.
+    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-kingdomcomedeliverance2/index.js
+    // https://www.gogdb.org/product/1248083010
+    GameDef {
+        id: GameId::new("kingdomcomedeliverance2"),
+        name: "Kingdom Come: Deliverance II".into(),
+        nexus_domain: "kingdomcomedeliverance2".into(),
+        family: GameFamily::KingdomCome,
+        store_ids: StoreIds {
+            steam: vec![1_771_300],
+            gog: vec!["1248083010".into()],
+            epic: vec!["278984b84235407d922da634b9d7d247".into()],
+            xbox: vec!["DeepSilver.77536C3FE941".into()],
+        },
+        executable: "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe".into(),
+        mod_dir: "Mods".into(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn cyberpunk_2077() -> GameDef {
     // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
@@ -516,6 +545,25 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&game.family).unwrap(),
             "\"red_engine\""
+        );
+    }
+
+    #[test]
+    fn kingdom_come_2_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("kingdomcomedeliverance2")).unwrap();
+        assert_eq!(game.name, "Kingdom Come: Deliverance II");
+        assert_eq!(game.nexus_domain, "kingdomcomedeliverance2");
+        assert_eq!(game.family, GameFamily::KingdomCome);
+        assert_eq!(game.store_ids.steam, [1_771_300]);
+        assert_eq!(game.store_ids.gog, ["1248083010"]);
+        assert_eq!(game.store_ids.epic, ["278984b84235407d922da634b9d7d247"]);
+        assert_eq!(game.store_ids.xbox, ["DeepSilver.77536C3FE941"]);
+        assert_eq!(game.executable, "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe");
+        assert_eq!(game.mod_dir, "Mods");
+        assert!(game.script_extender.is_none());
+        assert_eq!(
+            serde_json::to_string(&game.family).unwrap(),
+            "\"kingdom_come\""
         );
     }
 
