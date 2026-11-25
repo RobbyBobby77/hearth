@@ -220,10 +220,10 @@ fn load_chat(path: &Path) -> ChatFile {
     let mut chat = serde_json::from_slice::<ChatFile>(&bytes).unwrap_or_default();
     if chat.pending_scope.is_none() {
         expire_pending(&mut chat);
-    } else if chat.pending.as_ref().is_some_and(|slots| slots.iter().all(|slot| slot.result.is_some())) {
-        if let Some(slots) = chat.pending.take() {
-            chat.messages.push(tool_result_message(&saved_results(&slots)));
-        }
+    } else if chat.pending.as_ref().is_some_and(|slots| slots.iter().all(|slot| slot.result.is_some()))
+        && let Some(slots) = chat.pending.take()
+    {
+        chat.messages.push(tool_result_message(&saved_results(&slots)));
     }
     chat
 }
@@ -789,7 +789,7 @@ async fn confirm_card(
             ).map_err(|error| crate::nexus::friendly(error).to_string())?;
             let file = files.into_iter().find(|file| file.file_id == file_id)
                 .ok_or_else(|| "Nexus Mods couldn't verify that file.".to_string())?;
-            (format!("Install {} ? {} from Nexus Mods for {}?", info.name, file.name, active.def.name), "Install")
+            (install_title(&info.name, &file.name, file.version.as_deref().or(file.mod_version.as_deref())), "Install")
         }
         "set_mod_enabled" => {
             let verb = if input["enabled"].as_bool() == Some(true) { "Enable" } else { "Disable" };
@@ -811,6 +811,20 @@ async fn confirm_card(
     };
     let identity = crate::redact::Identity::with_credentials();
     Ok(ConfirmCard { title: crate::redact::redact(&title, &identity), button: button.into(), health_fix })
+}
+
+/// The install card's text, built only from what Nexus Mods says about the
+/// exact file that will be downloaded (never from the model's wording).
+fn install_title(mod_name: &str, file_name: &str, version: Option<&str>) -> String {
+    let mut label = mod_name.trim().to_string();
+    let file = file_name.trim();
+    if !file.is_empty() && !file.eq_ignore_ascii_case(&label) {
+        label = format!("{label}: {file}");
+    }
+    if let Some(version) = version.map(str::trim).filter(|v| !v.is_empty()) {
+        label = format!("{label} {version}");
+    }
+    format!("Install {label} from Nexus Mods?")
 }
 
 fn mod_label(ctx: &AppCtx, id: ModId) -> String {
@@ -1439,4 +1453,31 @@ async fn apply_health_fix(ctx: &Ctx, active: &crate::ctx::ActiveGame, input: &Va
         .await
         .map_err(|error| error.to_string())?;
     Ok(json!({ "applied": true, "issue_id": id }))
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::install_title;
+    use serde_json::json;
+
+    #[test]
+    fn install_card_names_the_verified_nexus_file() {
+        assert_eq!(install_title("Better Armor", "Better Armor", Some("1.0")), "Install Better Armor 1.0 from Nexus Mods?");
+        assert_eq!(
+            install_title("SkyUI", "SkyUI_5_2_SE", Some("5.2")),
+            "Install SkyUI: SkyUI_5_2_SE 5.2 from Nexus Mods?"
+        );
+        assert_eq!(install_title("Mod", "", None), "Install Mod from Nexus Mods?");
+    }
+
+    #[test]
+    fn changes_only_run_with_an_approval_and_reads_never_need_one() {
+        let install = json!({ "mod_id": 1234, "file_id": 11 });
+        assert!(!hearth_assistant::can_dispatch("install_nexus_file", &install, false), "a change must not run unconfirmed");
+        assert!(hearth_assistant::can_dispatch("install_nexus_file", &install, true));
+        assert!(!hearth_assistant::can_dispatch("list_mods", &json!({}), true), "an approval can't be spent on a read");
+        assert!(hearth_assistant::can_dispatch("list_mods", &json!({}), false));
+        assert!(!hearth_assistant::can_dispatch("install_nexus_file", &json!({ "mod_id": "x" }), true), "bad input is refused");
+        assert!(!hearth_assistant::can_dispatch("delete_everything", &json!({}), true), "unknown tools are refused");
+    }
 }
