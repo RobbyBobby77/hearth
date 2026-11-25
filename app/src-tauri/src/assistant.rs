@@ -6,7 +6,8 @@
 use crate::ctx::{AppCtx, Ctx, blocking, lock};
 use crate::error::{CmdError, CmdResult};
 use hearth_assistant::{
-    AssistantError, Client, DEFAULT_MODEL, MODELS, RunOutcome, StreamPiece, ToolFuture, ToolResult,
+    AssistantError, Block, Client, Content, DEFAULT_MODEL, MODELS, Message, Provider, Role,
+    RunOutcome, StreamPiece, ToolFuture, ToolResult,
     declined_result, known_model, plausible_api_key, redact_paths, run_turn, system_prompt,
     tool_label, tool_result_message,
 };
@@ -111,7 +112,7 @@ impl From<&crate::ctx::ActiveGame> for Scope {
 #[serde(rename_all = "camelCase")]
 struct ChatFile {
     #[serde(default)]
-    messages: Vec<Value>,
+    messages: Vec<Message>,
     #[serde(default)]
     transcript: Vec<TranscriptItem>,
     #[serde(default)]
@@ -480,7 +481,7 @@ pub async fn assistant_send(
         format!("{}\n\n{text}", crate::redact::redact(&context_note(&ctx, &active), &identity))
     };
     chat.messages
-        .push(json!({ "role": "user", "content": api_text }));
+        .push(Message::user(api_text));
     chat.transcript.push(plain("user", text));
     chat.tool_rounds = 0;
     chat.pending = None;
@@ -589,7 +590,7 @@ pub async fn assistant_decide(
 async fn finish_turn(
     ctx: &Ctx,
     active: &crate::ctx::ActiveGame,
-    client: &Client,
+    client: &dyn Provider,
     model: &str,
     system: &str,
     chat: &mut ChatFile,
@@ -698,41 +699,25 @@ fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot]) {
         }).collect();
     let mut extra = Vec::new();
     for message in chat.messages.iter().skip(start) {
-        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        if message.role != Role::Assistant {
             continue;
         }
-        let Some(content) = message.get("content").and_then(Value::as_array) else {
+        let Content::Blocks(content) = &message.content else {
             continue;
         };
         for block in content {
-            match block.get("type").and_then(Value::as_str).unwrap_or("") {
-                "text" => {
-                    let text = block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if !text.is_empty() {
-                        extra.push(plain("text", text));
-                    }
+            match block {
+                Block::Text { text, .. } if !text.trim().is_empty() => {
+                    extra.push(plain("text", text.trim()));
                 }
-                "thinking" => {
-                    let text = block
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if !text.is_empty() {
-                        extra.push(plain("thinking", text));
-                    }
+                Block::Thinking { thinking, .. } if !thinking.trim().is_empty() => {
+                    extra.push(plain("thinking", thinking.trim()));
                 }
-                "tool_use" => {
-                    let id = block.get("id").and_then(Value::as_str).unwrap_or("");
-                    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                Block::ToolUse { id, name, .. } => {
                     if name.is_empty() {
                         continue;
                     }
-                    if let Some((decision_id, card)) = waiting.get(id) {
+                    if let Some((decision_id, card)) = waiting.get(id.as_str()) {
                         extra.push(TranscriptItem {
                             kind: "confirm".into(),
                             text: card.title.clone(),

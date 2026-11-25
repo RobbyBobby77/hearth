@@ -1,4 +1,4 @@
-use crate::client::StreamPiece;
+use crate::{Message, StreamPiece};
 use crate::schema::validate;
 use crate::sse::SseParser;
 use crate::tools::{find_tool, tools};
@@ -122,8 +122,8 @@ fn host_ok(calls: Arc<AtomicUsize>) -> impl Fn(String, Value) -> ToolFuture + Se
     }
 }
 
-fn user_message() -> Vec<Value> {
-    vec![json!({"role": "user", "content": "Why does the main menu crash?"})]
+fn user_message() -> Vec<Message> {
+    vec![Message::user("Why does the main menu crash?")]
 }
 
 const KEY: &str = "sk-ant-test-key-0123456789";
