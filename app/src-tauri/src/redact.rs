@@ -21,10 +21,8 @@ pub struct Identity {
 impl Identity {
     pub fn with_credentials() -> Self {
         let mut identity = Self::from_env();
-        identity.secrets.extend([
-            crate::assistant::load_key().ok(),
-            crate::nexus::saved_key(),
-        ].into_iter().flatten());
+        identity.secrets.extend(crate::assistant::saved_keys());
+        identity.secrets.extend(crate::nexus::saved_key());
         identity
     }
 
@@ -96,8 +94,8 @@ static QUERY_SECRET: LazyLock<Regex> =
 static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
-static ANTHROPIC_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bsk-ant-[A-Za-z0-9_-]{12,}").unwrap());
+static PROVIDER_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:sk-(?:ant-|or-|proj-|svcacct-)?[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})").unwrap());
 
 static TOKEN_RUN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_-]{32,}={0,2}").unwrap());
@@ -113,7 +111,7 @@ pub fn redact(text: &str, identity: &Identity) -> String {
     out = BEARER.replace_all(&out, "Bearer <redacted>").into_owned();
     out = QUERY_SECRET.replace_all(&out, "$1<redacted>").into_owned();
     out = WINDOWS_SID.replace_all(&out, "<redacted>").into_owned();
-    out = ANTHROPIC_KEY.replace_all(&out, "<redacted>").into_owned();
+    out = PROVIDER_KEY.replace_all(&out, "<redacted>").into_owned();
     out = TOKEN_RUN
         .replace_all(&out, |caps: &regex::Captures<'_>| {
             let value = &caps[0];

@@ -332,8 +332,17 @@ pub async fn collection_preview(ctx: State<'_, Ctx>, input: String) -> CmdResult
 
 fn select_game(ctx: &Ctx, game: &GameId) -> CmdResult<ActiveGame> {
     let active = ctx.active_for(game)?;
-    if ctx.active_game_id()?.as_ref() != Some(game) {
-        ctx.store().set_setting("active_game", game)?;
+    let changed = {
+        let store = ctx.store();
+        if store.get_setting::<GameId>("active_game")?.as_ref() == Some(game) {
+            false
+        } else {
+            crate::assistant::expire_approvals(&store)?;
+            store.set_setting("active_game", game)?;
+            true
+        }
+    };
+    if changed {
         ctx.emit("state-changed", crate::games::build_state(ctx).ok());
         ctx.emit("mods-changed", ());
     }

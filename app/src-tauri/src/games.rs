@@ -223,6 +223,11 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
             Some(p) => p.id,
             None => store.create_profile(&id, "Default")?.id,
         };
+        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id)
+            || existing.as_ref().is_some_and(|install| install.path != path)
+        {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.upsert_install(&GameInstall {
             game: id.clone(),
             path,
@@ -250,8 +255,12 @@ pub async fn unmanage_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppSt
     }
     {
         let store = ctx.store();
+        let selected = store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id);
+        if selected {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.remove_install(&id)?;
-        if store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id) {
+        if selected {
             match store.installs()?.first() {
                 Some(other) => store.set_setting("active_game", &other.game)?,
                 None => store.delete_setting("active_game")?,
@@ -267,7 +276,13 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
     if ctx.store().install(&id)?.is_none() {
         return Err(CmdError::user("That game isn't managed yet."));
     }
-    ctx.store().set_setting("active_game", &id)?;
+    {
+        let store = ctx.store();
+        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id) {
+            crate::assistant::expire_approvals(&store)?;
+            store.set_setting("active_game", &id)?;
+        }
+    }
     lock(&ctx.conflicts).clear();
     build_state(&ctx)
 }
@@ -297,6 +312,7 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile.id);
+        crate::assistant::expire_approvals(&store)?;
         store.upsert_install(&install)?;
     }
     build_state(&ctx)
@@ -312,6 +328,9 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile);
+        if active.profile != profile {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.upsert_install(&install)?;
     }
     lock(&ctx.conflicts).clear();

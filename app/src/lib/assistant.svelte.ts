@@ -1,7 +1,7 @@
 // Ask Hearth panel state. The Rust side owns the key, the transcript, and the
 // tool loop. This module only mirrors what the commands return.
 
-import { api, errorText, listen, type AssistantChat, type AssistantItem, type AssistantStatus } from "./api";
+import { api, errorText, listen, type AssistantChat, type AssistantItem, type AssistantModel, type AssistantProvider, type AssistantStatus } from "./api";
 import { app } from "./state.svelte";
 
 export type Segment =
@@ -51,15 +51,52 @@ function parseChip(body: string): Segment | null {
   return null;
 }
 
+export const assistantProviders: Record<AssistantProvider, { label: string; destination: string; keys?: string }> = {
+  anthropic: {
+    label: "Claude",
+    destination: "Sent to Anthropic under your account. Anthropic bills for API use.",
+    keys: "https://console.anthropic.com/settings/keys",
+  },
+  openai: {
+    label: "OpenAI",
+    destination: "Sent to OpenAI under your account. OpenAI bills for API use.",
+    keys: "https://platform.openai.com/api-keys",
+  },
+  openrouter: {
+    label: "OpenRouter",
+    destination: "Sent to OpenRouter and the model host it selects under your OpenRouter account.",
+    keys: "https://openrouter.ai/settings/keys",
+  },
+  gemini: {
+    label: "Google Gemini",
+    destination: "Sent to Google under your Gemini API account.",
+    keys: "https://aistudio.google.com/apikey",
+  },
+  ollama: {
+    label: "Ollama",
+    destination: "Sent to Ollama on this PC. Use a local model to keep messages on this PC.",
+  },
+  lmstudio: {
+    label: "LM Studio",
+    destination: "Sent to LM Studio on this PC. Use a local model to keep messages on this PC.",
+  },
+  custom: {
+    label: "Custom",
+    destination: "Sent to the server at the base URL you enter.",
+  },
+};
+
 class Assistant {
   open = $state(false);
   hasKey = $state(false);
+  provider = $state<AssistantProvider>("anthropic");
+  customBase = $state("");
   model = $state("claude-opus-5-5");
-  models = $state<{ id: string; blurb: string }[]>([
-    { id: "claude-opus-5-5", blurb: "most capable" },
-    { id: "claude-sonnet-5-5", blurb: "faster, cheaper" },
-    { id: "claude-haiku-5-5", blurb: "fastest, cheapest" },
-  ]);
+  models = $state<AssistantModel[]>([]);
+  configuring = $state(false);
+  local = $derived(this.provider === "ollama" || this.provider === "lmstudio");
+  canChooseModel = $derived(this.hasKey || this.local || (this.provider === "custom" && !!this.customBase));
+  ready = $derived(this.canChooseModel && !!this.model);
   transcript = $state<AssistantItem[]>([]);
   pending = $state(false);
   busy = $state(false);
@@ -83,9 +120,12 @@ class Assistant {
   }
 
   applyStatus(status: AssistantStatus) {
+    const changed = this.provider !== status.provider || this.customBase !== status.customBase;
+    this.provider = status.provider;
+    this.customBase = status.customBase;
     this.hasKey = status.hasKey;
     this.model = status.model;
-    this.models = status.models.length ? status.models : this.models;
+    if (changed || !this.models.length) this.models = status.models;
   }
 
   applyChat(chat: AssistantChat) {
@@ -94,7 +134,7 @@ class Assistant {
   }
 
   async refresh() {
-    if (this.busy) {
+    if (this.busy || this.configuring) {
       this.#refreshAfterTurn = true;
       return;
     }
@@ -110,37 +150,62 @@ class Assistant {
     }
   }
 
-  async saveKey(typed: string) {
+  async configure(action: () => Promise<void>) {
+    if (this.configuring || this.busy) return false;
+    ++this.#epoch;
+    this.configuring = true;
     this.error = null;
     try {
-      this.applyStatus(await api.assistantSaveKey(typed));
+      await action();
       return true;
     } catch (e) {
       this.error = errorText(e);
       return false;
+    } finally {
+      this.configuring = false;
+      if (this.#refreshAfterTurn) {
+        this.#refreshAfterTurn = false;
+        void this.refresh();
+      }
     }
   }
 
-  async removeKey() {
-    this.error = null;
-    try {
-      this.applyStatus(await api.assistantRemoveKey());
-    } catch (e) {
-      this.error = errorText(e);
-    }
+  saveKey(typed: string) {
+    return this.configure(async () => {
+      this.applyStatus(await api.assistantSaveKey(this.provider, typed));
+    });
   }
 
-  async setModel(id: string) {
-    this.error = null;
-    try {
-      this.applyStatus(await api.assistantSetModel(id));
-    } catch (e) {
-      this.error = errorText(e);
-    }
+  removeKey() {
+    return this.configure(async () => {
+      this.applyStatus(await api.assistantRemoveKey(this.provider));
+      this.models = [];
+    });
+  }
+
+  setModel(id: string) {
+    return this.configure(async () => {
+      this.applyStatus(await api.assistantSetModel(this.provider, id));
+    });
+  }
+
+  setProvider(provider: AssistantProvider, customBase?: string) {
+    return this.configure(async () => {
+      this.applyStatus(await api.assistantSetProvider(provider, customBase));
+      this.applyChat(await api.assistantLoad());
+    });
+  }
+
+  fetchModels() {
+    return this.configure(async () => {
+      const models = await api.assistantModels(this.provider);
+      if (!models.length) throw new Error("The provider returned no models. Enter a model ID below.");
+      this.models = models;
+    });
   }
 
   async newChat() {
-    if (this.busy) return;
+    if (this.busy || this.configuring) return;
     const epoch = ++this.#epoch;
     this.error = null;
     try {
@@ -157,7 +222,7 @@ class Assistant {
 
   async send(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || this.busy || this.pending || !this.hasKey) return;
+    if (!trimmed || this.busy || this.pending || !this.ready || this.configuring) return;
     const epoch = ++this.#epoch;
     this.busy = true;
     this.error = null;
@@ -196,7 +261,7 @@ class Assistant {
   }
 
   async decide(toolUseId: string, approve: boolean) {
-    if (this.busy || !toolUseId) return;
+    if (this.busy || this.configuring || !toolUseId) return;
     const epoch = ++this.#epoch;
     this.busy = true;
     this.error = null;

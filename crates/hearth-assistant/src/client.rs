@@ -94,6 +94,26 @@ impl Client {
         })
     }
 
+    pub async fn models(&self) -> Result<Vec<String>, AssistantError> {
+        // https://platform.claude.com/docs/en/api/models/list
+        let url = format!("{}/models", self.base.strip_suffix("/v1").map_or_else(|| format!("{}/v1", self.base), |_| self.base.clone()));
+        let mut key = HeaderValue::from_str(&self.api_key)
+            .map_err(|_| AssistantError::Unauthorized)?;
+        key.set_sensitive(true);
+        let response = self.http.get(url)
+            .header("x-api-key", key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .timeout(Duration::from_secs(15))
+            .send().await.map_err(|_| AssistantError::Network)?;
+        match response.status().as_u16() {
+            200..=299 => crate::model_ids(response).await,
+            401 | 403 => Err(AssistantError::Unauthorized),
+            429 => Err(AssistantError::RateLimited { retry_after_secs: retry_after(response.headers()) }),
+            500..=599 => Err(AssistantError::Overloaded),
+            status => Err(AssistantError::Rejected { status }),
+        }
+    }
+
     pub async fn complete(
         &self,
         model: &str,

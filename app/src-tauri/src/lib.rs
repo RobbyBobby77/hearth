@@ -196,6 +196,8 @@ pub fn run() {
             assistant::assistant_save_key,
             assistant::assistant_remove_key,
             assistant::assistant_set_model,
+            assistant::assistant_set_provider,
+            assistant::assistant_models,
             assistant::assistant_load,
             assistant::assistant_new_chat,
             assistant::assistant_send,

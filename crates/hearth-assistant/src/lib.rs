@@ -11,7 +11,7 @@ mod tools;
 mod turn;
 
 pub use client::{Client, messages_url};
-pub use provider::{Block, Completion, Content, Message, Provider, ProviderTurn, Role, StopReason, StreamPiece, Usage};
+pub use provider::{Block, Completion, Content, Message, Provider, ProviderTurn, Role, StopReason, StreamPiece, ToolResult, Usage};
 pub use error::AssistantError;
 pub use chat_completions::{ChatClient, Preset, compatible_base};
 pub use prompt::system_prompt;
