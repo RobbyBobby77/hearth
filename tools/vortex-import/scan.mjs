@@ -43,7 +43,7 @@ function properties(object) {
 }
 
 function resolveIdentifier(node, indexes) {
-  const index = indexes.get(node.getSourceFile().fileName);
+  const index = indexes.get(path.normalize(node.getSourceFile().fileName));
   const definitions = index.declarations.get(node.text);
   if (definitions?.length === 1) return definitions[0];
   const imported = index.imports.get(node.text);
@@ -91,6 +91,9 @@ function constant(node, indexes, seen = new Set()) {
     if (fn && (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)
         || ts.isArrowFunction(fn)) && !fn.parameters.length) return read(fn);
   }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+      && ["VortexGameId", "NexusGameDomain"].includes(node.expression.text)
+      && node.arguments.length === 1) return read(node.arguments[0]);
   if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
     if (node.expression.getText() === "path.join") {
       const parts = node.arguments.map(read);
@@ -116,11 +119,11 @@ function constant(node, indexes, seen = new Set()) {
 }
 
 function indexSources(sources) {
-  const indexes = new Map(sources.map((source) => [source.fileName, {
+  const indexes = new Map(sources.map((source) => [path.normalize(source.fileName), {
     declarations: new Map(), imports: new Map(),
   }]));
   for (const source of sources) {
-    const { declarations, imports } = indexes.get(source.fileName);
+    const { declarations, imports } = indexes.get(path.normalize(source.fileName));
     for (const node of walk(source)) {
       const name = propertyName(node.name);
       if (name && (ts.isVariableDeclaration(node) && node.initializer
@@ -128,15 +131,24 @@ function indexSources(sources) {
         const definitions = declarations.get(name) ?? [];
         definitions.push(node.initializer ?? node);
         declarations.set(name, definitions);
+        if (node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
+          declarations.set("default", definitions);
+        }
       }
       if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
-          && node.moduleSpecifier.text.startsWith(".")
-          && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)) {
+          && node.moduleSpecifier.text.startsWith(".") && node.importClause) {
         const base = path.resolve(path.dirname(source.fileName), node.moduleSpecifier.text);
-        const file = [base, ...[".js", ".ts", ".tsx"].map((ext) => base + ext)]
+        const stem = base.replace(/\.[jt]sx?$/, "");
+        const file = [base, ...[".js", ".ts", ".tsx"].map((ext) => stem + ext)]
           .find((candidate) => indexes.has(candidate));
-        for (const specifier of node.importClause.namedBindings.elements) {
-          imports.set(specifier.name.text, { file, name: (specifier.propertyName ?? specifier.name).text });
+        if (node.importClause.name) {
+          imports.set(node.importClause.name.text, { file, name: "default" });
+        }
+        const { namedBindings } = node.importClause;
+        if (namedBindings && ts.isNamedImports(namedBindings)) {
+          for (const specifier of namedBindings.elements) {
+            imports.set(specifier.name.text, { file, name: (specifier.propertyName ?? specifier.name).text });
+          }
         }
       }
     }
@@ -171,10 +183,10 @@ function registrationFields(argument, indexes) {
 }
 
 export function relativePath(value) {
-  if (typeof value !== "string" || !value.length || /[:\x00-\x1f]/.test(value)) return null;
+  if (typeof value !== "string" || !value.length || /[<>:"|?*\x00-\x1f]/.test(value)) return null;
   const normalized = value.replaceAll("\\", "/");
   if (normalized === ".") return normalized;
-  return normalized.split("/").every((part) => part && part !== "." && part !== "..")
+  return normalized.split("/").every((part) => part && !/[. ]$/.test(part))
     ? normalized : null;
 }
 

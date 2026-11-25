@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { classify, readDomains, vortexRevision } from "./generate.mjs";
 import { scan } from "./scan.mjs";
 
@@ -21,7 +22,7 @@ const groups = [
   ["External extension review", (entry) => entry.reasons.includes("external extension stub")],
 ];
 
-console.log(`# Vortex game import
+const markdown = `# Vortex game import
 
 Scanned ${report.length} bundled Vortex extensions at \`${revision}\`.
 Imported ${imported.length} as Basic. Hearth already supports ${supported.length} of
@@ -30,7 +31,7 @@ listed below. The discovery and setup group includes facts that need manual
 confirmation. External stubs need review of the separate extension they point to.
 
 Regenerate from the repository root with
-\`node tools/vortex-import/report.mjs <Vortex-checkout> > docs/vortex-import-report.md\`.
+\`node tools/vortex-import/report.mjs <Vortex-checkout>\`.
 
 ## Imported as Basic (${imported.length})
 
@@ -43,4 +44,6 @@ ${list(supported, ({ registrations }) => registrations.map(({ name, id }) => nam
 ${groups.map(([heading, matches]) => {
   const entries = pending.filter(matches);
   return `## ${heading} (${entries.length})\n\n${list(entries, explain)}`;
-}).join("\n\n")}`);
+}).join("\n\n")}
+`;
+writeFileSync(new URL("../../docs/vortex-import-report.md", import.meta.url), markdown);

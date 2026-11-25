@@ -30,3 +30,7 @@ The generator checks the extracted domains against the committed
 To refresh the fixture, download [Nexus Mods' public games.json](https://data.nexusmods.com/file/nexus-data/games.json)
 once and pass its local filename as the second argument. The fixture stores
 only the domains relevant to the scan. Generation and tests work offline.
+
+Run `node tools/vortex-import/report.mjs <Vortex-checkout>` to regenerate
+`docs/vortex-import-report.md`. Run `node --test tools/vortex-import/scan.test.mjs`
+to check extraction and classification against synthetic extensions.

@@ -44,6 +44,40 @@ fn destinations(plan: &InstallPlan) -> Vec<&str> {
 }
 
 #[test]
+fn imported_basic_games_deploy_relative_to_their_mod_folders() {
+    for (id, folder, entries, expected) in [
+        (
+            "kerbalspaceprogram",
+            "GameData",
+            ["gamedata/Example/Parts/part.cfg", "readme.txt"],
+            ["Example/Parts/part.cfg", "readme.txt"],
+        ),
+        (
+            "stateofdecay",
+            "game",
+            ["libs/example.xml", "readme.txt"],
+            ["libs/example.xml", "readme.txt"],
+        ),
+        (
+            "breakingwheel",
+            "ModdingTools",
+            ["Example/level.json", "readme.txt"],
+            ["Example/level.json", "readme.txt"],
+        ),
+    ] {
+        let game = hearth_games::find_game(&GameId::new(id)).unwrap();
+        assert_eq!(game.mod_dir, folder);
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &entries);
+        let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+            panic!("expected a simple install for {id}");
+        };
+        assert_eq!(plan.target, DeployTarget::ModDir);
+        assert_eq!(destinations(&plan), expected);
+    }
+}
+
+#[test]
 fn stardew_keeps_each_packs_files_with_its_manifest() {
     let game = hearth_games::find_game(&GameId::new("stardewvalley")).unwrap();
     let temp = tempfile::tempdir().unwrap();

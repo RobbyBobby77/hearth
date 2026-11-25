@@ -98,7 +98,7 @@
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
                     <span class="truncate font-display text-[17px] font-semibold text-white">{g.name}</span>
-                    {#if g.support === "basic"}<BasicBadge />{/if}
+                    <BasicBadge support={g.support} />
                   </div>
                   <div class="truncate text-[12px] text-white">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
                 </div>
@@ -136,7 +136,7 @@
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
                     <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
-                    {#if g.support === "basic"}<BasicBadge />{/if}
+                    <BasicBadge support={g.support} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}
                   </button>
                 {/each}

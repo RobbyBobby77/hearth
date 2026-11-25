@@ -122,7 +122,23 @@ def main():
     make_cyberpunk(out)
     make_oblivion_remastered(out)
     make_kcd2(out)
+    make_basic_games(out)
     print(out)
+
+
+def make_basic_games(out):
+    game = out / "game" / "Kerbal Space Program"
+    (game / "GameData" / "Squad").mkdir(parents=True)
+    (game / "KSP_x64.exe").write_bytes(b"MZ fake Kerbal executable")
+    archives = out / "archives" / "basic"
+    for game_id, name in [
+        ("kerbalspaceprogram", "GameData/ExampleParts/Parts/part.cfg"),
+        ("stateofdecay", "libs/example.xml"),
+        ("breakingwheel", "Example/level.json"),
+    ]:
+        folder = archives / game_id
+        folder.mkdir(parents=True)
+        write_zip(folder / "Example.zip", {name: b"example mod"})
 
 
 def red_archive(hashes):

@@ -148,7 +148,7 @@
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <h3 class="font-display text-[17px] leading-snug font-semibold">{game.name}</h3>
-                      {#if game.support === "basic"}<BasicBadge />{/if}
+                      <BasicBadge support={game.support} />
                     </div>
                   {#if store}
                     <span class="mt-0.5 shrink-0 rounded-md bg-raised px-2 py-0.5 text-[11px] font-medium text-dim">{storeLabels[store]}</span>
@@ -222,7 +222,7 @@
                 <div class="flex min-w-0 flex-1 flex-col items-start gap-2">
                   <div>
                     <h3 class="font-display text-[16px] leading-snug font-semibold">{game.name}</h3>
-                      {#if game.support === "basic"}<BasicBadge />{/if}
+                      <BasicBadge support={game.support} />
                     <p class="mt-0.5 text-[12px] text-mute">{storeLabels[game.detected[0].store]}</p>
                   </div>
                   <button class="btn btn-outline h-8 shrink-0" disabled={busy} onclick={() => addGame(game, game.detected[0].path)}>
@@ -251,7 +251,7 @@
               <li class="flex min-w-0 items-center gap-2 py-1">
                 <GameArt name={game.name} steamAppId={game.steamAppId} class="h-7 w-[60px] shrink-0 rounded-md" text="text-[11px]" />
                 <span class="min-w-0 flex-1 truncate" title={game.name}>{game.name}</span>
-                 {#if game.support === "basic"}<BasicBadge />{/if}
+                 <BasicBadge support={game.support} />
                 <button class="btn btn-ghost h-8 shrink-0" aria-label={`Locate folder for ${game.name}`} disabled={busy} onclick={() => addGame(game)}>
                   {#if adding === game.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}<FolderSearch size={14} /> Locate folder…{/if}
                 </button>

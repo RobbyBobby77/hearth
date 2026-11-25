@@ -196,9 +196,14 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
                 def.name
             )));
         }
+        let needed = std::iter::once(&def.executable)
+            .chain(def.required_files.iter().filter(|file| *file != &def.executable))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(CmdError::user(format!(
             "{} wasn't found in that folder. Choose the folder that contains {}.",
-            def.name, def.executable
+            def.name, needed
         )));
     }
     let store_kind = lock(&ctx.detected)

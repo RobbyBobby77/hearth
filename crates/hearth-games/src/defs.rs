@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use hearth_core::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 
 /// LocalAppData and `Documents\My Games` folder names for one store.
 ///
@@ -157,7 +157,7 @@ fn game(built: Built<'_>) -> GameDef {
         name: built.name.to_string(),
         nexus_domain: built.domain.to_string(),
         family: GameFamily::Bethesda,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: built.stores,
         executable: built.executable.to_string(),
         required_files: vec![],
@@ -309,7 +309,7 @@ fn oblivion_remastered() -> GameDef {
         name: "The Elder Scrolls IV: Oblivion Remastered".into(),
         nexus_domain: "oblivionremastered".into(),
         family: GameFamily::OblivionRemastered,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![2_623_190],
             xbox: vec!["BethesdaSoftworks.ProjectAltar".into()],
@@ -387,7 +387,7 @@ fn baldurs_gate_3() -> GameDef {
         name: "Baldur's Gate 3".into(),
         nexus_domain: "baldursgate3".into(),
         family: GameFamily::BaldursGate3,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_086_940],
             gog: vec!["1456460669".into()],
@@ -409,7 +409,7 @@ fn stardew_valley() -> GameDef {
         name: "Stardew Valley".into(),
         nexus_domain: "stardewvalley".into(),
         family: GameFamily::Generic,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![413_150],
             gog: vec!["1453375253".into()],
@@ -432,7 +432,7 @@ fn witcher_3() -> GameDef {
         name: "The Witcher 3: Wild Hunt".into(),
         nexus_domain: "witcher3".into(),
         family: GameFamily::Generic,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![292_030, 499_450],
             gog: vec![
@@ -460,7 +460,7 @@ fn sims_4() -> GameDef {
         name: "The Sims 4".into(),
         nexus_domain: "thesims4".into(),
         family: GameFamily::Sims4,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_222_670],
             epic: vec!["2a14cf8a83b149919a2399504e5686a6".into()],
@@ -489,7 +489,7 @@ fn kingdom_come_2() -> GameDef {
         name: "Kingdom Come: Deliverance II".into(),
         nexus_domain: "kingdomcomedeliverance2".into(),
         family: GameFamily::KingdomCome,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_771_300],
             gog: vec!["1248083010".into()],
@@ -513,7 +513,7 @@ fn cyberpunk_2077() -> GameDef {
         name: "Cyberpunk 2077".into(),
         nexus_domain: "cyberpunk2077".into(),
         family: GameFamily::RedEngine,
-        support: hearth_core::GameSupport::Full,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_091_500],
             gog: vec!["1423049311".into()],
@@ -560,13 +560,66 @@ mod tests {
                 + game.store_ids.gog.len()
                 + game.store_ids.epic.len()
                 + game.store_ids.xbox.len();
-            assert!(stores > 0, "{}", game.id);
+            if game.support == GameSupport::Full {
+                assert!(stores > 0, "{}", game.id);
+            }
             let json = serde_json::to_string(game).unwrap();
             let back: GameDef = serde_json::from_str(&json).unwrap();
             assert_eq!(game, &back);
         }
         assert!(find_game(&GameId::new("skyrimse")).is_some());
         assert!(find_game(&GameId::new("not-a-game")).is_none());
+    }
+
+    #[test]
+    fn imported_games_have_verified_domains_and_safe_install_paths() {
+        use std::path::{Component, Path};
+
+        let catalog: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tools/vortex-import/nexus-domains.json"
+        ))
+        .unwrap();
+        let games = crate::imported::games();
+        assert!(!games.is_empty());
+        let mut ids = HashSet::new();
+        for game in games {
+            assert!(ids.insert(game.id.clone()), "duplicate {}", game.id);
+            assert_eq!(find_game(&game.id).as_ref(), Some(&game));
+            assert!(!game.id.as_str().trim().is_empty());
+            assert!(!game.name.trim().is_empty());
+            assert!(!game.nexus_domain.trim().is_empty());
+            assert!(catalog["domains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|domain| domain.as_str() == Some(game.nexus_domain.as_str())));
+            assert_eq!(game.support, GameSupport::Basic);
+            assert_eq!(game.family, GameFamily::Generic);
+            for relative in [&game.mod_dir, &game.executable]
+                .into_iter()
+                .chain(&game.required_files)
+            {
+                assert!(!relative.is_empty());
+                assert!(Path::new(relative).components().all(|part| matches!(
+                    part,
+                    Component::Normal(_) | Component::CurDir
+                )), "unsafe path in {}: {relative}", game.id);
+            }
+
+            // Every definition can also be located by hand, including future
+            // imports without store IDs.
+            let install = tempfile::tempdir().unwrap();
+            let exe = install.path().join(&game.executable);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(exe, []).unwrap();
+            for relative in &game.required_files {
+                let entry = install.path().join(relative);
+                if !entry.exists() {
+                    std::fs::create_dir_all(entry).unwrap();
+                }
+            }
+            assert!(crate::verify_install(&game, install.path()), "{}", game.id);
+        }
     }
 
     #[test]

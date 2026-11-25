@@ -162,6 +162,49 @@ mod tests {
     }
 
     #[test]
+    fn finds_two_imported_games_and_checks_required_install_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let steam = tmp.path().join("Steam");
+        let library = tmp.path().join("Extra Library");
+        let wheel = steam.join("steamapps/common/Breaking Wheel");
+        let kerbal = library.join("steamapps/common/Kerbal Space Program");
+        for install in [&wheel, &kerbal] {
+            std::fs::create_dir_all(install).unwrap();
+        }
+        std::fs::write(
+            steam.join("steamapps/libraryfolders.vdf"),
+            format!(r#""libraryfolders" {{ "1" {{ "path" {} }} }}"#, quote_path(&library)),
+        )
+        .unwrap();
+        for (root, id, name, exe) in [
+            (&steam, 545890, "Breaking Wheel", "Ellie_Ball_Project.exe"),
+            (&library, 220200, "Kerbal Space Program", "KSP_x64.exe"),
+        ] {
+            std::fs::write(
+                root.join(format!("steamapps/appmanifest_{id}.acf")),
+                format!(r#""AppState" {{ "appid" "{id}" "installdir" "{name}" }}"#),
+            )
+            .unwrap();
+            std::fs::write(root.join("steamapps/common").join(name).join(exe), []).unwrap();
+        }
+
+        let defs = builtin_games();
+        let found = scan_steam_root(&steam, &defs);
+        assert_eq!(found.len(), 2);
+        for (id, path) in [("breakingwheel", wheel), ("kerbalspaceprogram", kerbal)] {
+            let def = crate::find_game(&GameId::new(id)).unwrap();
+            let install = found.iter().find(|install| install.game == def.id).unwrap();
+            assert_eq!(install.store, hearth_core::GameStore::Steam);
+            assert_eq!(install.path, path);
+            if id == "kerbalspaceprogram" {
+                assert!(!crate::verify_install(&def, &install.path));
+                std::fs::create_dir_all(path.join("GameData/Squad")).unwrap();
+            }
+            assert!(crate::verify_install(&def, &install.path));
+        }
+    }
+
+    #[test]
     fn finds_oblivion_remastered_by_steam_app_id() {
         use hearth_core::oblivion_remastered as obr;
 
