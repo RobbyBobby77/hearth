@@ -120,10 +120,15 @@ jobs:
 
       - name: Report desktop runtime
         shell: powershell
+        # query.exe returns 1 even when it prints the session table. The
+        # Actions PowerShell wrapper then fails the step on LASTEXITCODE and
+        # skips the suites. Record the session, then clear that code.
         run: |
           $ErrorActionPreference = "Continue"
           Write-Host "SESSIONNAME=$env:SESSIONNAME"
           query user
+          $query = $LASTEXITCODE
+          Write-Host "query user exit $query"
           $guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
           $keys = @(
             "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$guid",
@@ -138,6 +143,8 @@ jobs:
             }
           }
           if (-not $found) { Write-Host "WebView2 runtime is not registered" }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Desktop suites
         shell: powershell
