@@ -9,6 +9,7 @@ mod client;
 mod collections;
 mod error;
 mod nxm;
+pub mod oauth;
 mod registry;
 pub mod sso;
 mod types;
