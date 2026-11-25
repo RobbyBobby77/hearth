@@ -1,6 +1,8 @@
 // Profile INI swap and the Skyrim SE save list, against fixture files only.
 // Usage: node e2e-saves.mjs <fixture dir> <screenshot dir>
 import { connectDesktop } from "./desktop.mjs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -61,8 +63,8 @@ check(await hearthSave.getByText("1h 05m 00s").isVisible(), "save header has the
 check(await hearthSave.getByRole("img").isVisible(), "save shows its screenshot");
 check(await hearthSave.getByText("This save needs 2 mods you don't have enabled").isVisible(),
   "two plugins are missing before any mods are installed");
-check(await hearthSave.getByText("BetterArmor.esp").isVisible() && await hearthSave.getByText("Ghost.esp").isVisible(),
-  "the missing plugins are named");
+check(await hearthSave.getByText("BetterArmor.esp").isVisible() && await hearthSave.getByText("Ghost.esl").isVisible(),
+  "the missing full and light plugins are named");
 check(await hearthSave.getByRole("button", { name: "Enable" }).count() === 0,
   "Enable stays hidden until the mod is installed");
 const broken = page.getByRole("listitem").filter({ hasText: "Broken.ess" });
@@ -84,7 +86,7 @@ await hearthSave.getByText("turned off").waitFor({ timeout: 15000 });
 check(await hearthSave.getByText("turned off").isVisible(), "an installed but disabled plugin is called turned off");
 check(await hearthSave.getByText("This save needs 2 mods you don't have enabled").isVisible(),
   "a disabled installed plugin still counts as needed");
-check(await hearthSave.getByText("not installed").isVisible(), "Ghost.esp is still not installed");
+check(await hearthSave.getByText("not installed").isVisible(), "Ghost.esl is still not installed");
 await hearthSave.getByRole("button", { name: "Enable" }).click();
 await waitIdle();
 await page.getByText("This save needs 1 mod you don't have enabled").waitFor({ timeout: 15000 });
@@ -103,6 +105,30 @@ check(fs.existsSync(path.join(savesDir, "Quicksave.ess")), "backup leaves the or
 
 const menu = () => page.getByTitle("Switch game or profile");
 const separate = () => page.locator("#game-switch-menu").getByRole("switch", { name: "Use separate game settings for this profile" });
+const fakeProcessDir = path.join(game, "running-fixture");
+fs.mkdirSync(fakeProcessDir);
+const fakeProcess = path.join(fakeProcessDir, "SkyrimSE.exe");
+fs.copyFileSync(path.join(process.env.SystemRoot, "System32", "cmd.exe"), fakeProcess);
+const gameProcess = spawn(fakeProcess, ["/d", "/q"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+const gameExit = once(gameProcess, "exit");
+try {
+  await once(gameProcess.stdout, "data");
+  const result = await call(() => window.__TAURI_INTERNALS__
+    .invoke("set_profile_separate_inis", { enabled: true })
+    .then(() => null, (error) => error));
+  const state = await call(() => window.__TAURI_INTERNALS__.invoke("app_state"));
+  const active = state.games.find((item) => item.id === state.activeGame);
+  check(
+    JSON.stringify(result).includes("Close Skyrim") &&
+    active.profiles.find((item) => item.id === active.activeProfile).separateSettings === false,
+    "a running game blocks INI changes and leaves the profile setting off",
+  );
+  // Allow the remaining checks to run against an older build for the regression.
+  if (result === null) await call(() => window.__TAURI_INTERNALS__.invoke("set_profile_separate_inis", { enabled: false }));
+} finally {
+  gameProcess.stdin.end("exit\r\n");
+  await gameExit;
+}
 await menu().click();
 await separate().click();
 await page.waitForFunction(() => {

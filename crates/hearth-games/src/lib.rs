@@ -31,7 +31,7 @@ pub use defs::{
 pub use ini_profile::{ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
-pub use launch::{launch, launch_for_store, verify_install};
+pub use launch::{game_is_running, launch, launch_for_store, verify_install};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -85,6 +85,9 @@ pub struct DetectedInstall {
 
 /// Find installs of `defs`. Never fails: unreadable stores are logged and skipped.
 pub fn detect_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
+    if std::env::var_os("HEARTH_SKIP_GAME_DISCOVERY").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return Vec::new();
+    }
     with_quiet_io(|| detect_installs_inner(defs))
 }
 

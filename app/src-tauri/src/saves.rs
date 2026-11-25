@@ -4,17 +4,20 @@
 //! folder the active profile's game actually uses. Nothing here deletes a file
 //! permanently: removal goes to the Recycle Bin.
 
-use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking};
+use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking, lock};
 use crate::dto::{AppStateView, IniFileView, SaveGapView, SaveView};
 use crate::error::{CmdError, CmdResult};
 use crate::games;
-use hearth_core::GameId;
+use hearth_core::{GameId, Profile};
 use hearth_games::ProfileFiles;
 use hearth_saves::{KnownPlugin, PluginGapKind, SaveKind, compare_plugins, gap_sentence};
 use std::path::{Path, PathBuf};
 use tauri::State;
 
 fn open_files(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Option<ProfileFiles>> {
+    if !hearth_games::manages_inis(active.def.id.as_str()) {
+        return Ok(None);
+    }
     let Some(files) = ProfileFiles::open(
         active.def.id.as_str(),
         xbox_config(active),
@@ -57,14 +60,23 @@ fn my_games_folder(active: &ActiveGame) -> CmdResult<PathBuf> {
 /// for its own settings, and point `SLocalSavePath` at its save folder.
 pub fn sync_profile(ctx: &AppCtx, game: &GameId, profile_id: i64) -> CmdResult<()> {
     let active = ctx.active_for(game)?;
-    let Some(files) = open_files(ctx, &active)? else {
-        return Ok(());
-    };
     let profiles = ctx.store().profiles(game)?;
     let profile = profiles
         .iter()
         .find(|profile| profile.id == profile_id)
         .ok_or_else(|| CmdError::user("That profile doesn't exist."))?;
+    apply_profile(ctx, &active, profile, &profiles)
+}
+
+fn apply_profile(ctx: &AppCtx, active: &ActiveGame, profile: &Profile, profiles: &[Profile]) -> CmdResult<()> {
+    let Some(files) = open_files(ctx, active)? else {
+        return Ok(());
+    };
+    ensure_game_closed(active)?;
+    let game = &active.def.id;
+    if files.allows_local_saves() {
+        files.prepare_local_saves(profile.id, profile.separate_inis)?;
+    }
     if profile.separate_inis {
         files.engage(profile.id)?;
     } else {
@@ -89,6 +101,20 @@ pub fn sync_profile(ctx: &AppCtx, game: &GameId, profile_id: i64) -> CmdResult<(
         files.set_local_saves(profile.id, profile.separate_inis, true, &dir)?;
     }
     Ok(())
+}
+
+pub fn ensure_game_closed(active: &ActiveGame) -> CmdResult<()> {
+    if !hearth_games::manages_inis(active.def.id.as_str()) {
+        return Ok(());
+    }
+    match hearth_games::game_is_running(&active.def) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(CmdError::user(format!("Close {} before changing game settings or profiles.", active.def.name))),
+        Err(error) => {
+            tracing::warn!(%error, "could not check for a running game");
+            Err(CmdError::user(format!("Couldn't check whether {} is running.", active.def.name)))
+        }
+    }
 }
 
 fn require_files(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<ProfileFiles> {
@@ -164,11 +190,10 @@ fn plugin_names(dir: &Path) -> Vec<String> {
     names
 }
 
-fn save_views(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<SaveView>> {
+fn save_views(ctx: &AppCtx, active: &ActiveGame, dir: &Path) -> CmdResult<Vec<SaveView>> {
     let kind = kind_for(active)?;
-    let dir = saves_dir(ctx, active)?;
     let known = known_plugins(ctx, active);
-    let listed = hearth_saves::list_saves(kind, &dir);
+    let listed = hearth_saves::list_saves(kind, dir);
     Ok(listed
         .into_iter()
         .map(|save| {
@@ -200,6 +225,16 @@ fn save_views(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<SaveView>> {
             }
         })
         .collect())
+}
+
+fn active_save_views(ctx: &AppCtx) -> CmdResult<Vec<SaveView>> {
+    let (active, dir) = {
+        let _files = lock(&ctx.profile_files_lock);
+        let active = ctx.active()?;
+        let dir = saves_dir(ctx, &active)?;
+        (active, dir)
+    };
+    save_views(ctx, &active, &dir)
 }
 
 fn png_data_url(bytes: &[u8]) -> String {
@@ -248,11 +283,7 @@ fn mods_with_plugins(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> Vec
 #[tauri::command]
 pub async fn list_saves(ctx: State<'_, Ctx>) -> CmdResult<Vec<SaveView>> {
     let ctx = ctx.inner().clone();
-    blocking(move || {
-        let active = ctx.active()?;
-        save_views(&ctx, &active)
-    })
-    .await
+    blocking(move || active_save_views(&ctx)).await
 }
 
 #[tauri::command]
@@ -285,23 +316,18 @@ pub async fn enable_save_plugins(ctx: State<'_, Ctx>, names: Vec<String>) -> Cmd
         tracing::info!(%error, "save plugins stay off until the next deploy");
     }
     let ctx = ctx.inner().clone();
-    blocking(move || {
-        let active = ctx.active()?;
-        save_views(&ctx, &active)
-    })
-    .await
+    blocking(move || active_save_views(&ctx)).await
 }
 
 #[tauri::command]
 pub async fn delete_save(ctx: State<'_, Ctx>, path: String, confirm: bool) -> CmdResult<()> {
     let ctx = ctx.inner().clone();
     blocking(move || {
+        let _files = lock(&ctx.profile_files_lock);
         let active = ctx.active()?;
         let kind = kind_for(&active)?;
         let dir = saves_dir(&ctx, &active)?;
-        hearth_saves::recycle_save(dir.as_path(), Path::new(&path), kind, confirm, |file| {
-            trash::delete(file).map_err(|error| std::io::Error::other(error.to_string()))
-        })
+        hearth_saves::recycle_save(dir.as_path(), Path::new(&path), kind, confirm, crate::recycle_bin::recycle)
         .map_err(|error| CmdError::user(error.to_string()))?;
         Ok(())
     })
@@ -312,6 +338,7 @@ pub async fn delete_save(ctx: State<'_, Ctx>, path: String, confirm: bool) -> Cm
 pub async fn backup_save(ctx: State<'_, Ctx>, path: String) -> CmdResult<Vec<String>> {
     let ctx = ctx.inner().clone();
     blocking(move || {
+        let _files = lock(&ctx.profile_files_lock);
         let active = ctx.active()?;
         let kind = kind_for(&active)?;
         let dir = saves_dir(&ctx, &active)?;
@@ -346,7 +373,9 @@ pub fn list_game_inis(ctx: State<'_, Ctx>, game: String) -> CmdResult<Vec<IniFil
 
 #[tauri::command]
 pub fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdResult<String> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
+    ensure_game_closed(&active)?;
     let files = require_files(&ctx, &active)?;
     let separate = ctx
         .store()
@@ -359,7 +388,9 @@ pub fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdR
 
 #[tauri::command]
 pub fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: String) -> CmdResult<()> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
+    ensure_game_closed(&active)?;
     let files = require_files(&ctx, &active)?;
     let separate = ctx
         .store()
@@ -373,30 +404,36 @@ pub fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: 
 
 #[tauri::command]
 pub fn set_profile_separate_inis(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    let profiles = ctx.store().profiles(&active.def.id)?;
+    let mut profile = profiles.iter().find(|profile| profile.id == active.profile)
+        .cloned().ok_or_else(|| CmdError::user("That profile doesn't exist."))?;
+    profile.separate_inis = enabled;
+    require_files(&ctx, &active)?;
+    apply_profile(&ctx, &active, &profile, &profiles)?;
     ctx.store().set_profile_separate_inis(active.profile, enabled)?;
-    sync_profile(&ctx, &active.def.id, active.profile)?;
     games::build_state(&ctx)
 }
 
 #[tauri::command]
 pub fn set_profile_local_saves(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    ensure_game_closed(&active)?;
     let files = require_files(&ctx, &active)?;
     if enabled && !files.allows_local_saves() {
         return Err(CmdError::user("This game keeps its saves in one folder."));
     }
-    ctx.store().set_profile_local_saves(active.profile, enabled)?;
+    let profiles = ctx.store().profiles(&active.def.id)?;
+    let mut profile = profiles.iter().find(|profile| profile.id == active.profile)
+        .cloned().ok_or_else(|| CmdError::user("That profile doesn't exist."))?;
+    profile.local_saves = enabled;
     if !enabled && files.allows_local_saves() {
-        let separate = ctx
-            .store()
-            .profiles(&active.def.id)?
-            .into_iter()
-            .find(|profile| profile.id == active.profile)
-            .is_some_and(|profile| profile.separate_inis);
         let dir = local_save_dir(&ctx, &active.def.id, active.profile);
-        files.set_local_saves(active.profile, separate, false, &dir)?;
+        files.set_local_saves(active.profile, profile.separate_inis, false, &dir)?;
     }
-    sync_profile(&ctx, &active.def.id, active.profile)?;
+    apply_profile(&ctx, &active, &profile, &profiles)?;
+    ctx.store().set_profile_local_saves(active.profile, enabled)?;
     games::build_state(&ctx)
 }

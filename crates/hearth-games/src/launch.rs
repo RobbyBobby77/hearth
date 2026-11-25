@@ -5,6 +5,54 @@ use hearth_core::{GameDef, GameFamily, GameStore, oblivion_remastered as obr};
 
 use crate::GameError;
 
+/// Check executable names because store launches may return a launcher PID
+/// and the game may have been started outside Hearth.
+#[cfg(windows)]
+pub fn game_is_running(def: &GameDef) -> std::io::Result<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+    };
+    let mut names = vec![def.executable.as_str()];
+    names.extend(def.script_extender.as_deref());
+    match def.id.as_str() {
+        "fallout3" => names.push("Fallout3ng.exe"),
+        "oblivionremastered" => names.extend([obr::STEAM_SHIPPING, obr::XBOX_SHIPPING]),
+        _ => {}
+    }
+    let names: Vec<_> = names.into_iter().filter_map(|name| name.rsplit(['/', '\\']).next()).collect();
+    // SAFETY: Toolhelp returns a snapshot handle owned by this call. The
+    // initialized entry is valid for both process enumeration calls.
+    unsafe {
+        let handle = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut next = Process32FirstW(handle, &mut entry);
+        let result = loop {
+            if next == 0 {
+                let error = std::io::Error::last_os_error();
+                break if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { Ok(false) } else { Err(error) };
+            }
+            let end = entry.szExeFile.iter().position(|&ch| ch == 0).unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+            if names.iter().any(|expected| expected.eq_ignore_ascii_case(&name)) {
+                break Ok(true);
+            }
+            next = Process32NextW(handle, &mut entry);
+        };
+        CloseHandle(handle);
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub fn game_is_running(_def: &GameDef) -> std::io::Result<bool> {
+    Ok(false)
+}
+
 /// True when the game executable and all required entries exist under `path`.
 pub fn verify_install(def: &GameDef, path: &Path) -> bool {
     if def.executable.is_empty() {

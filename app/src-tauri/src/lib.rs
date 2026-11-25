@@ -20,6 +20,7 @@ mod nexus;
 mod nxm;
 mod plugins;
 mod redact;
+mod recycle_bin;
 mod report;
 mod saves;
 

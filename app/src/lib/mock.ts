@@ -130,6 +130,8 @@ const state: AppState = {
       scriptExtenderName: null,
       stagingDir: null,
       steamAppId: 1771300,
+      managesInis: false,
+      managesLocalSaves: false,
     },
     {
       id: "oblivionremastered",

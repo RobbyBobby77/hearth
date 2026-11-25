@@ -205,6 +205,7 @@ fn default_staging(ctx: &AppCtx, game: &GameId, game_path: &Path) -> PathBuf {
 
 #[tauri::command]
 pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let id = GameId::new(game);
     let def = ctx.game_def(&id)?;
     let mut path = PathBuf::from(path);
@@ -306,6 +307,7 @@ pub async fn unmanage_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppSt
 
 #[tauri::command]
 pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let id = GameId::new(game);
     if ctx.store().install(&id)?.is_none() {
         return Err(CmdError::user("That game isn't managed yet."));
@@ -323,7 +325,9 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
 
 #[tauri::command]
 pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    crate::saves::ensure_game_closed(&active)?;
     let name = name.trim();
     if name.is_empty() {
         return Err(CmdError::user("Profile name can't be empty."));
@@ -348,29 +352,27 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
                 priority: i as i64,
             })?;
         }
-        let mut install = active.install.clone();
-        install.active_profile = Some(profile.id);
-        crate::assistant::expire_approvals(&store)?;
-        store.upsert_install(&install)?;
         profile.id
     };
     // The new profile does not keep its own settings, so shared INIs come back.
     crate::saves::sync_profile(&ctx, &active.def.id, new_id)?;
+    {
+        let store = ctx.store();
+        let mut install = active.install;
+        install.active_profile = Some(new_id);
+        crate::assistant::expire_approvals(&store)?;
+        store.upsert_install(&install)?;
+    }
     build_state(&ctx)
 }
 
 #[tauri::command]
 pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
+    let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    crate::saves::sync_profile(&ctx, &active.def.id, profile)?;
     {
         let store = ctx.store();
-        if !store
-            .profiles(&active.def.id)?
-            .iter()
-            .any(|p| p.id == profile)
-        {
-            return Err(CmdError::user("That profile doesn't exist."));
-        }
         let mut install = active.install.clone();
         install.active_profile = Some(profile);
         if active.profile != profile {
@@ -379,15 +381,15 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
         store.upsert_install(&install)?;
     }
     lock(&ctx.conflicts).clear();
-    crate::saves::sync_profile(&ctx, &active.def.id, profile)?;
     build_state(&ctx)
 }
 
 #[tauri::command]
 pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdResult<()> {
-    let active = ctx.active()?;
     let app = ctx.inner().clone();
     let pid = blocking(move || {
+        let _files = lock(&app.profile_files_lock);
+        let active = app.active()?;
         // Save the owning profile's INIs back before the game can edit them.
         crate::saves::sync_profile(&app, &active.def.id, active.profile)?;
         hearth_games::launch_for_store(

@@ -155,7 +155,7 @@ def skyrim_se_save() -> bytes:
     """Uncompressed Skyrim SE .ess. Magic is the 13-byte UESP form, no extra NUL.
 
     Header size counts the fields after that u32, including the SE compression
-    word. formVersion 74 has no light-plugin block. Screenshot is 1x1 RGBA.
+    word. formVersion 78 includes a light-plugin block. Screenshot is 1x1 RGBA.
     """
     fields = b"".join([
         struct.pack("<I", 12),
@@ -173,9 +173,10 @@ def skyrim_se_save() -> bytes:
         struct.pack("<I", 1),
         struct.pack("<H", 0),
     ])
-    plugins = ["Skyrim.esm", "BetterArmor.esp", "Ghost.esp"]
+    plugins = ["Skyrim.esm", "BetterArmor.esp"]
     info = bytes([len(plugins)]) + b"".join(wstr(name) for name in plugins)
-    body = bytes([74]) + struct.pack("<I", len(info)) + info
+    info += struct.pack("<H", 1) + wstr("Ghost.esl")
+    body = bytes([78]) + struct.pack("<I", len(info)) + info
     return b"TESV_SAVEGAME" + struct.pack("<I", len(fields)) + fields + bytes([0x3C, 0x3C, 0x3C, 0x3C]) + body
 
 

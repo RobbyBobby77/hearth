@@ -110,6 +110,7 @@ function Start-App([string]$AnthropicBase, [switch]$OAuth) {
   $sandbox = @{
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
     HEARTH_DOCUMENTS_DIR = Join-Path $Fixture "documents"
+    HEARTH_SKIP_GAME_DISCOVERY = "1"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT"
