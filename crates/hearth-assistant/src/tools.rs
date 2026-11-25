@@ -1,4 +1,4 @@
-//! Tool definitions sent to Claude. The list is sorted by name and contains
+//! Tool definitions sent to providers. The list is sorted by name and contains
 //! no per-user data, so it stays byte-stable across turns.
 
 use serde_json::{Value, json};
@@ -15,16 +15,6 @@ pub struct ToolSpec {
 impl ToolSpec {
     pub fn schema(&self) -> &Value {
         &self.schema
-    }
-
-    pub fn to_api(&self) -> Value {
-        json!({
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self.schema,
-            "strict": true,
-            "eager_input_streaming": true,
-        })
     }
 }
 

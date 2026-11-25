@@ -23,7 +23,10 @@ fn extender_name(def: &GameDef) -> Option<String> {
     }
     let exe = def.script_extender.as_deref()?;
     let stem = Path::new(exe).file_stem()?.to_string_lossy().to_lowercase();
-    let base = stem.trim_end_matches("_loader").trim_end_matches("64").to_uppercase();
+    let base = stem
+        .trim_end_matches("_loader")
+        .trim_end_matches("64")
+        .to_uppercase();
     Some(match base.as_str() {
         "SKSEVR" => "SKSE VR".into(),
         "F4SEVR" => "F4SE VR".into(),
@@ -38,7 +41,11 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
     let mut games = Vec::with_capacity(ctx.games.len());
     for def in &ctx.games {
         let install = installs.iter().find(|i| i.game == def.id);
-        let profiles = if install.is_some() { store.profiles(&def.id)? } else { Vec::new() };
+        let profiles = if install.is_some() {
+            store.profiles(&def.id)?
+        } else {
+            Vec::new()
+        };
         let has_se = match (install, &def.script_extender) {
             (Some(i), Some(se)) => i.path.join(se).is_file(),
             _ => false,
@@ -48,13 +55,17 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             name: def.name.clone(),
             nexus_domain: def.nexus_domain.clone(),
             family: def.family,
+            support: def.support,
             managed: install.is_some(),
             path: install.map(|i| i.path.display().to_string()),
             store: install.map(|i| i.store),
             detected: detected
                 .iter()
                 .filter(|d| d.game == def.id)
-                .map(|d| DetectedInstallView { path: d.path.display().to_string(), store: d.store })
+                .map(|d| DetectedInstallView {
+                    path: d.path.display().to_string(),
+                    store: d.store,
+                })
                 .collect(),
             profiles: profiles
                 .iter()
@@ -92,6 +103,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
         games,
         active_game,
         nexus,
+        nexus_oauth: hearth_nexus::oauth::configured_client_id().is_some(),
         nxm_registered: crate::nxm::is_registered(),
     })
 }
@@ -156,12 +168,16 @@ pub fn open_game_folder(ctx: State<'_, Ctx>, game: String, mods: bool) -> CmdRes
         .install(&id)?
         .ok_or_else(|| CmdError::user("That game isn't managed yet."))?;
     let path = if mods {
-        install.staging_dir.unwrap_or_else(|| ctx.paths.default_staging(&id))
+        install
+            .staging_dir
+            .unwrap_or_else(|| ctx.paths.default_staging(&id))
     } else {
         install.path
     };
     if mods && !path.is_dir() {
-        return Err(CmdError::user("The mods folder is created when you install a mod."));
+        return Err(CmdError::user(
+            "The mods folder is created when you install a mod.",
+        ));
     }
     ctx.app
         .opener()
@@ -205,9 +221,14 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
                 def.name
             )));
         }
+        let needed = std::iter::once(&def.executable)
+            .chain(def.required_files.iter().filter(|file| *file != &def.executable))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(CmdError::user(format!(
             "{} wasn't found in that folder. Choose the folder that contains {}.",
-            def.name, def.executable
+            def.name, needed
         )));
     }
     let store_kind = lock(&ctx.detected)
@@ -233,11 +254,19 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
             Some(p) => p.id,
             None => store.create_profile(&id, "Default")?.id,
         };
+        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id)
+            || existing.as_ref().is_some_and(|install| install.path != path)
+        {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.upsert_install(&GameInstall {
             game: id.clone(),
             path,
             store: store_kind,
-            staging_dir: existing.as_ref().and_then(|e| e.staging_dir.clone()).or(Some(staging)),
+            staging_dir: existing
+                .as_ref()
+                .and_then(|e| e.staging_dir.clone())
+                .or(Some(staging)),
             active_profile: existing.and_then(|e| e.active_profile).or(Some(profile)),
         })?;
         store.set_setting("active_game", &id)?;
@@ -246,9 +275,9 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().trim_end_matches(['\\', '/']).eq_ignore_ascii_case(
-        b.to_string_lossy().trim_end_matches(['\\', '/']),
-    )
+    a.to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
 }
 
 #[tauri::command]
@@ -260,8 +289,12 @@ pub async fn unmanage_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppSt
     }
     {
         let store = ctx.store();
+        let selected = store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id);
+        if selected {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.remove_install(&id)?;
-        if store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id) {
+        if selected {
             match store.installs()?.first() {
                 Some(other) => store.set_setting("active_game", &other.game)?,
                 None => store.delete_setting("active_game")?,
@@ -277,7 +310,13 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
     if ctx.store().install(&id)?.is_none() {
         return Err(CmdError::user("That game isn't managed yet."));
     }
-    ctx.store().set_setting("active_game", &id)?;
+    {
+        let store = ctx.store();
+        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id) {
+            crate::assistant::expire_approvals(&store)?;
+            store.set_setting("active_game", &id)?;
+        }
+    }
     lock(&ctx.conflicts).clear();
     build_state(&ctx)
 }
@@ -291,7 +330,11 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
     }
     let new_id = {
         let store = ctx.store();
-        if store.profiles(&active.def.id)?.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+        if store
+            .profiles(&active.def.id)?
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(name))
+        {
             return Err(CmdError::user("A profile with that name already exists."));
         }
         let profile = store.create_profile(&active.def.id, name)?;
@@ -307,6 +350,7 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile.id);
+        crate::assistant::expire_approvals(&store)?;
         store.upsert_install(&install)?;
         profile.id
     };
@@ -320,11 +364,18 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
     let active = ctx.active()?;
     {
         let store = ctx.store();
-        if !store.profiles(&active.def.id)?.iter().any(|p| p.id == profile) {
+        if !store
+            .profiles(&active.def.id)?
+            .iter()
+            .any(|p| p.id == profile)
+        {
             return Err(CmdError::user("That profile doesn't exist."));
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile);
+        if active.profile != profile {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.upsert_install(&install)?;
     }
     lock(&ctx.conflicts).clear();
@@ -339,8 +390,13 @@ pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdR
     let pid = blocking(move || {
         // Save the owning profile's INIs back before the game can edit them.
         crate::saves::sync_profile(&app, &active.def.id, active.profile)?;
-        hearth_games::launch_for_store(&active.def, &active.install.path, active.install.store, use_script_extender)
-            .map_err(|e| CmdError::user(e.to_string()))
+        hearth_games::launch_for_store(
+            &active.def,
+            &active.install.path,
+            active.install.store,
+            use_script_extender,
+        )
+        .map_err(|e| CmdError::user(e.to_string()))
     })
     .await?;
     tracing::info!(pid, "game launched");

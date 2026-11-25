@@ -63,7 +63,8 @@ impl Prepared {
 
 impl Collections {
     pub(crate) fn membership_by_session(&self) -> HashMap<String, CollectionMembership> {
-        lock(&self.sessions).iter()
+        lock(&self.sessions)
+            .iter()
             .map(|(id, session)| (id.clone(), session.prepared.membership(None)))
             .collect()
     }
@@ -114,7 +115,10 @@ pub struct Collections {
 
 impl Session {
     fn finished(&self) -> bool {
-        matches!(self.stage, CollectionStage::Done | CollectionStage::Failed | CollectionStage::Cancelled)
+        matches!(
+            self.stage,
+            CollectionStage::Done | CollectionStage::Failed | CollectionStage::Cancelled
+        )
     }
 
     fn running(&self) -> bool {
@@ -123,7 +127,10 @@ impl Session {
 }
 
 fn is_terminal(s: CollectionItemState) -> bool {
-    matches!(s, CollectionItemState::Installed | CollectionItemState::Skipped | CollectionItemState::Failed)
+    matches!(
+        s,
+        CollectionItemState::Installed | CollectionItemState::Skipped | CollectionItemState::Failed
+    )
 }
 
 pub(crate) fn files_page(domain: &str, mod_id: u64, file_id: u64) -> String {
@@ -148,7 +155,11 @@ fn progress(s: &Session) -> CollectionProgress {
         name: s.prepared.name.clone(),
         phase: s.phase_pos as u32,
         phases: s.phases.len().max(1) as u32,
-        stage: if s.paused { CollectionStage::Paused } else { s.stage },
+        stage: if s.paused {
+            CollectionStage::Paused
+        } else {
+            s.stage
+        },
         error: s.error.clone(),
         items: s
             .items
@@ -156,7 +167,11 @@ fn progress(s: &Session) -> CollectionProgress {
             .map(|i| CollectionItemProgress {
                 key: i.key.clone(),
                 name: i.planned.name.clone(),
-                state: if (s.paused || s.finished()) && !is_terminal(i.state) { CollectionItemState::Pending } else { i.state },
+                state: if (s.paused || s.finished()) && !is_terminal(i.state) {
+                    CollectionItemState::Pending
+                } else {
+                    i.state
+                },
                 received: i.received,
                 total: i.total,
                 error: i.error.clone(),
@@ -186,7 +201,10 @@ fn with_running<R>(ctx: &Ctx, id: &str, f: impl FnOnce(&mut Session) -> R) -> Op
 
 fn staged_mods(ctx: &Ctx, game: &GameId) -> CmdResult<Vec<ModRecord>> {
     let mods = ctx.store().mods_for_game(game)?;
-    Ok(mods.into_iter().filter(|m| m.staging_dir.is_dir()).collect())
+    Ok(mods
+        .into_iter()
+        .filter(|m| m.staging_dir.is_dir())
+        .collect())
 }
 
 fn installed_infos(mods: &[ModRecord]) -> Vec<InstalledModInfo> {
@@ -211,14 +229,17 @@ fn installed_infos(mods: &[ModRecord]) -> Vec<InstalledModInfo> {
 // ---- preview -------------------------------------------------------------
 
 async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<Prepared>> {
-    if !slug.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+    if !slug
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
         return Err(CmdError::user("Invalid collection slug."));
     }
     let client = ctx.app.state::<crate::nexus::NexusState>().client()?;
     let rev = client
         .collection_revision(slug, revision, true)
         .await
-        .map_err(crate::nexus::friendly)?;
+        .map_err(|error| crate::nexus::map_nexus(ctx, error))?;
     let revision = rev.revision_number.or(revision).unwrap_or(0);
     let cols = ctx.app.state::<Collections>();
     let _guard = cols.prepare_lock.lock().await;
@@ -239,10 +260,18 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
         .iter()
         .find(|g| g.nexus_domain.eq_ignore_ascii_case(&domain))
         .cloned()
-        .ok_or_else(|| CmdError::user(format!("Hearth doesn't support this collection's game ({domain}) yet.")))?;
+        .ok_or_else(|| {
+            CmdError::user(format!(
+                "Hearth doesn't support this collection's game ({domain}) yet."
+            ))
+        })?;
 
     // Download the collection archive itself (manifest + bundled files).
-    let dir = ctx.paths.temp().join("collections").join(format!("{slug}-{revision}"));
+    let dir = ctx
+        .paths
+        .temp()
+        .join("collections")
+        .join(format!("{slug}-{revision}"));
     let extracted = dir.join("x");
     if find_manifest(&extracted).is_none() {
         restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone()).await?;
@@ -256,15 +285,25 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
         revision,
         domain,
         game,
-        name: Some(rev.collection.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| manifest.info.name.clone()),
+        name: Some(rev.collection.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| manifest.info.name.clone()),
         author: rev
             .collection
             .user
             .as_ref()
             .map(|u| u.name.clone())
             .unwrap_or_else(|| manifest.info.author.clone()),
-        summary: rev.collection.summary.clone().unwrap_or_else(|| manifest.info.description.clone()),
-        image: rev.collection.tile_image.as_ref().and_then(|t| t.url.clone()),
+        summary: rev
+            .collection
+            .summary
+            .clone()
+            .unwrap_or_else(|| manifest.info.description.clone()),
+        image: rev
+            .collection
+            .tile_image
+            .as_ref()
+            .and_then(|t| t.url.clone()),
         adult: rev.adult_content,
         manifest,
         extracted,
@@ -274,7 +313,10 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
 }
 
 #[tauri::command]
-pub async fn collection_preview(ctx: State<'_, Ctx>, input: String) -> CmdResult<CollectionPreview> {
+pub async fn collection_preview(
+    ctx: State<'_, Ctx>,
+    input: String,
+) -> CmdResult<CollectionPreview> {
     let ctx = ctx.inner().clone();
     let r = hearth_nexus::parse_collection_url(&input)
         .ok_or_else(|| CmdError::user("That doesn't look like a Nexus Mods collection link."))?;
@@ -284,10 +326,13 @@ pub async fn collection_preview(ctx: State<'_, Ctx>, input: String) -> CmdResult
     let all_optional: HashSet<ModKey> = p.manifest.mod_keys().into_iter().collect();
     let full = hearth_collections::plan(&p.manifest, &all_optional)?;
     let required = hearth_collections::plan(&p.manifest, &HashSet::new())?;
-    let installed: HashSet<String> = hearth_collections::match_existing(&full, &installed_infos(&staged_mods(&ctx, &p.game.id)?))
-        .into_iter()
-        .map(|(k, _)| k.0)
-        .collect();
+    let installed: HashSet<String> = hearth_collections::match_existing(
+        &full,
+        &installed_infos(&staged_mods(&ctx, &p.game.id)?),
+    )
+    .into_iter()
+    .map(|(k, _)| k.0)
+    .collect();
     let authors: HashMap<String, Option<String>> = p
         .manifest
         .mod_keys()
@@ -332,8 +377,17 @@ pub async fn collection_preview(ctx: State<'_, Ctx>, input: String) -> CmdResult
 
 fn select_game(ctx: &Ctx, game: &GameId) -> CmdResult<ActiveGame> {
     let active = ctx.active_for(game)?;
-    if ctx.active_game_id()?.as_ref() != Some(game) {
-        ctx.store().set_setting("active_game", game)?;
+    let changed = {
+        let store = ctx.store();
+        if store.get_setting::<GameId>("active_game")?.as_ref() == Some(game) {
+            false
+        } else {
+            crate::assistant::expire_approvals(&store)?;
+            store.set_setting("active_game", game)?;
+            true
+        }
+    };
+    if changed {
         ctx.emit("state-changed", crate::games::build_state(ctx).ok());
         ctx.emit("mods-changed", ());
     }
@@ -362,11 +416,13 @@ pub async fn collection_install(
 
     let include: HashSet<ModKey> = optional.into_iter().map(ModKey).collect();
     let plan = hearth_collections::plan(&prepared.manifest, &include)?;
-    let existing: HashMap<String, ModId> =
-        hearth_collections::match_existing(&plan, &installed_infos(&staged_mods(&ctx, &prepared.game.id)?))
-            .into_iter()
-            .map(|(k, id)| (k.0, id))
-            .collect();
+    let existing: HashMap<String, ModId> = hearth_collections::match_existing(
+        &plan,
+        &installed_infos(&staged_mods(&ctx, &prepared.game.id)?),
+    )
+    .into_iter()
+    .map(|(k, id)| (k.0, id))
+    .collect();
     let items: Vec<Item> = plan
         .phases
         .iter()
@@ -377,7 +433,11 @@ pub async fn collection_install(
                 key: m.key.0.clone(),
                 planned: m.clone(),
                 phase,
-                state: if installed.is_some() { CollectionItemState::Installed } else { CollectionItemState::Pending },
+                state: if installed.is_some() {
+                    CollectionItemState::Installed
+                } else {
+                    CollectionItemState::Pending
+                },
                 received: 0,
                 total: m.download_size,
                 error: None,
@@ -450,14 +510,29 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
     };
     let mut clicks = 0;
     for (key, m) in pending {
-        if !lock(&ctx.app.state::<Collections>().sessions).get(id).is_some_and(Session::running) {
+        if !lock(&ctx.app.state::<Collections>().sessions)
+            .get(id)
+            .is_some_and(Session::running)
+        {
             return;
         }
-        let tag = CollectionTag { session: id.to_string(), key: key.clone() };
-        let domain = if m.domain_name.is_empty() { prepared.domain.clone() } else { m.domain_name.to_lowercase() };
+        let tag = CollectionTag {
+            session: id.to_string(),
+            key: key.clone(),
+        };
+        let domain = if m.domain_name.is_empty() {
+            prepared.domain.clone()
+        } else {
+            m.domain_name.to_lowercase()
+        };
         // Already downloaded (an earlier run, or by hand): install that archive
         // instead of downloading again or asking a free account for a click.
-        if let Source::Nexus { mod_id, file_id, md5, .. } = &m.source
+        if let Source::Nexus {
+            mod_id,
+            file_id,
+            md5,
+            ..
+        } = &m.source
             && let Some(dl) = crate::downloads::find_completed(
                 ctx,
                 &prepared.game.id,
@@ -471,21 +546,33 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
             if !set_item(ctx, &tag, |i| {
                 i.download = Some(dl);
                 i.state = CollectionItemState::Downloading;
-            }) { return; }
+            }) {
+                return;
+            }
             let (c, t) = (ctx.clone(), tag.clone());
             tauri::async_runtime::spawn(async move { download_finished(&c, &t, dl).await });
             continue;
         }
         match &m.source {
-            Source::Nexus { mod_id, file_id, .. } if premium => {
-                if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Downloading) { return; }
+            Source::Nexus {
+                mod_id, file_id, ..
+            } if premium => {
+                if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Downloading) {
+                    return;
+                }
                 let purpose = crate::downloads::DownloadPurpose::Collection(tag.clone());
-                match crate::downloads::start_nexus_file(ctx, &domain, *mod_id, *file_id, None, purpose).await {
+                match crate::downloads::start_nexus_file(
+                    ctx, &domain, *mod_id, *file_id, None, purpose,
+                )
+                .await
+                {
                     Ok(dl) => record_download(ctx, &tag, dl),
                     Err(e) => fail(ctx, &tag, e.to_string()),
                 }
             }
-            Source::Nexus { mod_id, file_id, .. } => {
+            Source::Nexus {
+                mod_id, file_id, ..
+            } => {
                 clicks += 1;
                 let url = files_page(&domain, *mod_id, *file_id);
                 set_item(ctx, &tag, |i| {
@@ -497,16 +584,35 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                 // Bundled archives ship inside the collection archive.
                 match bundled_archive(&prepared.extracted, path) {
                     Some(archive) => {
-                        if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Installing) { return; }
+                        if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Installing) {
+                            return;
+                        }
                         let meta = bundle_meta(&m, archive.clone(), &prepared);
-                        let res = crate::install::install_for(ctx.clone(), active.clone(), archive, meta, unattended(&m)).await;
+                        let res = crate::install::install_for(
+                            ctx.clone(),
+                            active.clone(),
+                            archive,
+                            meta,
+                            unattended(&m),
+                        )
+                        .await;
                         finish_install(ctx, &tag, res);
                     }
-                    None => fail(ctx, &tag, "The bundled file is missing from the collection.".into()),
+                    None => fail(
+                        ctx,
+                        &tag,
+                        "The bundled file is missing from the collection.".into(),
+                    ),
                 }
             }
-            Source::Browse { url, instructions } | Source::Manual { url: Some(url), instructions } => {
-                let note = instructions.clone().unwrap_or_else(|| "Download it from this page, then install it from Mods.".into());
+            Source::Browse { url, instructions }
+            | Source::Manual {
+                url: Some(url),
+                instructions,
+            } => {
+                let note = instructions.clone().unwrap_or_else(|| {
+                    "Download it from this page, then install it from Mods.".into()
+                });
                 let url = url.clone();
                 set_item(ctx, &tag, |i| {
                     i.state = CollectionItemState::WaitingUser;
@@ -522,8 +628,13 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                     i.error = Some("Download this file, then install it from Mods.".into());
                 });
             }
-            Source::Manual { url: None, instructions } => {
-                let note = instructions.clone().unwrap_or_else(|| "Install this mod manually.".into());
+            Source::Manual {
+                url: None,
+                instructions,
+            } => {
+                let note = instructions
+                    .clone()
+                    .unwrap_or_else(|| "Install this mod manually.".into());
                 set_item(ctx, &tag, |i| {
                     i.state = CollectionItemState::WaitingUser;
                     i.error = Some(note);
@@ -542,12 +653,15 @@ fn set_item(ctx: &Ctx, tag: &CollectionTag, f: impl FnOnce(&mut Item)) -> bool {
         } else {
             false
         }
-    }).unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 fn record_download(ctx: &Ctx, tag: &CollectionTag, download: u64) {
     if !set_item(ctx, tag, |i| i.download = Some(download)) {
-        ctx.app.state::<crate::downloads::Downloads>().cancel_by_id(download);
+        ctx.app
+            .state::<crate::downloads::Downloads>()
+            .cancel_by_id(download);
     }
 }
 
@@ -563,14 +677,22 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
     match res {
         Ok(crate::dto::InstallOutcome::Installed { r#mod }) => {
             with_session(ctx, &tag.session, |s| {
-                if let Some(i) = s.items.iter_mut().find(|i| i.key == tag.key && i.state == CollectionItemState::Installing) {
+                if let Some(i) = s
+                    .items
+                    .iter_mut()
+                    .find(|i| i.key == tag.key && i.state == CollectionItemState::Installing)
+                {
                     i.state = CollectionItemState::Installed;
                     i.installed_mod = Some(r#mod.id);
                     i.error = None;
                 }
             });
         }
-        Ok(_) => fail(ctx, tag, "Needs a manual install: open Downloads and click Install.".into()),
+        Ok(_) => fail(
+            ctx,
+            tag,
+            "Needs a manual install: open Downloads and click Install.".into(),
+        ),
         Err(e) => fail(ctx, tag, e.to_string()),
     }
 }
@@ -579,25 +701,40 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
 /// it by its source as well as by any installed ID saved with the item.
 fn reconcile(session: &mut Session, mods: &[ModRecord]) {
     let ids: HashSet<_> = mods.iter().map(|m| m.id).collect();
-    let archives: HashMap<_, _> = mods.iter().filter_map(|m| match &m.source {
-        Some(ModSource::Archive { path }) => Some((path.as_path(), m.id)),
-        _ => None,
-    }).collect();
-    let matched: HashMap<_, _> = hearth_collections::match_existing(&session.plan, &installed_infos(mods))
-        .into_iter().collect();
+    let archives: HashMap<_, _> = mods
+        .iter()
+        .filter_map(|m| match &m.source {
+            Some(ModSource::Archive { path }) => Some((path.as_path(), m.id)),
+            _ => None,
+        })
+        .collect();
+    let matched: HashMap<_, _> =
+        hearth_collections::match_existing(&session.plan, &installed_infos(mods))
+            .into_iter()
+            .collect();
 
     for item in &mut session.items {
-        if matches!(item.state, CollectionItemState::Skipped | CollectionItemState::Failed) {
+        if matches!(
+            item.state,
+            CollectionItemState::Skipped | CollectionItemState::Failed
+        ) {
             continue;
         }
-        item.installed_mod = item.installed_mod.filter(|id| ids.contains(id))
+        item.installed_mod = item
+            .installed_mod
+            .filter(|id| ids.contains(id))
             .or_else(|| matched.get(&item.planned.key).copied())
             .or_else(|| match &item.planned.source {
                 Source::Bundle { path } => bundle_paths(&session.prepared.extracted, path)
-                    .iter().find_map(|p| archives.get(p.as_path()).copied()),
+                    .iter()
+                    .find_map(|p| archives.get(p.as_path()).copied()),
                 _ => None,
             });
-        item.state = if item.installed_mod.is_some() { CollectionItemState::Installed } else { CollectionItemState::Pending };
+        item.state = if item.installed_mod.is_some() {
+            CollectionItemState::Installed
+        } else {
+            CollectionItemState::Pending
+        };
         item.download = None;
         item.received = 0;
         item.error = None;
@@ -605,7 +742,10 @@ fn reconcile(session: &mut Session, mods: &[ModRecord]) {
     }
 
     if let Some(pos) = session.phases.iter().position(|phase| {
-        session.items.iter().any(|i| i.phase == *phase && i.state == CollectionItemState::Pending)
+        session
+            .items
+            .iter()
+            .any(|i| i.phase == *phase && i.state == CollectionItemState::Pending)
     }) {
         if pos <= session.phase_pos {
             session.stage = CollectionStage::Downloading;
@@ -619,7 +759,10 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
     let ctx = ctx.inner().clone();
     let cols = ctx.app.state::<Collections>();
     let _guard = cols.prepare_lock.lock().await;
-    let prepared = lock(&cols.sessions).get(&session).filter(|s| s.paused).map(|s| s.prepared.clone());
+    let prepared = lock(&cols.sessions)
+        .get(&session)
+        .filter(|s| s.paused)
+        .map(|s| s.prepared.clone());
     let Some(p) = prepared else { return Ok(()) };
     let c = ctx.clone();
     let game = p.game.id.clone();
@@ -634,7 +777,9 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
                 && matches!(&i.planned.source, Source::Bundle { path } if bundled_archive(&p.extracted, path).is_none())
         }))
     }).flatten();
-    let Some(needs_archive) = needs_archive else { return Ok(()) };
+    let Some(needs_archive) = needs_archive else {
+        return Ok(());
+    };
     if find_manifest(&p.extracted).is_none() || needs_archive {
         restore_archive(&ctx, &p.extracted, &p.slug, p.revision, None).await?;
     }
@@ -646,7 +791,8 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
         s.paused = false;
         s.active = Some(active.clone());
         Some((s.phase_pos, s.stage == CollectionStage::Ordering))
-    }).flatten();
+    })
+    .flatten();
     if resume.is_some() {
         tauri::async_runtime::spawn(drive(ctx.clone(), session, active, resume));
     }
@@ -661,7 +807,11 @@ async fn wait_phase(ctx: &Ctx, id: &str) -> bool {
             let sessions = lock(&cols.sessions);
             sessions.get(id).map(|s| {
                 let phase = s.phases.get(s.phase_pos).copied().unwrap_or(0);
-                let done = s.items.iter().filter(|i| i.phase == phase).all(|i| is_terminal(i.state));
+                let done = s
+                    .items
+                    .iter()
+                    .filter(|i| i.phase == phase)
+                    .all(|i| is_terminal(i.state));
                 (done, !s.running(), s.notify.clone())
             })
         }) else {
@@ -686,7 +836,9 @@ async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, 
         if with_running(&ctx, &id, |s| {
             s.phase_pos = pos;
             s.stage = CollectionStage::Downloading;
-        }).is_none() {
+        })
+        .is_none()
+        {
             return;
         }
         start_phase(&ctx, &id, &active).await;
@@ -702,7 +854,12 @@ async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, 
             return;
         }
         if let Err(e) = crate::deploy::run_for(ctx.clone(), active.clone()).await {
-            fail_session(&ctx, &id, "Deployment failed during the collection install", e);
+            fail_session(
+                &ctx,
+                &id,
+                "Deployment failed during the collection install",
+                e,
+            );
             return;
         }
     }
@@ -715,15 +872,33 @@ async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, 
         return;
     }
     let Some((failed, name)) = with_running(&ctx, &id, |s| {
-        let failed = s.items.iter().filter(|i| i.state == CollectionItemState::Failed).count();
-        s.stage = if failed == s.items.len() && failed > 0 { CollectionStage::Failed } else { CollectionStage::Done };
+        let failed = s
+            .items
+            .iter()
+            .filter(|i| i.state == CollectionItemState::Failed)
+            .count();
+        s.stage = if failed == s.items.len() && failed > 0 {
+            CollectionStage::Failed
+        } else {
+            CollectionStage::Done
+        };
         (failed, s.prepared.name.clone())
-    }) else { return };
+    }) else {
+        return;
+    };
     ctx.emit("mods-changed", ());
     if failed == 0 {
-        ctx.toast("ok", format!("{name} is installed"), Some("Everything is deployed and ready to play.".into()));
+        ctx.toast(
+            "ok",
+            format!("{name} is installed"),
+            Some("Everything is deployed and ready to play.".into()),
+        );
     } else {
-        ctx.toast("error", format!("{name} installed with {failed} problem(s)"), Some("See the Collections page for details.".into()));
+        ctx.toast(
+            "error",
+            format!("{name} installed with {failed} problem(s)"),
+            Some("See the Collections page for details.".into()),
+        );
     }
 }
 
@@ -732,7 +907,9 @@ fn fail_session(ctx: &Ctx, id: &str, title: &str, error: CmdError) {
     if with_running(ctx, id, |s| {
         s.stage = CollectionStage::Failed;
         s.error = Some(format!("{title}. {detail}"));
-    }).is_some() {
+    })
+    .is_some()
+    {
         ctx.emit("browser-guide", Option::<crate::dto::BrowserGuide>::None);
         ctx.toast("error", title, Some(detail));
     }
@@ -742,16 +919,25 @@ fn fail_session(ctx: &Ctx, id: &str, title: &str, error: CmdError) {
 /// mods), enables them, deploys, then sets the load order.
 async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
     let Some((order, plugins, archive_order)) = with_running(ctx, id, |s| {
-        let by_key: HashMap<&str, ModId> =
-            s.items.iter().filter_map(|i| Some((i.key.as_str(), i.installed_mod?))).collect();
-        let order: Vec<ModId> = s.plan.mod_order.iter().filter_map(|k| by_key.get(k.0.as_str()).copied()).collect();
+        let by_key: HashMap<&str, ModId> = s
+            .items
+            .iter()
+            .filter_map(|i| Some((i.key.as_str(), i.installed_mod?)))
+            .collect();
+        let order: Vec<ModId> = s
+            .plan
+            .mod_order
+            .iter()
+            .filter_map(|k| by_key.get(k.0.as_str()).copied())
+            .collect();
         // Items missing from mod_order still belong after the user's mods.
         let mut order = order;
         for i in &s.items {
             if let Some(m) = i.installed_mod
-                && !order.contains(&m) {
-                    order.push(m);
-                }
+                && !order.contains(&m)
+            {
+                order.push(m);
+            }
         }
         (order, s.plan.plugins.clone(), s.plan.archive_order.clone())
     }) else {
@@ -761,9 +947,21 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
         let mut store = ctx.store();
         let rows = store.profile_mods(active.profile)?;
         let mine: HashSet<ModId> = order.iter().copied().collect();
-        let mut full: Vec<ModId> = rows.iter().map(|r| r.mod_id).filter(|m| !mine.contains(m)).collect();
-        full.extend(order.iter().copied().filter(|m| rows.iter().any(|r| r.mod_id == *m)));
-        for mut row in rows.into_iter().filter(|r| mine.contains(&r.mod_id) && !r.enabled) {
+        let mut full: Vec<ModId> = rows
+            .iter()
+            .map(|r| r.mod_id)
+            .filter(|m| !mine.contains(m))
+            .collect();
+        full.extend(
+            order
+                .iter()
+                .copied()
+                .filter(|m| rows.iter().any(|r| r.mod_id == *m)),
+        );
+        for mut row in rows
+            .into_iter()
+            .filter(|r| mine.contains(&r.mod_id) && !r.enabled)
+        {
             row.enabled = true;
             store.set_profile_mod(&row)?;
         }
@@ -786,10 +984,14 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
                 let present = pm.load()?;
                 for p in plugins {
                     let Some(enabled) = p.enabled else { continue };
-                    if let Some(found) = present.iter().find(|x| x.name.eq_ignore_ascii_case(&p.name))
-                        && !found.locked && found.active != enabled {
-                            pm.set_active(&found.name, enabled)?;
-                        }
+                    if let Some(found) = present
+                        .iter()
+                        .find(|x| x.name.eq_ignore_ascii_case(&p.name))
+                        && !found.locked
+                        && found.active != enabled
+                    {
+                        pm.set_active(&found.name, enabled)?;
+                    }
                 }
                 Ok(())
             })
@@ -806,17 +1008,24 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
 pub async fn download_finished(ctx: &Ctx, tag: &CollectionTag, download: u64) {
     let install = with_running(ctx, &tag.session, |s| {
         let active = s.active.clone()?;
-        let item = s.items.iter_mut().find(|i| i.key == tag.key && i.state == CollectionItemState::Downloading)?;
+        let item = s
+            .items
+            .iter_mut()
+            .find(|i| i.key == tag.key && i.state == CollectionItemState::Downloading)?;
         item.state = CollectionItemState::Installing;
         let membership = s.prepared.membership(Some(item.planned.version.clone()));
         Some((active, item.planned.clone(), membership))
-    }).flatten();
-    let Some((active, planned, membership)) = install else { return };
+    })
+    .flatten();
+    let Some((active, planned, membership)) = install else {
+        return;
+    };
     // Both newly downloaded and reused archives go through the same install transaction.
     let res = match crate::downloads::archive_for_install(ctx, &active, download) {
         Ok((archive, mut meta)) => {
             meta.collection = Some(membership);
-            crate::install::install_for(ctx.clone(), active, archive, meta, unattended(&planned)).await
+            crate::install::install_for(ctx.clone(), active, archive, meta, unattended(&planned))
+                .await
         }
         Err(error) => Err(error),
     };
@@ -868,24 +1077,44 @@ pub fn attach_download(ctx: &Ctx, tag: &CollectionTag, download: u64) {
 fn open_next(ctx: &Ctx, session: &str) {
     let cols = ctx.app.state::<Collections>();
     let sessions = lock(&cols.sessions);
-    let Some(s) = sessions.get(session).filter(|s| s.running()) else { return };
+    let Some(s) = sessions.get(session).filter(|s| s.running()) else {
+        return;
+    };
     let next = {
         let phase = s.phases.get(s.phase_pos).copied().unwrap_or(0);
         let waiting: Vec<&Item> = s
             .items
             .iter()
-            .filter(|i| i.phase == phase && i.state == CollectionItemState::WaitingUser && matches!(i.planned.source, Source::Nexus { .. }))
+            .filter(|i| {
+                i.phase == phase
+                    && i.state == CollectionItemState::WaitingUser
+                    && matches!(i.planned.source, Source::Nexus { .. })
+            })
             .collect();
         let total = s.guide_total.max(waiting.len());
-        waiting.first().map(|i| (i.url.clone().unwrap_or_default(), i.planned.name.clone(), total - waiting.len() + 1, total))
+        waiting.first().map(|i| {
+            (
+                i.url.clone().unwrap_or_default(),
+                i.planned.name.clone(),
+                total - waiting.len() + 1,
+                total,
+            )
+        })
     };
     match next {
         Some((url, name, index, count)) => {
             // The Browse view opens (or navigates) the page.
             ctx.emit("open-browser", serde_json::json!({ "url": url }));
-            ctx.emit("browser-guide", Some(crate::dto::BrowserGuide {
-                kind: "collection", session: session.to_string(), index, count, mod_name: name,
-            }));
+            ctx.emit(
+                "browser-guide",
+                Some(crate::dto::BrowserGuide {
+                    kind: "collection",
+                    session: session.to_string(),
+                    index,
+                    count,
+                    mod_name: name,
+                }),
+            );
         }
         None => ctx.emit("browser-guide", Option::<crate::dto::BrowserGuide>::None),
     }
@@ -927,14 +1156,18 @@ pub async fn collection_cancel(ctx: State<'_, Ctx>, session: String) -> CmdResul
         let running = s.running();
         s.paused = false;
         s.stage = CollectionStage::Cancelled;
-        let downloads: Vec<_> = s.items
+        let downloads: Vec<_> = s
+            .items
             .iter()
             .filter(|i| matches!(i.state, CollectionItemState::Downloading))
             .filter_map(|i| i.download)
             .collect();
         Some((running, downloads))
-    }).flatten();
-    let Some((running, downloads)) = cancelled else { return Ok(()) };
+    })
+    .flatten();
+    let Some((running, downloads)) = cancelled else {
+        return Ok(());
+    };
     let dl = ctx.app.state::<crate::downloads::Downloads>();
     for id in downloads {
         dl.cancel_by_id(id);

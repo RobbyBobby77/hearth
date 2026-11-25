@@ -38,6 +38,9 @@ pub enum GameFamily {
     /// The Sims 4 reads packages and scripts from a Documents folder.
     #[serde(rename = "sims4")]
     Sims4,
+    /// Kingdom Come: Deliverance II. Each mod is `Mods/<modid>` and
+    /// `Mods/mod_order.txt` is a whitelist. The last line wins.
+    KingdomCome,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }
@@ -46,6 +49,14 @@ impl GameFamily {
     pub fn uses_bethesda_plugins(self) -> bool {
         matches!(self, Self::Bethesda | Self::OblivionRemastered)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameSupport {
+    #[default]
+    Full,
+    Basic,
 }
 
 /// Where a game install was found.
@@ -77,12 +88,19 @@ pub struct GameDef {
     /// Nexus Mods domain slug, e.g. `"skyrimspecialedition"`.
     pub nexus_domain: String,
     pub family: GameFamily,
+    #[serde(default)]
+    pub support: GameSupport,
     pub store_ids: StoreIds,
     /// Executable relative to the install root, used to verify a candidate path.
     pub executable: String,
+    /// Additional install-relative files or directories that must exist.
+    #[serde(default)]
+    pub required_files: Vec<String>,
     /// Directory mods deploy into, relative to the install root (`"Data"` for
     /// Bethesda games, `""` for the root itself).
     pub mod_dir: String,
+    #[serde(default)]
+    pub install_rules: crate::install_rules::InstallRules,
     /// Optional script-extender loader relative to the install root
     /// (e.g. `"skse64_loader.exe"`); launched instead of `executable` if present.
     pub script_extender: Option<String>,

@@ -21,10 +21,9 @@ pub struct Identity {
 impl Identity {
     pub fn with_credentials() -> Self {
         let mut identity = Self::from_env();
-        identity.secrets.extend([
-            crate::assistant::load_key().ok(),
-            crate::nexus::saved_key(),
-        ].into_iter().flatten());
+        identity.secrets.extend(crate::assistant::saved_keys());
+        identity.secrets.extend(crate::nexus::saved_key());
+        identity.secrets.extend(crate::nexus::saved_oauth_secrets());
         identity
     }
 
@@ -39,10 +38,12 @@ impl Identity {
             user_name: env_string("USERNAME"),
             profile_path: env_string("USERPROFILE"),
             personal_paths: [dirs::document_dir(), dirs::desktop_dir()]
-                .into_iter().flatten()
+                .into_iter()
+                .flatten()
                 .map(|path| path.to_string_lossy().into_owned())
                 .chain(["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].map(env_string))
-                .filter(|path| !path.is_empty()).collect(),
+                .filter(|path| !path.is_empty())
+                .collect(),
             computer_name: env_string("COMPUTERNAME"),
             secrets,
         }
@@ -96,8 +97,13 @@ static QUERY_SECRET: LazyLock<Regex> =
 static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
-static ANTHROPIC_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bsk-ant-[A-Za-z0-9_-]{12,}").unwrap());
+static PROVIDER_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:sk-(?:ant-|or-|proj-|svcacct-)?[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})").unwrap());
+
+static OAUTH_JSON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)("(?:access_token|refresh_token|id_token|code_verifier)"\s*:\s*")[^"]*""#)
+        .unwrap()
+});
 
 static TOKEN_RUN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_-]{32,}={0,2}").unwrap());
@@ -113,7 +119,8 @@ pub fn redact(text: &str, identity: &Identity) -> String {
     out = BEARER.replace_all(&out, "Bearer <redacted>").into_owned();
     out = QUERY_SECRET.replace_all(&out, "$1<redacted>").into_owned();
     out = WINDOWS_SID.replace_all(&out, "<redacted>").into_owned();
-    out = ANTHROPIC_KEY.replace_all(&out, "<redacted>").into_owned();
+    out = PROVIDER_KEY.replace_all(&out, "<redacted>").into_owned();
+    out = OAUTH_JSON.replace_all(&out, "$1<redacted>\"").into_owned();
     out = TOKEN_RUN
         .replace_all(&out, |caps: &regex::Captures<'_>| {
             let value = &caps[0];
@@ -280,9 +287,7 @@ fn profile_regex(profile: &str) -> Option<Regex> {
         .join(SEP);
     // A leading separator covers `\Users\...` when the drive letter is absent.
     let body = if is_drive(parts[0]) {
-        format!(
-            r"(?:(?:\\{{1,2}}\?\\)|{SEP})?(?:[A-Z](?::|%3A){SEP})?{rest}",
-        )
+        format!(r"(?:(?:\\{{1,2}}\?\\)|{SEP})?(?:[A-Z](?::|%3A){SEP})?{rest}",)
     } else {
         let whole = parts
             .iter()
@@ -413,6 +418,14 @@ service Hearth-E2E-keyring-9f3c2a
     }
 
     #[test]
+    fn provider_keys_are_removed_by_format_and_exact_value() {
+        let mut id = casey();
+        id.secrets.push("custom fixture secret".into());
+        let input = "sk-proj-fixture000001 sk-or-fixture000002 AIzafixture000000003 custom fixture secret";
+        assert_eq!(redact(input, &id), "<redacted> <redacted> <redacted> <redacted>");
+    }
+
+    #[test]
     fn long_tokens_go_but_public_mod_facts_stay() {
         let id = casey();
         let input = "\
@@ -432,11 +445,17 @@ game D:\\Games\\Skyrim Special Edition\\Data\\Skyrim.esm
     #[test]
     fn removes_embedded_names_profile_drives_and_windows_sids() {
         let id = casey();
-        let out = redact(r"D:\Users\Casey Quinn\config save-CaseyQuinnson S-1-5-21-101-202-303-404", &id);
+        let out = redact(
+            r"D:\Users\Casey Quinn\config save-CaseyQuinnson S-1-5-21-101-202-303-404",
+            &id,
+        );
         assert!(!out.contains(r"D:\Users"));
         assert!(!out.contains("CaseyQuinn"));
         assert!(!out.contains("S-1-5-21"));
-        assert_eq!(redact(r"E:\Sync\OneDrive - Example\Documents\file", &id), r"<user>\file");
+        assert_eq!(
+            redact(r"E:\Sync\OneDrive - Example\Documents\file", &id),
+            r"<user>\file"
+        );
     }
 
     #[test]

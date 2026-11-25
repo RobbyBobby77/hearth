@@ -61,9 +61,12 @@ impl Fixture {
             } else {
                 GameFamily::Bethesda
             },
+            support: hearth_core::GameSupport::Full,
             store_ids: StoreIds::default(),
             executable: "game.exe".into(),
+            required_files: vec![],
             mod_dir: mod_dir.into(),
+            install_rules: Default::default(),
             script_extender: None,
             local_app_data_dir: (!remaster).then(|| id.into()),
             my_games_dir: None,

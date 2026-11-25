@@ -5,7 +5,7 @@ use hearth_core::{GameDef, GameFamily, GameStore, oblivion_remastered as obr};
 
 use crate::GameError;
 
-/// True when `path/executable` is a file.
+/// True when the game executable and all required entries exist under `path`.
 pub fn verify_install(def: &GameDef, path: &Path) -> bool {
     if def.executable.is_empty() {
         return false;
@@ -17,6 +17,7 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
         }
     }
     game_executable(def, path).is_file()
+        && def.required_files.iter().all(|file| path.join(file).exists())
 }
 
 fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
@@ -43,6 +44,23 @@ fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
         let dx12 = install.join("bin/x64_dx12/witcher3.exe");
         if dx12.is_file() {
             return dx12;
+        }
+    }
+    if def.id.as_str() == "kingdomcomedeliverance2" {
+        // Store builds use different Bin folders. Game Pass ships
+        // gamelaunchhelper.exe and loads mods from Documents, not the
+        // install's Mods folder.
+        // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-kingdomcomedeliverance2/index.js
+        for rel in [
+            "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterEpicPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterGogPGO/KingdomCome.exe",
+            "gamelaunchhelper.exe",
+        ] {
+            let path = install.join(rel);
+            if path.is_file() {
+                return path;
+            }
         }
     }
     install.join(&def.executable)
@@ -263,6 +281,24 @@ mod tests {
         std::fs::write(&path, []).unwrap();
         assert!(verify_install(&def, temp.path()));
         assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
+    fn kingdom_come_accepts_each_store_executable() {
+        let def = find_game(&GameId::new("kingdomcomedeliverance2")).unwrap();
+        for rel in [
+            "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterEpicPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterGogPGO/KingdomCome.exe",
+            "gamelaunchhelper.exe",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, []).unwrap();
+            assert!(verify_install(&def, temp.path()), "{rel}");
+            assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+        }
     }
 
     #[test]

@@ -3,11 +3,15 @@
 // Never calls the real API and never accepts a real key as anything but a header check.
 // Usage: node mock-anthropic.mjs [port]
 import http from "node:http";
+import { anthropicPort } from "./ports.mjs";
 
-const port = Number(process.argv[2] ?? 9555);
+const port = Number(process.argv[2] ?? anthropicPort);
 const origin = `http://127.0.0.1:${port}`;
 let installCount = 0;
 let last = null;
+let lastChat = null;
+let chatCallCount = 0;
+let chatModId = null;
 
 function ev(event, data) {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -150,6 +154,42 @@ function record(req, body) {
   };
 }
 
+function chatTurn(messages) {
+  const message = messages?.at(-1);
+  const frames = [];
+  const emit = (delta, finish_reason = null) =>
+    frames.push({ choices: [{ index: 0, delta, finish_reason }] });
+  function tool(name, args) {
+    const id = "call_fixture_" + ++chatCallCount;
+    const input = JSON.stringify(args);
+    const split = Math.max(1, Math.floor(input.length / 2));
+    emit({ tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: input.slice(0, split) } }] });
+    emit({ tool_calls: [{ index: 0, function: { arguments: input.slice(split) } }] });
+    emit({}, "tool_calls");
+  }
+  if (message?.role === "user") {
+    if (chatModId && /disable/i.test(message.content)) {
+      tool("set_mod_enabled", { mod_id: chatModId, enabled: false });
+    } else {
+      tool("list_mods", {});
+    }
+  } else if (message?.role === "tool") {
+    if (message.content.includes("The user declined.")) {
+      emit({ content: "The mod is still enabled." }, "stop");
+    } else {
+      const result = JSON.parse(message.content);
+      if (Array.isArray(result.mods)) {
+        chatModId = modIdFrom(result);
+        emit({ content: "I found Better Armor." });
+        tool("set_mod_enabled", { mod_id: chatModId, enabled: false });
+      } else {
+        emit({ content: result.enabled === false ? "The mod is now disabled." : "Unexpected tool result." }, "stop");
+      }
+    }
+  }
+  return frames.map((frame) => ev("message", frame)).join("") + "data: [DONE]\n\n";
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", origin);
   if (req.method === "GET" && url.pathname === "/__last") {
@@ -157,7 +197,18 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify(last));
     return;
   }
-  if (req.method !== "POST" || url.pathname !== "/v1/messages") {
+  if (req.method === "GET" && url.pathname === "/v1/models") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: [{ id: "hearth-fixture-model" }] }));
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/__last_chat") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(lastChat));
+    return;
+  }
+  const compatible = url.pathname === "/v1/chat/completions";
+  if (req.method !== "POST" || (url.pathname !== "/v1/messages" && !compatible)) {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "not found" }));
     return;
@@ -175,9 +226,18 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: "bad json" }));
       return;
     }
-    record(req, body);
-    const sse = replyFor(body.messages);
-    console.log("anthropic turn", body.messages?.length ?? 0, "bytes", sse.length);
+    if (compatible) {
+      lastChat = {
+        model: body.model,
+        hasFixtureAuth: req.headers.authorization === "Bearer sk-e2e-openai-fixture-0123456789",
+        stream: body.stream,
+        tools: body.tools?.map((tool) => tool.function?.name),
+      };
+    } else {
+      record(req, body);
+    }
+    const sse = compatible ? chatTurn(body.messages) : replyFor(body.messages);
+    console.log(compatible ? "chat completions turn" : "anthropic turn", body.messages?.length ?? 0, "bytes", sse.length);
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     res.end(sse);
   });

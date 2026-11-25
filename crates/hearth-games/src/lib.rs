@@ -7,9 +7,11 @@
 //!
 //! Store ids were checked against `vortex/extensions/games/`.
 
+mod community_imported;
 mod defs;
 mod epic;
 mod error;
+mod imported;
 mod ini_profile;
 mod launch;
 mod sims;
@@ -28,7 +30,7 @@ pub use defs::{
 };
 pub use ini_profile::{ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
 pub use error::GameError;
-pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use launch::{launch, launch_for_store, verify_install};
 
 use serde::{Deserialize, Serialize};

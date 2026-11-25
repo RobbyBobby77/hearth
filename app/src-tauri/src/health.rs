@@ -204,7 +204,11 @@ pub async fn check_installed(
             }
             // Nexus knows the mod but not this hash: the file is damaged.
             Ok(_) => expected_md5 = Some(String::from("no-matching-file-on-nexus")),
-            Err(_) => {}
+            Err(error) => {
+                if matches!(error, hearth_nexus::NexusError::SessionExpired) {
+                    let _ = crate::nexus::map_nexus(ctx, error);
+                }
+            }
         }
     }
     let ctx2 = ctx.clone();
@@ -269,6 +273,12 @@ pub async fn check_setup(ctx: &Ctx) {
                 Err(error) => tracing::warn!(%error, "archive override check failed"),
             }
         }
+        if active.def.family == GameFamily::KingdomCome {
+            match crate::kingdom_come::setup_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "kingdom come check failed"),
+            }
+        }
         Ok(issues)
     })
     .await;
@@ -330,7 +340,8 @@ pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
 
 pub(crate) fn current_fix(ctx: &AppCtx, id: &str) -> Option<(String, String, Fix)> {
     let issue = all_issues(&ctx.app.state::<Health>())
-        .into_iter().find(|issue| issue_id(issue) == id)?;
+        .into_iter()
+        .find(|issue| issue_id(issue) == id)?;
     let fix = issue.fix?;
     Some((issue.title, fix_label(&fix), fix))
 }
@@ -346,7 +357,10 @@ pub(crate) async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResu
     match fix {
         Fix::EnablePlugin { name } => {
             let c = ctx.clone();
-            crate::plugins::with_game_mutation(c, active.clone(), move |pm| Ok(pm.set_active(&name, true)?)).await?;
+            crate::plugins::with_game_mutation(c, active.clone(), move |pm| {
+                Ok(pm.set_active(&name, true)?)
+            })
+            .await?;
         }
         Fix::EnableMod { mod_id } => {
             {

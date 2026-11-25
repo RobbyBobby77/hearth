@@ -1,4 +1,4 @@
-use crate::client::StreamPiece;
+use crate::{Message, StreamPiece};
 use crate::schema::validate;
 use crate::sse::SseParser;
 use crate::tools::{find_tool, tools};
@@ -122,8 +122,8 @@ fn host_ok(calls: Arc<AtomicUsize>) -> impl Fn(String, Value) -> ToolFuture + Se
     }
 }
 
-fn user_message() -> Vec<Value> {
-    vec![json!({"role": "user", "content": "Why does the main menu crash?"})]
+fn user_message() -> Vec<Message> {
+    vec![Message::user("Why does the main menu crash?")]
 }
 
 const KEY: &str = "sk-ant-test-key-0123456789";
@@ -815,4 +815,17 @@ async fn logs_cache_read_tokens_at_debug() {
         .unwrap();
     drop(_guard);
     assert_eq!(*slot.lock().unwrap(), Some(9));
+}
+
+#[tokio::test]
+async fn anthropic_reports_models_that_reject_tools() {
+    let (server, _, _) = mount(|_, _| {
+        ResponseTemplate::new(400).set_body_json(json!({
+            "type": "error",
+            "error": { "type": "invalid_request_error", "message": "This model does not support tools." }
+        }))
+    }).await;
+    let client = Client::for_tests(KEY, &server.uri()).unwrap();
+    let error = client.complete(DEFAULT_MODEL, "s", &user_message(), &mut |_| {}).await.unwrap_err();
+    assert_eq!(error, AssistantError::ToolsUnsupported);
 }

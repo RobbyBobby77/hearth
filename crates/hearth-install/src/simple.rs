@@ -1,5 +1,5 @@
-use crate::{Analysis, InstallError, InstallPlan, fomod, oblivion_remastered, paths, red_engine};
-use hearth_core::{DeployTarget, GameDef, GameFamily};
+use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, oblivion_remastered, paths, red_engine};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameSupport};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +12,19 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
         } else {
             manual(&extracted)
         };
+    }
+    if game.family == GameFamily::KingdomCome {
+        // FOMOD still wins. Vortex skips its KCD2 installers when ModuleConfig
+        // is present; doing this inside game_specific_plan would hide it,
+        // because that helper turns "no plan" into a manual install.
+        let (dirs, _) = contents(&extracted)?;
+        if let Some(base) = fomod_base(&extracted, &dirs)? {
+            return Ok(Analysis::Fomod {
+                config: fomod::parse(&base)?,
+                base,
+            });
+        }
+        return kingdom_come::analyze(&extracted);
     }
     let mut candidate = extracted.clone();
     loop {
@@ -41,6 +54,12 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
             return red_engine::analyze(&extracted, &candidate);
         }
         if game.family == GameFamily::Generic {
+            if !game.install_rules.rules.is_empty() || !game.install_rules.mod_types.is_empty() {
+                return match crate::install_rules::plan(&extracted, game)? {
+                    Some(plan) => Ok(Analysis::Simple { plan }),
+                    None => manual(&extracted),
+                };
+            }
             return analyze_plan(&extracted, &extracted, game);
         }
         if names
@@ -178,8 +197,28 @@ fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> 
             target: DeployTarget::ModDir,
         }));
     }
+    if game.family == GameFamily::KingdomCome {
+        return kingdom_come::plan(root);
+    }
     let mut files = paths::files(root)?;
     let mut target = DeployTarget::ModDir;
+    if game.support == GameSupport::Basic && !game.mod_dir.is_empty() && game.mod_dir != "." {
+        let prefix = format!("{}/", game.mod_dir.to_ascii_lowercase());
+        // Some archives include the deploy folder itself, such as GameData/.
+        // Strip it when it contains the whole payload, preserving mod subfolders.
+        if files.iter().any(|file| file.dst.to_ascii_lowercase().starts_with(&prefix))
+            && files.iter().all(|file| {
+                file.dst.to_ascii_lowercase().starts_with(&prefix)
+                    || !file.dst.contains('/') && documentation(&file.dst)
+            })
+        {
+            for file in &mut files {
+                if file.dst.to_ascii_lowercase().starts_with(&prefix) {
+                    file.dst.drain(..prefix.len());
+                }
+            }
+        }
+    }
     if game.family == GameFamily::RedEngine {
         files.retain(|file| !red_engine::is_top_level_extra(&file.dst));
     }

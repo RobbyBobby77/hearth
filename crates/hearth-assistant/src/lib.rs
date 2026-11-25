@@ -1,22 +1,23 @@
-//! Ask Hearth's Claude client.
-//!
-//! Rust has no official Anthropic SDK, so this crate speaks the Messages API
-//! over raw HTTPS. It never logs the API key. Tests point it at a local server.
+//! Ask Hearth's provider adapters and confirmation-gated tool loop.
 
 mod client;
+mod chat_completions;
 mod error;
 mod prompt;
 mod schema;
+mod provider;
 mod sse;
 mod tools;
 mod turn;
 
-pub use client::{Client, Completion, StreamPiece, messages_url};
+pub use client::{Client, messages_url};
+pub use provider::{Block, Completion, Content, Message, Provider, ProviderTurn, Role, StopReason, StreamPiece, ToolResult, Usage};
 pub use error::AssistantError;
+pub use chat_completions::{ChatClient, Preset, compatible_base};
 pub use prompt::system_prompt;
 pub use tools::{ToolSpec, find_tool, tool_label, tools};
 pub use turn::{
-    DECLINED, MAX_TOOL_ROUNDS, RunOutcome, StopKind, ToolFuture, ToolResult, ToolSlot,
+    DECLINED, MAX_TOOL_ROUNDS, RunOutcome, StopKind, ToolFuture, ToolSlot,
     declined_result, run_turn, tool_result_message,
 };
 
@@ -127,3 +128,18 @@ fn eq_ascii_ci(left: &[u8], right: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+async fn model_ids(response: reqwest::Response) -> Result<Vec<String>, AssistantError> {
+    let bytes = chat_completions::read_bounded(response, client::MAX_STREAM_BYTES).await?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| AssistantError::Incomplete)?;
+    let models = value["data"].as_array().ok_or(AssistantError::Incomplete)?;
+    let mut ids: Vec<_> = models.iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_owned)).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod chat_completions_tests;

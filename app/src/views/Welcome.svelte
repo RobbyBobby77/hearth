@@ -3,11 +3,18 @@
   // found on this PC; the full list of supported games stays tucked behind
   // "My game isn't here" for the rare install Hearth can't find.
 
-  import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck } from "@lucide/svelte";
+  import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck, Sparkles } from "@lucide/svelte";
   import { tick } from "svelte";
   import { isTauri, type GameView } from "../lib/api";
+  import BasicBadge from "../lib/components/BasicBadge.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
   import { app } from "../lib/state.svelte";
+
+  async function openAskSettings() {
+    app.view = "settings";
+    await tick();
+    document.getElementById("s-ask")?.scrollIntoView({ block: "start" });
+  }
 
   const storeLabel: Record<string, string> = { steam: "Steam", gog: "GOG", epic: "Epic Games", xbox: "Xbox", manual: "" };
 
@@ -95,7 +102,10 @@
               <div class="absolute inset-0 bg-linear-to-t from-black/85 via-black/25 to-transparent"></div>
               <div class="absolute inset-x-0 bottom-0 flex items-end gap-3 p-4">
                 <div class="min-w-0 flex-1">
-                  <div class="truncate font-display text-[17px] font-semibold text-white">{g.name}</div>
+                  <div class="flex items-center gap-2">
+                    <span class="truncate font-display text-[17px] font-semibold text-white">{g.name}</span>
+                    <BasicBadge support={g.support} />
+                  </div>
                   <div class="truncate text-[12px] text-white">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
                 </div>
                 <span class="flex shrink-0 items-center gap-1.5 rounded-lg bg-ember px-3 py-1.5 text-[13px] font-semibold text-on-accent shadow-lg transition-transform group-hover:translate-x-0.5">
@@ -132,6 +142,7 @@
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
                     <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
+                    <BasicBadge support={g.support} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}
                   </button>
                 {/each}
@@ -161,10 +172,37 @@
         {:else}
           <div class="min-w-0 flex-1">
             <div class="font-medium">Download mods and collections straight into Hearth</div>
-            <div class="text-[12.5px] text-dim">Takes two clicks. You can also do it later from the top bar.</div>
+            <div class="text-[12.5px] text-dim">{app.state?.nexusOauth ? "Log in with Nexus Mods, or use an API key." : "Takes two clicks. You can also do it later from the top bar."}</div>
           </div>
-          <button class="btn btn-outline shrink-0" onclick={() => app.connectNexus()}>Connect</button>
+          {#if app.state?.nexusOauth}
+            <div class="flex shrink-0 flex-col gap-2">
+              <button class="btn btn-primary" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
+              <button class="btn btn-outline" onclick={() => app.connectNexus()}>Use an API key instead</button>
+            </div>
+          {:else}
+            <button class="btn btn-outline shrink-0" onclick={() => app.connectNexus()}>Connect</button>
+          {/if}
         {/if}
+      </div>
+    </section>
+
+    <!-- Step 3: Ask Hearth (recommended) -->
+    <section class="mt-8" aria-labelledby="w-ask">
+      <div class="mb-3 flex items-baseline gap-2.5">
+        <span class="grid h-5 w-5 place-items-center rounded-full bg-raised text-[11px] font-bold text-dim">3</span>
+        <h2 id="w-ask" class="font-display text-[16px] font-semibold">Set up Ask Hearth</h2>
+        <span class="text-[12px] text-ember">recommended</span>
+      </div>
+      <div class="flex items-center gap-4 rounded-[14px] border border-line bg-surface p-4">
+        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ember-lo text-ember"><Sparkles size={19} /></div>
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">Get help when something goes wrong</div>
+          <div class="text-[12.5px] text-dim">
+            An AI helper that looks at your mods, load order and warnings, then explains crashes and fixes in plain language. It never changes anything without your click.
+            Use Claude, OpenAI, Gemini or OpenRouter with your own key, or a free model that runs on this PC.
+          </div>
+        </div>
+        <button class="btn btn-outline shrink-0" onclick={openAskSettings}>Set up</button>
       </div>
     </section>
 

@@ -1,6 +1,7 @@
 <p align="center"><img src="docs/assets/logo.svg" alt="" width="76" height="76"></p>
 <h1 align="center">Hearth</h1>
 <p align="center">A fast, friendly Windows mod manager for Nexus Mods games.</p>
+<p align="center"><a href="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml/badge.svg"></a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a></p>
 
 ![Hearth’s Mods view showing a sample Skyrim setup with enabled mods and file conflicts](docs/assets/mods.png)
@@ -11,9 +12,11 @@
 - **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.
 - **Deploy with hardlinks.** Deploy quickly without duplicating mod files on the same drive. Hearth tracks what it puts in the game folder, backs up originals, and restores them when you purge.
 - **Catch problems before playing.** Health checks identify missing masters, script extenders, frameworks, and corrupted downloads, with a fix when Hearth can offer one.
-- **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, and arrange Baldur’s Gate 3 PAKs in its Public profile.
+- **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, arrange Baldur’s Gate 3 PAKs in its Public profile, and order Kingdom Come: Deliverance II mods (the last one wins).
 - **Mod Cyberpunk 2077.** Hearth places common archive, CET, redscript, RED4ext, ArchiveXL, TweakXL, and ASI files where the game expects them.
+- **Mod Kingdom Come: Deliverance II.** Hearth installs `Mods/<id>` folders, writes `mod_order.txt`, and warns when two mods change the same file inside a `.pak`.
 - **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
+- **Ask Hearth about mod problems.** Use Claude, OpenAI, OpenRouter, Google Gemini, Ollama, LM Studio, or a custom OpenAI-compatible server. Review and approve each proposed change in chat.
 
 ## Supported games
 
@@ -26,7 +29,7 @@
 | Skyrim Classic / Legendary Edition | Skyrim Special Edition |
 | Skyrim VR | Starfield |
 | Stardew Valley | The Sims 4 |
-| The Witcher 3: Wild Hunt | |
+| The Witcher 3: Wild Hunt | Kingdom Come: Deliverance II |
 
 ## Screenshots
 

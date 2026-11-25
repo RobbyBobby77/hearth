@@ -1,14 +1,14 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
-import { connectDesktop } from "./desktop.mjs";
+import { connectDesktop, sandboxDesktopEnv } from "./desktop.mjs";
+import { mockNexusUrl as mock } from "./ports.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const [fixture, shots, appExe] = process.argv.slice(2);
-const mock = "http://127.0.0.1:9444";
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -146,6 +146,26 @@ await settle(900);
 await waitIdle();
 check(read(path.join(data, "Wrapped.esp")) === null, "disabled mod's plugin removed from Data");
 
+// 7b. Disable all, then Restore: exactly the mods that were on come back, and
+// a mod the user had turned off stays off.
+const onBefore = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+const offBefore = await hearth(() => window.__hearth.mods.filter((m) => !m.enabled).map((m) => m.id));
+check(offBefore.length > 0, "a mod is deliberately off before Disable all");
+await hearth(() => window.__hearth.disableAllMods());
+await settle(900);
+await waitIdle();
+check(await hearth(() => window.__hearth.mods.every((m) => !m.enabled)), "Disable all turns every mod off");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === null, "Disable all removes mod files from the game folder");
+check((await hearth(() => window.__hearth.restorable)) === onBefore.length, "Restore offers exactly the mods that were on");
+await hearth(() => window.__hearth.restoreDisabledMods());
+await settle(900);
+await waitIdle();
+const onAfter = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+check(JSON.stringify(onAfter) === JSON.stringify(onBefore), "Restore turns back on exactly the same mods");
+check(await hearth((ids) => window.__hearth.mods.filter((m) => ids.includes(m.id)).every((m) => !m.enabled), offBefore), "a mod that was off before stays off");
+check((await hearth(() => window.__hearth.restorable)) === null, "nothing is left to restore");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === "better iron", "Restore redeploys the mods' files");
+
 // 8. Load order view.
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(800);
@@ -181,12 +201,7 @@ await hearth(() => (window.__hearth.healthOpen = false));
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
 for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
-    env: {
-      ...process.env,
-      HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-      LOCALAPPDATA: path.join(fixture, "localappdata"),
-      HEARTH_NEXUS_API_BASE: `${mock}/v1`,
-    },
+    env: sandboxDesktopEnv(fixture),
     timeout: 20000,
   });
   if (fileId === 51) {

@@ -6,8 +6,9 @@
 use crate::ctx::{AppCtx, Ctx, blocking, lock};
 use crate::error::{CmdError, CmdResult};
 use hearth_assistant::{
-    AssistantError, Client, DEFAULT_MODEL, MODELS, RunOutcome, StreamPiece, ToolFuture, ToolResult,
-    declined_result, known_model, plausible_api_key, redact_paths, run_turn, system_prompt,
+    AssistantError, Block, ChatClient, Client, Content, DEFAULT_MODEL, MODELS, Message, Preset, Provider, Role,
+    RunOutcome, StreamPiece, ToolFuture, ToolResult,
+    compatible_base, declined_result, plausible_api_key, redact_paths, run_turn, system_prompt,
     tool_label, tool_result_message,
 };
 use hearth_core::{ConflictWinner, GameFamily, GameStore, ModId};
@@ -19,8 +20,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};
 
-const KEY_USER: &str = "anthropic-api-key";
-const MODEL_KEY: &str = "assistant.model";
+const PROVIDER_KEY: &str = "assistant.provider";
+const SCOPE_KEY: &str = "assistant.scope";
 const FILE_CAP: usize = 200;
 const WALK_CAP: usize = 8_000;
 const NAME_CAP: usize = 12;
@@ -47,6 +48,8 @@ pub(crate) struct ModelOption {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AssistantStatus {
+    provider: Preset,
+    custom_base: String,
     has_key: bool,
     model: String,
     models: Vec<ModelOption>,
@@ -65,6 +68,10 @@ pub(crate) struct TranscriptItem {
     button: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<Preset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,19 +106,54 @@ struct ConfirmCard {
 struct Scope {
     profile: hearth_core::ProfileId,
     root: PathBuf,
+    #[serde(default)]
+    revision: Option<uuid::Uuid>,
 }
 
-impl From<&crate::ctx::ActiveGame> for Scope {
-    fn from(active: &crate::ctx::ActiveGame) -> Self {
-        Self { profile: active.profile, root: active.install.path.clone() }
+impl Scope {
+    fn capture(ctx: &AppCtx, active: &crate::ctx::ActiveGame) -> CmdResult<Self> {
+        let store = ctx.store();
+        let selected = store.get_setting::<hearth_core::GameId>("active_game")?;
+        let install = store.install(&active.def.id)?;
+        if selected.as_ref() != Some(&active.def.id) || !install.is_some_and(|install|
+            install.active_profile == Some(active.profile) && install.path == active.install.path)
+        {
+            return Err(CmdError::user("The active game or profile changed."));
+        }
+        Ok(Self {
+            profile: active.profile,
+            root: active.install.path.clone(),
+            revision: store.get_setting(SCOPE_KEY)?,
+        })
     }
+}
+
+pub(crate) fn expire_approvals(store: &hearth_core::store::Store) -> CmdResult<()> {
+    store.set_setting(SCOPE_KEY, &uuid::Uuid::new_v4())?;
+    Ok(())
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Selection {
+    provider: Preset,
+    revision: Option<uuid::Uuid>,
+    custom_base: String,
+}
+
+fn selection(ctx: &AppCtx) -> Selection {
+    ctx.store().get_setting(PROVIDER_KEY).ok().flatten().unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ChatFile {
     #[serde(default)]
-    messages: Vec<Value>,
+    revision: Option<uuid::Uuid>,
+    #[serde(default)]
+    pending_model: Option<String>,
+    #[serde(default)]
+    messages: Vec<Message>,
     #[serde(default)]
     transcript: Vec<TranscriptItem>,
     #[serde(default)]
@@ -140,62 +182,92 @@ struct Delta {
 }
 
 fn status_of(ctx: &AppCtx) -> AssistantStatus {
+    let selected = selection(ctx);
     AssistantStatus {
-        has_key: has_key(),
-        model: model_id(ctx),
-        models: MODELS
-            .iter()
-            .map(|model| ModelOption {
-                id: model.id.to_string(),
-                blurb: model.blurb.to_string(),
-            })
-            .collect(),
+        provider: selected.provider,
+        custom_base: selected.custom_base,
+        has_key: saved_key(selected.provider).is_some(),
+        model: model_id(ctx, selected.provider),
+        models: if selected.provider == Preset::Anthropic {
+            MODELS.iter().map(|model| ModelOption {
+                id: model.id.into(), blurb: model.blurb.into(),
+            }).collect()
+        } else {
+            Vec::new()
+        },
     }
 }
 
-fn has_key() -> bool {
-    keyring_entry()
-        .and_then(|entry| entry.get_password())
-        .is_ok_and(|key| !key.trim().is_empty())
+pub(crate) fn saved_keys() -> impl Iterator<Item = String> {
+    Preset::ALL.into_iter().filter_map(saved_key)
 }
 
-pub(crate) fn load_key() -> CmdResult<String> {
-    let key = keyring_entry()
-        .and_then(|entry| entry.get_password())
-        .map_err(|_| CmdError::user("Add your Anthropic API key in Settings to use Ask Hearth."))?;
-    if key.trim().is_empty() {
-        return Err(CmdError::user(
-            "Add your Anthropic API key in Settings to use Ask Hearth.",
-        ));
+fn saved_key(provider: Preset) -> Option<String> {
+    if provider.local() {
+        return None;
+    }
+    keyring_entry(provider).and_then(|entry| entry.get_password()).ok()
+        .filter(|key| !key.trim().is_empty())
+}
+
+fn keyring_entry(provider: Preset) -> Result<keyring::Entry, keyring::Error> {
+    keyring::Entry::new(&crate::nexus::credential_service(), &format!("{}-api-key", provider.id()))
+}
+
+fn model_setting(provider: Preset) -> String {
+    if provider == Preset::Anthropic {
+        "assistant.model".into()
+    } else {
+        format!("assistant.model.{}", provider.id())
+    }
+}
+
+fn model_id(ctx: &AppCtx, provider: Preset) -> String {
+    ctx.store().get_setting::<String>(&model_setting(provider)).ok().flatten().unwrap_or_else(|| {
+        if provider == Preset::Anthropic { DEFAULT_MODEL.into() } else { String::new() }
+    })
+}
+
+fn anthropic_client(key: &str) -> Result<Client, AssistantError> {
+    #[cfg(debug_assertions)]
+    if let Some(base) = mock_base("HEARTH_ANTHROPIC_API_BASE") {
+        return Client::with_base(key, &base);
+    }
+    Client::new(key)
+}
+
+#[cfg(debug_assertions)]
+fn mock_base(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|base| compatible_base(base).is_ok_and(|url|
+        matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))))
+}
+
+fn compatible_client(selected: &Selection, key: Option<&str>) -> Result<ChatClient, AssistantError> {
+    #[cfg(debug_assertions)]
+    if let Some(base) = mock_base("HEARTH_CHAT_COMPLETIONS_API_BASE") {
+        return ChatClient::new(selected.provider, &base, key);
+    }
+    let base = selected.provider.base().unwrap_or(&selected.custom_base);
+    ChatClient::new(selected.provider, base, key)
+}
+
+fn credential(provider: Preset) -> CmdResult<Option<String>> {
+    let key = saved_key(provider);
+    if key.is_none() && provider.requires_key() {
+        return Err(CmdError::user(format!("Add your {} API key in Settings to use Ask Hearth.",
+            if provider == Preset::Anthropic { "Anthropic" } else { provider.label() })));
     }
     Ok(key)
 }
 
-fn keyring_entry() -> Result<keyring::Entry, keyring::Error> {
-    keyring::Entry::new(&crate::nexus::credential_service(), KEY_USER)
-}
-
-fn model_id(ctx: &AppCtx) -> String {
-    ctx.store()
-        .get_setting::<String>(MODEL_KEY)
-        .ok()
-        .flatten()
-        .filter(|id| known_model(id).is_some())
-        .unwrap_or_else(|| DEFAULT_MODEL.to_string())
-}
-
-fn anthropic_client(key: String) -> Result<Client, AssistantError> {
-    #[cfg(debug_assertions)]
-    if let Ok(base) = std::env::var("HEARTH_ANTHROPIC_API_BASE")
-        && reqwest::Url::parse(base.trim()).is_ok_and(|url| {
-            matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
-                && matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty() && url.password().is_none()
-        })
-    {
-        return Client::with_base(key, base.trim());
-    }
-    Client::new(key)
+fn turn_client(selected: &Selection) -> CmdResult<Box<dyn Provider>> {
+    let key = credential(selected.provider)?;
+    let result: Result<Box<dyn Provider>, _> = if selected.provider == Preset::Anthropic {
+        anthropic_client(key.as_deref().unwrap_or_default()).map(|client| Box::new(client) as _)
+    } else {
+        compatible_client(selected, key.as_deref()).map(|client| Box::new(client) as _)
+    };
+    result.map_err(|error| CmdError::user(selected.provider.message(&error)))
 }
 
 fn chat_path(ctx: &AppCtx, game_id: &str) -> CmdResult<PathBuf> {
@@ -209,7 +281,7 @@ fn chat_path(ctx: &AppCtx, game_id: &str) -> CmdResult<PathBuf> {
         .join(format!("{game_id}.json")))
 }
 
-fn load_chat(path: &Path) -> ChatFile {
+fn load_chat(path: &Path, selected: &Selection) -> ChatFile {
     const MAX_CHAT_FILE: u64 = 32 * 1024 * 1024;
     let Ok(file) = std::fs::File::open(path) else { return ChatFile::default() };
     let mut bytes = Vec::new();
@@ -218,6 +290,9 @@ fn load_chat(path: &Path) -> ChatFile {
         return ChatFile::default();
     }
     let mut chat = serde_json::from_slice::<ChatFile>(&bytes).unwrap_or_default();
+    if chat.revision != selected.revision {
+        return ChatFile::default();
+    }
     if chat.pending_scope.is_none() {
         expire_pending(&mut chat);
     } else if chat.pending.as_ref().is_some_and(|slots| slots.iter().all(|slot| slot.result.is_some()))
@@ -262,6 +337,7 @@ fn expire_pending(chat: &mut ChatFile) {
         chat.transcript.push(plain("notice", "The earlier confirmation expired. Ask again to review the action."));
     }
     chat.pending_scope = None;
+    chat.pending_model = None;
 }
 
 fn chat_view(chat: &ChatFile) -> ChatView {
@@ -282,6 +358,8 @@ fn plain(kind: &str, text: impl Into<String>) -> TranscriptItem {
         tool_use_id: None,
         button: None,
         decision: None,
+        provider: None,
+        model: None,
     }
 }
 
@@ -347,34 +425,93 @@ pub fn assistant_status(ctx: State<'_, Ctx>) -> AssistantStatus {
     status_of(ctx.inner())
 }
 
-/// Saves a key from the clipboard, or from the field when the clipboard isn't a key.
-/// The clipboard is read only because the user clicked Paste & save.
+#[tauri::command]
+pub fn assistant_set_provider(
+    ctx: State<'_, Ctx>,
+    gate: State<'_, AssistantGate>,
+    provider: Preset,
+    custom_base: Option<String>,
+) -> CmdResult<AssistantStatus> {
+    let _guard = try_lock(&gate)?;
+    let mut selected = selection(&ctx);
+    let mut changed = provider != selected.provider;
+    if provider == Preset::Custom && let Some(base) = custom_base {
+        let base = compatible_base(&base)
+            .map_err(|error| CmdError::user(provider.message(&error)))?;
+        let base = base.as_str().trim_end_matches('/');
+        if base != selected.custom_base {
+            // A credential given to one server must never be forwarded to another.
+            remove_key(provider)?;
+            selected.custom_base = base.to_owned();
+            changed = true;
+        }
+    }
+    if changed {
+        selected.provider = provider;
+        selected.revision = Some(uuid::Uuid::new_v4());
+        ctx.store().set_setting(PROVIDER_KEY, &selected)?;
+    }
+    Ok(status_of(&ctx))
+}
+
+/// The clipboard is read only when the user clicks Paste & save.
 #[tauri::command]
 pub fn assistant_save_key(
     ctx: State<'_, Ctx>,
+    gate: State<'_, AssistantGate>,
     typed: Option<String>,
+    provider: Option<Preset>,
 ) -> CmdResult<AssistantStatus> {
+    let _guard = try_lock(&gate)?;
+    let selected = selection(&ctx);
+    let provider = checked_provider(&selected, provider)?;
+    if provider.local() || (provider == Preset::Custom && selected.custom_base.is_empty()) {
+        return Err(CmdError::user("Choose a provider that accepts an API key and save its endpoint first."));
+    }
     let typed = typed.unwrap_or_default();
     let typed = typed.trim();
-    let clip = clipboard_text();
-    let key = if clip.as_deref().is_some_and(plausible_api_key) {
-        clip.unwrap_or_default()
-    } else if plausible_api_key(typed) {
-        typed.to_string()
-    } else if clip.is_none() && typed.is_empty() {
-        return Err(CmdError::user("The clipboard is empty."));
-    } else {
-        return Err(CmdError::user(
-            "That doesn't look like an Anthropic API key.",
-        ));
+    let plausible = |key: &str| {
+        if provider == Preset::Anthropic {
+            plausible_api_key(key)
+        } else {
+            let prefix = match provider {
+                Preset::OpenAi => "sk-",
+                Preset::OpenRouter => "sk-or-",
+                Preset::Gemini => "AIza",
+                _ => "",
+            };
+            key.starts_with(prefix)
+                && !(provider == Preset::OpenAi && (key.starts_with("sk-ant-") || key.starts_with("sk-or-")))
+                && key.len() >= if prefix.is_empty() { 8 } else { 20 }
+                && key.len() <= 1024 && key.bytes().all(|byte| byte.is_ascii_graphic())
+                && !key.contains("://")
+        }
     };
-    let entry =
-        keyring_entry().map_err(|_| CmdError::user("Couldn't open Windows Credential Manager."))?;
-    entry
-        .set_password(&key)
+    let key = if !typed.is_empty() {
+        typed.to_owned()
+    } else {
+        clipboard_text().ok_or_else(|| CmdError::user("The clipboard is empty."))?
+    };
+    if !plausible(&key) {
+        let label = if provider == Preset::Anthropic { "Anthropic" } else { provider.label() };
+        let message = if provider == Preset::Anthropic {
+            "That doesn't look like an Anthropic API key.".into()
+        } else {
+            format!("That doesn't look like an API key for {label}.")
+        };
+        return Err(CmdError::user(message));
+    }
+    keyring_entry(provider)
+        .and_then(|entry| entry.set_password(&key))
         .map_err(|_| CmdError::user("Couldn't save the key securely."))?;
-    tracing::debug!("saved anthropic api key");
-    Ok(status_of(ctx.inner()))
+    Ok(status_of(&ctx))
+}
+
+fn checked_provider(selected: &Selection, provider: Option<Preset>) -> CmdResult<Preset> {
+    if provider.is_some_and(|provider| provider != selected.provider) {
+        return Err(CmdError::user("The Ask Hearth provider changed."));
+    }
+    Ok(selected.provider)
 }
 
 fn clipboard_text() -> Option<String> {
@@ -385,21 +522,68 @@ fn clipboard_text() -> Option<String> {
     if text.is_empty() { None } else { Some(text) }
 }
 
-#[tauri::command]
-pub fn assistant_remove_key(ctx: State<'_, Ctx>) -> CmdResult<AssistantStatus> {
-    if let Ok(entry) = keyring_entry() {
-        let _ = entry.delete_credential();
+fn remove_key(provider: Preset) -> CmdResult<()> {
+    if provider.local() {
+        return Ok(());
     }
-    tracing::debug!("removed anthropic api key");
-    Ok(status_of(ctx.inner()))
+    match keyring_entry(provider).and_then(|entry| entry.delete_credential()) {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err(CmdError::user("Couldn't remove the key from Windows Credential Manager.")),
+    }
 }
 
 #[tauri::command]
-pub fn assistant_set_model(ctx: State<'_, Ctx>, model: String) -> CmdResult<AssistantStatus> {
-    let id =
-        known_model(model.trim()).ok_or_else(|| CmdError::user("That model isn't available."))?;
-    ctx.store().set_setting(MODEL_KEY, &id.to_string())?;
-    Ok(status_of(ctx.inner()))
+pub fn assistant_remove_key(
+    ctx: State<'_, Ctx>,
+    gate: State<'_, AssistantGate>,
+    provider: Option<Preset>,
+) -> CmdResult<AssistantStatus> {
+    let _guard = try_lock(&gate)?;
+    remove_key(checked_provider(&selection(&ctx), provider)?)?;
+    Ok(status_of(&ctx))
+}
+
+#[tauri::command]
+pub fn assistant_set_model(
+    ctx: State<'_, Ctx>,
+    gate: State<'_, AssistantGate>,
+    model: String,
+    provider: Option<Preset>,
+) -> CmdResult<AssistantStatus> {
+    let _guard = try_lock(&gate)?;
+    let provider = checked_provider(&selection(&ctx), provider)?;
+    let id = model.trim();
+    if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+        return Err(CmdError::user("Enter a valid model ID."));
+    }
+    ctx.store().set_setting(&model_setting(provider), &id.to_owned())?;
+    Ok(status_of(&ctx))
+}
+
+#[tauri::command]
+pub async fn assistant_models(
+    ctx: State<'_, Ctx>, gate: State<'_, AssistantGate>, provider: Preset,
+) -> CmdResult<Vec<ModelOption>> {
+    let _guard = try_lock(&gate)?;
+    let selected = selection(&ctx);
+    checked_provider(&selected, Some(provider))?;
+    let key = credential(provider)?;
+    let result = if provider == Preset::Anthropic {
+        match anthropic_client(key.as_deref().unwrap_or_default()) {
+            Ok(client) => client.models().await,
+            Err(error) => Err(error),
+        }
+    } else {
+        match compatible_client(&selected, key.as_deref()) {
+            Ok(client) => client.models().await,
+            Err(error) => Err(error),
+        }
+    };
+    let ids = result.map_err(|error| CmdError::user(provider.message(&error)))?;
+    Ok(ids.into_iter().map(|id| {
+        let blurb = MODELS.iter().find(|model| model.id == id).map_or("", |model| model.blurb);
+        ModelOption { id, blurb: blurb.into() }
+    }).collect())
 }
 
 #[tauri::command]
@@ -416,7 +600,7 @@ pub fn assistant_load(ctx: State<'_, Ctx>) -> ChatView {
             pending: false,
         };
     };
-    chat_view(&load_chat(&path))
+    chat_view(&load_chat(&path, &selection(&ctx)))
 }
 
 #[tauri::command]
@@ -449,12 +633,18 @@ pub async fn assistant_send(
     tokio::pin!(stop);
     stop.as_mut().enable();
     let ctx = ctx.inner().clone();
-    let key = load_key()?;
-    let client = anthropic_client(key.clone()).map_err(|error| CmdError::user(error.user_message()))?;
+    let selected = selection(&ctx);
+    let model = model_id(&ctx, selected.provider);
+    if model.is_empty() {
+        return Err(CmdError::user("Choose an Ask Hearth model first."));
+    }
+    let client = turn_client(&selected)?;
     let active = ctx.active()?;
     let path = chat_path(&ctx, active.def.id.as_str())?;
-    let mut chat = load_chat(&path);
-    if chat.pending_scope.as_ref().is_some_and(|scope| scope != &Scope::from(&active)) {
+    let mut chat = load_chat(&path, &selected);
+    chat.revision = selected.revision;
+    let scope = Scope::capture(&ctx, &active)?;
+    if chat.pending_scope.as_ref().is_some_and(|pending| pending != &scope) {
         expire_pending(&mut chat);
     }
     if chat
@@ -470,8 +660,7 @@ pub async fn assistant_send(
     if text.is_empty() {
         return Err(CmdError::user("Type a question first."));
     }
-    let mut identity = crate::redact::Identity::with_credentials();
-    identity.secrets.push(key);
+    let identity = crate::redact::Identity::with_credentials();
     let text = shorten(&crate::redact::redact(text, &identity), 8_000);
     let api_text = if chat.context_sent {
         text.clone()
@@ -480,14 +669,12 @@ pub async fn assistant_send(
         format!("{}\n\n{text}", crate::redact::redact(&context_note(&ctx, &active), &identity))
     };
     chat.messages
-        .push(json!({ "role": "user", "content": api_text }));
+        .push(Message::user(api_text));
     chat.transcript.push(plain("user", text));
     chat.tool_rounds = 0;
     chat.pending = None;
-    let model = model_id(&ctx);
-    let system = system_prompt(&active.def.name);
     let start = chat.messages.len();
-    let completed = finish_turn(&ctx, &active, &client, &model, &system, &mut chat, stop).await;
+    let completed = finish_turn(&ctx, &active, client.as_ref(), (selected.provider, &model), &mut chat, scope, stop).await;
     if !completed && chat.messages.len() == start {
         chat.messages.pop();
         chat.context_sent = !chat.messages.is_empty();
@@ -510,8 +697,10 @@ pub async fn assistant_decide(
     let ctx = ctx.inner().clone();
     let active = ctx.active()?;
     let path = chat_path(&ctx, active.def.id.as_str())?;
-    let mut chat = load_chat(&path);
-    if chat.pending_scope.as_ref() != Some(&Scope::from(&active)) {
+    let selected = selection(&ctx);
+    let mut chat = load_chat(&path, &selected);
+    let scope = Scope::capture(&ctx, &active)?;
+    if chat.pending_scope.as_ref() != Some(&scope) {
         expire_pending(&mut chat);
         save_chat(&path, &chat)?;
         return Ok(chat_view(&chat));
@@ -537,7 +726,12 @@ pub async fn assistant_decide(
         chat.pending = Some(slots.clone());
         save_chat(&path, &chat)?;
         chat.pending = None;
-        let outcome = dispatch(&ctx, &active, &name, input, Some(&card)).await;
+        let outcome = if Scope::capture(&ctx, &active).is_ok_and(|current| current == scope) {
+            dispatch(&ctx, &active, &name, input, Some(&card)).await
+        } else {
+            set_decision(&mut chat.transcript, &tool_use_id, "declined");
+            Err("The earlier confirmation expired. Ask again to review the action.".into())
+        };
         slots[index].result = Some(match outcome {
             Ok(value) => SavedResult {
                 content: shorten(&value.to_string(), 24_000),
@@ -563,25 +757,16 @@ pub async fn assistant_decide(
     chat.pending_scope = None;
     chat.messages.push(tool_result_message(&saved_results(&slots)));
     save_chat(&path, &chat)?;
-    let key = match load_key() {
-        Ok(key) => key,
+    let client = match turn_client(&selected) {
+        Ok(client) => client,
         Err(error) => {
             chat.transcript.push(plain("notice", error.to_string()));
             save_chat(&path, &chat)?;
             return Ok(chat_view(&chat));
         }
     };
-    let client = match anthropic_client(key) {
-        Ok(client) => client,
-        Err(error) => {
-            chat.transcript.push(plain("notice", error.user_message()));
-            save_chat(&path, &chat)?;
-            return Ok(chat_view(&chat));
-        }
-    };
-    let model = model_id(&ctx);
-    let system = system_prompt(&active.def.name);
-    finish_turn(&ctx, &active, &client, &model, &system, &mut chat, stop).await;
+    let model = chat.pending_model.take().unwrap_or_else(|| model_id(&ctx, selected.provider));
+    finish_turn(&ctx, &active, client.as_ref(), (selected.provider, &model), &mut chat, scope, stop).await;
     save_chat(&path, &chat)?;
     Ok(chat_view(&chat))
 }
@@ -589,12 +774,14 @@ pub async fn assistant_decide(
 async fn finish_turn(
     ctx: &Ctx,
     active: &crate::ctx::ActiveGame,
-    client: &Client,
-    model: &str,
-    system: &str,
+    client: &dyn Provider,
+    source: (Preset, &str),
     chat: &mut ChatFile,
+    scope: Scope,
     stop: impl Future<Output = ()>,
 ) -> bool {
+    let (provider, model) = source;
+    let system = system_prompt(&active.def.name);
     let start = chat.messages.len();
     let emit_ctx = ctx.clone();
     let mut on_event = move |piece: StreamPiece| {
@@ -634,15 +821,15 @@ async fn finish_turn(
     let outcome = tokio::select! {
         biased;
         () = stop => {
-            absorb(chat, start, &[]);
+            absorb(chat, start, &[], source);
             chat.transcript.push(plain("notice", "Stopped the response."));
             return false;
         }
-        result = run_turn(client, model, system, &mut chat.messages, &mut chat.tool_rounds, &host, &mut on_event) => result,
+        result = run_turn(client, model, &system, &mut chat.messages, &mut chat.tool_rounds, &host, &mut on_event) => result,
     };
     match outcome {
         Ok(RunOutcome::Finished { notice, .. }) => {
-            absorb(chat, start, &[]);
+            absorb(chat, start, &[], source);
             if let Some(notice) = notice {
                 chat.transcript.push(plain("notice", notice));
             }
@@ -671,9 +858,10 @@ async fn finish_turn(
                     result,
                 });
             }
-            absorb(chat, start, &saved);
+            absorb(chat, start, &saved, source);
             if saved.iter().any(|slot| slot.result.is_none()) {
-                chat.pending_scope = Some(Scope::from(active));
+                chat.pending_scope = Some(scope);
+                chat.pending_model = Some(model.to_owned());
                 chat.pending = Some(saved);
             } else {
                 chat.messages.push(tool_result_message(&saved_results(&saved)));
@@ -681,9 +869,9 @@ async fn finish_turn(
             }
         }
         Err(error) => {
-            tracing::warn!(error = %error, "assistant request failed");
-            absorb(chat, start, &[]);
-            chat.transcript.push(plain("notice", error.user_message()));
+            tracing::warn!(provider = provider.id(), "assistant request failed");
+            absorb(chat, start, &[], source);
+            chat.transcript.push(plain("notice", provider.message(&error)));
             chat.pending = None;
             return false;
         }
@@ -691,48 +879,35 @@ async fn finish_turn(
     true
 }
 
-fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot]) {
+fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot], (provider, model): (Preset, &str)) {
     let waiting: HashMap<_, _> = pending.iter()
         .filter(|slot| slot.result.is_none()).filter_map(|slot| {
             Some((slot.tool_use_id.as_str(), (slot.decision_id.as_ref()?, slot.card.as_ref()?)))
         }).collect();
     let mut extra = Vec::new();
     for message in chat.messages.iter().skip(start) {
-        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        if message.role != Role::Assistant {
             continue;
         }
-        let Some(content) = message.get("content").and_then(Value::as_array) else {
+        let Content::Blocks(content) = &message.content else {
             continue;
         };
         for block in content {
-            match block.get("type").and_then(Value::as_str).unwrap_or("") {
-                "text" => {
-                    let text = block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if !text.is_empty() {
-                        extra.push(plain("text", text));
-                    }
+            match block {
+                Block::Text { text, .. } if !text.trim().is_empty() => {
+                    extra.push(TranscriptItem {
+                        provider: Some(provider), model: Some(model.to_owned()),
+                        ..plain("text", text.trim())
+                    });
                 }
-                "thinking" => {
-                    let text = block
-                        .get("thinking")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim();
-                    if !text.is_empty() {
-                        extra.push(plain("thinking", text));
-                    }
+                Block::Thinking { thinking, .. } if !thinking.trim().is_empty() => {
+                    extra.push(plain("thinking", thinking.trim()));
                 }
-                "tool_use" => {
-                    let id = block.get("id").and_then(Value::as_str).unwrap_or("");
-                    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                Block::ToolUse { id, name, .. } => {
                     if name.is_empty() {
                         continue;
                     }
-                    if let Some((decision_id, card)) = waiting.get(id) {
+                    if let Some((decision_id, card)) = waiting.get(id.as_str()) {
                         extra.push(TranscriptItem {
                             kind: "confirm".into(),
                             text: card.title.clone(),
@@ -740,6 +915,8 @@ fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot]) {
                             tool_use_id: Some((*decision_id).clone()),
                             button: Some(card.button.clone()),
                             decision: Some("pending".into()),
+                            provider: None,
+                            model: None,
                         });
                     } else {
                         extra.push(TranscriptItem {
@@ -749,6 +926,8 @@ fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot]) {
                             tool_use_id: Some(id.to_string()),
                             button: None,
                             decision: None,
+                            provider: None,
+                            model: None,
                         });
                     }
                 }
@@ -872,6 +1051,7 @@ fn family_note(family: GameFamily) -> &'static str {
         GameFamily::BaldursGate3 => "Baldur's Gate 3 pak load order",
         GameFamily::RedEngine => "Cyberpunk archive load order",
         GameFamily::Sims4 => "packages and scripts, no plugin list",
+        GameFamily::KingdomCome => "Kingdom Come mod order (mod_order.txt, last line wins)",
         GameFamily::Generic => "a mod folder, no plugin list",
     }
 }

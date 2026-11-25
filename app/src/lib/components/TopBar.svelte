@@ -47,8 +47,8 @@
   let navElement = $state<HTMLElement>();
   let navFocus = $state<View | null>(null);
 
-  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3, archives for Cyberpunk).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine"];
+  // Games whose load order Hearth manages (plugins for Bethesda and Oblivion Remastered, mods for BG3, archives for Cyberpunk, mod ids for Kingdom Come).
+  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
     { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },
@@ -165,10 +165,13 @@
   </div>
 
   {#if setup}
-    {#if app.view === "browse"}
-      <!-- Connecting Nexus before any game is set up: a way back. -->
+    {#if app.view === "browse" || app.view === "settings"}
+      <!-- Connecting Nexus or setting up Ask Hearth before any game is set up: a way back. -->
       <div class="flex items-center">
-        <button class="btn btn-ghost h-8" onclick={() => app.cancelNexusGuide()}><ArrowLeft size={15} /> Back to setup</button>
+        <button
+          class="btn btn-ghost h-8"
+          onclick={() => (app.view === "browse" ? app.cancelNexusGuide() : (app.view = "mods"))}
+        ><ArrowLeft size={15} /> Back to setup</button>
       </div>
     {/if}
   {:else}
@@ -360,6 +363,10 @@
         <Sparkles size={16} />
       </button>
 
+      {#if !app.state?.nexus && app.state?.nexusOauth}
+        <button class="btn btn-primary h-8 px-3 text-[12.5px]" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
+        <button class="btn btn-outline h-8 px-3 text-[12.5px]" onclick={() => app.connectNexus()}>Use an API key instead</button>
+      {:else}
       <button
         class="ml-1 grid h-8 w-8 place-items-center rounded-full transition-colors hover:bg-hover"
         onclick={() => (app.state?.nexus ? (app.view = "settings") : app.connectNexus())}
@@ -374,6 +381,7 @@
           <span class="grid h-7 w-7 place-items-center rounded-full border border-dashed border-mute/60 text-mute"><UserRound size={14} /></span>
         {/if}
       </button>
+      {/if}
 
       <button
         class="grid h-8 w-8 place-items-center rounded-lg transition-colors {app.view === 'settings' ? 'bg-hover text-ember' : 'text-dim hover:bg-hover hover:text-fg'}"

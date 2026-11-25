@@ -1,7 +1,7 @@
 //! Data sent to the UI. Mirrors `app/src/lib/api.ts` exactly (camelCase JSON);
 //! change both together.
 
-use hearth_core::{DeployTarget, GameFamily, GameStore};
+use hearth_core::{DeployTarget, GameFamily, GameStore, GameSupport};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -29,6 +29,7 @@ pub struct GameView {
     pub name: String,
     pub nexus_domain: String,
     pub family: GameFamily,
+    pub support: GameSupport,
     pub managed: bool,
     pub path: Option<String>,
     pub store: Option<GameStore>,
@@ -109,6 +110,8 @@ pub struct AppStateView {
     pub games: Vec<GameView>,
     pub active_game: Option<String>,
     pub nexus: Option<NexusUserView>,
+    /// True when this build has a Nexus OAuth client id. The API-key flow is unchanged when false.
+    pub nexus_oauth: bool,
     pub nxm_registered: bool,
 }
 
@@ -327,9 +330,17 @@ pub struct FomodView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum InstallOutcome {
-    Installed { r#mod: ModView },
-    Fomod { fomod: FomodView },
-    NeedsRoot { session: String, name: String, tree: Vec<String> },
+    Installed {
+        r#mod: ModView,
+    },
+    Fomod {
+        fomod: FomodView,
+    },
+    NeedsRoot {
+        session: String,
+        name: String,
+        tree: Vec<String>,
+    },
 }
 
 // ---- Collections -------------------------------------------------------

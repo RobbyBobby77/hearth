@@ -764,6 +764,52 @@ fn modlist(temp: &Path, text: &str) -> GeneratedFile {
 }
 
 #[test]
+fn kingdom_come_order_file_purge_restores_the_players_bytes() {
+    let f = Fixture::new();
+    let dest = f.root.join("Mods").join("mod_order.txt");
+    let original = b"workshop_example\r\n# this is a note\r\nloose";
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(&dest, original).unwrap();
+    let generated = |text: &str| {
+        let source = f.temp.path().join("generated").join("mod_order.txt");
+        if source.exists() {
+            fs::remove_file(&source).unwrap();
+        }
+        write(&source, text);
+        GeneratedFile {
+            rel_path: PathBuf::from("Mods/mod_order.txt"),
+            target: DeployTarget::GameRoot,
+            source,
+        }
+    };
+    let input = |text: &str| DeployInput {
+        game_root: f.root.clone(),
+        mod_dir: PathBuf::new(),
+        mods: vec![],
+        generated: vec![generated(text)],
+    };
+    let first = plan(&input("workshop_example\nloose\ntourist_mod")).unwrap();
+    let manifest = f.deploy(&first, None);
+    assert_eq!(fs::read(&dest).unwrap(), b"workshop_example\nloose\ntourist_mod");
+    let second = plan(&input("workshop_example\ntourist_mod\nloose")).unwrap();
+    let manifest = f.deploy(&second, Some(&manifest));
+    assert_eq!(fs::read(&dest).unwrap(), b"workshop_example\ntourist_mod\nloose");
+    let report = f.purge(&manifest);
+    assert_eq!(fs::read(&dest).unwrap(), original);
+    assert!(report.restored.iter().any(|path| path.ends_with("mod_order.txt")));
+
+    let again = plan(&input("workshop_example\nloose")).unwrap();
+    let manifest = f.deploy(&again, None);
+    write(&dest, "edited by the player");
+    let kept = plan(&input("should not replace the edit")).unwrap();
+    let manifest = f.deploy(&kept, Some(&manifest));
+    assert_eq!(read(&dest), "edited by the player");
+    let report = f.purge(&manifest);
+    assert_eq!(read(&dest), "edited by the player");
+    assert!(report.preserved.iter().any(|path| path.ends_with("mod_order.txt")));
+}
+
+#[test]
 fn generated_modlist_round_trip_owns_removes_and_preserves() {
     let f = Fixture::new();
     let rel = PathBuf::from("archive").join("pc").join("mod").join("modlist.txt");

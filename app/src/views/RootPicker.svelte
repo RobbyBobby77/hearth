@@ -42,6 +42,8 @@
           Pick the folder containing the mods and dlc folders, or a mod’s content folder.
         {:else if app.game?.family === "sims4"}
           Pick the folder containing the .package or .ts4script files you want in The Sims 4 Mods folder.
+        {:else if app.game?.family === "kingdom_come"}
+          Pick the folder that contains mod.manifest, or the Data folder that contains the .pak files. A user.cfg at the archive root installs into the game folder.
         {:else}
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's mod folder.
         {/if}
