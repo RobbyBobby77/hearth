@@ -42,8 +42,10 @@ pub(super) fn game(id: &str) -> GameDef {
         } else {
             GameFamily::Bethesda
         },
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds::default(),
         executable: executable.into(),
+        required_files: vec![],
         mod_dir: if id == "stardewvalley" {
             "Mods".into()
         } else {

@@ -34,6 +34,7 @@ export interface GameView {
   name: string;
   nexusDomain: string;
   family: GameFamily;
+  support: "full" | "basic";
   managed: boolean;
   path: string | null;
   store: GameStore | null;

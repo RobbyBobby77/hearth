@@ -71,7 +71,7 @@ const FOLDER_OVERRIDES: &[FolderOverride] = &[
 ];
 
 pub fn builtin_games() -> Vec<GameDef> {
-    vec![
+    let mut games = vec![
         skyrim_se(),
         fallout_4(),
         skyrim_vr(),
@@ -89,7 +89,9 @@ pub fn builtin_games() -> Vec<GameDef> {
         sims_4(),
         cyberpunk_2077(),
         kingdom_come_2(),
-    ]
+    ];
+    games.extend(crate::imported::games());
+    games
 }
 
 pub fn find_game(id: &GameId) -> Option<GameDef> {
@@ -155,8 +157,10 @@ fn game(built: Built<'_>) -> GameDef {
         name: built.name.to_string(),
         nexus_domain: built.domain.to_string(),
         family: GameFamily::Bethesda,
+        support: hearth_core::GameSupport::Full,
         store_ids: built.stores,
         executable: built.executable.to_string(),
+        required_files: vec![],
         mod_dir: "Data".to_string(),
         script_extender: Some(built.script_extender.to_string()),
         local_app_data_dir: Some(built.local_app_data.to_string()),
@@ -305,12 +309,14 @@ fn oblivion_remastered() -> GameDef {
         name: "The Elder Scrolls IV: Oblivion Remastered".into(),
         nexus_domain: "oblivionremastered".into(),
         family: GameFamily::OblivionRemastered,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![2_623_190],
             xbox: vec!["BethesdaSoftworks.ProjectAltar".into()],
             ..StoreIds::default()
         },
         executable: "OblivionRemastered.exe".into(),
+        required_files: vec![],
         mod_dir: obr::DATA.into(),
         script_extender: Some(obr::OBSE_LOADER.into()),
         local_app_data_dir: None,
@@ -381,12 +387,14 @@ fn baldurs_gate_3() -> GameDef {
         name: "Baldur's Gate 3".into(),
         nexus_domain: "baldursgate3".into(),
         family: GameFamily::BaldursGate3,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_086_940],
             gog: vec!["1456460669".into()],
             ..StoreIds::default()
         },
         executable: "bin/bg3_dx11.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
         script_extender: None,
         local_app_data_dir: Some("Larian Studios/Baldur's Gate 3".into()),
@@ -401,6 +409,7 @@ fn stardew_valley() -> GameDef {
         name: "Stardew Valley".into(),
         nexus_domain: "stardewvalley".into(),
         family: GameFamily::Generic,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![413_150],
             gog: vec!["1453375253".into()],
@@ -408,6 +417,7 @@ fn stardew_valley() -> GameDef {
             ..StoreIds::default()
         },
         executable: "Stardew Valley.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
         script_extender: Some("StardewModdingAPI.exe".into()),
         local_app_data_dir: None,
@@ -422,6 +432,7 @@ fn witcher_3() -> GameDef {
         name: "The Witcher 3: Wild Hunt".into(),
         nexus_domain: "witcher3".into(),
         family: GameFamily::Generic,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![292_030, 499_450],
             gog: vec![
@@ -433,6 +444,7 @@ fn witcher_3() -> GameDef {
             ..StoreIds::default()
         },
         executable: "bin/x64/witcher3.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
         script_extender: None,
         local_app_data_dir: None,
@@ -448,12 +460,14 @@ fn sims_4() -> GameDef {
         name: "The Sims 4".into(),
         nexus_domain: "thesims4".into(),
         family: GameFamily::Sims4,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_222_670],
             epic: vec!["2a14cf8a83b149919a2399504e5686a6".into()],
             ..StoreIds::default()
         },
         executable: "Game/Bin/TS4_x64.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
         script_extender: None,
         local_app_data_dir: None,
@@ -475,6 +489,7 @@ fn kingdom_come_2() -> GameDef {
         name: "Kingdom Come: Deliverance II".into(),
         nexus_domain: "kingdomcomedeliverance2".into(),
         family: GameFamily::KingdomCome,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_771_300],
             gog: vec!["1248083010".into()],
@@ -482,6 +497,7 @@ fn kingdom_come_2() -> GameDef {
             xbox: vec!["DeepSilver.77536C3FE941".into()],
         },
         executable: "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
         script_extender: None,
         local_app_data_dir: None,
@@ -497,6 +513,7 @@ fn cyberpunk_2077() -> GameDef {
         name: "Cyberpunk 2077".into(),
         nexus_domain: "cyberpunk2077".into(),
         family: GameFamily::RedEngine,
+        support: hearth_core::GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_091_500],
             gog: vec!["1423049311".into()],
@@ -504,6 +521,7 @@ fn cyberpunk_2077() -> GameDef {
             ..StoreIds::default()
         },
         executable: "bin/x64/Cyberpunk2077.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
         script_extender: None,
         local_app_data_dir: None,

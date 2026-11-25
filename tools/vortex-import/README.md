@@ -18,3 +18,15 @@ executable, known detection files and standard deployment. Custom loaders,
 installers, mod types, load order and dynamic paths need game-specific work.
 Medium confidence includes extensions whose setup, registry lookups, launchers,
 tools or unresolved facts need review.
+
+## Regenerate the Basic game definitions
+
+```sh
+node tools/vortex-import/generate.mjs <Vortex-checkout>
+```
+
+The generator checks the extracted domains against the committed
+`nexus-domains.json` fixture and uses the checkout's commit for source links.
+To refresh the fixture, download [Nexus Mods' public games.json](https://data.nexusmods.com/file/nexus-data/games.json)
+once and pass its local filename as the second argument. The fixture stores
+only the domains relevant to the scan. Generation and tests work offline.

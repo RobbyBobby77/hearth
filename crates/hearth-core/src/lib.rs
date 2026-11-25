@@ -17,7 +17,7 @@ pub mod stardew;
 pub mod store;
 
 pub use error::{Error, Result};
-pub use game::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+pub use game::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use model::{
     ConflictWinner, DeployTarget, ModId, ModRecord, ModSource, NexusRef, Profile, ProfileId,
     ProfileMod,

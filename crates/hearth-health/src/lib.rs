@@ -15,7 +15,7 @@ use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hearth_core::{DeployTarget, GameDef, GameFamily, GameStore, ModId};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameStore, GameSupport, ModId};
 use serde::Serialize;
 use unicase::UniCase;
 
@@ -156,6 +156,9 @@ fn sorted_issues(mut issues: Vec<Issue>) -> Vec<Issue> {
 
 /// Check the contents of one newly installed mod before it is deployed.
 pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
+    if input.game.support == GameSupport::Basic {
+        return Vec::new();
+    }
     let mut issues = Vec::new();
 
     if let (Some(actual), Some(expected)) = (input.archive_md5, input.expected_md5)
@@ -408,6 +411,9 @@ fn missing_master_issue(plugin: &str, missing: &[&str], severity: Severity) -> I
 
 /// Check active plugins and the script extender after deployment.
 pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
+    if input.game.support == GameSupport::Basic {
+        return Vec::new();
+    }
     if input.game.id.as_str() == "witcher3" {
         return witcher::check_setup(input.game_root);
     }

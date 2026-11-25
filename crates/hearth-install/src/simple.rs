@@ -1,5 +1,5 @@
 use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, oblivion_remastered, paths, red_engine};
-use hearth_core::{DeployTarget, GameDef, GameFamily};
+use hearth_core::{DeployTarget, GameDef, GameFamily, GameSupport};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -196,6 +196,23 @@ fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> 
     }
     let mut files = paths::files(root)?;
     let mut target = DeployTarget::ModDir;
+    if game.support == GameSupport::Basic && !game.mod_dir.is_empty() && game.mod_dir != "." {
+        let prefix = format!("{}/", game.mod_dir.to_ascii_lowercase());
+        // Some archives include the deploy folder itself, such as GameData/.
+        // Strip it when it contains the whole payload, preserving mod subfolders.
+        if files.iter().any(|file| file.dst.to_ascii_lowercase().starts_with(&prefix))
+            && files.iter().all(|file| {
+                file.dst.to_ascii_lowercase().starts_with(&prefix)
+                    || !file.dst.contains('/') && documentation(&file.dst)
+            })
+        {
+            for file in &mut files {
+                if file.dst.to_ascii_lowercase().starts_with(&prefix) {
+                    file.dst.drain(..prefix.len());
+                }
+            }
+        }
+    }
     if game.family == GameFamily::RedEngine {
         files.retain(|file| !red_engine::is_top_level_extra(&file.dst));
     }

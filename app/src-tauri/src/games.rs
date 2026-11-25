@@ -48,6 +48,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             name: def.name.clone(),
             nexus_domain: def.nexus_domain.clone(),
             family: def.family,
+            support: def.support,
             managed: install.is_some(),
             path: install.map(|i| i.path.display().to_string()),
             store: install.map(|i| i.store),

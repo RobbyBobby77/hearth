@@ -51,6 +51,14 @@ impl GameFamily {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameSupport {
+    #[default]
+    Full,
+    Basic,
+}
+
 /// Where a game install was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,9 +88,14 @@ pub struct GameDef {
     /// Nexus Mods domain slug, e.g. `"skyrimspecialedition"`.
     pub nexus_domain: String,
     pub family: GameFamily,
+    #[serde(default)]
+    pub support: GameSupport,
     pub store_ids: StoreIds,
     /// Executable relative to the install root, used to verify a candidate path.
     pub executable: String,
+    /// Additional install-relative files or directories that must exist.
+    #[serde(default)]
+    pub required_files: Vec<String>,
     /// Directory mods deploy into, relative to the install root (`"Data"` for
     /// Bethesda games, `""` for the root itself).
     pub mod_dir: String,
