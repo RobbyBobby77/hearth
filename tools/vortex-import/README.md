@@ -1,0 +1,20 @@
+# Vortex game facts
+
+From the Hearth checkout, install the UI's locked TypeScript parser with
+`npm ci --prefix app`, then run:
+
+```sh
+node tools/vortex-import/scan.mjs <Vortex-checkout> > vortex-scan.json
+```
+
+The input is a read-only checkout of [Nexus Mods Vortex](https://github.com/Nexus-Mods/Vortex).
+The scanner reads the bundled `extensions/games/game-*/src` source into
+syntax trees. It emits one entry per extension, with one set of facts for each
+registration call it finds. Unresolved fields are explicit. Steam, GOG, Epic
+and Xbox identifiers are included when their store can be identified from the source.
+
+High confidence requires a fixed install-relative mod folder, a Windows
+executable, known detection files and standard deployment. Custom loaders,
+installers, mod types, load order and dynamic paths need game-specific work.
+Medium confidence includes extensions whose setup, registry lookups, launchers,
+tools or unresolved facts need review.
