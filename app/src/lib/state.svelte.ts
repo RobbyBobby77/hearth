@@ -186,7 +186,7 @@ class App {
   }
 
   async refreshPlugins() {
-    if (!this.game || !["bethesda", "baldurs_gate3", "red_engine", "kingdom_come"].includes(this.game.family)) {
+    if (!this.game || !["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"].includes(this.game.family)) {
       this.plugins = [];
       return;
     }

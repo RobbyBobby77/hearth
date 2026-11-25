@@ -121,6 +121,22 @@ const state: AppState = {
       steamAppId: 1771300,
     },
     {
+      id: "oblivionremastered",
+      name: "The Elder Scrolls IV: Oblivion Remastered",
+      nexusDomain: "oblivionremastered",
+      family: "oblivion_remastered",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: "OBSE64",
+      stagingDir: null,
+      steamAppId: 2623190,
+    },
+    {
       id: "falloutnv",
       name: "Fallout: New Vegas",
       nexusDomain: "newvegas",
@@ -315,7 +331,7 @@ let kingdomMods: PluginView[] = [
   },
 ];
 
-let plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
+const plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
   name,
   active: i !== 7,
   isMaster,
@@ -327,16 +343,31 @@ let plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], 
   loadIndex: null,
 }));
 
-function reindex() {
+const remasterPlugins: PluginView[] = ["Oblivion.esm", "Knights.esp", "Cyrodiil Trails.esp"].map((name, i) => ({
+  name,
+  active: true,
+  isMaster: i === 0,
+  isLight: false,
+  isMedium: false,
+  locked: i === 0,
+  masters: i === 0 ? [] : ["Oblivion.esm"],
+  missingMasters: [],
+  loadIndex: null,
+}));
+
+const activeBethesdaPlugins = () => state.activeGame === "oblivionremastered" ? remasterPlugins : plugins;
+
+function reindex(entries = plugins) {
   let full = 0;
   let light = 0;
-  for (const p of plugins) {
+  for (const p of entries) {
     if (!p.active) p.loadIndex = null;
     else if (p.isLight) p.loadIndex = `FE:${(light++).toString(16).toUpperCase().padStart(3, "0")}`;
     else p.loadIndex = (full++).toString(16).toUpperCase().padStart(2, "0");
   }
 }
 reindex();
+reindex(remasterPlugins);
 
 const downloads: DownloadView[] = [
   {
@@ -535,11 +566,17 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "list_plugins":
       if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);
       if (state.activeGame === "kingdomcomedeliverance2") return structuredClone(kingdomMods);
-      return state.activeGame === "skyrimse" ? structuredClone(plugins) : [];
-    case "set_plugin_active":
-      plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
-      reindex();
-      return structuredClone(plugins);
+      return ["skyrimse", "oblivionremastered"].includes(state.activeGame ?? "") ? structuredClone(activeBethesdaPlugins()) : [];
+    case "set_plugin_active": {
+      if (state.activeGame === "kingdomcomedeliverance2") {
+        throw new Error("Enable or disable the mod. Kingdom Come mods don't switch on one by one.");
+      }
+      const entries = activeBethesdaPlugins();
+      const plugin = entries.find((p) => p.name === args.name);
+      if (plugin && !plugin.locked) plugin.active = args.active as boolean;
+      reindex(entries);
+      return structuredClone(entries);
+    }
     case "set_plugin_order": {
       const order = args.names as string[];
       if (state.activeGame === "cyberpunk2077") {
@@ -552,13 +589,15 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         kingdomMods.forEach((p, i) => (p.loadIndex = String(i + 1)));
         return structuredClone(kingdomMods);
       }
-      plugins = order.map((n) => plugins.find((p) => p.name === n)!);
-      reindex();
-      return structuredClone(plugins);
+      const entries = activeBethesdaPlugins();
+      const reordered = order.map((n) => entries.find((p) => p.name === n)!);
+      entries.splice(0, entries.length, ...reordered);
+      reindex(entries);
+      return structuredClone(entries);
     }
     case "sort_plugins":
       await wait(500);
-      return structuredClone(plugins);
+      return structuredClone(activeBethesdaPlugins());
     case "list_downloads":
       return structuredClone(downloads);
     case "clear_installed_downloads": {

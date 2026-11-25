@@ -1,7 +1,8 @@
 //! Runs extraction and install analysis on a folder of archives.
 //! cargo run -p hearth-install --example survey -- <archive dir> [game id]
 //!
-//! `kingdomcomedeliverance2` is a valid game id (the default is cyberpunk2077).
+//! `oblivionremastered` and `kingdomcomedeliverance2` are valid game ids
+//! (the default is cyberpunk2077).
 
 use hearth_core::{GameId, noop_sink};
 use hearth_install::{Analysis, analyze, extract_for_game};
@@ -9,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let dir = args.next().expect("usage: survey <archive dir> [game id]");
+    let dir = args.next().expect("usage: survey <archive dir> [game id, e.g. oblivionremastered or kingdomcomedeliverance2]");
     let id = GameId::new(args.next().unwrap_or_else(|| "cyberpunk2077".into()));
     let game = hearth_games::find_game(&id).unwrap_or_else(|| panic!("unknown Hearth game: {id}"));
     let mut entries: Vec<_> = std::fs::read_dir(&dir)

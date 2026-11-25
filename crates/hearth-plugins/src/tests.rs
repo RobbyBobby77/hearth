@@ -1,11 +1,12 @@
 use super::*;
-use hearth_core::{GameFamily, StoreIds};
+use hearth_core::{GameFamily, StoreIds, oblivion_remastered as obr};
 use std::fs;
 
 struct Fixture {
     temp: tempfile::TempDir,
     install: PathBuf,
     local: PathBuf,
+    data: PathBuf,
     manager: PluginManager,
 }
 
@@ -46,25 +47,37 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let install = temp.path().join("Game");
         let local = temp.path().join("LocalAppData").join(id);
-        fs::create_dir_all(install.join("Data")).unwrap();
+        let remaster = id == "oblivionremastered";
+        let mod_dir = if remaster { obr::DATA } else { "Data" };
+        let data = install.join(mod_dir);
+        fs::create_dir_all(&data).unwrap();
         fs::create_dir_all(&local).unwrap();
         let game = GameDef {
             id: hearth_core::GameId::new(id),
             name: id.into(),
             nexus_domain: id.into(),
-            family: GameFamily::Bethesda,
+            family: if remaster {
+                GameFamily::OblivionRemastered
+            } else {
+                GameFamily::Bethesda
+            },
             store_ids: StoreIds::default(),
             executable: "game.exe".into(),
-            mod_dir: "Data".into(),
+            mod_dir: mod_dir.into(),
             script_extender: None,
-            local_app_data_dir: Some(id.into()),
+            local_app_data_dir: (!remaster).then(|| id.into()),
             my_games_dir: None,
         };
-        let manager = PluginManager::with_local_app_data(&game, &install, &local).unwrap();
+        let manager = if remaster {
+            PluginManager::new(&game, &install).unwrap()
+        } else {
+            PluginManager::with_local_app_data(&game, &install, &local).unwrap()
+        };
         Self {
             temp,
             install,
             local,
+            data,
             manager,
         }
     }
@@ -77,7 +90,9 @@ impl Fixture {
         }
         let mut data = Vec::new();
         let mut hedr = Vec::new();
-        hedr.extend(1.7_f32.to_le_bytes());
+        let classic_header =
+            self.manager.settings.id().to_esplugin_id() == esplugin::GameId::Oblivion;
+        hedr.extend(if classic_header { 1.0_f32 } else { 1.7_f32 }.to_le_bytes());
         hedr.extend(0_u32.to_le_bytes());
         hedr.extend(0x800_u32.to_le_bytes());
         subrecord(&mut data, b"HEDR", &hedr);
@@ -91,17 +106,72 @@ impl Fixture {
         record.extend((data.len() as u32).to_le_bytes());
         record.extend(flags.to_le_bytes());
         record.extend([0; 8]);
-        if self.manager.settings.id() != GameId::Oblivion {
+        if !classic_header {
             record.extend(44_u16.to_le_bytes());
             record.extend([0; 2]);
         }
         record.extend(data);
-        fs::write(self.install.join("Data").join(name), record).unwrap();
+        fs::write(self.data.join(name), record).unwrap();
     }
 
     fn plugins_txt(&self, contents: &str) {
         fs::write(self.local.join("plugins.txt"), contents).unwrap();
     }
+}
+
+#[test]
+fn remaster_reads_and_writes_data_lists_without_hoisting_esm_files() {
+    let mut f = Fixture::new("oblivionremastered");
+    f.plugin("Oblivion.esm", 1, &[]);
+    f.plugin("Late.esm", 1, &["Oblivion.esm"]);
+    f.plugin("Early.esp", 0, &["Oblivion.esm"]);
+    f.plugin("Optional.esp", 0, &["Late.esm"]);
+    let plugins_txt = f.data.join("Plugins.txt");
+    fs::write(&plugins_txt, "Early.esp\nLate.esm\nOptional.esp\n").unwrap();
+    assert!(!f.manager.uses_timestamps());
+    let entries = f.manager.load().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Oblivion.esm", "Early.esp", "Late.esm", "Optional.esp"]
+    );
+    assert!(entries[0].locked && entries[0].active);
+    assert!(entries[2].is_master);
+    assert!(matches!(
+        f.manager.set_active("Oblivion.esm", false),
+        Err(PluginError::RequiredPlugin(_))
+    ));
+    f.manager.set_active("Late.esm", false).unwrap();
+    assert_eq!(f.manager.load().unwrap()[3].missing_masters, ["Late.esm"]);
+    assert_eq!(
+        fs::read_to_string(&plugins_txt).unwrap(),
+        "Oblivion.esm\nEarly.esp\nOptional.esp\n"
+    );
+    assert_eq!(
+        fs::read_to_string(f.data.join("loadorder.txt")).unwrap(),
+        "Oblivion.esm\nEarly.esp\nLate.esm\nOptional.esp\n"
+    );
+    assert!(!f.local.join("Plugins.txt").exists());
+}
+
+#[test]
+fn remaster_sorts_dependencies_with_loot() {
+    let mut f = Fixture::new("oblivionremastered");
+    f.plugin("Oblivion.esm", 1, &[]);
+    f.plugin("Dependency.esp", 0, &["Oblivion.esm"]);
+    f.plugin("Patch.esp", 0, &["Dependency.esp"]);
+    fs::write(
+        f.data.join("Plugins.txt"),
+        "Oblivion.esm\nPatch.esp\nDependency.esp\n",
+    )
+    .unwrap();
+    let sorted = f.manager.sort(None).unwrap();
+    assert_eq!(
+        sorted.order,
+        ["Oblivion.esm", "Dependency.esp", "Patch.esp"]
+    );
 }
 
 #[test]

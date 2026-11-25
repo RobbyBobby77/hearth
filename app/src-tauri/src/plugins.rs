@@ -10,8 +10,11 @@ use std::time::{Duration, SystemTime};
 use tauri::State;
 
 pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
-    if active.def.family != GameFamily::Bethesda {
+    if !active.def.family.uses_bethesda_plugins() {
         return Err(CmdError::user("This game doesn't use a plugin load order."));
+    }
+    if active.def.family == GameFamily::OblivionRemastered {
+        return Ok(PluginManager::new(&active.def, &active.install.path)?);
     }
     let folder = hearth_games::local_app_data_dir(&active.def, active.install.store)
         .ok_or_else(|| CmdError::user("Couldn't find this game's settings folder."))?;
@@ -246,7 +249,13 @@ async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
         .build()
         .ok()?;
     for branch in MASTERLIST_BRANCHES {
-        let repository = if game == "enderalse" { "enderal" } else { game };
+        let repository = match game {
+            "enderalse" => "enderal",
+            // LOOT shares the masterlist between the original and remastered games.
+            // https://github.com/loot/loot/blob/master/src/gui/state/game/game_settings.cpp
+            "oblivionremastered" => "oblivion",
+            _ => game,
+        };
         let url =
             format!("https://raw.githubusercontent.com/loot/{repository}/{branch}/masterlist.yaml");
         let Ok(resp) = client.get(&url).send().await else {

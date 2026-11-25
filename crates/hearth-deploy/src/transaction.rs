@@ -105,7 +105,11 @@ pub(crate) fn run(
         }
         finish(&journal, &backup, &journal_path)?;
     }
+    // A clean purge can leave an empty checkpoint. With no caller manifest
+    // and no owned files, backups or directories, it is safe to use a new
+    // installation. Recovery above still requires the original root.
     let mut before = load_optional::<Manifest>(&state_path)?
+        .filter(|state| previous.is_some() || !state.slots.is_empty() || !state.directories.is_empty())
         .or_else(|| previous.cloned())
         .unwrap_or_else(|| Manifest {
             format_version: StateVersion,

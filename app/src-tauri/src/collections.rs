@@ -776,7 +776,7 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
     }
     crate::deploy::run_for(ctx.clone(), active.clone()).await?;
 
-    if active.def.family == GameFamily::Bethesda {
+    if active.def.family.uses_bethesda_plugins() {
         // LOOT orders plugins; then the author's enabled/disabled choices apply.
         if let Err(e) = crate::plugins::sort_for(ctx.clone(), active.clone()).await {
             tracing::warn!(error = %e, "LOOT sort after collection failed");

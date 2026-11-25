@@ -1,4 +1,4 @@
-use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, paths, red_engine};
+use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, oblivion_remastered, paths, red_engine};
 use hearth_core::{DeployTarget, GameDef, GameFamily};
 use std::collections::HashSet;
 use std::fs;
@@ -34,6 +34,12 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
                 config: fomod::parse(&base)?,
                 base,
             });
+        }
+        if game.family == GameFamily::OblivionRemastered {
+            return match oblivion_remastered::plan(&extracted)? {
+                Some(plan) => Ok(Analysis::Simple { plan }),
+                None => manual(&extracted),
+            };
         }
         if game.family == GameFamily::RedEngine {
             if let [wrapper] = dirs.as_slice()
@@ -126,6 +132,9 @@ pub fn plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> InstallP
         };
         if !chosen.starts_with(&base) {
             return Err(InstallError::UnsafePath(chosen));
+        }
+        if game.family == GameFamily::OblivionRemastered {
+            return oblivion_remastered::manual_plan(&base, &chosen);
         }
         build_plan(&chosen, game)
     };

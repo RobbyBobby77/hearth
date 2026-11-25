@@ -5,6 +5,7 @@ mod baldurs_gate_3;
 pub mod fomod;
 mod generic;
 mod kingdom_come;
+mod oblivion_remastered;
 mod paths;
 mod red_engine;
 mod simple;
@@ -128,6 +129,7 @@ pub fn apply_plan(
         }
         reporter.advance(relative);
     }
+    oblivion_remastered::stage_ue4ss_markers(temporary.path(), plan)?;
     paths::publish(temporary, staging_dir)?;
     reporter.finish();
     Ok(())
