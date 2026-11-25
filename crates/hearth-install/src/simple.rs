@@ -1,4 +1,4 @@
-use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, oblivion_remastered, paths, red_engine};
+use crate::{Analysis, InstallError, InstallPlan, fomod, kingdom_come, monster_hunter, oblivion_remastered, paths, red_engine};
 use hearth_core::{DeployTarget, GameDef, GameFamily};
 use std::collections::HashSet;
 use std::fs;
@@ -25,6 +25,19 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
             });
         }
         return kingdom_come::analyze(&extracted);
+    }
+    if game.family == GameFamily::ReEngine {
+        // FOMOD still wins. Vortex skips its Wilds installers when
+        // ModuleConfig is present. Doing this inside game_specific_plan
+        // would hide that installer.
+        let (dirs, _) = contents(&extracted)?;
+        if let Some(base) = fomod_base(&extracted, &dirs)? {
+            return Ok(Analysis::Fomod {
+                config: fomod::parse(&base)?,
+                base,
+            });
+        }
+        return monster_hunter::analyze(&extracted);
     }
     let mut candidate = extracted.clone();
     loop {
@@ -193,6 +206,9 @@ fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> 
     }
     if game.family == GameFamily::KingdomCome {
         return kingdom_come::plan(root);
+    }
+    if game.family == GameFamily::ReEngine {
+        return monster_hunter::plan(root);
     }
     let mut files = paths::files(root)?;
     let mut target = DeployTarget::ModDir;

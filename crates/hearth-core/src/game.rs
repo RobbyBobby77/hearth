@@ -41,6 +41,10 @@ pub enum GameFamily {
     /// Kingdom Come: Deliverance II. Each mod is `Mods/<modid>` and
     /// `Mods/mod_order.txt` is a whitelist. The last line wins.
     KingdomCome,
+    /// RE Engine games whose mods land in the game folder. Monster Hunter
+    /// Wilds is the first: REFramework, a `natives/` tree, and `.pak` files.
+    /// This is not CDPR's `RedEngine`.
+    ReEngine,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

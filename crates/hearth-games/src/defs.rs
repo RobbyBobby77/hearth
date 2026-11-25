@@ -89,6 +89,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         sims_4(),
         cyberpunk_2077(),
         kingdom_come_2(),
+        monster_hunter_wilds(),
     ]
 }
 
@@ -489,6 +490,28 @@ fn kingdom_come_2() -> GameDef {
     }
 }
 
+fn monster_hunter_wilds() -> GameDef {
+    // Steam app 2246340, and the Steam demo 3424520. Both ship
+    // MonsterHunterWilds.exe. Vortex leaves Epic, GOG, and Xbox ids null.
+    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js
+    // https://steamdb.info/app/2246340/
+    GameDef {
+        id: GameId::new("monsterhunterwilds"),
+        name: "Monster Hunter Wilds".into(),
+        nexus_domain: "monsterhunterwilds".into(),
+        family: GameFamily::ReEngine,
+        store_ids: StoreIds {
+            steam: vec![2_246_340, 3_424_520],
+            ..StoreIds::default()
+        },
+        executable: "MonsterHunterWilds.exe".into(),
+        mod_dir: String::new(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn cyberpunk_2077() -> GameDef {
     // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
@@ -569,6 +592,22 @@ mod tests {
             serde_json::to_string(&game.family).unwrap(),
             "\"red_engine\""
         );
+    }
+
+    #[test]
+    fn monster_hunter_wilds_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("monsterhunterwilds")).unwrap();
+        assert_eq!(game.name, "Monster Hunter Wilds");
+        assert_eq!(game.nexus_domain, "monsterhunterwilds");
+        assert_eq!(game.family, GameFamily::ReEngine);
+        assert_eq!(game.store_ids.steam, [2_246_340, 3_424_520]);
+        assert!(game.store_ids.gog.is_empty());
+        assert!(game.store_ids.epic.is_empty());
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "MonsterHunterWilds.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"re_engine\"");
     }
 
     #[test]

@@ -5,6 +5,7 @@ mod baldurs_gate_3;
 pub mod fomod;
 mod generic;
 mod kingdom_come;
+mod monster_hunter;
 mod oblivion_remastered;
 mod paths;
 mod red_engine;

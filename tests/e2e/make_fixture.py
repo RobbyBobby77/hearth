@@ -122,6 +122,7 @@ def main():
     make_cyberpunk(out)
     make_oblivion_remastered(out)
     make_kcd2(out)
+    make_monster_hunter_wilds(out)
     print(out)
 
 
@@ -199,6 +200,45 @@ def make_kcd2(out: Path):
     })
     write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {
         "user.cfg": b"sys_maxfps = 60\n",
+    })
+
+
+def make_monster_hunter_wilds(out: Path):
+    """A fake Monster Hunter Wilds install and the common mod shapes.
+
+    The chunk paks stand in for Capcom's files. Mods must not replace them.
+    """
+    game = out / "game" / "MonsterHunterWilds"
+    game.mkdir(parents=True)
+    (game / "MonsterHunterWilds.exe").write_bytes(b"MZ fake wilds")
+    (game / "re_chunk_000.pak").write_bytes(b"ORIGINAL CHUNK")
+    (game / "re_chunk_000.pak.sub_000.pak.patch_001.pak").write_bytes(b"ORIGINAL PATCH")
+    (game / "nvngx_dlss.dll").write_bytes(b"ORIGINAL DLSS")
+    wilds = out / "archives" / "wilds"
+    wilds.mkdir(parents=True)
+    write_zip(wilds / "Fluffy Armor-1-1-0-1700000001.zip", {
+        "Armor/modinfo.ini": b"[mod]\nname=Armor\n",
+        "Armor/natives/STM/player/body.tex": b"BODY TEX",
+        "Armor/readme.txt": b"readme",
+        "Armor/preview.png": PNG,
+    })
+    write_zip(wilds / "Loose Lua-2-1-0-1700000002.zip", {
+        "scripts/mark.lua": b"print('mark')\n",
+    })
+    write_zip(wilds / "Cool Pak-3-1-0-1700000003.zip", {
+        "Cool Armor.pak": b"PAK BYTES",
+        "readme.md": b"readme",
+    })
+    write_zip(wilds / "Patch Pak-4-1-0-1700000004.zip", {
+        "re_chunk_000.pak.sub_000.pak.patch_016.pak": b"PATCH 016",
+    })
+    write_zip(wilds / "REFramework-5-1-0-1700000005.zip", {
+        "dinput8.dll": b"REFRAMEWORK",
+        "reframework/plugins/sample.dll": b"PLUGIN",
+        "readme.txt": b"extract dinput8.dll",
+    })
+    write_zip(wilds / "DLSS-6-1-0-1700000006.zip", {
+        "nvngx_dlss.dll": b"NEW DLSS",
     })
 
 

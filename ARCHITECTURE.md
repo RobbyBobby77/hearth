@@ -12,8 +12,9 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
 (family `generic`), **The Sims 4** (family `sims4`),
 **Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
-Oblivion Remastered** (family `oblivion_remastered`), and **Kingdom Come:
-Deliverance II** (family `kingdom_come`).
+Oblivion Remastered** (family `oblivion_remastered`), **Kingdom Come:
+Deliverance II** (family `kingdom_come`), and **Monster Hunter Wilds**
+(family `re_engine`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -640,6 +641,94 @@ later in `mod_order.txt` wins). It tells the player to add
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
+### Monster Hunter Wilds (`re_engine`)
+
+Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The
+retail game is `MonsterHunterWilds.exe` at the install root. Store ids Hearth
+detects are Steam app `2246340` and the Steam demo `3424520` (the same
+executable; Vortex sets `EXEC_DEMO` to empty). Epic, GOG, and Xbox ids are
+null in that extension, and Hearth does not invent them. A folder picked by
+hand is accepted when it contains `MonsterHunterWilds.exe`. Steam artwork
+uses `2246340`.
+
+REFramework (`dinput8.dll` in the game folder) loads scripts from
+`reframework/autorun`, plugins from `reframework/plugins`, and loose files
+from `natives/` (the Steam segment in Loose File Loader is `natives/STM`).
+Paks with any filename can be listed from `pak_mods/`. A file whose name is
+already `re_chunk_000.pak.sub_000.pak.patch_<digits>.pak` is the form the
+engine loads beside Capcom's chunks. Sources: the
+[REFramework Nexus page](https://www.nexusmods.com/monsterhunterwilds/mods/93)
+(mods/93, praydog; Vortex's `REF_PAGE_NO`),
+[REFramework](https://github.com/praydog/REFramework),
+[PR 1548](https://github.com/praydog/REFramework/pull/1548) (`pak_mods/`),
+and [issue 1782](https://github.com/praydog/REFramework/issues/1782)
+(2026-06-25: some builds list `pak_mods` paks and do not apply them).
+Issue 1704 notes that too many paks in that folder can crash. Patch numbers
+move with title updates (008, 009, 010, 016 have all been current). Hearth
+does not renumber paks and does not delete official `re_chunk` files.
+
+Vortex's Wilds extension (ChemBoy1 1.0.3, 2026-11-23,
+[`game-monsterhunterwilds/index.js`](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js))
+disagrees with those paths. Installers, in order: Fluffy (`modmanager.exe`)
+and REFramework (`dinput8.dll`) copy the directory that contains the marker
+into the game folder; loose `.lua` whose listing has no `reframework` or
+`autorun` entry is copied to `reframework/autorun`; root graphics dlls
+(`nvngx_dlss.dll`, `dstoragecore.dll`, `dstorage.dll`,
+`amd_fidelityfx_dx12.dll`, `amd_ags_x64.dll`) and `.exe` files go to the
+game root; `.prt` presets go to `Games/MonsterHunterWilds/Presets`. The pak
+installer is commented out. With `reZip` true, every other archive is
+re-zipped into Fluffy's `Games/MonsterHunterWilds/Mods`, and Vortex tells
+the player to enable it in Fluffy. Fluffy's Nexus page in that extension is
+site/mods/818. The extension itself is site/mods/1149. Hearth does not run
+Fluffy, does not write Fluffy's Mods or Presets folders, and does not
+download REFramework or Fluffy.
+
+Hearth deploys to the game folder REFramework reads, all as game-root paths:
+
+- `dinput8.dll` at the game root, including when the zip wraps it in a folder.
+- a `reframework/` tree, kept from that folder down (`autorun`, `plugins`).
+- a `natives/` tree, including Fluffy's `modinfo.ini` layout. `modinfo.ini`,
+  readmes, images, licenses, and `.prt` presets are not deployed.
+- any other `.pak` to `pak_mods/<filename>`, so it cannot overwrite
+  `re_chunk_000.pak`. A patch-shaped name stays at the game root under the
+  name the mod shipped.
+- the graphics dlls above, at the game root.
+
+Loose `.lua` that is not already under `reframework/` uses Vortex's shared
+directory rule and then `reframework/autorun`. Two files that would land on
+the same path are a manual folder pick, as are `modmanager.exe`, a lone
+unknown dll, a pak beside a config file, and an archive that is only
+`modinfo.ini` or a `.prt`. FOMOD (`ModuleConfig.xml`) still opens the FOMOD
+installer. There is no load-order file for Hearth to write. Pak order is the
+engine's patch number, and inventing one would collide with a title update.
+
+Health warns when a mod (or the game folder) has `natives/`,
+`reframework/autorun`, `reframework/plugins`, or `pak_mods/*.pak` and
+`dinput8.dll` is absent, and links REFramework at mods/93. Another enabled
+mod that ships `dinput8.dll` clears the per-mod warning. Loose `natives/`
+files get an info that they depend on Loose File Loader, which has shown a
+black screen (REFramework issues
+[1545](https://github.com/praydog/REFramework/issues/1545) and
+[1272](https://github.com/praydog/REFramework/issues/1272)); Hearth does not
+parse `re2_fw_config.txt`. Pak mods get an info about the `pak_mods` hook
+and issue 1782. A mod that ships a patch-shaped pak warns that the number
+has to match the current title update. Paks are not opened; an unreadable
+pak does not fail the check. Official chunk files are not flagged.
+[PakNatives](https://www.nexusmods.com/monsterhunterwilds/mods/2061)
+(mods/2061) is the community tool that builds a patch pak from `natives/`
+at launch and tells the player to turn Loose File Loader off. Its config
+is `pakNativesConfig.ini`. Hearth does not write that file.
+
+Mod Organizer 2's `basic_games` plugin has no merged Wilds support. Pull
+request [212](https://github.com/ModOrganizer2/modorganizer-basic_games/pull/212)
+(March 2026) described `.pak`, `natives/`, and `reframework/` installs plus
+renaming paks to safe patch names at launch; the author closed it by
+deleting the branch. A later personal plugin is
+[Nexus site/mods/1783](https://www.nexusmods.com/site/mods/1783). The Nexus
+Mods App repository was archived on 20 February 2026 and has no Wilds
+support (Monster Hunter World is still an open request,
+[NexusMods.App issue 47](https://github.com/Nexus-Mods/NexusMods.App/issues/47)).
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -708,7 +797,8 @@ with `reqwest`.
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Oblivion Remastered mixed archives, plugin
   lists and Steam and Xbox deployment; Kingdom Come install, mod order and
-  purge; Cyberpunk placement, archive load
+  purge; Monster Hunter Wilds natives, scripts, pak deployment and
+  REFramework checks; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that

@@ -283,6 +283,17 @@ mod tests {
     }
 
     #[test]
+    fn monster_hunter_wilds_uses_the_root_executable() {
+        let def = find_game(&GameId::new("monsterhunterwilds")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        assert!(!verify_install(&def, temp.path()));
+        let path = temp.path().join("MonsterHunterWilds.exe");
+        std::fs::write(&path, []).unwrap();
+        assert!(verify_install(&def, temp.path()));
+        assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
     fn kingdom_come_accepts_each_store_executable() {
         let def = find_game(&GameId::new("kingdomcomedeliverance2")).unwrap();
         for rel in [

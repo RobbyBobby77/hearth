@@ -775,6 +775,7 @@ fn family_note(family: GameFamily) -> &'static str {
         GameFamily::RedEngine => "Cyberpunk archive load order",
         GameFamily::Sims4 => "packages and scripts, no plugin list",
         GameFamily::KingdomCome => "Kingdom Come mod order (mod_order.txt, last line wins)",
+        GameFamily::ReEngine => "Monster Hunter Wilds files (natives, REFramework, pak mods), no plugin list",
         GameFamily::Generic => "a mod folder, no plugin list",
     }
 }

@@ -3,6 +3,7 @@
 mod extenders;
 mod kingdom_come;
 mod oblivion_remastered;
+mod re_engine;
 mod plugin_header;
 mod red_engine;
 mod sims4;
@@ -216,6 +217,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     if input.game.family == GameFamily::KingdomCome {
         kingdom_come::check_mod(input.staging_dir, &mut issues);
     }
+    if input.game.family == GameFamily::ReEngine {
+        re_engine::check_mod(input, &mut issues);
+    }
     if input.game.id.as_str() == "stardewvalley" {
         stardew::check_mod(input, &mut issues);
     }
@@ -413,6 +417,9 @@ pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
     }
     if input.game.family == GameFamily::KingdomCome {
         return kingdom_come::xbox_issues(input.game_root);
+    }
+    if input.game.family == GameFamily::ReEngine {
+        return re_engine::setup_issues(input.game_root);
     }
     if !input.game.family.uses_bethesda_plugins() {
         return Vec::new();

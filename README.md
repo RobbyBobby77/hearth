@@ -14,6 +14,7 @@
 - **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, arrange Baldur’s Gate 3 PAKs in its Public profile, and order Kingdom Come: Deliverance II mods (the last one wins).
 - **Mod Cyberpunk 2077.** Hearth places common archive, CET, redscript, RED4ext, ArchiveXL, TweakXL, and ASI files where the game expects them.
 - **Mod Kingdom Come: Deliverance II.** Hearth installs `Mods/<id>` folders, writes `mod_order.txt`, and warns when two mods change the same file inside a `.pak`.
+- **Mod Monster Hunter Wilds.** Hearth installs REFramework, loose `natives/` files, scripts, and `.pak` mods where the game loads them.
 - **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
 
 ## Supported games
@@ -28,6 +29,7 @@
 | Skyrim VR | Starfield |
 | Stardew Valley | The Sims 4 |
 | The Witcher 3: Wild Hunt | Kingdom Come: Deliverance II |
+| Monster Hunter Wilds | |
 
 ## Screenshots
 
