@@ -23,7 +23,7 @@ pub use collections::{
 pub use error::NexusError;
 pub use nxm::{NxmKey, NxmLink};
 pub use registry::{nxm_open_command, register_nxm_handler};
-pub use types::{DownloadLink, FileInfo, Md5Match, ModInfo, RateLimits, User};
+pub use types::{DownloadLink, FileInfo, GameCategory, GameInfo, Md5Match, ModInfo, RateLimits, User};
 pub use updates::{FileUpdate, ModFiles, RecentUpdate, UpdatePeriod};
 
 #[cfg(test)]

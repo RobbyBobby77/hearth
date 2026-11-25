@@ -10,6 +10,7 @@
     Pencil,
     RefreshCw,
     Search,
+    Tags,
     Trash2,
     TriangleAlert,
   } from "@lucide/svelte";
@@ -31,6 +32,15 @@
   let list = $state<HTMLElement>();
   let reorderAnnouncement = $state("");
   let keyboardReordering = false;
+  let categoryFilter = $state("all");
+  let groupBy = $state(false);
+  let collapsed = $state<number[]>([]);
+  let selected = $state<number[]>([]);
+  let categorizing = $state<number[] | null>(null);
+  let categoryChoice = $state("");
+  let managingCategories = $state(false);
+  let newCategoryName = $state("");
+  let categoryRenames = $state<Record<number, string>>({});
 
   const counts = $derived({
     all: app.mods.length,
@@ -47,7 +57,8 @@
       if (filter === "disabled" && m.enabled) return false;
       if (filter === "conflicts" && !(m.overwrites || m.overwrittenBy)) return false;
       if (filter === "updates" && !app.currentModUpdates.has(m.id)) return false;
-      return !q || m.name.toLowerCase().includes(q) || m.author?.toLowerCase().includes(q);
+      if (categoryFilter !== "all" && String(m.categoryId) !== String(categoryFilter)) return false;
+      return !q || m.name.toLowerCase().includes(q) || m.author?.toLowerCase().includes(q) || m.categoryName.toLowerCase().includes(q);
     });
     if (filter !== "updates") return matching;
     return [
@@ -57,7 +68,26 @@
   });
 
   // Reordering only makes sense on the full, unfiltered list: priority is global.
-  const canReorder = $derived(filter === "all" && !query.trim());
+  const canReorder = $derived(filter === "all" && !query.trim() && categoryFilter === "all" && !groupBy);
+  const shownIds = $derived(shown.map((mod) => mod.id));
+  const allShownSelected = $derived(shownIds.length > 0 && shownIds.every((id) => selected.includes(id)));
+  const groups = $derived.by(() => {
+    const buckets: { id: number; name: string; kind?: string; mods: ModView[] }[] = [];
+    for (const mod of shown) {
+      const id = mod.categoryId ?? -1;
+      let bucket = buckets.find((item) => item.id === id);
+      if (!bucket) {
+        bucket = { id, name: mod.categoryName, kind: app.categories.find((category) => category.id === id)?.kind, mods: [] };
+        buckets.push(bucket);
+      }
+      bucket.mods.push(mod);
+    }
+    return buckets.sort((a, b) => {
+      if (a.kind === "uncategorized") return 1;
+      if (b.kind === "uncategorized") return -1;
+      return a.name.localeCompare(b.name);
+    });
+  });
   const reorder = new Reorder<number>((ids) => app.reorder(ids));
 
   async function pickFiles() {
@@ -79,7 +109,7 @@
   function openMenu(mod: ModView, trigger: HTMLButtonElement, point?: MouseEvent) {
     const rect = trigger.getBoundingClientRect();
     const x = Math.max(0, Math.min(point?.clientX ?? rect.left, window.innerWidth - 220));
-    const y = Math.max(0, Math.min(point?.clientY ?? rect.bottom, window.innerHeight - 190));
+    const y = Math.max(0, Math.min(point?.clientY ?? rect.bottom, window.innerHeight - 230));
     menuFor = { mod, x, y, trigger };
   }
 
@@ -155,6 +185,55 @@
     if (document.activeElement === document.body) document.getElementById("mod-search")?.focus();
   }
 
+  function toggleSelected(id: number, on: boolean) {
+    selected = on ? [...new Set([...selected, id])] : selected.filter((item) => item !== id);
+  }
+
+  function toggleShown(on: boolean) {
+    selected = on
+      ? [...new Set([...selected, ...shownIds])]
+      : selected.filter((id) => !shownIds.includes(id));
+  }
+
+  function openSetCategory(ids: number[]) {
+    if (ids.length === 0) return;
+    categorizing = ids;
+    const pick = app.categories.find((category) => category.kind !== "uncategorized") ?? app.categories[0];
+    categoryChoice = pick ? String(pick.id) : "";
+  }
+
+  function openCategoryManager() {
+    categoryRenames = Object.fromEntries(app.categories.map((category) => [category.id, category.name]));
+    newCategoryName = "";
+    managingCategories = true;
+  }
+
+  async function applyCategory() {
+    if (!categorizing || !categoryChoice) return;
+    const ids = categorizing;
+    const categoryId = Number(categoryChoice);
+    categorizing = null;
+    await app.setModsCategory(ids, categoryId);
+    selected = selected.filter((id) => !ids.includes(id));
+  }
+
+  async function saveCategoryName(id: number) {
+    const name = categoryRenames[id]?.trim();
+    const current = app.categories.find((category) => category.id === id);
+    if (!name || !current || name === current.name) return;
+    await app.renameCategory(id, name);
+  }
+
+  async function addCategory() {
+    const name = newCategoryName.trim();
+    if (!name) return;
+    const created = await app.createCategory(name);
+    if (created) {
+      newCategoryName = "";
+      categoryRenames = { ...categoryRenames, [created.id]: created.name };
+    }
+  }
+
   function nexusUrl(m: ModView) {
     return m.nexus ? `https://www.nexusmods.com/${m.nexus.domain}/mods/${m.nexus.modId}` : null;
   }
@@ -209,6 +288,26 @@
       </button>
     {/each}
     </div>
+    <label class="ml-2 flex h-7 items-center gap-1.5 text-[12.5px] text-mute">
+      <span class="sr-only">Category</span>
+      <select class="field h-7 py-0 pr-7" aria-label="Category" bind:value={categoryFilter}>
+        <option value="all">All categories</option>
+        {#each app.categories as category (category.id)}
+          <option value={String(category.id)}>{category.name}</option>
+        {/each}
+      </select>
+    </label>
+    <button
+      type="button"
+      class="flex h-7 items-center rounded-md px-2.5 text-[12.5px] font-medium {groupBy ? 'bg-raised text-fg ring-1 ring-line' : 'text-mute hover:text-fg'}"
+      aria-pressed={groupBy}
+      onclick={() => (groupBy = !groupBy)}
+    >
+      Group by category
+    </button>
+    <button type="button" class="btn btn-ghost h-7" onclick={openCategoryManager}>
+      <Tags size={14} /> Categories
+    </button>
     {#if counts.updates > 0 || app.modUpdateRunning}
       <button class="btn btn-ghost ml-auto h-7 text-ember" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(null)}>
         <ArrowDownToLine size={14} /> {app.modUpdateRunning ? "Updating…" : "Update all"}
@@ -233,15 +332,37 @@
       </div>
     </div>
   {:else}
+    {#if selected.length > 0}
+      <div class="mx-6 mb-3 flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface px-3 py-2">
+        <span class="text-[12.5px] font-medium">{selected.length} selected</span>
+        <button type="button" class="btn btn-primary h-7" onclick={() => openSetCategory(selected)}>Set category</button>
+        <button type="button" class="btn btn-ghost h-7" onclick={() => (selected = [])}>Clear</button>
+      </div>
+    {/if}
     <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface">
-      <div class="grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+      <div class="grid grid-cols-[22px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
+        <input type="checkbox" class="h-3.5 w-3.5 accent-ember" aria-label="Select all shown mods" checked={allShownSelected} onchange={(e) => toggleShown(e.currentTarget.checked)} />
         <span></span><span></span><span>Name</span><span>Version</span><span>Conflicts</span><span class="text-right">Size</span><span class="text-right">Installed</span><span></span>
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="group" aria-label="Installed mods">
-        {#each shown as mod, i (mod.id)}
+        {#each groupBy ? groups : [{ id: -1, name: "", mods: shown }] as group (groupBy ? group.id : "all")}
+          {#if groupBy}
+            <button
+              type="button"
+              class="col-span-full flex items-center gap-2 border-b border-line bg-panel px-3 py-2 text-left text-[12.5px] font-semibold"
+              aria-expanded={!collapsed.includes(group.id)}
+              onclick={() => (collapsed = collapsed.includes(group.id) ? collapsed.filter((id) => id !== group.id) : [...collapsed, group.id])}
+            >
+              <span class="text-mute">{collapsed.includes(group.id) ? "▸" : "▾"}</span>
+              {group.name}
+              <span class="text-[11px] font-medium text-mute">{group.mods.length}</span>
+            </button>
+          {/if}
+          {#if !groupBy || !collapsed.includes(group.id)}
+          {#each group.mods as mod, i (mod.id)}
           {@const isDragging = reorder.dragging === mod.id}
           {@const update = app.currentModUpdates.get(mod.id)}
-          {#if filter === "updates" && update?.collection && (i === 0 || !app.currentModUpdates.get(shown[i - 1].id)?.collection)}
+          {#if !groupBy && filter === "updates" && update?.collection && (i === 0 || !app.currentModUpdates.get(group.mods[i - 1].id)?.collection)}
             <div class="border-b border-line bg-panel px-3 py-2 text-[12px] font-semibold text-dim">In collections</div>
           {/if}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focus a mod to use its keyboard commands.) -->
@@ -261,9 +382,17 @@
               }
             }}
             onkeydown={(e) => onRowKey(e, mod)}
-            class="focus-inset group relative grid grid-cols-[28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
-              {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
+            class="focus-inset group relative grid grid-cols-[22px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
+              {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {selected.includes(mod.id) ? 'bg-hover/40' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
           >
+            <input
+              type="checkbox"
+              class="h-3.5 w-3.5 accent-ember"
+              aria-label="Select {mod.name}"
+              checked={selected.includes(mod.id)}
+              onchange={(e) => toggleSelected(mod.id, e.currentTarget.checked)}
+              onclick={(e) => e.stopPropagation()}
+            />
             {#if reorder.over === i && reorder.dragging !== null}
               <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>
             {/if}
@@ -287,7 +416,13 @@
                   <span class="ml-1.5 rounded bg-info-lo px-1.5 py-px align-middle text-[10.5px] font-semibold text-info">ROOT</span>
                 {/if}
               </div>
-              {#if mod.author}<div class="truncate text-[11.5px] text-mute">{mod.author}</div>{/if}
+              <div class="mt-0.5 flex min-w-0 items-center gap-1.5">
+                <span
+                  class="inline-flex max-w-full truncate rounded bg-raised px-1.5 py-px text-[10.5px] font-semibold text-dim"
+                  title={mod.categoryPending ? "Nexus category not loaded yet" : mod.categoryName}
+                >{mod.categoryName}</span>
+                {#if mod.author}<span class="truncate text-[11.5px] text-mute">{mod.author}</span>{/if}
+              </div>
               {#each app.health.filter((i) => i.modId === mod.id).slice(0, 1) as issue (issue.id)}
                 <button
                   class="mt-0.5 flex max-w-full items-center gap-1 truncate text-[11.5px] {issue.severity === 'error' ? 'text-bad' : issue.severity === 'warning' ? 'text-warn' : 'text-info'} hover:underline"
@@ -336,6 +471,8 @@
               <MoreHorizontal size={15} />
             </button>
           </div>
+          {/each}
+          {/if}
         {/each}
         {#if shown.length === 0}
           <div class="p-10 text-center text-mute">Nothing matches.</div>
@@ -356,6 +493,9 @@
       </button>
       <button role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover" onclick={() => chooseMenuAction((mod) => (renaming = { mod, name: mod.name }))}>
         <Pencil size={14} class="text-mute" /> Rename
+      </button>
+      <button role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover" onclick={() => chooseMenuAction((mod) => openSetCategory([mod.id]))}>
+        <Tags size={14} class="text-mute" /> Set category
       </button>
       {#if nexusUrl(m)}
         <button role="menuitem" tabindex="-1" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-hover" onclick={() => chooseMenuAction((mod) => api.openUrl(nexusUrl(mod)!))}>
@@ -382,6 +522,47 @@
       </div>
     </form>
   {/if}
+</Modal>
+
+<Modal open={categorizing !== null} onclose={() => (categorizing = null)} labelledby="set-category-title" width="420px">
+  {#if categorizing}
+    <form class="p-5" onsubmit={(e) => { e.preventDefault(); applyCategory(); }}>
+      <h2 id="set-category-title" class="font-display text-[16px] font-semibold">Set category</h2>
+      <p class="mt-1 text-[13px] text-dim">{categorizing.length === 1 ? "Move this mod to a category." : `Move ${categorizing.length} mods to a category.`}</p>
+      <label class="mt-4 block text-[12.5px] font-medium" for="set-category-choice">Category</label>
+      <select id="set-category-choice" class="field mt-1.5 w-full" bind:value={categoryChoice}>
+        {#each app.categories as category (category.id)}
+          <option value={String(category.id)}>{category.name}</option>
+        {/each}
+      </select>
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" class="btn btn-ghost" onclick={() => (categorizing = null)}>Cancel</button>
+        <button class="btn btn-primary" disabled={!categoryChoice}>Save</button>
+      </div>
+    </form>
+  {/if}
+</Modal>
+
+<Modal open={managingCategories} onclose={() => (managingCategories = false)} labelledby="manage-categories-title" width="460px">
+  <div class="p-5">
+    <h2 id="manage-categories-title" class="font-display text-[16px] font-semibold">Categories</h2>
+    <p class="mt-1 text-[13px] text-dim">Rename a Nexus category or add your own. Renaming keeps your name when the Nexus list refreshes.</p>
+    <ul class="mt-4 max-h-72 space-y-2 overflow-y-auto">
+      {#each app.categories as category (category.id)}
+        <li class="flex items-center gap-2">
+          <input class="field min-w-0 flex-1" aria-label="Name for {category.name}" bind:value={categoryRenames[category.id]} />
+          <button type="button" class="btn btn-ghost h-8" onclick={() => saveCategoryName(category.id)}>Rename</button>
+        </li>
+      {/each}
+    </ul>
+    <form class="mt-4 flex gap-2" onsubmit={(e) => { e.preventDefault(); addCategory(); }}>
+      <input class="field min-w-0 flex-1" placeholder="New category" aria-label="New category" bind:value={newCategoryName} />
+      <button class="btn btn-primary">Add</button>
+    </form>
+    <div class="mt-5 flex justify-end">
+      <button type="button" class="btn btn-ghost" onclick={() => (managingCategories = false)}>Close</button>
+    </div>
+  </div>
 </Modal>
 
 <Modal open={removing !== null} onclose={() => (removing = null)} labelledby="remove-mod-title" width="440px">

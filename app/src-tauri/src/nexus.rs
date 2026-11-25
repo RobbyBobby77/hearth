@@ -162,6 +162,7 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
         .map_err(|e| CmdError::user(format!("Couldn't save the key securely: {e}")))?;
     ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user))?;
     *lock(&nexus.client) = Some(client);
+    crate::categories::kick(ctx.clone());
     build_state(ctx)
 }
 

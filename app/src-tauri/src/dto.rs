@@ -1,7 +1,7 @@
 //! Data sent to the UI. Mirrors `app/src/lib/api.ts` exactly (camelCase JSON);
 //! change both together.
 
-use hearth_core::{DeployTarget, GameFamily, GameStore};
+use hearth_core::{CategoryKind, DeployTarget, GameFamily, GameStore};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +94,84 @@ pub struct ModView {
     pub size_bytes: u64,
     pub overwrites: u64,
     pub overwritten_by: u64,
+    pub category_id: Option<i64>,
+    pub category_name: String,
+    /// True while a Nexus mod is still waiting for the rate-limited lookup.
+    /// The name is Uncategorized until that lookup lands.
+    pub category_pending: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryView {
+    pub id: i64,
+    pub name: String,
+    pub kind: CategoryKind,
+    pub nexus_id: Option<u64>,
+    pub renamed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftModView {
+    pub id: i64,
+    pub name: String,
+    pub version: String,
+    pub author: Option<String>,
+    pub enabled: bool,
+    pub priority: i64,
+    pub category_name: String,
+    /// `nexus`, `bundle`, or `missing`.
+    pub source: String,
+    pub nexus_mod_id: Option<u64>,
+    pub nexus_file_id: Option<u64>,
+    pub archive_name: Option<String>,
+    pub has_fomod: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftPluginView {
+    pub name: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionDraftView {
+    pub mods: Vec<DraftModView>,
+    pub plugins: Vec<DraftPluginView>,
+    /// False when this game has no load order Hearth can read.
+    pub plugins_known: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedModView {
+    pub mod_id: i64,
+    pub optional: bool,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthoredExportView {
+    pub revision: u64,
+    pub path: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthoredCollectionView {
+    pub id: i64,
+    pub name: String,
+    pub summary: String,
+    pub version: String,
+    pub revision: u64,
+    pub image_path: Option<String>,
+    pub exports: Vec<AuthoredExportView>,
+    pub mods: Vec<SavedModView>,
 }
 
 #[derive(Debug, Clone, Serialize)]

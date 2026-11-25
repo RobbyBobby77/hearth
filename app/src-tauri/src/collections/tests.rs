@@ -159,6 +159,7 @@ fn resumes_with_present_mods_and_rewinds_for_missing_ones() {
         staging_dir: "staging".into(),
         target: DeployTarget::ModDir,
         installed_at: 0,
+        category_id: None,
     };
     let mods = [
         installed(

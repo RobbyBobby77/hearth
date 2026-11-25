@@ -144,8 +144,11 @@ try {
     const rows = page.locator("[data-reorder-row]");
     const id = await rows.first().getAttribute("id");
     const first = page.locator(`#${id}`);
+    const select = first.getByRole("checkbox", { name: /^Select / });
     const toggle = first.getByRole("switch");
     await first.focus();
+    await press("Tab");
+    await focusIs(select);
     await press("Tab");
     await focusIs(toggle);
     const checked = await toggle.getAttribute("aria-checked");

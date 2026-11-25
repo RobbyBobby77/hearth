@@ -2,6 +2,8 @@
 
 mod assistant;
 mod baldurs_gate_3;
+mod authoring;
+mod categories;
 mod browser;
 mod collections;
 mod ctx;
@@ -124,6 +126,7 @@ pub fn run() {
                 let nexus = c.app.state::<nexus::NexusState>();
                 nexus.refresh_saved_user(&c).await;
                 tauri::async_runtime::spawn(mod_updates::background(c.clone()));
+                categories::spawn(c.clone());
                 if deploy::refresh_conflicts(c.clone()).await.is_ok() {
                     c.emit("mods-changed", ());
                 }
@@ -145,6 +148,13 @@ pub fn run() {
             games::launch_game,
             games::open_url,
             mods::list_mods,
+            categories::list_categories,
+            categories::create_category,
+            categories::rename_category,
+            categories::set_mods_category,
+            authoring::collection_draft,
+            authoring::list_authored_collections,
+            authoring::save_authored_collection,
             mods::set_mod_enabled,
             mods::reorder_mods,
             mods::rename_mod,
@@ -184,6 +194,7 @@ pub fn run() {
             browser::browser_go,
             collections::collection_sessions,
             collections::collection_preview,
+            collections::collection_open_file,
             collections::collection_install,
             collections::collection_resume,
             collections::collection_open_next,

@@ -218,6 +218,29 @@ link matched to the plan by mod/file id) → extract archive → `parse_manifest
 `bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
 order and plugin order/rules. Reference: `vortex/src/renderer/src/extensions/collections/`.
 
+### Authoring (prior art)
+
+Vortex's collections extension (the in-tree `extensions/collections` installer,
+and the creator that ships as `Nexus-Mods/extension-collections`) writes one
+`collection.json` at the archive root plus a top-level `bundled/` directory.
+`collectionInstall.ts` requires that manifest and treats `bundled/` as files
+that ship with the collection rather than as another mod. A collection archive
+is a zip or 7z that 7-Zip can read. The manifest Hearth already parses is the
+same document: `info` (name, author, description, `domainName`), `mods` (Nexus
+`modId`/`fileId` or `source.type: "bundle"` with `fileExpression`, `optional`,
+FOMOD `choices`, install notes), `modRules` (`before`/`after` on a logical file
+name, Nexus repo id, md5, or file expression), and `plugins` (`name` plus
+`enabled`) in load order.
+
+Hearth's creator follows that layout. It exports a deflate zip (not an upload)
+with `collection.json` and `bundled/<fileExpression>` for mods that have no
+Nexus file id. The picture stays beside the local revision history, not inside
+the archive, so Vortex does not deploy it as a collection file. Mod order is a
+chain of `after` rules, which `plan` turns back into the same low-to-high
+order. Saving again bumps a local revision and keeps each zip. Uploading still
+needs Nexus's Collections upload API and an approved application, so Hearth
+stops at "Save collection file" and points at the website upload.
+
 ## App (`app/src-tauri`)
 
 Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands

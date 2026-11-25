@@ -26,6 +26,9 @@ pub struct CollectionInfo {
     pub install_instructions: String,
     pub domain_name: String,
     pub game_versions: Vec<String>,
+    /// Collection version from an authored export. Older manifests omit it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

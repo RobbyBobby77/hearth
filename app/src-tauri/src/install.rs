@@ -38,6 +38,8 @@ pub struct InstallMeta {
     pub replacement: Option<Replacement>,
     pub(crate) collection: Option<CollectionMembership>,
     pub(crate) fomod_choices: Option<FomodChoices>,
+    /// Nexus category id, mapped onto a cached category row at install time.
+    pub nexus_category_id: Option<u64>,
 }
 
 impl InstallMeta {
@@ -261,6 +263,15 @@ fn fomod_view(session: &str, meta: &InstallMeta, cfg: &ModuleConfig, base: &Path
     }
 }
 
+/// A cached Nexus category row, when the list has already been fetched.
+/// Leaving this empty keeps the mod pending for the gentle backfill.
+fn nexus_category_row(ctx: &Ctx, game: &GameId, nexus_id: Option<u64>) -> Option<hearth_core::CategoryId> {
+    let nexus_id = nexus_id.filter(|id| *id > 0)?;
+    ctx.store().categories(game).ok()?.into_iter().find_map(|category| {
+        (category.kind == hearth_core::CategoryKind::Nexus && category.nexus_id == Some(nexus_id)).then_some(category.id)
+    })
+}
+
 /// Stages a resolved plan and records the mod in the active profile.
 async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
     if plan.files.is_empty() {
@@ -285,6 +296,9 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
     if let Some(collection) = meta.collection.as_mut() {
         collection.tested_version = collection.tested_version.take().or_else(|| meta.version.clone());
     }
+    // The store mutex is not reentrant. Resolve the category before insert;
+    // doing it inside that call deadlocks when a Nexus category id is set.
+    let category_id = nexus_category_row(ctx, &active.def.id, meta.nexus_category_id);
     let (record, row) = ctx.store().insert_mod_for_profiles(
         &NewMod {
             game: active.def.id.clone(),
@@ -295,11 +309,13 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
             staging_dir: dir,
             target,
             installed_at: now,
+            category_id,
         },
         active.profile,
         meta.fomod_choices.as_ref(),
         meta.collection.as_ref(),
     )?;
+    let categories = ctx.store().categories(&active.def.id)?;
     lock(&ctx.stats).insert(record.id, stats);
     if let Some(id) = meta.download {
         crate::downloads::mark_installed(ctx, id);
@@ -309,7 +325,7 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
     tauri::async_runtime::spawn(async move {
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
-    Ok(crate::mods::view(&record, &row, stats, Default::default()))
+    Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
 }
 
 async fn replace(
@@ -388,7 +404,8 @@ async fn replace(
     ctx.toast("ok", format!("Updated {}", new.name), new.version.clone());
     let _ = replacement.finished.send(());
     let conflicts = lock(&ctx.conflicts).get(&new.id).copied().unwrap_or_default();
-    Ok(crate::mods::view(&new, &row, stats, conflicts))
+    let categories = ctx.store().categories(&active.def.id)?;
+    Ok(crate::mods::view(&new, &row, stats, conflicts, &categories))
 }
 
 fn cleanup(work_dir: PathBuf) {

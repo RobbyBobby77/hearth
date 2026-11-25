@@ -3,7 +3,7 @@
 use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, blocking, lock};
 use crate::dto::{ModView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
-use hearth_core::{ModId, ModRecord, ModSource, ProfileId, ProfileMod};
+use hearth_core::{Category, CategoryKind, ModId, ModRecord, ModSource, ProfileId, ProfileMod, UNCATEGORIZED_NAME};
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
@@ -39,7 +39,14 @@ fn ensure_profile_rows(ctx: &AppCtx, profile: ProfileId, mods: &[ModRecord]) -> 
     Ok(rows)
 }
 
-pub fn view(m: &ModRecord, row: &ProfileMod, stats: ModStats, conflicts: ConflictStats) -> ModView {
+pub fn view(
+    m: &ModRecord,
+    row: &ProfileMod,
+    stats: ModStats,
+    conflicts: ConflictStats,
+    categories: &[Category],
+) -> ModView {
+    let (category_id, category_name, category_pending) = category_fields(m, categories);
     ModView {
         id: m.id,
         name: m.name.clone(),
@@ -61,7 +68,27 @@ pub fn view(m: &ModRecord, row: &ProfileMod, stats: ModStats, conflicts: Conflic
         size_bytes: stats.bytes,
         overwrites: conflicts.overwrites,
         overwritten_by: conflicts.overwritten_by,
+        category_id,
+        category_name,
+        category_pending,
     }
+}
+
+fn category_fields(m: &ModRecord, categories: &[Category]) -> (Option<i64>, String, bool) {
+    if let Some(id) = m.category_id {
+        let name = categories
+            .iter()
+            .find(|category| category.id == id)
+            .map(|category| category.name.clone())
+            .unwrap_or_else(|| UNCATEGORIZED_NAME.to_string());
+        return (Some(id), name, false);
+    }
+    let fallback = categories.iter().find(|category| category.kind == CategoryKind::Uncategorized);
+    (
+        fallback.map(|category| category.id),
+        fallback.map(|category| category.name.clone()).unwrap_or_else(|| UNCATEGORIZED_NAME.to_string()),
+        true,
+    )
 }
 
 #[tauri::command]
@@ -88,6 +115,7 @@ pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
         lock(&ctx.stats).extend(measured);
     }
 
+    let categories = ctx.store().categories(&active.def.id)?;
     let by_id: HashMap<ModId, &ModRecord> = mods.iter().map(|m| (m.id, m)).collect();
     let stats = lock(&ctx.stats);
     let conflicts = lock(&ctx.conflicts);
@@ -100,6 +128,7 @@ pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
                 row,
                 stats.get(&m.id).copied().unwrap_or_default(),
                 conflicts.get(&m.id).copied().unwrap_or_default(),
+                &categories,
             ))
         })
         .collect();

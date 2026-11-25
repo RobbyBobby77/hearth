@@ -18,6 +18,8 @@ import {
   type IssueView,
   type ModUpdate,
   type ReportPreview,
+  type SaveCollectionInput,
+  type CategoryView,
   type ModView,
   type PluginView,
   type ProgressEvent,
@@ -42,6 +44,7 @@ class App {
   state = $state<AppState | null>(null);
   view = $state<View>("mods");
   mods = $state<ModView[]>([]);
+  categories = $state<CategoryView[]>([]);
   modUpdates = $state<ModUpdate[]>([]);
   checkingModUpdates = $state(false);
   modUpdateRunning = $state(false);
@@ -75,6 +78,10 @@ class App {
   #viewBeforeGuide: View = "mods";
   collectionPreview = $state<CollectionPreview | null>(null);
   collectionLoading = $state(false);
+  /** The new-collection wizard is open. Hides the native browser underneath it. */
+  authoringOpen = $state(false);
+  /** Dev builds: automated tests set this so Save collection file skips the native dialog. */
+  authoringSavePath: string | null = null;
   /** A page menu is open over the native browser view. */
   menuOpen = $state(false);
   /** Ask Hearth's side panel is open (also hides the native browser view). */
@@ -86,7 +93,7 @@ class App {
   reportSaving = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
-    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null ||
+    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.assistantOpen,
   );
@@ -118,7 +125,10 @@ class App {
         }
       });
       await listen<DownloadView>("download", (d) => this.#upsertDownload(d));
-      await listen<null>("mods-changed", () => this.refreshMods());
+      await listen<null>("mods-changed", () => {
+        void this.refreshMods();
+        void this.refreshCategories();
+      });
       await listen<null>("mod-updates-changed", () => this.refreshModUpdates());
       await listen<boolean>("mod-update-running", (running) => (this.modUpdateRunning = running));
       await listen<BrowserGuide | null>("mod-update-guide", (guide) => {
@@ -169,6 +179,7 @@ class App {
   async refreshAll() {
     await Promise.all([
       this.refreshMods(),
+      this.refreshCategories(),
       this.refreshModUpdates(),
       this.refreshPlugins(),
       this.refreshDownloads(),
@@ -179,6 +190,10 @@ class App {
 
   async refreshMods() {
     this.mods = this.game ? await api.listMods() : [];
+  }
+
+  async refreshCategories() {
+    this.categories = this.game ? await api.listCategories().catch(() => []) : [];
   }
 
   async refreshModUpdates() {
@@ -413,6 +428,25 @@ class App {
     await this.guard("Couldn't rename", () => api.renameMod(mod.id, name));
   }
 
+  async setModsCategory(modIds: number[], categoryId: number) {
+    const ok = await this.guard("Couldn't set category", () => api.setModsCategory(modIds, categoryId));
+    if (ok !== undefined) await this.refreshMods();
+  }
+
+  async createCategory(name: string) {
+    const created = await this.guard("Couldn't create category", () => api.createCategory(name));
+    if (created) await this.refreshCategories();
+    return created;
+  }
+
+  async renameCategory(id: number, name: string) {
+    const ok = await this.guard("Couldn't rename category", () => api.renameCategory(id, name));
+    if (ok !== undefined) {
+      await this.refreshCategories();
+      await this.refreshMods();
+    }
+  }
+
   /** Deploy shortly after the last change so rapid toggles batch into one pass. */
   scheduleDeploy(delay = 700) {
     this.deployDirty = true;
@@ -555,6 +589,26 @@ class App {
     this.collectionLoading = false;
     if (p) this.collectionPreview = p;
     return p;
+  }
+
+  async openCollectionFile(path?: string) {
+    let file = path;
+    if (!file) {
+      if (!isTauri) return;
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({
+        title: "Open a collection file",
+        filters: [{ name: "Collection archive", extensions: ["zip", "7z"] }],
+      });
+      if (typeof picked !== "string") return;
+      file = picked;
+    }
+    const preview = await this.guard("Couldn't open the collection", () => api.collectionOpenFile(file!));
+    if (preview) this.collectionPreview = preview;
+  }
+
+  async saveAuthoredCollection(input: SaveCollectionInput) {
+    return this.guard("Couldn't save the collection", () => api.saveAuthoredCollection(input));
   }
 
   async installCollection(optional: string[]) {

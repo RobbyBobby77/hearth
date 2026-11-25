@@ -40,6 +40,9 @@ pub struct DlMeta {
     pub install_profile: Option<hearth_core::ProfileId>,
     #[serde(default)]
     pub mod_update: bool,
+    /// Nexus category id from mod info, when that request succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_category_id: Option<u64>,
 }
 
 pub enum DownloadPurpose {
@@ -396,6 +399,7 @@ pub fn install_meta(meta: &DlMeta, fallback_name: &str, download: u64) -> Instal
         archive_md5: None,
         // Only the archive name is known when Nexus details weren't fetched.
         name_is_guess: meta.mod_name.is_none(),
+        nexus_category_id: meta.nexus_category_id,
         ..Default::default()
     }
 }
@@ -519,6 +523,7 @@ pub async fn start_nexus_file(
         mod_name: info.as_ref().map(|i| i.name.clone()),
         version: file.as_ref().and_then(|f| f.version.clone()).or_else(|| info.as_ref().and_then(|i| i.version.clone())),
         author: info.as_ref().and_then(|i| i.author.clone()),
+        nexus_category_id: info.as_ref().and_then(|i| i.category_id).filter(|id| *id > 0),
         auto_install: matches!(purpose, DownloadPurpose::Install | DownloadPurpose::InstallFor(..)),
         install_profile: match &purpose {
             DownloadPurpose::InstallFor(_, profile) => Some(*profile),
@@ -689,6 +694,7 @@ mod tests {
                 staging_dir: "mods/example".into(),
                 target: DeployTarget::ModDir,
                 installed_at: 1,
+                category_id: None,
             }).unwrap().id
         };
         let known = install("cyberpunk2077", 3, 4);
@@ -727,6 +733,7 @@ mod tests {
                     auto_install: false,
                     install_profile: None,
                     mod_update: false,
+                    nexus_category_id: None,
                 }),
                 installed: false,
                 speed: 0.0,

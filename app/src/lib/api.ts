@@ -83,6 +83,18 @@ export interface ModView {
   sizeBytes: number;
   overwrites: number;
   overwrittenBy: number;
+  categoryId: number | null;
+  categoryName: string;
+  /** Nexus category lookup has not finished. The name is Uncategorized until then. */
+  categoryPending: boolean;
+}
+
+export interface CategoryView {
+  id: number;
+  name: string;
+  kind: "nexus" | "user" | "uncategorized";
+  nexusId: number | null;
+  renamed: boolean;
 }
 
 export interface ArchiveOverride {
@@ -238,6 +250,65 @@ export interface CollectionModView {
   alreadyInstalled: boolean;
 }
 
+export interface DraftModView {
+  id: number;
+  name: string;
+  version: string;
+  author: string | null;
+  enabled: boolean;
+  priority: number;
+  categoryName: string;
+  source: "nexus" | "bundle" | "missing" | string;
+  nexusModId: number | null;
+  nexusFileId: number | null;
+  archiveName: string | null;
+  hasFomod: boolean;
+}
+
+export interface DraftPluginView {
+  name: string;
+  enabled: boolean;
+}
+
+export interface CollectionDraftView {
+  mods: DraftModView[];
+  plugins: DraftPluginView[];
+  pluginsKnown: boolean;
+}
+
+export interface SavedModView {
+  modId: number;
+  optional: boolean;
+  instructions: string;
+}
+
+export interface AuthoredExportView {
+  revision: number;
+  path: string;
+  createdAt: number;
+}
+
+export interface AuthoredCollectionView {
+  id: number;
+  name: string;
+  summary: string;
+  version: string;
+  revision: number;
+  imagePath: string | null;
+  exports: AuthoredExportView[];
+  mods: SavedModView[];
+}
+
+export interface SaveCollectionInput {
+  collectionId: number | null;
+  name: string;
+  summary: string;
+  version: string;
+  imagePath: string | null;
+  destination: string;
+  mods: SavedModView[];
+}
+
 export interface CollectionPreview {
   slug: string;
   revision: number;
@@ -334,6 +405,11 @@ export const api = {
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
 
   listMods: () => call<ModView[]>("list_mods"),
+  listCategories: () => call<CategoryView[]>("list_categories"),
+  createCategory: (name: string) => call<CategoryView>("create_category", { name }),
+  renameCategory: (id: number, name: string) => call<CategoryView>("rename_category", { id, name }),
+  setModsCategory: (modIds: number[], categoryId: number) =>
+    call<void>("set_mods_category", { modIds, categoryId }),
   listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
   checkModUpdates: () => call<void>("check_mod_updates"),
   startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
@@ -373,6 +449,11 @@ export const api = {
   installDownload: (id: number) => call<InstallOutcome>("install_download", { id }),
 
   collectionPreview: (input: string) => call<CollectionPreview>("collection_preview", { input }),
+  collectionOpenFile: (path: string) => call<CollectionPreview>("collection_open_file", { path }),
+  collectionDraft: () => call<CollectionDraftView>("collection_draft"),
+  listAuthoredCollections: () => call<AuthoredCollectionView[]>("list_authored_collections"),
+  saveAuthoredCollection: (input: SaveCollectionInput) =>
+    call<AuthoredCollectionView>("save_authored_collection", { input }),
   collectionInstall: (slug: string, revision: number, optional: string[]) =>
     call<CollectionProgress>("collection_install", { slug, revision, optional }),
   collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
