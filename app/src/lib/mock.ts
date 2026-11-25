@@ -9,6 +9,7 @@ import type {
   DownloadView,
   FomodView,
   GameOverview,
+  GameView,
   InstallOutcome,
   ModUpdate,
   ReportPreview,
@@ -373,6 +374,22 @@ reindex(remasterPlugins);
 
 /** Mods that were on before "Disable all" in the preview. */
 let mockSnapshot: number[] = [];
+const previewProfiles = new Map<number, { enabled: Set<number>; snapshot: number[] }>([
+  [2, { enabled: new Set(mods.filter((m) => m.enabled).map((m) => m.id)), snapshot: [] }],
+]);
+
+function switchPreviewProfile(game: GameView, id: number) {
+  if (game.id === "skyrimse" && game.activeProfile !== null && game.activeProfile !== id) {
+    previewProfiles.set(game.activeProfile, {
+      enabled: new Set(mods.filter((m) => m.enabled).map((m) => m.id)),
+      snapshot: mockSnapshot,
+    });
+    const next = previewProfiles.get(id);
+    for (const m of mods) m.enabled = next?.enabled.has(m.id) ?? false;
+    mockSnapshot = next?.snapshot.filter((modId) => mods.some((m) => m.id === modId)) ?? [];
+  }
+  game.activeProfile = id;
+}
 
 const downloads: DownloadView[] = [
   {
@@ -517,14 +534,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       return null;
     case "switch_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
-      g.activeProfile = args.profile as number;
+      switchPreviewProfile(g, args.profile as number);
       return structuredClone(state);
     }
     case "create_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
       g.profiles.push({ id, name: args.name as string });
-      g.activeProfile = id;
+      switchPreviewProfile(g, id);
       return structuredClone(state);
     }
     case "list_mods":
@@ -554,6 +571,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
+    case "set_mods_enabled": {
+      if (state.activeGame !== "skyrimse") return 0;
+      const ids = new Set(args.modIds as number[]);
+      const enabled = args.enabled as boolean;
+      const changed = mods.filter((m) => ids.has(m.id) && m.enabled !== enabled);
+      for (const m of changed) m.enabled = enabled;
+      return changed.length;
+    }
     case "disable_all_mods": {
       const on = mods.filter((m) => m.enabled);
       if (!mockSnapshot.length) mockSnapshot = on.map((m) => m.id);
@@ -577,9 +602,28 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       mods.find((m) => m.id === args.modId)!.name = args.name as string;
       return;
     case "remove_mod":
-      mods.splice(mods.findIndex((m) => m.id === args.modId), 1);
-      modUpdates = modUpdates.filter((update) => update.modId !== args.modId);
-      return;
+    case "remove_mods": {
+      const ids = new Set(cmd === "remove_mod" ? [args.modId as number] : args.modIds as number[]);
+      const removed: number[] = [];
+      const failures = [];
+      for (const modId of ids) {
+        const index = mods.findIndex((m) => m.id === modId);
+        if (index < 0 || state.activeGame !== "skyrimse") {
+          failures.push({ modId, reason: index < 0 ? "Mod not found." : "That mod belongs to another game." });
+        } else {
+          removed.push(modId);
+          mods.splice(index, 1);
+        }
+      }
+      modUpdates = modUpdates.filter((update) => !removed.includes(update.modId));
+      mockSnapshot = mockSnapshot.filter((id) => !removed.includes(id));
+      const deployment = removed.length ? await mockInvoke("deploy") : null;
+      if (cmd === "remove_mod") {
+        if (failures.length) throw new Error(failures[0].reason);
+        return;
+      }
+      return { removed, failures, deployment };
+    }
     case "deploy": {
       for (let i = 0; i <= 10; i++) {
         emit("progress", { op: "deploy", stage: "Linking files", done: i * 120, total: 1200, detail: null });
