@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Largest profile id ever issued; see `Store::insert_profile`.
+const PROFILE_ID_HIGH_WATER: &str = "profiles.last_id";
+
 const MIGRATION_1: &str = r#"
 BEGIN;
 CREATE TABLE game_installs (
@@ -694,11 +697,53 @@ impl Store {
     // ---- profiles -------------------------------------------------------
 
     pub fn create_profile(&self, game: &GameId, name: &str) -> Result<Profile> {
-        self.conn.execute(
-            "INSERT INTO profiles(game, name) VALUES (?1, ?2)",
-            params![game.as_str(), name],
+        let id = Self::insert_profile(&self.conn, game, name)?;
+        Ok(Profile { id, game: game.clone(), name: name.into() })
+    }
+
+    /// SQLite hands a deleted profile's id to the next new row. Settings and
+    /// files are keyed by profile id, so ids are never reused: a high-water
+    /// mark in `settings` remembers the largest id ever issued.
+    fn insert_profile(conn: &Connection, game: &GameId, name: &str) -> Result<ProfileId> {
+        let used: Option<String> =
+            conn.query_row("SELECT value FROM settings WHERE key = ?1", [PROFILE_ID_HIGH_WATER], |r| r.get(0)).optional()?;
+        let used: ProfileId = used.and_then(|v| v.parse().ok()).unwrap_or(0);
+        let max: ProfileId = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM profiles", [], |r| r.get(0))?;
+        let id = used.max(max) + 1;
+        conn.execute("INSERT INTO profiles(id, game, name) VALUES (?1, ?2, ?3)", params![id, game.as_str(), name])?;
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![PROFILE_ID_HIGH_WATER, id.to_string()],
         )?;
-        Ok(Profile { id: self.conn.last_insert_rowid(), game: game.clone(), name: name.into() })
+        Ok(id)
+    }
+
+    /// A new profile with the same mods on, in the same order, plus copies of
+    /// the per-profile settings `keys` names (load orders and the like).
+    pub fn duplicate_profile(
+        &mut self,
+        from: ProfileId,
+        game: &GameId,
+        name: &str,
+        keys: impl Fn(ProfileId) -> Vec<String>,
+    ) -> Result<Profile> {
+        let tx = self.conn.transaction()?;
+        let id = Self::insert_profile(&tx, game, name)?;
+        tx.execute(
+            "INSERT INTO profile_mods(profile, mod_id, enabled, priority)
+             SELECT ?2, mod_id, enabled, priority FROM profile_mods WHERE profile = ?1",
+            params![from, id],
+        )?;
+        for (source, copy) in keys(from).into_iter().zip(keys(id)) {
+            tx.execute(
+                "INSERT INTO settings(key, value) SELECT ?2, value FROM settings WHERE key = ?1
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![source, copy],
+            )?;
+        }
+        tx.commit()?;
+        Ok(Profile { id, game: game.clone(), name: name.into() })
     }
 
     pub fn profiles(&self, game: &GameId) -> Result<Vec<Profile>> {
@@ -715,8 +760,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn delete_profile(&self, id: ProfileId) -> Result<()> {
-        self.conn.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+    /// Deletes a profile, its mod choices and the per-profile settings `keys`
+    /// names, all or nothing. Installed mods are shared and stay.
+    pub fn delete_profile(&mut self, id: ProfileId, keys: &[String]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for key in keys {
+            tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        }
+        tx.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1302,6 +1354,88 @@ mod tests {
         assert_eq!(later.authored_collections(&game).unwrap().len(), 0);
         let again = Store::init(later.conn).unwrap();
         assert_eq!(again.authored_collections(&game).unwrap().len(), 0);
+    }
+
+    fn profile_with_mods(s: &mut Store, game: &GameId) -> (Profile, Vec<ModId>) {
+        let p = s.create_profile(game, "Main").unwrap();
+        let ids: Vec<ModId> = ["A", "B", "C"]
+            .into_iter()
+            .map(|name| {
+                let new = NewMod {
+                    game: game.clone(),
+                    name: name.into(),
+                    version: None,
+                    author: None,
+                    source: None,
+                    staging_dir: Path::new("mods").join(name),
+                    target: DeployTarget::ModDir,
+                    installed_at: 1,
+                    category_id: None,
+                };
+                s.insert_mod_for_profiles::<()>(&new, p.id, None, None).unwrap().0.id
+            })
+            .collect();
+        (p, ids)
+    }
+
+    #[test]
+    fn deleted_profile_ids_are_never_reused() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let first = s.create_profile(&game, "First").unwrap();
+        let last = s.create_profile(&game, "Last").unwrap();
+        s.set_setting(&format!("order.{}", last.id), &vec!["old"]).unwrap();
+        s.delete_profile(last.id, &[format!("order.{}", last.id)]).unwrap();
+        let next = s.create_profile(&game, "Next").unwrap();
+        assert!(next.id > last.id, "{} reused {}", next.id, last.id);
+        let copy = s.duplicate_profile(first.id, &game, "Copy", |_| Vec::new()).unwrap();
+        assert!(copy.id > next.id);
+        assert_eq!(s.get_setting::<Vec<String>>(&format!("order.{}", last.id)).unwrap(), None);
+    }
+
+    #[test]
+    fn duplicate_copies_mod_choices_order_and_named_settings_only() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let (p, ids) = profile_with_mods(&mut s, &game);
+        s.set_profile_enabled(p.id, &[ids[1]], false).unwrap();
+        s.reorder_profile(p.id, &[ids[2], ids[0], ids[1]]).unwrap();
+        s.set_setting(&format!("order.{}", p.id), &vec!["x", "y"]).unwrap();
+        s.set_setting(&format!("snapshot.{}", p.id), &1).unwrap();
+
+        let copy = s.duplicate_profile(p.id, &game, "Copy", |id| vec![format!("order.{id}")]).unwrap();
+
+        let rows = |s: &Store, profile| {
+            s.profile_mods(profile).unwrap().into_iter().map(|r| (r.mod_id, r.enabled)).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&s, copy.id), rows(&s, p.id));
+        assert_eq!(rows(&s, copy.id), [(ids[2], true), (ids[0], true), (ids[1], false)]);
+        assert_eq!(s.get_setting::<Vec<String>>(&format!("order.{}", copy.id)).unwrap(), Some(vec!["x".into(), "y".into()]));
+        assert_eq!(s.get_setting::<i32>(&format!("snapshot.{}", copy.id)).unwrap(), None);
+        // The copy is independent of the original.
+        s.set_profile_enabled(copy.id, &ids, false).unwrap();
+        assert_eq!(rows(&s, p.id), [(ids[2], true), (ids[0], true), (ids[1], false)]);
+    }
+
+    #[test]
+    fn deleting_a_profile_keeps_installed_mods_and_other_profiles() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let (p, ids) = profile_with_mods(&mut s, &game);
+        let other = s.duplicate_profile(p.id, &game, "Other", |_| Vec::new()).unwrap();
+        s.set_setting(&format!("order.{}", p.id), &1).unwrap();
+        s.set_setting(&format!("order.{}", other.id), &2).unwrap();
+
+        s.delete_profile(p.id, &[format!("order.{}", p.id)]).unwrap();
+
+        assert_eq!(s.profiles(&game).unwrap().iter().map(|x| x.id).collect::<Vec<_>>(), [other.id]);
+        assert!(s.profile_mods(p.id).unwrap().is_empty());
+        assert_eq!(s.profile_mods(other.id).unwrap().len(), 3);
+        for id in ids {
+            assert!(s.mod_by_id(id).unwrap().is_some());
+        }
+        assert_eq!(s.get_setting::<i32>(&format!("order.{}", p.id)).unwrap(), None);
+        assert_eq!(s.get_setting::<i32>(&format!("order.{}", other.id)).unwrap(), Some(2));
     }
 
     #[test]

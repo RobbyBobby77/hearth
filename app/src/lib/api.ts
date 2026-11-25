@@ -18,6 +18,8 @@ export interface DetectedInstall {
 export interface ProfileView {
   id: number;
   name: string;
+  /** How many mods this profile turns on. */
+  enabledMods: number;
 }
 
 export interface GameOverview {
@@ -414,6 +416,9 @@ export const api = {
   setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),
   createProfile: (name: string) => call<AppState>("create_profile", { name }),
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
+  renameProfile: (profile: number, name: string) => call<AppState>("rename_profile", { profile, name }),
+  duplicateProfile: (profile: number, name: string) => call<AppState>("duplicate_profile", { profile, name }),
+  deleteProfile: (profile: number) => call<AppState>("delete_profile", { profile }),
 
   listMods: () => call<ModView[]>("list_mods"),
   listCategories: () => call<CategoryView[]>("list_categories"),

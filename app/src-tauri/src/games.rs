@@ -69,9 +69,9 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
                 .collect(),
             profiles: profiles
                 .iter()
-                .map(|p| ProfileView {
-                    id: p.id,
-                    name: p.name.clone(),
+                .map(|p| {
+                    let enabled = store.mod_counts(&def.id, Some(p.id)).map(|(_, on)| on).unwrap_or(0);
+                    ProfileView { id: p.id, name: p.name.clone(), enabled_mods: enabled }
                 })
                 .collect(),
             active_profile: install.and_then(|i| i.active_profile),
@@ -349,6 +349,93 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
         crate::assistant::expire_approvals(&store)?;
         store.upsert_install(&install)?;
     }
+    build_state(&ctx)
+}
+
+/// Settings stored per profile. Load orders are copied when a profile is
+/// duplicated; everything listed here is deleted with the profile.
+fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool) -> Vec<String> {
+    let mut keys = vec![crate::cyberpunk::setting_key(profile), crate::kingdom_come::setting_key(profile)];
+    if include_snapshot {
+        keys.push(crate::mods::disabled_snapshot_key(profile));
+    }
+    keys
+}
+
+/// A trimmed profile name that no other profile of `game` uses.
+fn profile_name(store: &hearth_core::store::Store, game: &GameId, name: &str, except: Option<i64>) -> CmdResult<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(CmdError::user("Profile name can't be empty."));
+    }
+    if name.chars().count() > 64 {
+        return Err(CmdError::user("Profile names can be up to 64 characters."));
+    }
+    if store.profiles(game)?.iter().any(|p| Some(p.id) != except && p.name.eq_ignore_ascii_case(name)) {
+        return Err(CmdError::user("A profile with that name already exists."));
+    }
+    Ok(name.to_owned())
+}
+
+fn owned_profile(store: &hearth_core::store::Store, game: &GameId, profile: i64) -> CmdResult<hearth_core::Profile> {
+    store
+        .profiles(game)?
+        .into_iter()
+        .find(|p| p.id == profile)
+        .ok_or_else(|| CmdError::user("That profile doesn't exist."))
+}
+
+#[tauri::command]
+pub fn rename_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+    let active = ctx.active()?;
+    {
+        let store = ctx.store();
+        owned_profile(&store, &active.def.id, profile)?;
+        let name = profile_name(&store, &active.def.id, &name, Some(profile))?;
+        store.rename_profile(profile, &name)?;
+    }
+    build_state(&ctx)
+}
+
+/// Copies a profile's mod choices and load order into a new profile. The
+/// active profile doesn't change.
+#[tauri::command]
+pub fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+    let active = ctx.active()?;
+    {
+        let mut store = ctx.store();
+        owned_profile(&store, &active.def.id, profile)?;
+        let name = profile_name(&store, &active.def.id, &name, None)?;
+        store.duplicate_profile(profile, &active.def.id, &name, |id| profile_setting_keys(id, false))?;
+    }
+    build_state(&ctx)
+}
+
+/// Deletes a profile's mod choices and load order. Installed mods, downloads
+/// and saves are untouched. Deleting the active profile switches to a
+/// neighbour first; the caller redeploys.
+#[tauri::command]
+pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
+    let _guard = ctx.deploy_lock.lock().await;
+    let active = ctx.active()?;
+    {
+        let mut store = ctx.store();
+        owned_profile(&store, &active.def.id, profile)?;
+        let profiles = store.profiles(&active.def.id)?;
+        if profiles.len() < 2 {
+            return Err(CmdError::user("A game needs at least one profile. Create another one first."));
+        }
+        if active.profile == profile {
+            let index = profiles.iter().position(|p| p.id == profile).unwrap_or(0);
+            let next = if index > 0 { &profiles[index - 1] } else { &profiles[index + 1] };
+            let mut install = active.install.clone();
+            install.active_profile = Some(next.id);
+            store.upsert_install(&install)?;
+        }
+        crate::assistant::expire_approvals(&store)?;
+        store.delete_profile(profile, &profile_setting_keys(profile, true))?;
+    }
+    lock(&ctx.conflicts).clear();
     build_state(&ctx)
 }
 

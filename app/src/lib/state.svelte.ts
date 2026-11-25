@@ -389,7 +389,40 @@ class App {
     if (s) {
       this.state = s;
       await this.refreshAll();
+      // The new profile starts with every mod off; make the game folder match.
+      this.scheduleDeploy(0);
     }
+  }
+
+  async renameProfile(id: number, name: string) {
+    const s = await this.guard("Couldn't rename the profile", () => api.renameProfile(id, name));
+    if (s) this.state = s;
+    return s !== undefined;
+  }
+
+  async duplicateProfile(id: number, name: string) {
+    const s = await this.guard("Couldn't copy the profile", () => api.duplicateProfile(id, name));
+    if (s) {
+      this.state = s;
+      this.toast("ok", `Created “${name.trim()}”`, "It has the same mods turned on, in the same order.");
+    }
+    return s !== undefined;
+  }
+
+  /** Deletes a profile. If it was active, Hearth switches to a neighbour and redeploys. */
+  async deleteProfile(id: number) {
+    if (this.#removal) await this.#removal;
+    const name = this.game?.profiles.find((p) => p.id === id)?.name ?? "Profile";
+    const before = this.game?.activeProfile;
+    const s = await this.guard("Couldn't delete the profile", () => api.deleteProfile(id));
+    if (!s) return false;
+    this.state = s;
+    if (this.game?.activeProfile !== before) {
+      await this.refreshAll();
+      this.scheduleDeploy(0);
+    }
+    this.toast("ok", `Deleted “${name}”`, "Your installed mods and saves are still here.");
+    return true;
   }
 
   // ---- mods --------------------------------------------------------------

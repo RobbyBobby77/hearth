@@ -16,6 +16,8 @@ pub struct DetectedInstallView {
 pub struct ProfileView {
     pub id: i64,
     pub name: String,
+    /// How many mods this profile turns on.
+    pub enabled_mods: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

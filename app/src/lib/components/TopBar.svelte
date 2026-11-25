@@ -19,6 +19,7 @@
     Plus,
     RotateCw,
     Settings,
+    SlidersHorizontal,
     Sparkles,
     Square,
     UserRound,
@@ -29,6 +30,7 @@
   import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
+  import ProfilesDialog from "./ProfilesDialog.svelte";
   import GameArt from "./GameArt.svelte";
   import { menuKeyboard } from "./menuKeyboard";
 
@@ -41,6 +43,7 @@
   let gameTrigger = $state<HTMLButtonElement>();
   let updateTrigger = $state<HTMLButtonElement>();
   let profileInput = $state<HTMLInputElement>();
+  let managingProfiles = $state(false);
   let newProfileButton = $state<HTMLButtonElement>();
   let navElement = $state<HTMLElement>();
   let navFocus = $state<View | null>(null);
@@ -227,6 +230,10 @@
                 role="menuitem" tabindex="-1" aria-expanded={newProfile !== null} aria-controls={newProfile !== null ? "new-profile-form" : undefined} onclick={editProfile}>
                 <Plus size={14} /> New profile
               </button>
+              <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" tabindex="-1"
+                onclick={() => { closeGameMenu(); managingProfiles = true; }}>
+                <SlidersHorizontal size={14} /> Manage profiles…
+              </button>
             {/if}
           </div>
           {#if newProfile !== null}
@@ -393,3 +400,5 @@
     </div>
   {/if}
 </header>
+
+<ProfilesDialog open={managingProfiles} onclose={() => (managingProfiles = false)} />

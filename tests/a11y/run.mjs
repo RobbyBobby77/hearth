@@ -140,6 +140,8 @@ try {
     await focusIs(game);
     await press("Enter");
     await press("End");
+    await focusIs(gameMenu.getByRole("menuitem", { name: "Manage profiles…" }));
+    await press("ArrowUp");
     await focusIs(gameMenu.getByRole("menuitem", { name: "New profile" }));
     await press("Enter");
     await focusIs(page.getByRole("textbox", { name: "Profile name" }));

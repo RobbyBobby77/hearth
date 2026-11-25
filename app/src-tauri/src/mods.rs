@@ -163,7 +163,7 @@ pub async fn set_mods_enabled(ctx: State<'_, Ctx>, mod_ids: Vec<ModId>, enabled:
 
 /// Which mods were on before "Disable all", per profile, so "Restore" turns
 /// exactly those back on (not mods the user had deliberately left off).
-fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
+pub(crate) fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
     format!("disabled_snapshot:{profile}")
 }
 

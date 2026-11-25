@@ -69,8 +69,8 @@ const state: AppState = {
       store: "steam",
       detected: [{ path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition", store: "steam" }],
       profiles: [
-        { id: 1, name: "Default" },
-        { id: 2, name: "Survival playthrough" },
+        { id: 1, name: "Default", enabledMods: 0 },
+        { id: 2, name: "Survival playthrough", enabledMods: 0 },
       ],
       activeProfile: 1,
       hasScriptExtender: true,
@@ -172,7 +172,7 @@ if (previewGame) {
       managed: true,
       path: found?.path ?? "D:\\Games\\Example",
       store: found?.store ?? "steam",
-      profiles: [{ id: 1, name: "Default" }],
+      profiles: [{ id: 1, name: "Default", enabledMods: 0 }],
       activeProfile: 1,
       stagingDir: `D:\\Hearth\\mods\\${chosen.id}`,
     });
@@ -183,7 +183,7 @@ if (previewGame) {
 if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
   const fallout = state.games.find((game) => game.id === "fallout4")!;
   Object.assign(fallout, {
-    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default" }],
+    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default", enabledMods: 0 }],
     activeProfile: 3, stagingDir: "D:\\Hearth\\mods\\fallout4",
   });
   state.games.push({
@@ -533,7 +533,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const g = state.games.find((g) => g.id === args.game)!;
       const store = g.detected.find((install) => install.path === args.path)?.store ?? "manual";
       Object.assign(g, {
-        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default" }],
+        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default", enabledMods: 0 }],
         activeProfile: 9, stagingDir: `D:\\Hearth\\mods\\${g.id}`,
       });
       state.activeGame = g.id;
@@ -558,8 +558,40 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "create_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
-      g.profiles.push({ id, name: args.name as string });
+      g.profiles.push({ id, name: args.name as string, enabledMods: 0 });
       switchPreviewProfile(g, id);
+      return structuredClone(state);
+    }
+    case "rename_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      const name = String(args.name).trim();
+      if (!name) throw "Profile name can't be empty.";
+      if (g.profiles.some((p) => p.id !== args.profile && p.name.toLowerCase() === name.toLowerCase())) throw "A profile with that name already exists.";
+      g.profiles.find((p) => p.id === args.profile)!.name = name;
+      return structuredClone(state);
+    }
+    case "duplicate_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      const name = String(args.name).trim();
+      if (g.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw "A profile with that name already exists.";
+      const source = g.profiles.find((p) => p.id === args.profile)!;
+      const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
+      g.profiles.push({ id, name, enabledMods: source.enabledMods });
+      if (g.id === "skyrimse") {
+        const enabled = source.id === g.activeProfile
+          ? new Set(mods.filter((m) => m.enabled).map((m) => m.id))
+          : new Set(previewProfiles.get(source.id)?.enabled ?? []);
+        previewProfiles.set(id, { enabled, snapshot: [] });
+      }
+      return structuredClone(state);
+    }
+    case "delete_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      if (g.profiles.length < 2) throw "A game needs at least one profile. Create another one first.";
+      const index = g.profiles.findIndex((p) => p.id === args.profile);
+      if (g.activeProfile === args.profile) switchPreviewProfile(g, g.profiles[index > 0 ? index - 1 : index + 1].id);
+      g.profiles.splice(index, 1);
+      previewProfiles.delete(args.profile as number);
       return structuredClone(state);
     }
     case "list_mods":
