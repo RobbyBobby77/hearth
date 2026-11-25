@@ -1,5 +1,7 @@
 //! Runs extraction and install analysis on a folder of archives.
 //! cargo run -p hearth-install --example survey -- <archive dir> [game id]
+//!
+//! `kingdomcomedeliverance2` is a valid game id (the default is cyberpunk2077).
 
 use hearth_core::{GameId, noop_sink};
 use hearth_install::{Analysis, analyze, extract_for_game};
