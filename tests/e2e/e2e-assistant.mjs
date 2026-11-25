@@ -185,6 +185,44 @@ await settle(400);
 check((await ask(() => window.__assistant.transcript.length)) === 0, "New chat clears the transcript");
 check(!fs.existsSync(chatFile), "New chat deletes the saved conversation");
 
+// Exercise the other wire format through the same desktop, tool host, and verified cards.
+await panel().getByRole("button", { name: "Close Ask Hearth" }).click();
+await invoke("assistant_set_provider", { provider: "openai" });
+await page.getByRole("button", { name: "Ask Hearth" }).click();
+await panel().getByLabel("OpenAI API key").fill("sk-e2e-openai-fixture-0123456789");
+await panel().getByRole("button", { name: "Paste & save" }).click();
+await panel().getByRole("button", { name: "Fetch models" }).click();
+await panel().getByLabel("Model", { exact: true }).selectOption("hearth-fixture-model");
+await panel().getByLabel("Message Ask Hearth").fill("Review my installed mods");
+await panel().getByRole("button", { name: "Send" }).click();
+await panel().getByRole("button", { name: "Disable", exact: true }).waitFor({ timeout: 90000 });
+await waitIdle();
+check(await panel().getByText("Looked at your mods").isVisible(), "OpenAI read-only tool ran");
+check((await hearth((id) => window.__hearth.mods.find((m) => m.id === id)?.enabled, armor.id)) === true,
+  "OpenAI mutation waits for an approval");
+await panel().getByRole("button", { name: "Cancel", exact: true }).click();
+await panel().getByText("The mod is still enabled.").waitFor({ timeout: 90000 });
+await waitIdle();
+check((await hearth((id) => window.__hearth.mods.find((m) => m.id === id)?.enabled, armor.id)) === true,
+  "OpenAI decline leaves the mod enabled");
+
+await panel().getByLabel("Message Ask Hearth").fill("Disable Better Armor");
+await panel().getByRole("button", { name: "Send" }).click();
+await panel().getByRole("button", { name: "Disable", exact: true }).click({ timeout: 90000 });
+await panel().getByText("The mod is now disabled.").waitFor({ timeout: 90000 });
+await waitIdle();
+await page.waitForFunction((id) => window.__hearth.mods.find((m) => m.id === id)?.enabled === false, armor.id);
+check(true, "OpenAI approval disables the mod");
+const openAiShape = await fetch(ANTHROPIC + "/__last_chat").then((res) => res.json());
+check(openAiShape.hasFixtureAuth && openAiShape.stream && openAiShape.tools.includes("set_mod_enabled"),
+  "fixture request has bearer auth, streaming, and Hearth tools");
+const savedOpenAi = JSON.parse(fs.readFileSync(chatFile, "utf8"));
+check(savedOpenAi.transcript.some((item) => item.provider === "openai" && item.model === "hearth-fixture-model"),
+  "saved answers record the provider and model");
+await invoke("assistant_remove_key", { provider: "openai" });
+await invoke("assistant_set_provider", { provider: "anthropic" });
+check((await invoke("assistant_load", {})).transcript.length === 0, "switching providers starts a new chat");
+
 await invoke("assistant_remove_key", {});
 await invoke("nexus_logout", {});
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");

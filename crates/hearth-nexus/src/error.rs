@@ -50,6 +50,22 @@ pub enum NexusError {
     /// Websocket sign-in failed or was closed before an API key arrived.
     #[error("nexus sign-in failed: {0}")]
     Sso(String),
+    /// The OAuth refresh token was rejected. The app should sign the user out
+    /// and ask them to log in again.
+    #[error("nexus sign-in expired")]
+    SessionExpired,
+    /// The user cancelled the browser login, or the waiting task was dropped.
+    #[error("nexus login was cancelled")]
+    LoginCancelled,
+    /// The browser did not return to the loopback listener in time.
+    #[error("nexus login timed out")]
+    LoginTimeout,
+    /// `127.0.0.1` callback port is already taken.
+    #[error("nexus login callback port is in use")]
+    CallbackBusy,
+    /// Browser login failed before a usable token existed.
+    #[error("nexus login failed: {0}")]
+    OAuth(String),
     /// Writing `HKCU\\Software\\Classes\\nxm` failed, or the OS is not Windows.
     #[error("could not register the nxm protocol handler: {0}")]
     Registry(String),

@@ -100,11 +100,27 @@ impl FromStr for NxmLink;  // nxm://skyrimspecialedition/mods/12604/files/35407?
 pub fn register_nxm_handler(exe: &Path) -> Result<(), NexusError>; // HKCU\Software\Classes\nxm
 pub mod sso { pub async fn login(app_slug: &str, open_url: impl Fn(&str)) -> Result<String /*api key*/, NexusError>; }
 ```
-API v1 base `https://api.nexusmods.com/v1`, header `apikey`. Free accounts can
-only download via `nxm://` links (key + expires); premium can request links
-directly. SSO is `wss://sso.nexusmods.com` and needs an app slug registered
-with Nexus. API-key paste is the always-available fallback. Never impersonate
-Vortex's slug or user agent.
+API v1 base `https://api.nexusmods.com/v1`. A personal API key is sent as
+`apikey`. An OAuth login is sent as `Authorization: Bearer` on v1 and v2, and
+a 401 refreshes the access token once. Free accounts can only download via
+`nxm://` links (key + expires); premium can request links directly. SSO is
+`wss://sso.nexusmods.com` and needs an app slug registered with Nexus.
+API-key paste is the always-available fallback. Never impersonate Vortex's
+slug or user agent.
+
+OAuth stays off until Nexus issues Hearth a client id (`HEARTH_NEXUS_CLIENT_ID`
+at build time). Debug builds may set that variable for tests. The redirect to
+register is `http://127.0.0.1:47391/callback` and the scope is `openid public`.
+There is no client secret. Hearth does not use another app's client id.
+
+Prior art for the login, not copied wholesale: Amethyst Mod Manager
+(GPL-3.0, `src/Nexus/nexus_oauth.py`) showed PKCE, a loopback callback, token
+refresh, and revocation. Hearth does not use Amethyst's client id, client
+secret, or port 7890. The endpoints and scopes come from
+`https://users.nexusmods.com/.well-known/openid-configuration`. The public-client
+PKCE shape and the Bearer header come from
+`https://modding.wiki/en/api/oauth2-guide`. Tokens live in Windows Credential
+Manager under the user `nexus-oauth`, separate from `nexus-api-key`.
 
 ### hearth-download
 
@@ -913,36 +929,45 @@ inside each `~mods` folder and does not open the paks.
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
   archive when needed. Recent terminal sessions remain available as history.
-- **Secrets**: the Nexus API key lives in Windows Credential Manager
-  (`keyring`), never in the database.
+- **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
+  configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
+  Windows Credential Manager (`keyring`), never in the database. Logout
+  revokes the refresh token when the revocation endpoint is available, then
+  clears the local entry.
 
 ## Ask Hearth
 
-Ask Hearth triages mod problems inside the app. It stays off until the user
-saves their own Anthropic API key, and the rest of Hearth works without it.
-There is no Hearth server and no proxy. The app calls Anthropic over HTTPS
-with `reqwest`.
+Ask Hearth triages mod problems inside the app. It offers Claude, OpenAI,
+OpenRouter, Gemini, Ollama, LM Studio, and custom OpenAI-compatible servers.
+The rest of Hearth works without assistant setup.
 
-- **Key.** Windows Credential Manager, service `Hearth Mod Manager`, account
-  `anthropic-api-key` (`keyring`). Tests override the service with
-  `HEARTH_KEYRING_SERVICE`, the same switch as the Nexus key. The clipboard is
-  read only when the user clicks Paste & save, and only a plausible key is
-  kept. The key is never written to SQLite, logs, or the UI after that.
-- **Model.** Setting `assistant.model`: `claude-opus-5-5` (default),
-  `claude-sonnet-5-5`, or `claude-haiku-5-5`.
-- **Protocol.** `crates/hearth-assistant` owns the streaming Messages call and
-  the tool loop. The request uses `anthropic-version: 2026-10-21`, adaptive
-  summarized thinking, effort `medium`, an ephemeral prompt cache, and
-  server-side fallbacks (`fallbacks: default` plus beta
-  `server-side-fallback-2026-07-01`). `HEARTH_ANTHROPIC_API_BASE` points tests
-  at a fake server. Tests never call the real API.
+- **Provider and model.** Settings and the setup card explain where each
+  provider sends messages. Model IDs are saved per provider. Users can fetch
+  the provider's model list or enter an ID. Claude is the default, with
+  `claude-opus-5-5` as the default model.
+- **Credentials.** Windows Credential Manager service `Hearth Mod Manager`,
+  account `<provider>-api-key`. The existing `anthropic-api-key` remains valid.
+  `HEARTH_KEYRING_SERVICE` overrides the service for tests. Ollama and
+  LM Studio use loopback without keys. A custom endpoint may have a key.
+  Changing the custom URL clears its saved key. Keys stay out of SQLite,
+  logs, and reports.
+- **Protocol.** `crates/hearth-assistant` owns the typed conversation, tool
+  schemas, argument validation, and confirmation gate. Adapters normalize SSE
+  into text, reasoning, tool calls, finish reasons, usage, and errors. The
+  Claude adapter uses adaptive summarized thinking, medium effort, an
+  ephemeral cache, and server-side fallbacks. All other presets use Chat
+  Completions. Both adapters use direct HTTP requests with redirects disabled.
+  Debug builds accept loopback overrides `HEARTH_ANTHROPIC_API_BASE` and
+  `HEARTH_CHAT_COMPLETIONS_API_BASE` for tests.
 - **Tools.** `app/src-tauri/src/assistant.rs` runs read-only tools immediately.
   Installing a Nexus file, enabling or disabling a mod, moving priority,
   sorting with LOOT, and applying a health fix pause for a confirmation card.
   Nothing deletes files. The game folder changes only through the normal deploy.
-- **Chat.** One JSON file per game, `assistant/<game-id>.json`, under the app
-  data folder. New chat deletes that file. Thinking blocks go back to the
-  model with their signatures.
+- **Chat.** One JSON file per game under the app data folder. New chat
+  deletes the file. Switching providers starts a fresh conversation and
+  invalidates old chats. Each answer records the selected provider and model.
+  Pending confirmations are scoped to the active game and profile revision.
+  Provider signatures needed for tool-result replay travel with their blocks.
 - **UI.** A side panel over the current page. Focus stays inside it until
   Escape or Close, and that open state hides the embedded Nexus browser the
   same way other modals do. A mentioned mod or health issue is a chip that
@@ -1004,11 +1029,13 @@ that console session, so the app does not attach. Leave the suites manual.
   UE4SS `Mods.txt`, and pak conflicts; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
-  fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
-  replays a read-only tool call, a confirmation, a decline, and an approve.
+  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
+  replays a read-only tool call, a confirmation, a decline, and an approve;
+  OAuth login against the same fake Nexus server (`e2e-oauth`), which only
+  runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
   Vite stays running across desktop restarts. Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
-  `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
+  `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
   builds expose UI state as `window.__hearth` and `window.__assistant` for
   the driver. `-Exe` selects the app binary. The default follows
   `CARGO_TARGET_DIR`, or the shared debug build.

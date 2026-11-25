@@ -107,6 +107,7 @@ pub fn run() {
                 app.handle().clone(),
             ));
             app.state::<nexus::NexusState>().load_saved_client();
+            nexus::spawn_oauth_refresh(ctx.clone());
 
             // A cold start from an nxm:// link: deliver once the UI is listening.
             let links = nxm_args(&std::env::args().collect::<Vec<_>>());
@@ -178,6 +179,8 @@ pub fn run() {
             nexus::nexus_set_api_key,
             nexus::nexus_connect_from_clipboard,
             nexus::nexus_logout,
+            nexus::nexus_oauth_login,
+            nexus::nexus_oauth_cancel,
             nxm::register_nxm,
             nxm::take_pending_links,
             browser::browser_show,
@@ -198,6 +201,8 @@ pub fn run() {
             assistant::assistant_save_key,
             assistant::assistant_remove_key,
             assistant::assistant_set_model,
+            assistant::assistant_set_provider,
+            assistant::assistant_models,
             assistant::assistant_load,
             assistant::assistant_new_chat,
             assistant::assistant_send,

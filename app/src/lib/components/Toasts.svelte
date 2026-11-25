@@ -1,6 +1,12 @@
 <script lang="ts">
   import { CircleAlert, CircleCheck, Info, X } from "@lucide/svelte";
+  import { assistant } from "../assistant.svelte";
   import { app } from "../state.svelte";
+
+  function askAbout(title: string, body?: string) {
+    const detail = body ? ` (${body})` : "";
+    assistant.askAbout(`Hearth showed this error: "${title}"${detail}. What does it mean, and how do I fix it?`);
+  }
 </script>
 
 <section aria-label="Notifications" class="pointer-events-none fixed right-4 bottom-10 z-50 w-[340px]">
@@ -26,6 +32,11 @@
             <button type="button" class="mt-1 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => app.openReport()}>
               Report
             </button>
+            {#if app.game}
+              <button type="button" class="mt-1 ml-3 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => askAbout(t.title, t.body)}>
+                Ask Hearth
+              </button>
+            {/if}
           {/if}
         </div>
         <button class="btn-ghost -m-1 h-6 shrink-0 rounded-md px-1" aria-label="Dismiss notification" onclick={() => app.dismiss(t.id)}>
