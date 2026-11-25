@@ -1,14 +1,14 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
-import { connectDesktop } from "./desktop.mjs";
+import { connectDesktop, sandboxDesktopEnv } from "./desktop.mjs";
+import { mockNexusUrl as mock } from "./ports.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const [fixture, shots, appExe] = process.argv.slice(2);
-const mock = "http://127.0.0.1:9444";
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -201,12 +201,7 @@ await hearth(() => (window.__hearth.healthOpen = false));
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
 for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
-    env: {
-      ...process.env,
-      HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-      LOCALAPPDATA: path.join(fixture, "localappdata"),
-      HEARTH_NEXUS_API_BASE: `${mock}/v1`,
-    },
+    env: sandboxDesktopEnv(fixture),
     timeout: 20000,
   });
   if (fileId === 51) {

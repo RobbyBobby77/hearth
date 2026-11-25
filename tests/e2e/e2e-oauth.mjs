@@ -2,12 +2,12 @@
 // client id and does not open a browser. Usage:
 // node e2e-oauth.mjs <fixture dir> <screenshot dir> <hearth-app.exe> [app pid]
 import { connectDesktop } from "./desktop.mjs";
+import { mockNexusUrl as mock } from "./ports.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
 const [fixture, shots] = process.argv.slice(2);
 const game = path.join(fixture, "game", "Skyrim Special Edition");
-const mock = "http://127.0.0.1:9444";
 fs.mkdirSync(shots, { recursive: true });
 
 let failures = 0;
@@ -53,9 +53,12 @@ check(authorize.includes("client_id=hearth-e2e-client"), "authorize URL carries 
 check(authorize.includes("code_challenge_method=S256"), "authorize URL uses S256");
 check(!authorize.includes("client_secret"), "authorize URL has no client secret");
 check(authorize.includes("redirect_uri="), "authorize URL carries the redirect");
+if (!authorize || new URL(authorize).origin !== mock) {
+  throw new Error(`Expected the OAuth issuer at ${mock}`);
+}
 
 let callbackPage = "";
-for (let i = 0; authorize && i < 15 && !callbackPage.includes("You can close this tab and return to Hearth."); i++) {
+for (let i = 0; i < 15 && !callbackPage.includes("You can close this tab and return to Hearth."); i++) {
   try {
     callbackPage = await (await fetch(authorize)).text();
   } catch {

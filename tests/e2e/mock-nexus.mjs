@@ -5,9 +5,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { mockPort } from "./ports.mjs";
 
 const [filesDir, portArg] = process.argv.slice(2);
-const port = Number(portArg ?? 9444);
+const port = Number(portArg ?? mockPort);
 const origin = `http://127.0.0.1:${port}`;
 const DOMAIN = "skyrimspecialedition";
 let premium = true;

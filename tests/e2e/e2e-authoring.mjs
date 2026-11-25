@@ -1,6 +1,6 @@
 // Builds a collection from the sandbox, exports it, wipes the mods, and imports it again.
 // Usage: node e2e-authoring.mjs <fixture dir> <screenshot dir> <hearth-app.exe> <app pid>
-import { connectDesktop } from "./desktop.mjs";
+import { connectDesktop, sandboxDesktopEnv } from "./desktop.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +10,6 @@ const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
 const pluginsTxt = path.join(fixture, "localappdata", "Skyrim Special Edition", "plugins.txt");
-const mock = "http://127.0.0.1:9444";
 const exportDir = path.join(fixture, "authored");
 const zip1 = path.join(exportDir, "riverhold.zip");
 const zip2 = path.join(exportDir, "riverhold-r2.zip");
@@ -46,13 +45,7 @@ const waitIdle = async () => {
   }
   throw new Error("deploy never settled");
 };
-const sandboxEnv = {
-  ...process.env,
-  HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
-  LOCALAPPDATA: path.join(fixture, "localappdata"),
-  HEARTH_NEXUS_API_BASE: `${mock}/v1`,
-  WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333",
-};
+const sandboxEnv = sandboxDesktopEnv(fixture);
 
 await hearth((p) => window.__hearth.manageGame("skyrimse", p), game);
 await settle(600);

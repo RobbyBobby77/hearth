@@ -390,17 +390,25 @@ pub async fn nexus_oauth_login(
             "A Nexus Mods sign-in is already open in your browser.",
         ));
     }
+    let open_browser = oauth::open_browser();
+    let issuer = oauth::configured_issuer();
+    // The mock issuer accepts any callback port, so e2e logins can overlap.
+    let port = if !open_browser && issuer != oauth::ISSUER {
+        0
+    } else {
+        oauth::REDIRECT_PORT
+    };
     let (progress, wait) = oauth::begin(oauth::LoginParams {
         client_id,
-        issuer: oauth::configured_issuer(),
-        port: oauth::REDIRECT_PORT,
+        issuer,
+        port,
         timeout: oauth::LOGIN_TIMEOUT,
     })
     .await
     .map_err(login_error)?;
     #[cfg(debug_assertions)]
     ctx.emit("nexus-oauth-url", progress.authorize_url().to_owned());
-    if oauth::open_browser() {
+    if open_browser {
         let url = progress.authorize_url().to_owned();
         if app.opener().open_url(url, None::<&str>).is_err() {
             progress.cancel();
