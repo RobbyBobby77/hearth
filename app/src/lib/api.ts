@@ -8,7 +8,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type GameStore = "steam" | "gog" | "epic" | "xbox" | "manual";
-export type GameFamily = "bethesda" | "oblivion_remastered" | "red_engine" | "baldurs_gate3" | "generic" | "sims4" | "kingdom_come" | "re_engine";
+export type GameFamily = "bethesda" | "oblivion_remastered" | "red_engine" | "baldurs_gate3" | "generic" | "sims4" | "kingdom_come" | "re_engine" | "elden_ring";
 
 export interface DetectedInstall {
   path: string;

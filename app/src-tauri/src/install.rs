@@ -262,10 +262,11 @@ fn fomod_view(session: &str, meta: &InstallMeta, cfg: &ModuleConfig, base: &Path
 }
 
 /// Stages a resolved plan and records the mod in the active profile.
-async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
+async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
     if plan.files.is_empty() {
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
     }
+    rewrite_elden_placeholder(active, &mut plan, &meta.name);
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
@@ -312,9 +313,25 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
     Ok(crate::mods::view(&record, &row, stats, Default::default()))
 }
 
+fn rewrite_elden_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    if active.def.family != GameFamily::EldenRing {
+        return;
+    }
+    let id = hearth_core::elden::sanitize_mod_id(name);
+    let id = if id.is_empty() { "mod".to_string() } else { id };
+    const PREFIX: &str = "Game/modengine2/mod/__hearth_mod__/";
+    for file in &mut plan.files {
+        let dst = file.dst.replace('\\', "/");
+        if let Some(rest) = dst.strip_prefix(PREFIX) {
+            file.dst = format!("Game/modengine2/mod/{id}/{rest}");
+        }
+    }
+}
+
 async fn replace(
-    ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
+    ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
 ) -> CmdResult<ModView> {
+    rewrite_elden_placeholder(active, &mut plan, &meta.name);
     let _guard = ctx.deploy_lock.lock().await;
     let current = ctx.active()?;
     let expected = &replacement.original;

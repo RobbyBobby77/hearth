@@ -13,8 +13,8 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 (family `generic`), **The Sims 4** (family `sims4`),
 **Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
 Oblivion Remastered** (family `oblivion_remastered`), **Kingdom Come:
-Deliverance II** (family `kingdom_come`), and **Monster Hunter Wilds**
-(family `re_engine`).
+Deliverance II** (family `kingdom_come`), **Monster Hunter Wilds**
+(family `re_engine`), and **Elden Ring** (family `elden_ring`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -729,6 +729,109 @@ Mods App repository was archived on 20 February 2026 and has no Wilds
 support (Monster Hunter World is still an open request,
 [NexusMods.App issue 47](https://github.com/Nexus-Mods/NexusMods.App/issues/47)).
 
+### Elden Ring (`elden_ring`)
+
+Elden Ring's mod files are not a plugin list. Mod Engine 2
+([soulsmods/ModEngine2](https://github.com/soulsmods/ModEngine2), archived
+19 July 2024) reads `Game/modengine2/config_eldenring.toml`. It pushes
+`extension.mod_loader.mods` into `hooked_file_roots` in array order, and
+`find_override_file` returns the first root that contains the file, so the
+first enabled entry wins
+([archive_file_overrides.cpp](https://github.com/soulsmods/ModEngine2/blob/main/src/modengine/ext/mod_loader/archive_file_overrides.cpp)).
+`loose_params` stays false. The config shipped with Mod Engine 2 says that
+loader is not supported, and Hearth does not shell out to Smithbox to merge
+`regulation.bin`.
+
+The community Vortex extension
+[Senjay-id/eldenring-vortex-extension](https://github.com/Senjay-id/eldenring-vortex-extension)
+(tree `47631fca`, `src/common.ts`) is the layout reference. It is not a file
+in the official Nexus-Mods/Vortex repository. Steam app id is `1245620`.
+There is no separate Epic, GOG, or Xbox id for the PC retail game. The
+extension's content folders are `action`, `asset`, `chr`, `cutscene`,
+`event`, `expression`, `facegen`, `font`, `map`, `material`, `menu`,
+`movie`, `msg`, `mtd`, `other`, `param`, `parts`, `sce_sys`, `script`,
+`sfx`, `shader`, `sound`, and `sd`, plus the loose files `regulation.bin`,
+`eboot.bin`, `eboot.elf`, `sce_discmap.plt`, and `sce_discmap_patch.plt`.
+Hearth disagrees with that extension where the two installers would break
+each other:
+
+- Seamless Co-op (Nexus
+  [mods/510](https://www.nexusmods.com/eldenring/mods/510), author Yui) stays
+  extracted in `Game/`: `ersc_launcher.exe`, `ersc_settings.ini`, and
+  `SeamlessCoop/ersc.dll` (or the older `elden_ring_seamless_coop.dll`). The
+  ini is found next to the dll. Vortex can land Seamless at the install root
+  instead of `Game/`. Hearth does not move those files into Mod Engine 2's
+  `mod/` folder and does not copy `ersc.dll` away from `SeamlessCoop`. When
+  both are installed, the generated config adds `../SeamlessCoop/ersc.dll`
+  to `external_dlls` once and keeps every other DLL the player already listed.
+- Mod Engine 2 itself is installed to `Game/modengine2/`. A single wrapper
+  folder that directly contains `modengine2_launcher.exe` or
+  `launchmod_eldenring.bat` is stripped. The config file shipped in that zip
+  is skipped so it cannot replace the file Hearth writes. Example files under
+  the loader's `mod/` folder are skipped. Hearth does not download Mod Engine 2.
+  The missing-loader fix opens
+  [the GitHub releases page](https://github.com/soulsmods/ModEngine2/releases).
+  Mod Engine 2 is not a Nexus mod id.
+- `regulation.bin` and `parts/` (any content folder, case-insensitive) go to
+  `Game/modengine2/mod/<mod id>/`. The content-folder name is canonicalized
+  (`Parts` becomes `parts`) and `regulation.bin` is lowercased. The rest of
+  the author's path is preserved. Hearth never deploys over
+  `Game/regulation.bin` and never deploys or replaces
+  `start_protected_game.exe`. An archive that contains
+  `start_protected_game.exe` is left for the player to sort out.
+- A DLL that is not Seamless and not `dinput8.dll` is placed beside the Mod
+  Engine 2 launcher and listed in `external_dlls`, unless it is under a
+  `mods/` folder. Vortex sends DLL-only mods to `game/mods`. Elden Mod Loader
+  (Nexus [mods/117](https://www.nexusmods.com/eldenring/mods/117)) is a
+  different loader: `Game/dinput8.dll` loads DLLs from `Game/mods/`. It does
+  not merge `regulation.bin`. An archive that contains both `dinput8.dll` and
+  the Mod Engine 2 launcher is not installed automatically. When both are
+  already on disk, health warns that Elden Mod Loader is not used while Mod
+  Engine 2 launches.
+- Game DLLs that ship with the retail install (`amd_ags_x64.dll`,
+  `bink2w64.dll`, `eossdk-win64-shipping.dll`, `oo2core_6_win64.dll`,
+  `steam_api64.dll`) are not replaced. Inside a Mod Engine 2 package they
+  stay next to the launcher and are not added to `external_dlls`.
+
+Launching prefers `Game/modengine2/modengine2_launcher.exe` with
+`-t er -c config_eldenring.toml --game-path <Game/eldenring.exe>` when that
+launcher exists and the config or the mod folder has a file. Otherwise
+`Game/ersc_launcher.exe` runs when `SeamlessCoop/ersc.dll` is present.
+Otherwise a modded install starts `Game/eldenring.exe` directly so Easy
+Anti-Cheat stays off. A vanilla install starts `start_protected_game.exe`.
+Hearth does not rename either launcher, does not write `steam_appid.txt`,
+and does not use a `steam://` URL. Engine DLLs that sit beside the Mod
+Engine 2 launcher are not treated as installed mods.
+
+Profile priority is higher-wins, so Hearth writes mod folders
+`mod/<id>` with the highest priority first. That is the opposite of Kingdom
+Come's last-line-wins file. A dragged order is stored at
+`elden_ring.mod_order.<profile>`. Mods that are not in that list yet are
+inserted at the front. The engine default `path = "mod"` is not a mod id.
+Disabling a mod removes its line. A Mod Engine 2 install that contains only
+the launcher does not rewrite an existing config.
+
+Health uses a prominent error, not a warning, when modified files are
+installed: official online play with Easy Anti-Cheat, starting
+`start_protected_game.exe`, or copying a Seamless save back to a vanilla
+`.sl2` can ban the account. Seamless's own launcher stays off the official
+servers; Hearth still says that launching the protected game with those
+files installed can ban you. The fix links Nexus
+[mods/90](https://www.nexusmods.com/eldenring/mods/90), TechieW's
+"Anti-cheat toggler and offline launcher". That mod does not make official
+online play with mods safe. The same code is reported for the setup and for
+each mod that deploys the files, so it stays visible. A config file alone,
+or Mod Engine 2's own DLLs with an empty mod folder, does not raise it.
+Asset mods warn when `modengine2_launcher.exe` is missing. A Seamless
+launcher without `ersc.dll` warns and links mods/510. File conflicts name
+the mod records (`Cleavers overrides 1 file from Merchant`) and tell the
+player to drag the loser above the winner. Hearth compares paths inside
+each mod folder. It does not open `regulation.bin`.
+
+Mod Organizer 2's `basic_games` plugin does not list Elden Ring. The Nexus
+Mods App repository was archived on 20 February 2026 and has no Elden Ring
+support.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -798,7 +901,8 @@ with `reqwest`.
   load order, health and purge; Oblivion Remastered mixed archives, plugin
   lists and Steam and Xbox deployment; Kingdom Come install, mod order and
   purge; Monster Hunter Wilds natives, scripts, pak deployment and
-  REFramework checks; Cyberpunk placement, archive load
+  REFramework checks; Elden Ring Mod Engine 2 load order, Seamless Co-op,
+  and the online-ban warning; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that

@@ -45,6 +45,9 @@ pub enum GameFamily {
     /// Wilds is the first: REFramework, a `natives/` tree, and `.pak` files.
     /// This is not CDPR's `RedEngine`.
     ReEngine,
+    /// Elden Ring. Mod Engine 2 reads `Game/modengine2/config_eldenring.toml`.
+    /// The first enabled mod wins. Seamless Co-op stays in the `Game` folder.
+    EldenRing,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

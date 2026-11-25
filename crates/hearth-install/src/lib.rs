@@ -2,6 +2,7 @@
 
 mod archive;
 mod baldurs_gate_3;
+mod elden_ring;
 pub mod fomod;
 mod generic;
 mod kingdom_come;

@@ -123,6 +123,10 @@ pub(crate) async fn load_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<Plug
         let ctx = ctx.clone();
         return blocking(move || crate::kingdom_come::list(&ctx, &active)).await;
     }
+    if active.def.family == GameFamily::EldenRing {
+        let ctx = ctx.clone();
+        return blocking(move || crate::elden_ring::list(&ctx, &active)).await;
+    }
     blocking(move || Ok(views(manager(&ctx, &active)?.load()?))).await
 }
 
@@ -148,6 +152,12 @@ pub async fn set_plugin_active(
         let _ = (name, active);
         return Err(CmdError::user(
             "Enable or disable the mod. Kingdom Come mods don't switch on one by one.",
+        ));
+    }
+    if game.def.family == GameFamily::EldenRing {
+        let _ = (name, active);
+        return Err(CmdError::user(
+            "Enable or disable the mod. Elden Ring mods don't switch on one by one.",
         ));
     }
     if game.def.family == GameFamily::BaldursGate3 {
@@ -197,6 +207,18 @@ pub async fn set_plugin_order(
         .await?;
         crate::deploy::run_locked(&ctx, &game, None).await?;
         return blocking(move || crate::kingdom_come::list(&ctx, &game)).await;
+    }
+    if game.def.family == GameFamily::EldenRing {
+        let _guard = ctx.deploy_lock.lock().await;
+        let ctx = ctx.inner().clone();
+        blocking({
+            let ctx = ctx.clone();
+            let game = game.clone();
+            move || crate::elden_ring::store_user_order(&ctx, &game, &names)
+        })
+        .await?;
+        crate::deploy::run_locked(&ctx, &game, None).await?;
+        return blocking(move || crate::elden_ring::list(&ctx, &game)).await;
     }
     if game.def.family == GameFamily::BaldursGate3 {
         let _guard = ctx.deploy_lock.lock().await;
@@ -289,6 +311,11 @@ pub async fn sort_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>
     if active.def.family == GameFamily::KingdomCome {
         return Err(CmdError::user(
             "Drag mods on the Load order page. The last one to load wins.",
+        ));
+    }
+    if active.def.family == GameFamily::EldenRing {
+        return Err(CmdError::user(
+            "Drag mods on the Load order page. The first one to load wins.",
         ));
     }
     let list = masterlist(&ctx, &active.def.id.to_string()).await;

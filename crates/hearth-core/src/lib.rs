@@ -6,6 +6,7 @@
 //! deploy, plugins) depend on this and never on each other; the Tauri app is
 //! the only place they are wired together.
 
+pub mod elden;
 pub mod error;
 pub mod game;
 pub mod kcd;

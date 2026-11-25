@@ -90,6 +90,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         cyberpunk_2077(),
         kingdom_come_2(),
         monster_hunter_wilds(),
+        elden_ring(),
     ]
 }
 
@@ -512,6 +513,29 @@ fn monster_hunter_wilds() -> GameDef {
     }
 }
 
+fn elden_ring() -> GameDef {
+    // PC retail is Steam app 1245620 only. The install root is the ELDEN RING
+    // folder; the game executable is Game/eldenring.exe. Nightreign and the
+    // Japanese depot are different products.
+    // https://github.com/Senjay-id/eldenring-vortex-extension/blob/47631fca/src/common.ts
+    // https://steamdb.info/app/1245620/
+    GameDef {
+        id: GameId::new("eldenring"),
+        name: "Elden Ring".into(),
+        nexus_domain: "eldenring".into(),
+        family: GameFamily::EldenRing,
+        store_ids: StoreIds {
+            steam: vec![1_245_620],
+            ..StoreIds::default()
+        },
+        executable: "Game/eldenring.exe".into(),
+        mod_dir: String::new(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn cyberpunk_2077() -> GameDef {
     // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
@@ -608,6 +632,22 @@ mod tests {
         assert!(game.mod_dir.is_empty());
         assert!(game.script_extender.is_none());
         assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"re_engine\"");
+    }
+
+    #[test]
+    fn elden_ring_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("eldenring")).unwrap();
+        assert_eq!(game.name, "Elden Ring");
+        assert_eq!(game.nexus_domain, "eldenring");
+        assert_eq!(game.family, GameFamily::EldenRing);
+        assert_eq!(game.store_ids.steam, [1_245_620]);
+        assert!(game.store_ids.gog.is_empty());
+        assert!(game.store_ids.epic.is_empty());
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "Game/eldenring.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"elden_ring\"");
     }
 
     #[test]

@@ -203,6 +203,11 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             {
                 location.input.generated.push(file);
             }
+            if family == GameFamily::EldenRing && !location.external
+                && let Some(file) = crate::elden_ring::order_file(&ctx2, &active_game, &modlist_dir)?
+            {
+                location.input.generated.push(file);
+            }
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
                 && !hearth_deploy::has_state(&location.backups)
@@ -281,7 +286,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered) {
+    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing) {
         ctx.emit("plugins-changed", ());
     }
     if replacement.is_none() {
@@ -322,7 +327,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     })
     .await?;
     lock(&ctx.conflicts).clear();
-    if family == GameFamily::OblivionRemastered {
+    if matches!(family, GameFamily::OblivionRemastered | GameFamily::EldenRing) {
         ctx.emit("plugins-changed", ());
     }
     if preserved > 0 {

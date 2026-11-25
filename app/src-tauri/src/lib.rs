@@ -8,6 +8,7 @@ mod ctx;
 mod cyberpunk;
 mod deploy;
 mod downloads;
+mod elden_ring;
 mod dto;
 mod error;
 mod games;

@@ -90,21 +90,132 @@ pub fn launch_for_store(
                 def.id.as_str(),
                 "fallout3" | "oblivionremastered" | "starfield" | "stardewvalley"
             ));
-    let executable = launch_executable(def, install, use_script_extender)?;
-    let mut command = Command::new(&executable);
-    let working_dir = if def.family == GameFamily::OblivionRemastered {
-        executable.parent().unwrap_or(install)
-    } else {
-        install
-    };
-    command.current_dir(working_dir);
+    let spec = launch_spec(def, install, use_script_extender)?;
+    let mut command = Command::new(&spec.executable);
+    command.current_dir(&spec.working_dir);
+    command.args(&spec.args);
     if store == GameStore::Steam
         && matches!(def.id.as_str(), "stardewvalley" | "baldursgate3")
         && let Some(id) = def.store_ids.steam.first()
     {
         command.env("SteamAppId", id.to_string());
     }
-    spawn(&executable, &mut command)
+    spawn(&spec.executable, &mut command)
+}
+
+struct LaunchSpec {
+    executable: PathBuf,
+    working_dir: PathBuf,
+    args: Vec<String>,
+}
+
+fn launch_spec(
+    def: &GameDef,
+    install: &Path,
+    use_script_extender: bool,
+) -> Result<LaunchSpec, GameError> {
+    if def.family == GameFamily::EldenRing
+        && let Some(spec) = elden_launch(install)
+    {
+        return Ok(spec);
+    }
+    let executable = launch_executable(def, install, use_script_extender)?;
+    let working_dir = if def.family == GameFamily::OblivionRemastered {
+        executable.parent().unwrap_or(install).to_path_buf()
+    } else {
+        install.to_path_buf()
+    };
+    Ok(LaunchSpec {
+        executable,
+        working_dir,
+        args: Vec::new(),
+    })
+}
+
+/// Elden Ring launch preference. Mod Engine 2 wins when it has a config or a
+/// mod folder, and its working directory is `Game/modengine2`. Seamless Co-op
+/// stays in `Game/` and is used only when Mod Engine 2 is not launching.
+/// A modded game never starts through `start_protected_game.exe`.
+fn elden_launch(install: &Path) -> Option<LaunchSpec> {
+    let game = install.join("Game");
+    let me2_dir = game.join("modengine2");
+    let launcher = me2_dir.join("modengine2_launcher.exe");
+    let config = me2_dir.join("config_eldenring.toml");
+    let eldenring = game.join("eldenring.exe");
+    let protected = game.join("start_protected_game.exe");
+    let ersc = game.join("ersc_launcher.exe");
+    let seamless_dll = game.join("SeamlessCoop").join("ersc.dll").is_file()
+        || game.join("SeamlessCoop").join("elden_ring_seamless_coop.dll").is_file();
+    let mod_files = dir_has_file(&me2_dir.join("mod"));
+    let config_exists = config.is_file();
+    if launcher.is_file() && (config_exists || mod_files) && eldenring.is_file() {
+        return Some(LaunchSpec {
+            executable: launcher,
+            working_dir: me2_dir,
+            args: vec![
+                "-t".into(),
+                "er".into(),
+                "-c".into(),
+                "config_eldenring.toml".into(),
+                "--game-path".into(),
+                eldenring.to_string_lossy().into_owned(),
+            ],
+        });
+    }
+    if ersc.is_file() && seamless_dll {
+        return Some(LaunchSpec {
+            executable: ersc,
+            working_dir: game,
+            args: Vec::new(),
+        });
+    }
+    let modded = mod_files || game.join("dinput8.dll").is_file() || config_exists;
+    if modded && eldenring.is_file() {
+        return Some(LaunchSpec {
+            executable: eldenring,
+            working_dir: game,
+            args: Vec::new(),
+        });
+    }
+    if modded {
+        return None;
+    }
+    if protected.is_file() {
+        return Some(LaunchSpec {
+            executable: protected,
+            working_dir: game,
+            args: Vec::new(),
+        });
+    }
+    eldenring.is_file().then(|| LaunchSpec {
+        executable: eldenring,
+        working_dir: game,
+        args: Vec::new(),
+    })
+}
+
+fn dir_has_file(dir: &Path) -> bool {
+    fn walk(dir: &Path, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_file() || walk(&entry.path(), depth + 1) {
+                return true;
+            }
+        }
+        false
+    }
+    walk(dir, 0)
 }
 
 fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
@@ -291,6 +402,77 @@ mod tests {
         std::fs::write(&path, []).unwrap();
         assert!(verify_install(&def, temp.path()));
         assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
+    fn elden_ring_prefers_mod_engine_then_seamless_then_the_unprotected_game() {
+        let def = find_game(&GameId::new("eldenring")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let game = root.join("Game");
+        std::fs::create_dir_all(&game).unwrap();
+        let eldenring = game.join("eldenring.exe");
+        let protected = game.join("start_protected_game.exe");
+        std::fs::write(&eldenring, []).unwrap();
+        std::fs::write(&protected, []).unwrap();
+        assert!(verify_install(&def, root));
+        let vanilla = launch_spec(&def, root, false).unwrap();
+        assert_eq!(vanilla.executable, protected);
+        assert_eq!(vanilla.working_dir, game);
+        assert!(vanilla.args.is_empty());
+
+        let me2 = game.join("modengine2");
+        std::fs::create_dir_all(&me2).unwrap();
+        let launcher = me2.join("modengine2_launcher.exe");
+        std::fs::write(&launcher, []).unwrap();
+        let engine_only = launch_spec(&def, root, false).unwrap();
+        assert_eq!(engine_only.executable, protected, "an empty Mod Engine 2 install is still vanilla");
+
+        std::fs::write(me2.join("config_eldenring.toml"), "loose_params = false\n").unwrap();
+        let with_config = launch_spec(&def, root, false).unwrap();
+        assert_eq!(with_config.executable, launcher);
+        assert_eq!(with_config.working_dir, me2);
+        assert_eq!(
+            with_config.args,
+            vec![
+                "-t".to_string(),
+                "er".to_string(),
+                "-c".to_string(),
+                "config_eldenring.toml".to_string(),
+                "--game-path".to_string(),
+                eldenring.to_string_lossy().into_owned(),
+            ]
+        );
+
+        let mod_dir = me2.join("mod").join("merchant");
+        std::fs::create_dir_all(&mod_dir).unwrap();
+        std::fs::write(mod_dir.join("regulation.bin"), []).unwrap();
+        std::fs::remove_file(me2.join("config_eldenring.toml")).unwrap();
+        let with_mod = launch_spec(&def, root, false).unwrap();
+        assert_eq!(with_mod.executable, launcher);
+
+        let ersc = game.join("ersc_launcher.exe");
+        std::fs::create_dir_all(game.join("SeamlessCoop")).unwrap();
+        std::fs::write(&ersc, []).unwrap();
+        std::fs::write(game.join("SeamlessCoop").join("ersc.dll"), []).unwrap();
+        let both = launch_spec(&def, root, false).unwrap();
+        assert_eq!(both.executable, launcher, "Mod Engine 2 stays the launch target");
+        assert!(ersc.is_file(), "Seamless Co-op stays in the Game folder");
+
+        std::fs::remove_file(&launcher).unwrap();
+        let seamless = launch_spec(&def, root, false).unwrap();
+        assert_eq!(seamless.executable, ersc);
+        assert_eq!(seamless.working_dir, game);
+        assert!(seamless.args.is_empty());
+
+        std::fs::remove_file(&ersc).unwrap();
+        let offline = launch_spec(&def, root, false).unwrap();
+        assert_eq!(offline.executable, eldenring, "a modded game does not start the protected launcher");
+
+        std::fs::remove_dir_all(me2.join("mod")).unwrap();
+        std::fs::write(game.join("dinput8.dll"), []).unwrap();
+        let loader = launch_spec(&def, root, false).unwrap();
+        assert_eq!(loader.executable, eldenring);
     }
 
     #[test]
