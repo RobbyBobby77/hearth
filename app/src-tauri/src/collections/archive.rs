@@ -53,7 +53,7 @@ pub(super) async fn restore_archive(
             client
                 .collection_revision(slug, Some(revision), true)
                 .await
-                .map_err(crate::nexus::friendly)?
+                .map_err(|error| crate::nexus::map_nexus(ctx, error))?
                 .download_link
         }
     }
@@ -61,7 +61,7 @@ pub(super) async fn restore_archive(
     let links = client
         .collection_download_links(&link)
         .await
-        .map_err(crate::nexus::friendly)?;
+        .map_err(|error| crate::nexus::map_nexus(ctx, error))?;
     let url = links
         .first()
         .ok_or_else(|| CmdError::user("No download servers for this collection."))?;

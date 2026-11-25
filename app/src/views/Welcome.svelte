@@ -167,9 +167,16 @@
         {:else}
           <div class="min-w-0 flex-1">
             <div class="font-medium">Download mods and collections straight into Hearth</div>
-            <div class="text-[12.5px] text-dim">Takes two clicks. You can also do it later from the top bar.</div>
+            <div class="text-[12.5px] text-dim">{app.state?.nexusOauth ? "Log in with Nexus Mods, or use an API key." : "Takes two clicks. You can also do it later from the top bar."}</div>
           </div>
-          <button class="btn btn-outline shrink-0" onclick={() => app.connectNexus()}>Connect</button>
+          {#if app.state?.nexusOauth}
+            <div class="flex shrink-0 flex-col gap-2">
+              <button class="btn btn-primary" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
+              <button class="btn btn-outline" onclick={() => app.connectNexus()}>Use an API key instead</button>
+            </div>
+          {:else}
+            <button class="btn btn-outline shrink-0" onclick={() => app.connectNexus()}>Connect</button>
+          {/if}
         {/if}
       </div>
     </section>

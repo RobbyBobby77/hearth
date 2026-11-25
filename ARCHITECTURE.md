@@ -98,11 +98,27 @@ impl FromStr for NxmLink;  // nxm://skyrimspecialedition/mods/12604/files/35407?
 pub fn register_nxm_handler(exe: &Path) -> Result<(), NexusError>; // HKCU\Software\Classes\nxm
 pub mod sso { pub async fn login(app_slug: &str, open_url: impl Fn(&str)) -> Result<String /*api key*/, NexusError>; }
 ```
-API v1 base `https://api.nexusmods.com/v1`, header `apikey`. Free accounts can
-only download via `nxm://` links (key + expires); premium can request links
-directly. SSO is `wss://sso.nexusmods.com` and needs an app slug registered
-with Nexus. API-key paste is the always-available fallback. Never impersonate
-Vortex's slug or user agent.
+API v1 base `https://api.nexusmods.com/v1`. A personal API key is sent as
+`apikey`. An OAuth login is sent as `Authorization: Bearer` on v1 and v2, and
+a 401 refreshes the access token once. Free accounts can only download via
+`nxm://` links (key + expires); premium can request links directly. SSO is
+`wss://sso.nexusmods.com` and needs an app slug registered with Nexus.
+API-key paste is the always-available fallback. Never impersonate Vortex's
+slug or user agent.
+
+OAuth stays off until Nexus issues Hearth a client id (`HEARTH_NEXUS_CLIENT_ID`
+at build time). Debug builds may set that variable for tests. The redirect to
+register is `http://127.0.0.1:47391/callback` and the scope is `openid public`.
+There is no client secret. Hearth does not use another app's client id.
+
+Prior art for the login, not copied wholesale: Amethyst Mod Manager
+(GPL-3.0, `src/Nexus/nexus_oauth.py`) showed PKCE, a loopback callback, token
+refresh, and revocation. Hearth does not use Amethyst's client id, client
+secret, or port 7890. The endpoints and scopes come from
+`https://users.nexusmods.com/.well-known/openid-configuration`. The public-client
+PKCE shape and the Bearer header come from
+`https://modding.wiki/en/api/oauth2-guide`. Tokens live in Windows Credential
+Manager under the user `nexus-oauth`, separate from `nexus-api-key`.
 
 ### hearth-download
 
@@ -664,8 +680,11 @@ launch options.
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
   archive when needed. Recent terminal sessions remain available as history.
-- **Secrets**: the Nexus API key lives in Windows Credential Manager
-  (`keyring`), never in the database.
+- **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
+  configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
+  Windows Credential Manager (`keyring`), never in the database. Logout
+  revokes the refresh token when the revocation endpoint is available, then
+  clears the local entry.
 
 ## Ask Hearth
 
@@ -759,7 +778,9 @@ that console session, so the app does not attach. Leave the suites manual.
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
-  replays a read-only tool call, a confirmation, a decline, and an approve.
+  replays a read-only tool call, a confirmation, a decline, and an approve;
+  OAuth login against the same fake Nexus server (`e2e-oauth`), which only
+  runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
   Vite stays running across desktop restarts. Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
   `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev

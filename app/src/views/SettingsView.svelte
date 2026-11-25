@@ -124,6 +124,12 @@
             <LogOut size={14} /> Disconnect
           </button>
         </div>
+      {:else if app.state?.nexusOauth}
+        <p class="mt-1 text-dim">Log in with Nexus Mods, or use a personal API key.</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button class="btn btn-primary" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
+          <button class="btn btn-outline" onclick={() => app.connectNexus()}>Use an API key instead</button>
+        </div>
       {:else}
         <p class="mt-1 text-dim">Connect your account to download mods and collections. It takes two clicks: Hearth opens your key page and walks you through it.</p>
         <button class="btn btn-primary mt-3" onclick={() => app.connectNexus()}>

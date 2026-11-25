@@ -60,6 +60,8 @@ export interface AppState {
   games: GameView[];
   activeGame: string | null;
   nexus: NexusUser | null;
+  /** True when this build can log in with Nexus Mods. False leaves the API-key flow unchanged. */
+  nexusOauth: boolean;
   nxmRegistered: boolean;
 }
 
@@ -398,6 +400,8 @@ export const api = {
   /** Connects with the key the user just copied (read only on this explicit call). */
   nexusConnectFromClipboard: () => call<AppState>("nexus_connect_from_clipboard"),
   nexusLogout: () => call<AppState>("nexus_logout"),
+  nexusOauthLogin: () => call<AppState>("nexus_oauth_login"),
+  nexusOauthCancel: () => call<void>("nexus_oauth_cancel"),
   registerNxm: () => call<AppState>("register_nxm"),
   /** Delivers nxm:// links that arrived before the UI was listening. */
   takePendingLinks: () => call<void>("take_pending_links"),
