@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use hearth_core::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 
 /// LocalAppData and `Documents\My Games` folder names for one store.
 ///
@@ -71,7 +71,7 @@ const FOLDER_OVERRIDES: &[FolderOverride] = &[
 ];
 
 pub fn builtin_games() -> Vec<GameDef> {
-    vec![
+    let mut games = vec![
         skyrim_se(),
         fallout_4(),
         skyrim_vr(),
@@ -89,7 +89,10 @@ pub fn builtin_games() -> Vec<GameDef> {
         sims_4(),
         cyberpunk_2077(),
         kingdom_come_2(),
-    ]
+    ];
+    games.extend(crate::imported::games());
+    games.extend(crate::community_imported::games());
+    games
 }
 
 pub fn find_game(id: &GameId) -> Option<GameDef> {
@@ -155,9 +158,12 @@ fn game(built: Built<'_>) -> GameDef {
         name: built.name.to_string(),
         nexus_domain: built.domain.to_string(),
         family: GameFamily::Bethesda,
+        support: GameSupport::Full,
         store_ids: built.stores,
         executable: built.executable.to_string(),
+        required_files: vec![],
         mod_dir: "Data".to_string(),
+        install_rules: Default::default(),
         script_extender: Some(built.script_extender.to_string()),
         local_app_data_dir: Some(built.local_app_data.to_string()),
         my_games_dir: Some(built.my_games.to_string()),
@@ -305,13 +311,16 @@ fn oblivion_remastered() -> GameDef {
         name: "The Elder Scrolls IV: Oblivion Remastered".into(),
         nexus_domain: "oblivionremastered".into(),
         family: GameFamily::OblivionRemastered,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![2_623_190],
             xbox: vec!["BethesdaSoftworks.ProjectAltar".into()],
             ..StoreIds::default()
         },
         executable: "OblivionRemastered.exe".into(),
+        required_files: vec![],
         mod_dir: obr::DATA.into(),
+        install_rules: Default::default(),
         script_extender: Some(obr::OBSE_LOADER.into()),
         local_app_data_dir: None,
         my_games_dir: Some("Oblivion Remastered".into()),
@@ -381,13 +390,16 @@ fn baldurs_gate_3() -> GameDef {
         name: "Baldur's Gate 3".into(),
         nexus_domain: "baldursgate3".into(),
         family: GameFamily::BaldursGate3,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_086_940],
             gog: vec!["1456460669".into()],
             ..StoreIds::default()
         },
         executable: "bin/bg3_dx11.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: Some("Larian Studios/Baldur's Gate 3".into()),
         my_games_dir: None,
@@ -401,6 +413,7 @@ fn stardew_valley() -> GameDef {
         name: "Stardew Valley".into(),
         nexus_domain: "stardewvalley".into(),
         family: GameFamily::Generic,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![413_150],
             gog: vec!["1453375253".into()],
@@ -408,7 +421,9 @@ fn stardew_valley() -> GameDef {
             ..StoreIds::default()
         },
         executable: "Stardew Valley.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: Some("StardewModdingAPI.exe".into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -422,6 +437,7 @@ fn witcher_3() -> GameDef {
         name: "The Witcher 3: Wild Hunt".into(),
         nexus_domain: "witcher3".into(),
         family: GameFamily::Generic,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![292_030, 499_450],
             gog: vec![
@@ -433,7 +449,9 @@ fn witcher_3() -> GameDef {
             ..StoreIds::default()
         },
         executable: "bin/x64/witcher3.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -448,13 +466,16 @@ fn sims_4() -> GameDef {
         name: "The Sims 4".into(),
         nexus_domain: "thesims4".into(),
         family: GameFamily::Sims4,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_222_670],
             epic: vec!["2a14cf8a83b149919a2399504e5686a6".into()],
             ..StoreIds::default()
         },
         executable: "Game/Bin/TS4_x64.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -475,6 +496,7 @@ fn kingdom_come_2() -> GameDef {
         name: "Kingdom Come: Deliverance II".into(),
         nexus_domain: "kingdomcomedeliverance2".into(),
         family: GameFamily::KingdomCome,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_771_300],
             gog: vec!["1248083010".into()],
@@ -482,7 +504,9 @@ fn kingdom_come_2() -> GameDef {
             xbox: vec!["DeepSilver.77536C3FE941".into()],
         },
         executable: "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe".into(),
+        required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -497,6 +521,7 @@ fn cyberpunk_2077() -> GameDef {
         name: "Cyberpunk 2077".into(),
         nexus_domain: "cyberpunk2077".into(),
         family: GameFamily::RedEngine,
+        support: GameSupport::Full,
         store_ids: StoreIds {
             steam: vec![1_091_500],
             gog: vec!["1423049311".into()],
@@ -504,7 +529,9 @@ fn cyberpunk_2077() -> GameDef {
             ..StoreIds::default()
         },
         executable: "bin/x64/Cyberpunk2077.exe".into(),
+        required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -542,13 +569,77 @@ mod tests {
                 + game.store_ids.gog.len()
                 + game.store_ids.epic.len()
                 + game.store_ids.xbox.len();
-            assert!(stores > 0, "{}", game.id);
+            if game.support == GameSupport::Full {
+                assert!(stores > 0, "{}", game.id);
+            }
             let json = serde_json::to_string(game).unwrap();
             let back: GameDef = serde_json::from_str(&json).unwrap();
             assert_eq!(game, &back);
         }
         assert!(find_game(&GameId::new("skyrimse")).is_some());
         assert!(find_game(&GameId::new("not-a-game")).is_none());
+    }
+
+    #[test]
+    fn imported_games_have_verified_domains_and_safe_install_paths() {
+        use std::path::{Component, Path};
+
+        let catalog: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tools/vortex-import/nexus-domains.json"
+        ))
+        .unwrap();
+        let games = crate::imported::games().into_iter().chain(crate::community_imported::games());
+        let mut ids = HashSet::new();
+        let mut domains = HashSet::new();
+        for game in games {
+            assert!(ids.insert(game.id.clone()), "duplicate {}", game.id);
+            assert!(domains.insert(game.nexus_domain.clone()), "duplicate domain {}", game.nexus_domain);
+            assert_eq!(find_game(&game.id).as_ref(), Some(&game));
+            assert!(!game.id.as_str().trim().is_empty());
+            assert!(!game.name.trim().is_empty());
+            assert!(!game.nexus_domain.trim().is_empty());
+            assert!(catalog["domains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|domain| domain.as_str() == Some(game.nexus_domain.as_str())));
+            assert_eq!(game.support, GameSupport::Basic);
+            assert_eq!(game.family, GameFamily::Generic);
+            let mut mod_types = HashSet::new();
+            for target in &game.install_rules.mod_types {
+                assert!(!target.name.is_empty());
+                assert!(mod_types.insert(&target.name), "duplicate mod type in {}", game.id);
+            }
+            let rule_paths = game.install_rules.rules.iter().map(|rule| {
+                &game.install_rules.location(&rule.target).expect("rule has a valid target").path
+            });
+            for relative in [&game.mod_dir, &game.executable]
+                .into_iter()
+                .chain(&game.required_files)
+                .chain(rule_paths)
+                .chain(game.install_rules.mod_types.iter().map(|target| &target.location.path))
+            {
+                assert!(!relative.is_empty());
+                assert!(Path::new(relative).components().all(|part| matches!(
+                    part,
+                    Component::Normal(_) | Component::CurDir
+                )), "unsafe path in {}: {relative}", game.id);
+            }
+
+            // Every definition can also be located by hand, including future
+            // imports without store IDs.
+            let install = tempfile::tempdir().unwrap();
+            let exe = install.path().join(&game.executable);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(exe, []).unwrap();
+            for relative in &game.required_files {
+                let entry = install.path().join(relative);
+                if !entry.exists() {
+                    std::fs::create_dir_all(entry).unwrap();
+                }
+            }
+            assert!(crate::verify_install(&game, install.path()), "{}", game.id);
+        }
     }
 
     #[test]

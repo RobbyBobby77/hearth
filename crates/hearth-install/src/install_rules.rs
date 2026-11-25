@@ -1,0 +1,188 @@
+use crate::{InstallError, InstallPlan, paths, simple};
+use hearth_core::install_rules::{RuleMatch, StripFolders};
+use hearth_core::{DeployTarget, GameDef};
+use std::collections::HashSet;
+use std::path::Path;
+
+fn component(name: &str) -> Result<(), InstallError> {
+    if paths::relative(name)?.as_str() != name || name.contains('/') {
+        return Err(InstallError::UnsafePath(name.into()));
+    }
+    Ok(())
+}
+
+fn directory(name: &str) -> Result<String, InstallError> {
+    let relative = paths::relative_or_empty(name)?;
+    if relative != name && name != "." {
+        return Err(InstallError::UnsafePath(name.into()));
+    }
+    Ok(relative)
+}
+
+pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
+    let rules = &game.install_rules;
+    let mod_dir = directory(&game.mod_dir)?;
+    let files = paths::files(root)?;
+    let mut prepared = Vec::new();
+    let mut names = HashSet::new();
+    for target in &rules.mod_types {
+        if target.name.is_empty() || !names.insert(&target.name) {
+            return Ok(None);
+        }
+        directory(&target.location.path)?;
+    }
+    for rule in &rules.rules {
+        let (RuleMatch::Extension(value)
+        | RuleMatch::TopFolder(value)
+        | RuleMatch::FileName(value)
+        | RuleMatch::MarkerFile(value)) = &rule.matcher;
+        component(value)?;
+        if let StripFolders::UpTo(folder) | StripFolders::Through(folder) = &rule.strip {
+            component(folder)?;
+        }
+        let location = rules
+            .location(&rule.target)
+            .ok_or_else(|| InstallError::UnsafePath("unknown mod type".into()))?;
+        let mut prefix = directory(&location.path)?;
+        if location.base == DeployTarget::ModDir && !mod_dir.is_empty() {
+            prefix = if prefix.is_empty() {
+                mod_dir.clone()
+            } else {
+                paths::join(&mod_dir, &prefix)
+            };
+        }
+        let markers = if let RuleMatch::MarkerFile(name) = &rule.matcher {
+            files
+                .iter()
+                .filter_map(|file| {
+                    let (parent, basename) = parent_and_name(&file.dst);
+                    basename.eq_ignore_ascii_case(name).then_some(parent)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        prepared.push((rule, prefix, markers));
+    }
+    prepared.sort_by_key(|(rule, _, _)| rule.priority);
+
+    let mut installed = Vec::new();
+    let mut destinations = HashSet::new();
+    for mut file in files.iter().cloned() {
+        let mut winner = None;
+        for (rule, prefix, markers) in &prepared {
+            if winner
+                .as_ref()
+                .is_some_and(|(priority, _)| rule.priority > *priority)
+            {
+                break;
+            }
+            let (_, name) = parent_and_name(&file.dst);
+            let mut marker_parent = None;
+            let matches = match &rule.matcher {
+                RuleMatch::Extension(ext) => simple::extension(name).eq_ignore_ascii_case(ext),
+                RuleMatch::TopFolder(folder) => file
+                    .dst
+                    .split_once('/')
+                    .is_some_and(|(first, _)| first.eq_ignore_ascii_case(folder)),
+                RuleMatch::FileName(expected) => name.eq_ignore_ascii_case(expected),
+                RuleMatch::MarkerFile(_) => {
+                    let mut candidates =
+                        markers.iter().filter_map(|parent| below(&file.dst, parent));
+                    marker_parent = candidates.next();
+                    if candidates.next().is_some() {
+                        return Ok(None);
+                    }
+                    marker_parent.is_some()
+                }
+            };
+            if !matches {
+                continue;
+            }
+            let relative = match &rule.strip {
+                StripFolders::None => Some(file.dst.as_str()),
+                StripFolders::FileParent => Some(name),
+                StripFolders::MarkerParent => marker_parent,
+                StripFolders::UpTo(folder) => at_folder(&file.dst, folder).map(|(at, _)| at),
+                StripFolders::Through(folder) => {
+                    at_folder(&file.dst, folder).map(|(_, below)| below)
+                }
+            };
+            let Some(relative) = relative else {
+                return Ok(None);
+            };
+            let destination = paths::join(prefix, relative);
+            if let Some((_, previous)) = &winner {
+                if previous != &destination {
+                    return Ok(None);
+                }
+            } else {
+                winner = Some((rule.priority, destination));
+            }
+        }
+        let Some((_, destination)) = winner else {
+            // Only skip conventional top-level docs. An unmatched payload must be
+            // visible in the picker instead of disappearing from the install.
+            if documentation(&file.dst) {
+                continue;
+            }
+            return Ok(None);
+        };
+        if !destinations.insert(destination.to_lowercase()) {
+            return Ok(None);
+        }
+        file.dst = destination;
+        installed.push(file);
+    }
+    if installed.is_empty()
+        || destinations.iter().any(|destination| {
+            destination
+                .match_indices('/')
+                .any(|(offset, _)| destinations.contains(&destination[..offset]))
+        })
+    {
+        return Ok(None);
+    }
+    // A single staging tree can hold both root-relative and mod-dir-relative
+    // rules once every destination has been resolved relative to the game.
+    Ok(Some(InstallPlan {
+        files: installed,
+        target: DeployTarget::GameRoot,
+    }))
+}
+
+fn documentation(path: &str) -> bool {
+    if path.contains('/') {
+        return false;
+    }
+    let filename = path.to_ascii_lowercase();
+    let stem = filename.split('.').next().unwrap_or(&filename);
+    matches!(stem, "readme" | "license" | "licence" | "changelog")
+        && (stem == filename || simple::documentation(&filename))
+}
+
+fn parent_and_name(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn below<'a>(path: &'a str, parent: &str) -> Option<&'a str> {
+    if parent.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(parent)?.strip_prefix('/')
+    }
+}
+
+fn at_folder<'a>(path: &'a str, folder: &str) -> Option<(&'a str, &'a str)> {
+    let mut matching = std::iter::once(path)
+        .chain(
+            path.match_indices('/')
+                .map(|(offset, _)| &path[offset + 1..]),
+        )
+        .filter_map(|rest| {
+            let (first, below) = rest.split_once('/')?;
+            first.eq_ignore_ascii_case(folder).then_some((rest, below))
+        });
+    let result = matching.next()?;
+    matching.next().is_none().then_some(result)
+}

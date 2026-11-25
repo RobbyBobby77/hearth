@@ -6,6 +6,7 @@
   import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck, Sparkles } from "@lucide/svelte";
   import { tick } from "svelte";
   import { isTauri, type GameView } from "../lib/api";
+  import BasicBadge from "../lib/components/BasicBadge.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -101,7 +102,10 @@
               <div class="absolute inset-0 bg-linear-to-t from-black/85 via-black/25 to-transparent"></div>
               <div class="absolute inset-x-0 bottom-0 flex items-end gap-3 p-4">
                 <div class="min-w-0 flex-1">
-                  <div class="truncate font-display text-[17px] font-semibold text-white">{g.name}</div>
+                  <div class="flex items-center gap-2">
+                    <span class="truncate font-display text-[17px] font-semibold text-white">{g.name}</span>
+                    <BasicBadge support={g.support} />
+                  </div>
                   <div class="truncate text-[12px] text-white">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
                 </div>
                 <span class="flex shrink-0 items-center gap-1.5 rounded-lg bg-ember px-3 py-1.5 text-[13px] font-semibold text-on-accent shadow-lg transition-transform group-hover:translate-x-0.5">
@@ -138,6 +142,7 @@
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
                     <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
+                    <BasicBadge support={g.support} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}
                   </button>
                 {/each}

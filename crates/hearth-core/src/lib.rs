@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod game;
+pub mod install_rules;
 pub mod kcd;
 pub mod model;
 pub mod oblivion_remastered;
@@ -17,7 +18,7 @@ pub mod stardew;
 pub mod store;
 
 pub use error::{Error, Result};
-pub use game::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+pub use game::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use model::{
     ConflictWinner, DeployTarget, ModId, ModRecord, ModSource, NexusRef, Profile, ProfileId,
     ProfileMod,

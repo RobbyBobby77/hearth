@@ -12,9 +12,12 @@ fn game(family: GameFamily) -> GameDef {
         name: "Skyrim Special Edition".into(),
         nexus_domain: "skyrimspecialedition".into(),
         family,
+        support: hearth_core::GameSupport::Full,
         store_ids: Default::default(),
         executable: "SkyrimSE.exe".into(),
+        required_files: vec![],
         mod_dir: "Data".into(),
+        install_rules: Default::default(),
         script_extender: Some("skse64_loader.exe".into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -39,6 +42,40 @@ fn plan(root: &Path, family: GameFamily) -> InstallPlan {
 fn destinations(plan: &InstallPlan) -> Vec<&str> {
     assert!(plan.files.iter().all(|file| file.src.is_absolute()));
     plan.files.iter().map(|file| file.dst.as_str()).collect()
+}
+
+#[test]
+fn imported_basic_games_deploy_relative_to_their_mod_folders() {
+    for (id, folder, entries, expected) in [
+        (
+            "kerbalspaceprogram",
+            "GameData",
+            ["gamedata/Example/Parts/part.cfg", "readme.txt"],
+            ["Example/Parts/part.cfg", "readme.txt"],
+        ),
+        (
+            "stateofdecay",
+            "game",
+            ["libs/example.xml", "readme.txt"],
+            ["libs/example.xml", "readme.txt"],
+        ),
+        (
+            "breakingwheel",
+            "ModdingTools",
+            ["Example/level.json", "readme.txt"],
+            ["Example/level.json", "readme.txt"],
+        ),
+    ] {
+        let game = hearth_games::find_game(&GameId::new(id)).unwrap();
+        assert_eq!(game.mod_dir, folder);
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &entries);
+        let Analysis::Simple { plan } = analyze(temp.path(), &game).unwrap() else {
+            panic!("expected a simple install for {id}");
+        };
+        assert_eq!(plan.target, DeployTarget::ModDir);
+        assert_eq!(destinations(&plan), expected);
+    }
 }
 
 #[test]
@@ -340,6 +377,7 @@ fn cyberpunk() -> GameDef {
         nexus_domain: "cyberpunk2077".into(),
         executable: "bin/x64/Cyberpunk2077.exe".into(),
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         ..game(GameFamily::RedEngine)
     }
