@@ -13,7 +13,7 @@ use hearth_core::{DeployTarget, ModId, ProfileId};
 use hearth_core::kcd;
 use hearth_deploy::{GeneratedFile, Manifest};
 use hearth_health::{ArchiveOverride, Issue};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 const EXTERNAL: &str = "Not from a Hearth mod";
@@ -81,6 +81,21 @@ fn owned_folders(previous: Option<&Manifest>) -> HashSet<String> {
         }
     }
     owned
+}
+
+fn is_mod_order(path: &Path) -> bool {
+    let mut parts = path.components();
+    let Some(Component::Normal(dir)) = parts.next() else { return false };
+    let Some(Component::Normal(file)) = parts.next() else { return false };
+    parts.next().is_none() && dir.eq_ignore_ascii_case("Mods") && file.eq_ignore_ascii_case("mod_order.txt")
+}
+
+/// True when the previous deploy still owns `Mods/mod_order.txt`. A player
+/// edit marks the slot protected, and `files()` then omits it.
+fn hearth_owns_unedited_order(previous: Option<&Manifest>) -> bool {
+    let Some(manifest) = previous else { return false };
+    manifest.files().any(|file| file.target == DeployTarget::GameRoot && is_mod_order(&file.rel_path))
+        && !manifest.preserved().any(is_mod_order)
 }
 
 fn find_manifests(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
@@ -214,10 +229,14 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
     }
 
     let mut disabled = Vec::new();
+    let mut managed = Vec::new();
     for item in &staged {
         let found = mods_in(&item.staging_dir, &item.name);
         if item.enabled {
             for row in found {
+                if !managed.iter().any(|id| id == &row.id) {
+                    managed.push(row.id.clone());
+                }
                 push_last(&mut present, &row.id);
                 by_id.insert(row.id.clone(), row);
             }
@@ -226,24 +245,21 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
         }
     }
 
-    let explicit = explicit_ids(ctx, active)?;
-    let ids = kcd::resolve_order(&explicit, &present, &disabled);
+    let saved = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))?;
+    let on_disk = std::fs::read_to_string(active.install.path.join("Mods").join("mod_order.txt")).unwrap_or_default();
+    let ids = kcd::merge_load_order(
+        saved.as_deref(),
+        &on_disk,
+        hearth_owns_unedited_order(previous.as_ref()),
+        &present,
+        &managed,
+        &disabled,
+    );
     let rows = ids
         .into_iter()
         .map(|id| by_id.remove(&id).unwrap_or(Row { id: id.clone(), group: EXTERNAL.into(), dir: None }))
         .collect();
     Ok(Arranged { rows, staged })
-}
-
-fn explicit_ids(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<String>> {
-    if let Some(saved) = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))? {
-        return Ok(saved);
-    }
-    let path = active.install.path.join("Mods").join("mod_order.txt");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(kcd::parse_order(&text)),
-        Err(_) => Ok(Vec::new()),
-    }
 }
 
 fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
@@ -252,7 +268,7 @@ fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
     let arranged = arrange(ctx, active)?;
-    let loaded: Vec<(String, std::collections::BTreeSet<String>, bool)> = arranged
+    let loaded: Vec<(String, BTreeMap<String, u64>, bool)> = arranged
         .rows
         .iter()
         .map(|row| {
@@ -260,7 +276,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
             (row.id.clone(), paths, unreadable)
         })
         .collect();
-    let refs: Vec<(&str, &std::collections::BTreeSet<String>)> = loaded.iter().map(|(id, paths, _)| (id.as_str(), paths)).collect();
+    let refs: Vec<(&str, &BTreeMap<String, u64>)> = loaded.iter().map(|(id, paths, _)| (id.as_str(), paths)).collect();
     let pairs = hearth_health::pak_pairs(&refs);
     Ok(arranged
         .rows
@@ -349,7 +365,7 @@ pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<I
     }
     let groups: Vec<(String, Vec<String>)> = ids.into_iter().collect();
     let mut issues = hearth_health::duplicate_mod_id_issues(&groups);
-    let loaded: Vec<(String, std::collections::BTreeSet<String>)> = arranged
+    let loaded: Vec<(String, BTreeMap<String, u64>)> = arranged
         .rows
         .iter()
         .map(|row| {

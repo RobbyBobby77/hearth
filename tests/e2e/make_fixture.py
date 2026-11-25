@@ -189,14 +189,17 @@ def make_kcd2(out: Path):
         "<kcd_mod><info><name>Tourist</name><modid>tourist_mod</modid>"
         "<version>1.0</version></info></kcd_mod>\n"
     ).encode("ascii")
-    pak = stored_pak({"Scripts/Item.xml": b"<item/>"})
+    # Same path, different bytes: the later mod really replaces the file.
+    # An identical copy is boilerplate and is not an override.
+    tourist_pak = stored_pak({"Scripts/Item.xml": b"<item/>"})
+    loose_pak = stored_pak({"Scripts/Item.xml": b"<item changed/>"})
     write_zip(kcd / "Tourist-1-1-0-1700000001.zip", {
         "Cool Mod/mod.manifest": manifest,
-        "Cool Mod/Data/tourist.pak": pak,
+        "Cool Mod/Data/tourist.pak": tourist_pak,
         "Cool Mod/readme.txt": b"readme",
     })
     write_zip(kcd / "Loose Pak-2-1-0-1700000002.zip", {
-        "Data/loose.pak": pak,
+        "Data/loose.pak": loose_pak,
         "notes.txt": b"notes",
     })
     write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {

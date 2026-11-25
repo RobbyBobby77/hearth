@@ -9,8 +9,11 @@
 //! `Documents\\kingdomcome_mods` instead of the install's `Mods` folder
 //! (Vortex's KCD2 extension).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
+use std::hash::Hasher;
+use std::io::Read;
 use std::path::Path;
 
 use hearth_core::kcd;
@@ -60,12 +63,14 @@ pub(super) fn xbox_issues(game_root: &Path) -> Vec<Issue> {
     )]
 }
 
-/// Internal zip paths in every `.pak` under `dir`. The bool is true when a
-/// pak could not be read as a zip. Unreadable paks add no paths and do not
-/// fail the check. Official paks are stored zips; deflate is accepted because
-/// some authors compress them anyway.
-pub fn read_pak_paths(dir: &Path) -> (BTreeSet<String>, bool) {
-    let mut paths = BTreeSet::new();
+/// Internal zip paths in every `.pak` under `dir`, with a content hash.
+/// The bool is true when a pak could not be read as a zip. Unreadable paks
+/// add no paths and do not fail the check. Official paks are stored zips;
+/// deflate is accepted because some authors compress them anyway.
+/// `mod.manifest` and `mod.cfg` inside a pak are not loaded (those files are
+/// loose-only), and identical bytes are not an override.
+pub fn read_pak_paths(dir: &Path) -> (BTreeMap<String, u64>, bool) {
+    let mut paths = BTreeMap::new();
     let mut unreadable = false;
     let mut paks = Vec::new();
     collect_paks(dir, &mut paks, 0);
@@ -78,18 +83,20 @@ pub fn read_pak_paths(dir: &Path) -> (BTreeSet<String>, bool) {
     (paths, unreadable)
 }
 
-/// `ordered` is load order, first to last. The later mod wins a shared path.
-pub fn pak_pairs(ordered: &[(&str, &BTreeSet<String>)]) -> Vec<crate::ArchiveOverride> {
-    let mut owner: HashMap<&str, usize> = HashMap::new();
+/// `ordered` is load order, first to last. The later mod wins a shared path
+/// only when the bytes differ.
+pub fn pak_pairs(ordered: &[(&str, &BTreeMap<String, u64>)]) -> Vec<crate::ArchiveOverride> {
+    let mut owner: HashMap<&str, (usize, u64)> = HashMap::new();
     let mut counts: HashMap<(usize, usize), u64> = HashMap::new();
     for (index, (_, paths)) in ordered.iter().enumerate() {
-        for path in *paths {
-            if let Some(previous) = owner.get(path.as_str())
+        for (path, hash) in *paths {
+            if let Some((previous, previous_hash)) = owner.get(path.as_str())
                 && *previous != index
+                && previous_hash != hash
             {
                 *counts.entry((index, *previous)).or_insert(0) += 1;
             }
-            owner.insert(path.as_str(), index);
+            owner.insert(path.as_str(), (index, *hash));
         }
     }
     let mut pairs: Vec<_> = counts
@@ -234,18 +241,36 @@ fn collect_paks(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
     }
 }
 
-fn pak_paths(path: &Path) -> Option<BTreeSet<String>> {
+fn pak_paths(path: &Path) -> Option<BTreeMap<String, u64>> {
     let file = File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
-    let mut paths = BTreeSet::new();
+    let mut paths = BTreeMap::new();
     let limit = archive.len().min(50_000);
     for index in 0..limit {
-        let entry = archive.by_index(index).ok()?;
-        if let Some(name) = normalize_entry(entry.name()) {
-            paths.insert(name);
+        let mut entry = archive.by_index(index).ok()?;
+        let Some(name) = normalize_entry(entry.name()) else { continue };
+        if is_packed_metadata(&name) {
+            continue;
         }
+        paths.insert(name, hash_reader(&mut entry)?);
     }
     Some(paths)
+}
+
+fn is_packed_metadata(path: &str) -> bool {
+    matches!(path.rsplit('/').next(), Some("mod.manifest" | "mod.cfg"))
+}
+
+fn hash_reader(reader: &mut impl Read) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => return Some(hasher.finish()),
+            Ok(n) => hasher.write(&buf[..n]),
+            Err(_) => return None,
+        }
+    }
 }
 
 fn normalize_entry(name: &str) -> Option<String> {
@@ -418,6 +443,33 @@ mod tests {
         let issues = pak_override_issues(&pairs);
         assert_eq!(issues[0].title, "Loose Pak overrides 1 file from Tourist");
         assert!(issues[0].detail.contains("loads last"));
+    }
+
+    #[test]
+    fn identical_pak_files_and_packed_manifests_are_not_overrides() {
+        let temp = tempfile::tempdir().unwrap();
+        let alpha = temp.path().join("alpha");
+        let beta = temp.path().join("beta");
+        let same = b"<rows/>";
+        touch(&alpha, "Data/a.pak", &stored_zip(&[
+            ("mod.manifest", b"<modid>alpha</modid>"),
+            ("mod.cfg", b"wh_sys = 1"),
+            ("scripts/same.xml", same),
+            ("scripts/diff.xml", b"alpha"),
+        ]));
+        touch(&beta, "Data/b.pak", &stored_zip(&[
+            ("mod.manifest", b"<modid>beta</modid>"),
+            ("mod.cfg", b"wh_sys = 2"),
+            ("scripts/same.xml", same),
+            ("scripts/diff.xml", b"beta"),
+        ]));
+        let (alpha_paths, alpha_bad) = read_pak_paths(&alpha);
+        let (beta_paths, beta_bad) = read_pak_paths(&beta);
+        assert!(!alpha_bad && !beta_bad);
+        let pairs = pak_pairs(&[("Alpha", &alpha_paths), ("Beta", &beta_paths)]);
+        assert_eq!(pairs.len(), 1, "{pairs:?}");
+        assert_eq!(pairs[0].winner, "Beta");
+        assert_eq!(pairs[0].files, 1, "{pairs:?}");
     }
 
     #[test]
