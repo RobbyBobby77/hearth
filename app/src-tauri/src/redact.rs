@@ -411,6 +411,14 @@ service Hearth-E2E-keyring-9f3c2a
     }
 
     #[test]
+    fn provider_keys_are_removed_by_format_and_exact_value() {
+        let mut id = casey();
+        id.secrets.push("custom fixture secret".into());
+        let input = "sk-proj-fixture000001 sk-or-fixture000002 AIzafixture000000003 custom fixture secret";
+        assert_eq!(redact(input, &id), "<redacted> <redacted> <redacted> <redacted>");
+    }
+
+    #[test]
     fn long_tokens_go_but_public_mod_facts_stay() {
         let id = casey();
         let input = "\

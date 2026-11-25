@@ -816,3 +816,16 @@ async fn logs_cache_read_tokens_at_debug() {
     drop(_guard);
     assert_eq!(*slot.lock().unwrap(), Some(9));
 }
+
+#[tokio::test]
+async fn anthropic_reports_models_that_reject_tools() {
+    let (server, _, _) = mount(|_, _| {
+        ResponseTemplate::new(400).set_body_json(json!({
+            "type": "error",
+            "error": { "type": "invalid_request_error", "message": "This model does not support tools." }
+        }))
+    }).await;
+    let client = Client::for_tests(KEY, &server.uri()).unwrap();
+    let error = client.complete(DEFAULT_MODEL, "s", &user_message(), &mut |_| {}).await.unwrap_err();
+    assert_eq!(error, AssistantError::ToolsUnsupported);
+}

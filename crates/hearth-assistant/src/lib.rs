@@ -140,3 +140,6 @@ async fn model_ids(response: reqwest::Response) -> Result<Vec<String>, Assistant
     ids.dedup();
     Ok(ids)
 }
+
+#[cfg(test)]
+mod chat_completions_tests;

@@ -54,7 +54,7 @@ function parseChip(body: string): Segment | null {
 export const assistantProviders: Record<AssistantProvider, { label: string; destination: string; keys?: string }> = {
   anthropic: {
     label: "Claude",
-    destination: "Sent to Anthropic under your account. Anthropic bills for API use.",
+    destination: "Sent to Anthropic and billed to your Anthropic account.",
     keys: "https://console.anthropic.com/settings/keys",
   },
   openai: {

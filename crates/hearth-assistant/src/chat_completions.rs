@@ -336,15 +336,11 @@ async fn checked(request: RequestBuilder) -> Result<Response, AssistantError> {
             retry_after_secs: retry_after(response.headers()),
         }),
         500..=599 => Err(AssistantError::Overloaded),
-        400 | 404 | 422 => {
-            let body = read_bounded(response, 64 * 1024).await.unwrap_or_default();
-            let body = String::from_utf8_lossy(&body);
-            Err(if tools_unsupported(&body) {
-                AssistantError::ToolsUnsupported
-            } else {
-                AssistantError::Rejected { status }
-            })
-        }
+        400 | 404 | 422 => Err(if response_lacks_tools(response).await {
+            AssistantError::ToolsUnsupported
+        } else {
+            AssistantError::Rejected { status }
+        }),
         _ => Err(AssistantError::Rejected { status }),
     }
 }
@@ -363,6 +359,11 @@ pub(crate) async fn read_bounded(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+pub(crate) async fn response_lacks_tools(response: Response) -> bool {
+    let body = read_bounded(response, 64 * 1024).await.unwrap_or_default();
+    tools_unsupported(&String::from_utf8_lossy(&body))
 }
 
 fn tools_unsupported(message: &str) -> bool {
@@ -498,6 +499,7 @@ impl Assembler {
                 "stop" => StopReason::EndTurn,
                 "length" => StopReason::MaxTokens,
                 "content_filter" => StopReason::Refusal,
+                "function_call" => return Err(AssistantError::ToolsUnsupported),
                 _ => return Err(AssistantError::Incomplete),
             };
             if self.reason.is_some_and(|earlier| earlier != reason) {

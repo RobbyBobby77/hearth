@@ -480,7 +480,9 @@ pub fn assistant_save_key(
                 Preset::Gemini => "AIza",
                 _ => "",
             };
-            key.starts_with(prefix) && key.len() >= if prefix.is_empty() { 1 } else { 20 }
+            key.starts_with(prefix)
+                && !(provider == Preset::OpenAi && (key.starts_with("sk-ant-") || key.starts_with("sk-or-")))
+                && key.len() >= if prefix.is_empty() { 8 } else { 20 }
                 && key.len() <= 1024 && key.bytes().all(|byte| byte.is_ascii_graphic())
                 && !key.contains("://")
         }
@@ -559,7 +561,10 @@ pub fn assistant_set_model(
 }
 
 #[tauri::command]
-pub async fn assistant_models(ctx: State<'_, Ctx>, provider: Preset) -> CmdResult<Vec<ModelOption>> {
+pub async fn assistant_models(
+    ctx: State<'_, Ctx>, gate: State<'_, AssistantGate>, provider: Preset,
+) -> CmdResult<Vec<ModelOption>> {
+    let _guard = try_lock(&gate)?;
     let selected = selection(&ctx);
     checked_provider(&selected, Some(provider))?;
     let key = credential(provider)?;

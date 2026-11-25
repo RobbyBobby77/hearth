@@ -758,11 +758,11 @@ that console session, so the app does not attach. Leave the suites manual.
   purge; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
-  fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
+  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
   replays a read-only tool call, a confirmation, a decline, and an approve.
   Vite stays running across desktop restarts. Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
-  `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
+  `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
   builds expose UI state as `window.__hearth` and `window.__assistant` for
   the driver. `-Exe` selects the app binary. The default follows
   `CARGO_TARGET_DIR`, or the shared debug build.

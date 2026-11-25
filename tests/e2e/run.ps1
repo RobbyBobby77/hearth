@@ -76,7 +76,10 @@ function Start-App([string]$AnthropicBase) {
   }
   # Only the assistant suite talks to the fake Claude server. Leaving the
   # variable unset everywhere else keeps the other suites off that port.
-  if ($AnthropicBase) { $sandbox["HEARTH_ANTHROPIC_API_BASE"] = $AnthropicBase }
+  if ($AnthropicBase) {
+    $sandbox["HEARTH_ANTHROPIC_API_BASE"] = $AnthropicBase
+    $sandbox["HEARTH_CHAT_COMPLETIONS_API_BASE"] = "$AnthropicBase/v1"
+  }
   $previous = @{}
   $log = Join-Path $Root "app.log"
   try {

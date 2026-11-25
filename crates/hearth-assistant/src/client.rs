@@ -96,7 +96,7 @@ impl Client {
 
     pub async fn models(&self) -> Result<Vec<String>, AssistantError> {
         // https://platform.claude.com/docs/en/api/models/list
-        let url = format!("{}/models", self.base.strip_suffix("/v1").map_or_else(|| format!("{}/v1", self.base), |_| self.base.clone()));
+        let url = api_url(&self.base, "models");
         let mut key = HeaderValue::from_str(&self.api_key)
             .map_err(|_| AssistantError::Unauthorized)?;
         key.set_sensitive(true);
@@ -194,6 +194,11 @@ impl Client {
                 tracing::debug!(status = %status, "anthropic server error");
                 return Err(AssistantError::Overloaded);
             }
+            if matches!(status.as_u16(), 400 | 422)
+                && crate::chat_completions::response_lacks_tools(response).await
+            {
+                return Err(AssistantError::ToolsUnsupported);
+            }
             tracing::debug!(status = %status, "anthropic request rejected");
             return Err(AssistantError::Rejected {
                 status: status.as_u16(),
@@ -238,9 +243,13 @@ impl Provider for Client {
 
 /// `https://host/v1/messages`, whether `base` already ends in `/v1` or not.
 pub fn messages_url(base: &str) -> String {
+    api_url(base, "messages")
+}
+
+fn api_url(base: &str, resource: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     let root = base.strip_suffix("/v1").unwrap_or(base);
-    format!("{root}/v1/messages")
+    format!("{root}/v1/{resource}")
 }
 
 pub fn request_body(model: &str, system: &str, messages: &[Message]) -> Value {
