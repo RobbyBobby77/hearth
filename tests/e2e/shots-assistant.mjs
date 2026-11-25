@@ -4,11 +4,12 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { vitePort } from "./ports.mjs";
 
 const repo = process.argv[2];
 const appDir = path.join(repo, "app");
 const outDir = path.join(repo, "docs", "assets");
-const url = "http://127.0.0.1:5199";
+const url = `http://127.0.0.1:${vitePort}`;
 
 const viteBin = path.join(appDir, "node_modules", "vite", "bin", "vite.js");
 const vite = spawn(process.execPath, [viteBin, "--host", "127.0.0.1"], {
@@ -30,7 +31,7 @@ try {
     } catch {
       /* not up yet */
     }
-    if (Date.now() > deadline) throw new Error("Vite did not start on 5199");
+    if (Date.now() > deadline) throw new Error(`Vite did not start on ${vitePort}`);
     await new Promise((r) => setTimeout(r, 400));
   }
 

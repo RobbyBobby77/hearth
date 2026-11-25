@@ -764,7 +764,7 @@ suites: `query user` prints the session table and exits 1, and the Actions
 PowerShell wrapper treats that leftover exit code as a failed step. After
 that code was cleared, the second attempt compiled the dev app (about 10
 minutes) and Vite came up. `Wait-Debugger` then threw after 60 seconds
-because port 9333 never listed the window. The Actions process is not in
+because the WebView2 debug endpoint never listed the window. The Actions process is not in
 that console session, so the app does not attach. Leave the suites manual.
 
 - `cargo test --workspace`: unit and integration tests per crate.
@@ -777,7 +777,7 @@ that console session, so the app does not attach. Leave the suites manual.
   purge; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
-  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
+  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`) that
   replays a read-only tool call, a confirmation, a decline, and an approve;
   OAuth login against the same fake Nexus server (`e2e-oauth`), which only
   runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
@@ -785,5 +785,11 @@ that console session, so the app does not attach. Leave the suites manual.
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
   `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
   builds expose UI state as `window.__hearth` and `window.__assistant` for
-  the driver. `-Exe` selects the app binary. The default follows
-  `CARGO_TARGET_DIR`, or the shared debug build.
+  the driver. The runner reserves four consecutive ports for WebView2, mock
+  Nexus, Vite, and mock Anthropic. It starts from a hash of the checkout path
+  and tries nearby blocks if needed. Set `HEARTH_E2E_PORT_BASE` to choose a
+  specific block, or `HEARTH_E2E_DIR` to override the sandbox under
+  `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Tauri embeds the Vite URL
+  in the binary, so the default Cargo target is per checkout. `CARGO_TARGET_DIR`
+  overrides it and `-Exe` selects the app binary. Use distinct build targets and
+  sandboxes when running suites concurrently.

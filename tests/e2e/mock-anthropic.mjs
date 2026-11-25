@@ -3,8 +3,9 @@
 // Never calls the real API and never accepts a real key as anything but a header check.
 // Usage: node mock-anthropic.mjs [port]
 import http from "node:http";
+import { anthropicPort } from "./ports.mjs";
 
-const port = Number(process.argv[2] ?? 9555);
+const port = Number(process.argv[2] ?? anthropicPort);
 const origin = `http://127.0.0.1:${port}`;
 let installCount = 0;
 let last = null;
