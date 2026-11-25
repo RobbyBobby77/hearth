@@ -58,21 +58,21 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     if assets || seamless || external_dll || dinput {
         issues.push(ban_issue());
     }
-    if assets && !has_me2(input) {
+    if (assets || external_dll) && !has_me2(input) {
         issues.push(Issue::new(
             "missing-mod-engine",
             Severity::Warning,
             &format!("{} needs Mod Engine 2", input.mod_name),
-            "Regulation.bin and parts files load from Game/modengine2/mod. Install Mod Engine 2 and leave modengine2_launcher.exe in Game/modengine2. Hearth does not download it, and it does not replace start_protected_game.exe.",
+            "Mod Engine 2 loads assets from Game/modengine2/mod and DLLs from external_dlls in its configuration. Install Mod Engine 2 with modengine2_launcher.exe in Game/modengine2.",
         ).with_fix(Fix::OpenUrl { url: ME2_RELEASES.into() }));
     }
-    let wants_dll = files.iter().any(|rel| file_name(rel).eq_ignore_ascii_case("ersc_launcher.exe"));
+    let wants_dll = files.iter().any(|rel| is_seamless_launcher(file_name(rel)));
     if wants_dll && !has_ersc_dll(input) {
         issues.push(Issue::new(
             "missing-seamless-dll",
             Severity::Warning,
-            &format!("{} needs ersc.dll", input.mod_name),
-            "Seamless Co-op looks for SeamlessCoop/ersc.dll next to the settings ini. The launcher does not start when that dll is missing. Leave the SeamlessCoop folder in the Game folder.",
+            &format!("{} needs the Seamless Co-op DLL", input.mod_name),
+            "Keep the SeamlessCoop folder next to the launcher in Game. Current releases load SeamlessCoop/ersc.dll and older releases use SeamlessCoop/elden_ring_seamless_coop.dll.",
         ).with_fix(Fix::OpenNexusMod {
             domain: "eldenring".into(),
             mod_id: 510,
@@ -84,16 +84,17 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
 pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
     let game = game_root.join("Game");
     let mut issues = Vec::new();
-    let modded = dir_has_file(&game.join("modengine2").join("mod"))
+    let assets = dir_has_file(&game.join("modengine2").join("mod"));
+    let modded = assets
         || game.join("SeamlessCoop").join("ersc.dll").is_file()
         || game.join("SeamlessCoop").join("elden_ring_seamless_coop.dll").is_file()
         || game.join("dinput8.dll").is_file()
-        || game.join("ersc_launcher.exe").is_file();
+        || game.join("ersc_launcher.exe").is_file()
+        || game.join("launch_elden_ring_seamlesscoop.exe").is_file();
     if modded {
         issues.push(ban_issue());
     }
-    if dir_has_file(&game.join("modengine2").join("mod"))
-        && !game.join("modengine2").join("modengine2_launcher.exe").is_file()
+    if assets && !game.join("modengine2").join("modengine2_launcher.exe").is_file()
     {
         issues.push(Issue::new(
             "missing-mod-engine",
@@ -118,7 +119,7 @@ fn ban_issue() -> Issue {
         "online-ban",
         Severity::Error,
         "Online play with modified files can ban you",
-        "Playing Elden Ring's official servers with Easy Anti-Cheat while regulation.bin or other files are modified can ban the account. Seamless Co-op stays off FromSoftware's matchmaking and uses a different save extension. Do not copy a Seamless save back to a vanilla .sl2 file. Do not start start_protected_game.exe, and do not turn anti-cheat back on, while these files are installed. Hearth launches Mod Engine 2 or ersc_launcher.exe instead of the protected game.",
+        "Playing on Elden Ring's official servers while regulation.bin or other files are modified can ban your account. Seamless Co-op uses separate matchmaking and saves. Keep Seamless saves out of vanilla .sl2 files. While these mods are deployed, avoid the protected launcher and keep official matchmaking off.",
     ).with_fix(Fix::OpenNexusMod {
         domain: "eldenring".into(),
         mod_id: TOGGLER_MOD,
@@ -152,10 +153,13 @@ fn is_asset(rel: &str) -> bool {
 fn is_seamless(rel: &str) -> bool {
     let lower = forward(rel).to_ascii_lowercase();
     lower.contains("seamlesscoop/")
-        || lower.ends_with("/ersc_launcher.exe")
-        || lower.ends_with("/ersc_settings.ini")
-        || lower == "game/ersc_launcher.exe"
-        || lower == "game/ersc_settings.ini"
+        || is_seamless_launcher(file_name(&lower))
+        || file_name(&lower) == "ersc_settings.ini"
+}
+
+fn is_seamless_launcher(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ersc_launcher.exe")
+        || name.eq_ignore_ascii_case("launch_elden_ring_seamlesscoop.exe")
 }
 
 fn is_external_dll(rel: &str) -> bool {
@@ -294,6 +298,21 @@ mod tests {
         touch(&other, "Game/SeamlessCoop/ersc.dll");
         let found = check(&def, temp.path(), &seamless, &[&other]);
         assert!(!found.iter().any(|issue| issue.code == "missing-seamless-dll"));
+    }
+
+    #[test]
+    fn external_dll_mod_warns_until_mod_engine_is_available() {
+        let temp = tempfile::tempdir().unwrap();
+        let def = game();
+        let staging = temp.path().join("hook");
+        let loader = temp.path().join("loader");
+        touch(&staging, "Game/modengine2/hook.dll");
+        let missing = check(&def, temp.path(), &staging, &[]);
+        assert!(missing.iter().any(|issue| issue.code == "missing-mod-engine"));
+        touch(&loader, "Game/modengine2/modengine2_launcher.exe");
+        let found = check(&def, temp.path(), &staging, &[&loader]);
+        assert!(!found.iter().any(|issue| issue.code == "missing-mod-engine"));
+        assert!(found.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Error));
     }
 
     #[test]

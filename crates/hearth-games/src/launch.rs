@@ -145,8 +145,10 @@ fn elden_launch(install: &Path) -> Option<LaunchSpec> {
     let eldenring = game.join("eldenring.exe");
     let protected = game.join("start_protected_game.exe");
     let ersc = game.join("ersc_launcher.exe");
-    let seamless_dll = game.join("SeamlessCoop").join("ersc.dll").is_file()
-        || game.join("SeamlessCoop").join("elden_ring_seamless_coop.dll").is_file();
+    let legacy_ersc = game.join("launch_elden_ring_seamlesscoop.exe");
+    let coop = game.join("SeamlessCoop");
+    let modern_dll = coop.join("ersc.dll").is_file();
+    let legacy_dll = coop.join("elden_ring_seamless_coop.dll").is_file();
     let mod_files = dir_has_file(&me2_dir.join("mod"));
     let config_exists = config.is_file();
     if launcher.is_file() && (config_exists || mod_files) && eldenring.is_file() {
@@ -163,14 +165,17 @@ fn elden_launch(install: &Path) -> Option<LaunchSpec> {
             ],
         });
     }
-    if ersc.is_file() && seamless_dll {
+    let modern_launcher = ersc.is_file();
+    let legacy_launcher = legacy_ersc.is_file();
+    if (modern_launcher && modern_dll) || (legacy_launcher && legacy_dll) {
         return Some(LaunchSpec {
-            executable: ersc,
+            executable: if modern_launcher && modern_dll { ersc } else { legacy_ersc },
             working_dir: game,
             args: Vec::new(),
         });
     }
-    let modded = mod_files || game.join("dinput8.dll").is_file() || config_exists;
+    let modded = mod_files || game.join("dinput8.dll").is_file() || config_exists
+        || modern_launcher || legacy_launcher || modern_dll || legacy_dll;
     if modded && eldenring.is_file() {
         return Some(LaunchSpec {
             executable: eldenring,
@@ -474,6 +479,26 @@ mod tests {
         std::fs::write(game.join("dinput8.dll"), []).unwrap();
         let loader = launch_spec(&def, root, false).unwrap();
         assert_eq!(loader.executable, eldenring);
+    }
+
+    #[test]
+    fn elden_ring_launches_legacy_seamless_and_avoids_protected_launch_for_partial_installs() {
+        let def = find_game(&GameId::new("eldenring")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("Game");
+        let coop = game.join("SeamlessCoop");
+        std::fs::create_dir_all(&coop).unwrap();
+        let base = game.join("eldenring.exe");
+        let legacy = game.join("launch_elden_ring_seamlesscoop.exe");
+        std::fs::write(&base, []).unwrap();
+        std::fs::write(game.join("start_protected_game.exe"), []).unwrap();
+        std::fs::write(&legacy, []).unwrap();
+        let dll = coop.join("elden_ring_seamless_coop.dll");
+        std::fs::write(&dll, []).unwrap();
+        assert_eq!(launch_spec(&def, temp.path(), false).unwrap().executable, legacy);
+
+        std::fs::remove_file(dll).unwrap();
+        assert_eq!(launch_spec(&def, temp.path(), false).unwrap().executable, base);
     }
 
     #[test]
