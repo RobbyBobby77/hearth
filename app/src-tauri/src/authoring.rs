@@ -6,7 +6,6 @@
 use crate::ctx::{Ctx, blocking};
 use crate::dto::{AuthoredCollectionView, AuthoredExportView, CollectionDraftView, DraftModView, DraftPluginView};
 use crate::error::{CmdError, CmdResult};
-use crate::games::NEXUS_USER_KEY;
 use crate::plugins;
 use hearth_collections::{Draft, DraftMod, DraftSource, FomodChoices, manifest_from_draft, write_collection_zip};
 use hearth_core::store::{AuthoredCollection, NewAuthored, Store};
@@ -32,6 +31,8 @@ pub struct SaveMod {
 pub struct SaveCollectionInput {
     pub collection_id: Option<i64>,
     pub name: String,
+    #[serde(default)]
+    pub author: String,
     pub summary: String,
     pub version: String,
     pub image_path: Option<String>,
@@ -41,6 +42,8 @@ pub struct SaveCollectionInput {
 
 #[derive(Serialize, Deserialize)]
 struct StoredDraft {
+    #[serde(default)]
+    author: String,
     mods: Vec<SaveMod>,
 }
 
@@ -97,12 +100,6 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
                 .map(|plugin| hearth_collections::DraftPlugin { name: plugin.name, enabled: plugin.active })
                 .collect()
         });
-    let author = ctx
-        .store()
-        .get_setting::<crate::dto::NexusUserView>(NEXUS_USER_KEY)?
-        .map(|user| user.name)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Hearth".into());
 
     let prepared = {
         let store = ctx.store();
@@ -139,7 +136,7 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
         name: input.name.clone(),
         summary: input.summary.clone(),
         version: input.version.clone(),
-        author,
+        author: input.author.trim().to_owned(),
         domain_name: active.def.nexus_domain.clone(),
         mods: prepared.0,
         plugins,
@@ -162,7 +159,7 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
     .await?;
 
     let now = now_secs();
-    let draft_json = serde_json::to_string(&StoredDraft { mods: input.mods.clone() })
+    let draft_json = serde_json::to_string(&StoredDraft { author: draft.author.clone(), mods: input.mods.clone() })
         .map_err(|error| CmdError::user(format!("Couldn't remember this collection: {error}")))?;
     // A new row exists only so the history folder has an id. The revision is
     // committed after the archive is on disk, so a failed write does not skip
@@ -248,10 +245,11 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
 
 fn view(store: &Store, row: AuthoredCollection) -> CmdResult<AuthoredCollectionView> {
     let exports = store.authored_exports(row.id)?;
-    let draft: StoredDraft = serde_json::from_str(&row.draft_json).unwrap_or(StoredDraft { mods: Vec::new() });
+    let draft: StoredDraft = serde_json::from_str(&row.draft_json).unwrap_or(StoredDraft { author: String::new(), mods: Vec::new() });
     Ok(AuthoredCollectionView {
         id: row.id,
         name: row.name,
+        author: draft.author,
         summary: row.summary,
         version: row.version,
         revision: row.revision.max(0) as u64,
@@ -347,8 +345,12 @@ fn bundle_name(path: &Path, used: &mut HashSet<String>) -> CmdResult<String> {
     }
     let mut candidate = cleaned.clone();
     let mut n = 2;
-    while used.contains(&candidate) {
-        candidate = format!("{cleaned}-{n}");
+    let (stem, extension) = match Path::new(&cleaned).file_stem().and_then(|stem| stem.to_str()) {
+        Some(stem) => (stem, &cleaned[stem.len()..]),
+        None => (cleaned.as_str(), ""),
+    };
+    while !used.insert(candidate.to_lowercase()) {
+        candidate = format!("{stem}-{n}{extension}");
         n += 1;
     }
     if !hearth_collections::valid_bundle_file_name(&candidate) {
@@ -357,7 +359,6 @@ fn bundle_name(path: &Path, used: &mut HashSet<String>) -> CmdResult<String> {
             record_name(path)
         )));
     }
-    used.insert(candidate.clone());
     Ok(candidate)
 }
 
@@ -386,4 +387,19 @@ fn copy_image(source: Option<&str>, history_dir: &Path) -> CmdResult<Option<Path
 
 fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|elapsed| elapsed.as_secs() as i64).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_names_are_unique_on_case_insensitive_filesystems() {
+        let mut used = HashSet::new();
+        let first = bundle_name(Path::new("one/\u{00c9}clair.ZIP"), &mut used).unwrap();
+        let second = bundle_name(Path::new("two/\u{00e9}clair.zip"), &mut used).unwrap();
+        assert_eq!(first, "\u{00c9}clair.ZIP");
+        assert_ne!(first.to_lowercase(), second.to_lowercase());
+        assert_eq!(Path::new(&second).extension().unwrap(), "zip");
+    }
 }

@@ -27,6 +27,7 @@
   let notes = $state<Record<number, string>>({});
   let categoryFilter = $state("all");
   let name = $state("");
+  let author = $state("");
   let summary = $state("");
   let version = $state("1.0.0");
   let imagePath = $state<string | null>(null);
@@ -59,6 +60,7 @@
     const saved = rows.find((row) => row.id === id);
     if (saved) {
       name = saved.name;
+      author = saved.author;
       summary = saved.summary;
       version = saved.version;
       imagePath = saved.imagePath;
@@ -70,6 +72,7 @@
       }
     } else {
       name = "";
+      author = "";
       summary = "";
       version = "1.0.0";
       imagePath = null;
@@ -122,6 +125,7 @@
       const saved = await app.saveAuthoredCollection({
         collectionId,
         name: name.trim(),
+        author: author.trim(),
         summary: summary.trim(),
         version: version.trim(),
         imagePath,
@@ -247,6 +251,10 @@
       {:else}
         <label class="block text-[12.5px] font-medium">Name
           <input class="field mt-1 w-full" bind:value={name} aria-label="Collection name" />
+        </label>
+        <label class="mt-3 block text-[12.5px] font-medium">
+          Collection author (optional)
+          <input class="field mt-1 w-full" bind:value={author} aria-label="Collection author" />
         </label>
         <label class="mt-3 block text-[12.5px] font-medium">Summary
           <textarea class="field mt-1 min-h-20 w-full" bind:value={summary} aria-label="Collection summary"></textarea>

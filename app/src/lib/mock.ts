@@ -6,6 +6,7 @@ import type {
   AppState,
   AssistantProvider,
   AuthoredCollectionView,
+  SaveCollectionInput,
   CategoryView,
   CollectionProgress,
   DownloadView,
@@ -573,20 +574,14 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "list_authored_collections":
       return structuredClone(authored);
     case "save_authored_collection": {
-      const input = args.input as {
-        collectionId: number | null;
-        name: string;
-        summary: string;
-        version: string;
-        imagePath: string | null;
-        mods: { modId: number; optional: boolean; instructions: string }[];
-      };
+      const input = args.input as SaveCollectionInput;
       const now = Math.floor(Date.now() / 1000);
       let row = input.collectionId ? authored.find((item) => item.id === input.collectionId) : undefined;
       if (!row) {
         row = {
           id: authored.reduce((max, item) => Math.max(max, item.id), 0) + 1,
           name: input.name,
+          author: input.author,
           summary: input.summary,
           version: input.version,
           revision: 0,
@@ -597,6 +592,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         authored.push(row);
       }
       row.name = input.name;
+      row.author = input.author;
       row.summary = input.summary;
       row.version = input.version;
       row.revision += 1;

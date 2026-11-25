@@ -57,3 +57,6 @@ dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5"
+
+[dev-dependencies]
+wiremock = "0.6"

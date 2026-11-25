@@ -1,15 +1,14 @@
 //! Build a Vortex-compatible `collection.json` from the current setup.
 //!
-//! Mod order is a chain of `after` rules on unique logical file names, which
-//! [`crate::plan`] turns back into that same low-to-high order. Optional mods
-//! stay in the chain; leaving one out still keeps the others in manifest order.
+//! Mod order is expressed as `after` rules on portable Nexus file IDs or
+//! bundle tags. Rules skip past optional predecessors to keep the chosen order.
 
-use std::collections::HashSet;
 use std::io::{Seek, Write};
 
 use crate::manifest::{
     CollectionInfo, CollectionMod, InstallerChoices, InstallerGroup, InstallerOption,
-    InstallerStep, Manifest, ManifestSource, ModDetails, ModReference, ModRule, Plugin, RuleKind,
+    InstallerStep, Manifest, ManifestSource, ModDetails, ModReference, ModRule, Plugin,
+    RepositoryReference, RuleKind,
     SourceKind, UpdatePolicy,
 };
 use crate::{CollectionError, FomodChoices, bundle_path};
@@ -74,14 +73,12 @@ pub fn manifest_from_draft(draft: &Draft) -> Result<Manifest, CollectionError> {
         return Err(authoring("Pick at least one mod."));
     }
 
-    let mut used_logical = HashSet::new();
     let mut mods = Vec::with_capacity(draft.mods.len());
-    for (index, entry) in draft.mods.iter().enumerate() {
+    for entry in &draft.mods {
         let mod_name = entry.name.trim();
         if mod_name.is_empty() {
             return Err(authoring("A selected mod has no name."));
         }
-        let logical = unique_logical(index, mod_name, &mut used_logical);
         let version = entry.version.clone();
         let source = match &entry.source {
             DraftSource::Nexus { mod_id, file_id, md5, file_size } => {
@@ -94,7 +91,6 @@ pub fn manifest_from_draft(draft: &Draft) -> Result<Manifest, CollectionError> {
                     kind: SourceKind::Nexus,
                     mod_id: Some(*mod_id),
                     file_id: Some(*file_id),
-                    logical_filename: Some(logical),
                     md5: md5.clone(),
                     file_size: *file_size,
                     update_policy: Some(UpdatePolicy::Exact),
@@ -106,7 +102,8 @@ pub fn manifest_from_draft(draft: &Draft) -> Result<Manifest, CollectionError> {
                 ManifestSource {
                     kind: SourceKind::Bundle,
                     file_expression: Some(file_name.clone()),
-                    logical_filename: Some(logical),
+                    tag: Some(uuid::Uuid::new_v4().to_string()),
+                    update_policy: Some(UpdatePolicy::Exact),
                     ..ManifestSource::default()
                 }
             }
@@ -137,14 +134,19 @@ pub fn manifest_from_draft(draft: &Draft) -> Result<Manifest, CollectionError> {
         });
     }
 
-    let mod_rules = mods
-        .windows(2)
-        .map(|pair| ModRule {
-            source: reference(&pair[1]),
-            kind: RuleKind::After,
-            reference: reference(&pair[0]),
-        })
-        .collect();
+    let mut mod_rules = Vec::new();
+    for (index, entry) in mods.iter().enumerate() {
+        for earlier in mods[..index].iter().rev() {
+            mod_rules.push(ModRule {
+                source: reference(entry),
+                kind: RuleKind::After,
+                reference: reference(earlier),
+            });
+            if !earlier.optional {
+                break;
+            }
+        }
+    }
 
     Ok(Manifest {
         info: CollectionInfo {
@@ -199,26 +201,19 @@ pub fn write_collection_zip<W: Write + Seek>(
 }
 
 fn reference(entry: &CollectionMod) -> ModReference {
+    let source = &entry.source;
+    let repo = (source.kind == SourceKind::Nexus).then(|| RepositoryReference {
+        repository: "nexus".into(),
+        game_id: Some(entry.domain_name.clone()),
+        mod_id: source.mod_id.map(|id| id.to_string()),
+        file_id: source.file_id.map(|id| id.to_string()),
+        ..RepositoryReference::default()
+    });
     ModReference {
-        logical_file_name: entry.source.logical_filename.clone(),
-        version_match: Some(entry.version.clone()),
+        file_md5: source.md5.clone(),
+        repo,
+        tag: source.tag.clone(),
         ..ModReference::default()
-    }
-}
-
-fn unique_logical(index: usize, name: &str, used: &mut HashSet<String>) -> String {
-    let base = name.trim();
-    let base = if base.is_empty() { format!("mod-{index}") } else { base.to_owned() };
-    if used.insert(base.clone()) {
-        return base;
-    }
-    let mut n = 2;
-    loop {
-        let candidate = format!("{base} ({n})");
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-        n += 1;
     }
 }
 
@@ -429,6 +424,68 @@ mod tests {
             names(&parsed, &included.mod_order),
             ["Address Library", "Lighting Overhaul", "Optional Snow"]
         );
+    }
+
+    #[test]
+    fn vortex_export_keeps_bundled_file_expression_and_fresh_install_mode() {
+        let manifest = manifest_from_draft(&sample()).unwrap();
+        let json = serde_json::to_value(manifest).unwrap();
+        let bundled = &json["mods"][1];
+        let source = &bundled["source"];
+        // Vortex's collectionModToRule drops the file expression when the
+        // update policy is not exact and a logical filename is present.
+        assert!(source["updatePolicy"] == "exact" || source.get("logicalFilename").is_none());
+        assert_eq!(source["fileExpression"], "Lighting FOMOD.zip");
+        assert!(bundled.get("hashes").is_none(), "no clone file list was captured");
+    }
+
+    #[test]
+    fn vortex_rules_identify_renamed_nexus_mods_by_repository_file() {
+        let mut draft = sample();
+        draft.mods[0].name = "Curator's local name".into();
+        let manifest = manifest_from_draft(&draft).unwrap();
+        let reference = &manifest.mod_rules[0].reference;
+        let repo = reference.repo.as_ref().expect("Vortex can match exact Nexus file IDs independently of display names");
+        assert_eq!(repo.repository, "nexus");
+        assert_eq!(repo.mod_id.as_deref(), Some("32444"));
+        assert_eq!(repo.file_id.as_deref(), Some("470600"));
+        assert!(reference.logical_file_name.is_none());
+        assert!(reference.version_match.is_none());
+    }
+
+    #[test]
+    fn vortex_rules_connect_required_mods_across_skipped_optionals() {
+        let mut draft = sample();
+        draft.mods[1].optional = true;
+        draft.mods[2].optional = false;
+        let manifest = manifest_from_draft(&draft).unwrap();
+        // The installer only attaches an ordering rule when its source is
+        // installed. The endpoints must match directly when a middle mod is absent.
+        assert!(manifest.mod_rules.iter().any(|rule| {
+            crate::reference::resolve(&manifest, &rule.source) == Some(2)
+                && crate::reference::resolve(&manifest, &rule.reference) == Some(0)
+        }));
+    }
+
+    #[test]
+    fn vortex_export_omits_absent_optional_fields() {
+        let mut draft = sample();
+        draft.plugins = None;
+        let manifest = manifest_from_draft(&draft).unwrap();
+        let json = serde_json::to_value(manifest).unwrap();
+        assert!(json.get("plugins").is_none());
+        assert!(json.get("collectionConfig").is_none());
+        let nexus = &json["mods"][0];
+        for key in ["url", "md5", "tag"] {
+            assert!(nexus["source"].get(key).is_none(), "{key} must be absent");
+        }
+        assert!(nexus.get("instructions").is_none());
+        assert!(nexus.get("choices").is_none());
+        assert!(nexus["details"].get("type").is_none());
+        assert!(json["modRules"][0]["reference"].get("fileMD5").is_none());
+        assert!(json["mods"][1]["choices"].is_object());
+        assert_eq!(json["mods"][2]["source"]["md5"], "abc");
+        assert_eq!(json["modRules"][1]["source"]["fileMD5"], "abc");
     }
 
     #[test]

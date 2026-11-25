@@ -4,7 +4,6 @@ Branch `categories-authoring`. Both features are in one commit (`7423e32`) becau
 
 Target dir: `%LOCALAPPDATA%\hearth-build\target-grok-authoring`.
 E2e sandbox: `%LOCALAPPDATA%\hearth-build\e2e-authoring`.
-Commit identity for this worktree: `RobbyBobby77` / `287314636+RobbyBobby77@users.noreply.github.com`.
 
 ## Done and tested
 

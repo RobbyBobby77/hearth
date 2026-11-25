@@ -294,6 +294,7 @@ export interface AuthoredExportView {
 export interface AuthoredCollectionView {
   id: number;
   name: string;
+  author: string;
   summary: string;
   version: string;
   revision: number;
@@ -305,6 +306,7 @@ export interface AuthoredCollectionView {
 export interface SaveCollectionInput {
   collectionId: number | null;
   name: string;
+  author: string;
   summary: string;
   version: string;
   imagePath: string | null;

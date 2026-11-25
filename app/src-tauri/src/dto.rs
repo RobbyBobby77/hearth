@@ -169,6 +169,7 @@ pub struct AuthoredExportView {
 pub struct AuthoredCollectionView {
     pub id: i64,
     pub name: String,
+    pub author: String,
     pub summary: String,
     pub version: String,
     pub revision: u64,

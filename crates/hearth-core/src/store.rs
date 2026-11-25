@@ -519,15 +519,13 @@ impl Store {
         Ok(transaction.commit()?)
     }
 
-    pub fn set_mod_category(&self, id: ModId, category: CategoryId) -> Result<()> {
+    /// Apply a backfill result only if the mod still needs a category.
+    pub fn set_pending_mod_category(&self, id: ModId, category: CategoryId) -> Result<bool> {
         let changed = self.conn.execute(
-            "UPDATE mods SET category_id = ?2 WHERE id = ?1",
+            "UPDATE mods SET category_id = ?2 WHERE id = ?1 AND category_id IS NULL",
             params![id, category],
         )?;
-        if changed == 0 {
-            return Err(Error::NotFound(format!("mod {id}")));
-        }
-        Ok(())
+        Ok(changed != 0)
     }
 
     pub fn set_mods_category(&self, ids: &[ModId], category: CategoryId) -> Result<()> {
@@ -1221,7 +1219,7 @@ mod tests {
             .unwrap();
         assert!(pending.category_id.is_none());
         let mapped = crate::category_for_mod(&refreshed, Some(29)).unwrap();
-        store.set_mod_category(pending.id, mapped).unwrap();
+        store.set_mods_category(&[pending.id], mapped).unwrap();
         assert!(store.mods_pending_category(&game).unwrap().is_empty());
         assert_eq!(store.mod_by_id(pending.id).unwrap().unwrap().category_id, Some(mapped));
 

@@ -11,4 +11,5 @@ semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+uuid = { version = "1", features = ["v4"] }
 zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }

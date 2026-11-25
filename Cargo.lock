@@ -1886,6 +1886,7 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-registry",
+ "wiremock",
  "zip 7.3.0",
 ]
 
@@ -1928,6 +1929,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
  "zip 7.3.0",
 ]
 
