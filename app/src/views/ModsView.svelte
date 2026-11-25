@@ -8,6 +8,8 @@
     MoreHorizontal,
     PackagePlus,
     Pencil,
+    PowerOff,
+    Undo2,
     RefreshCw,
     Search,
     Trash2,
@@ -28,6 +30,7 @@
   let menuFor = $state<{ mod: ModView; x: number; y: number; trigger: HTMLButtonElement } | null>(null);
   let renaming = $state<{ mod: ModView; name: string } | null>(null);
   let removing = $state<ModView | null>(null);
+  let confirmDisableAll = $state(false);
   let list = $state<HTMLElement>();
   let reorderAnnouncement = $state("");
   let keyboardReordering = false;
@@ -184,6 +187,15 @@
       <Search size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-mute" />
       <input id="mod-search" class="field w-60 pl-8" placeholder="Search mods" bind:value={query} aria-label="Search mods" aria-keyshortcuts="Control+F" title="Search mods (Ctrl+F)" />
     </label>
+    {#if app.restorable}
+      <button class="btn btn-outline" onclick={() => app.restoreDisabledMods()} title="Turn back on the mods that were on before Disable all">
+        <Undo2 size={15} /> Restore {app.restorable} mod{app.restorable === 1 ? "" : "s"}
+      </button>
+    {:else if counts.enabled > 0}
+      <button class="btn btn-ghost" onclick={() => (confirmDisableAll = true)} title="Turn every mod off, for testing the game without mods">
+        <PowerOff size={15} /> Disable all
+      </button>
+    {/if}
     <button class="btn btn-ghost" disabled={app.checkingModUpdates} onclick={() => app.checkModUpdates()}>
       <RefreshCw size={15} class={app.checkingModUpdates ? "animate-spin" : ""} />
       {app.checkingModUpdates ? "Checking…" : "Check for updates"}
@@ -381,6 +393,24 @@
         <button class="btn btn-primary">Save</button>
       </div>
     </form>
+  {/if}
+</Modal>
+
+<Modal open={confirmDisableAll} onclose={() => (confirmDisableAll = false)} labelledby="disable-all-title" width="460px">
+  {#if confirmDisableAll}
+    <div class="p-5">
+      <h2 id="disable-all-title" class="font-display text-[16px] font-semibold">Turn off all {counts.enabled} mods?</h2>
+      <p class="mt-2 text-dim">
+        Your game will start without mods, which is a quick way to check whether a problem comes from a mod.
+        Hearth remembers which mods were on, so <b class="text-fg">Restore</b> turns exactly those back on. Nothing is uninstalled.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button class="btn btn-ghost" onclick={() => (confirmDisableAll = false)}>Cancel</button>
+        <button class="btn btn-primary" onclick={() => { confirmDisableAll = false; app.disableAllMods(); }}>
+          <PowerOff size={15} /> Turn all off
+        </button>
+      </div>
+    </div>
   {/if}
 </Modal>
 

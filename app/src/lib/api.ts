@@ -344,6 +344,12 @@ export const api = {
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),
   reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),
+  /** Turns every mod off; returns how many. Hearth remembers which were on. */
+  disableAllMods: () => call<number>("disable_all_mods"),
+  /** Turns back on exactly the mods that were on before Disable all. */
+  restoreDisabledMods: () => call<number>("restore_disabled_mods"),
+  /** How many mods Restore would turn on, or null when there is nothing to restore. */
+  disabledSnapshot: () => call<number | null>("disabled_snapshot"),
   renameMod: (modId: number, name: string) => call<void>("rename_mod", { modId, name }),
   removeMod: (modId: number) => call<void>("remove_mod", { modId }),
   openModFolder: (modId: number) => call<void>("open_mod_folder", { modId }),

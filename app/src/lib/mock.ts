@@ -371,6 +371,9 @@ function reindex(entries = plugins) {
 reindex();
 reindex(remasterPlugins);
 
+/** Mods that were on before "Disable all" in the preview. */
+let mockSnapshot: number[] = [];
+
 const downloads: DownloadView[] = [
   {
     id: 1,
@@ -551,6 +554,21 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
+    case "disable_all_mods": {
+      const on = mods.filter((m) => m.enabled);
+      if (!mockSnapshot.length) mockSnapshot = on.map((m) => m.id);
+      for (const m of on) m.enabled = false;
+      return on.length;
+    }
+    case "restore_disabled_mods": {
+      const ids = new Set(mockSnapshot);
+      let n = 0;
+      for (const m of mods) if (ids.has(m.id) && !m.enabled) { m.enabled = true; n++; }
+      mockSnapshot = [];
+      return n;
+    }
+    case "disabled_snapshot":
+      return mockSnapshot.length ? mockSnapshot.length : null;
     case "reorder_mods":
       (args.order as number[]).forEach((id, i) => (mods.find((m) => m.id === id)!.priority = i));
       mods.sort((a, b) => a.priority - b.priority);

@@ -146,6 +146,26 @@ await settle(900);
 await waitIdle();
 check(read(path.join(data, "Wrapped.esp")) === null, "disabled mod's plugin removed from Data");
 
+// 7b. Disable all, then Restore: exactly the mods that were on come back, and
+// a mod the user had turned off stays off.
+const onBefore = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+const offBefore = await hearth(() => window.__hearth.mods.filter((m) => !m.enabled).map((m) => m.id));
+check(offBefore.length > 0, "a mod is deliberately off before Disable all");
+await hearth(() => window.__hearth.disableAllMods());
+await settle(900);
+await waitIdle();
+check(await hearth(() => window.__hearth.mods.every((m) => !m.enabled)), "Disable all turns every mod off");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === null, "Disable all removes mod files from the game folder");
+check((await hearth(() => window.__hearth.restorable)) === onBefore.length, "Restore offers exactly the mods that were on");
+await hearth(() => window.__hearth.restoreDisabledMods());
+await settle(900);
+await waitIdle();
+const onAfter = await hearth(() => window.__hearth.mods.filter((m) => m.enabled).map((m) => m.id).sort());
+check(JSON.stringify(onAfter) === JSON.stringify(onBefore), "Restore turns back on exactly the same mods");
+check(await hearth((ids) => window.__hearth.mods.filter((m) => ids.includes(m.id)).every((m) => !m.enabled), offBefore), "a mod that was off before stays off");
+check((await hearth(() => window.__hearth.restorable)) === null, "nothing is left to restore");
+check(read(path.join(data, "textures", "armor", "iron.dds")) === "better iron", "Restore redeploys the mods' files");
+
 // 8. Load order view.
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(800);
