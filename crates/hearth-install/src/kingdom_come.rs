@@ -92,7 +92,8 @@ fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
             continue;
         }
         let manifest = members.iter().find(|file| is_manifest(&file.dst, &spec.prefix));
-        let parsed = manifest.and_then(|file| read_text(&file.src).ok().flatten()).and_then(|text| kcd::parse_manifest(&text));
+        let text = manifest.and_then(|file| read_text(&file.src).ok().flatten());
+        let parsed = text.as_deref().and_then(kcd::parse_manifest);
         let Some(id) = choose_id(&spec.prefix, members, parsed.as_ref()) else {
             return Ok(None);
         };
@@ -100,6 +101,11 @@ fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
             return Ok(None);
         }
         ids.push(id.clone());
+        if let Some(file) = manifest
+            && let Some(body) = text.as_deref().and_then(|text| kcd::normalized_manifest(text, &id))
+        {
+            fs::write(&file.src, &body).map_err(|error| InstallError::io(&file.src, error))?;
+        }
         if manifest.is_none() {
             let name = display_name(&spec.prefix, &id, parsed.as_ref());
             let path = manifest_path(root, &spec.prefix);

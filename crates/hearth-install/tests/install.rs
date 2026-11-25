@@ -940,6 +940,36 @@ fn kingdom_come_reads_a_utf16_manifest_modid() {
 }
 
 #[test]
+fn kingdom_come_rewrites_modids_the_game_rejects() {
+    for (raw, id) in [("../My Mod", "my_mod"), ("Town Square", "town_square"), ("město", "m_sto")] {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &["Wrapper/Data/a.pak"]);
+        fs::write(temp.path().join("Wrapper/mod.manifest"), kcd_manifest(raw, "Display")).unwrap();
+        let plan = kcd_plan(temp.path());
+        let staging = tempfile::tempdir().unwrap();
+        apply_plan(&plan, staging.path(), noop_sink()).unwrap();
+        let manifest = staging.path().join(format!("Mods/{id}/mod.manifest"));
+        let body = fs::read_to_string(&manifest).unwrap_or_else(|_| format!("missing {manifest:?}"));
+        assert!(body.contains(&format!("<modid>{id}</modid>")), "{raw} staged as {body}");
+        assert!(!body.contains(raw), "{raw} was left for the loader to ignore");
+        let top: Vec<_> = fs::read_dir(staging.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top, ["Mods"], "{raw} wrote outside Mods: {top:?}");
+    }
+
+    let named = tempfile::tempdir().unwrap();
+    write(named.path(), &["Wrapper/Data/a.pak"]);
+    fs::write(named.path().join("Wrapper/mod.manifest"), "<info><name>Town Square</name></info>").unwrap();
+    let plan = kcd_plan(named.path());
+    let staging = tempfile::tempdir().unwrap();
+    apply_plan(&plan, staging.path(), noop_sink()).unwrap();
+    let body = fs::read_to_string(staging.path().join("Mods/town_square/mod.manifest")).unwrap();
+    assert!(body.contains("<modid>town_square</modid>"), "{body}");
+}
+
+#[test]
 fn kingdom_come_still_opens_a_fomod() {
     let temp = tempfile::tempdir().unwrap();
     write(temp.path(), &["fomod/ModuleConfig.xml", "Data/a.pak"]);

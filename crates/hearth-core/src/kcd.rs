@@ -86,6 +86,32 @@ pub fn read_manifest(path: &Path) -> Option<ModInfo> {
     parse_manifest(&decode_xml_bytes(&bytes))
 }
 
+/// UTF-8 manifest whose `<modid>` is `id`, or `None` when `text` does not parse
+/// or the id is already that value. The loader ignores anything except
+/// lowercase letters, digits, and underscore, so a folder rename alone leaves
+/// the mod out of `mod_order.txt`. A name-only file gets a `<modid>` inserted.
+/// Broken XML is left untouched.
+pub fn normalized_manifest(text: &str, id: &str) -> Option<String> {
+    let info = parse_manifest(text)?;
+    if info.id != id {
+        return None;
+    }
+    if let Some((start, end)) = element_content_span(text, "modid") {
+        if &text[start..end] == id {
+            return None;
+        }
+        let mut out = String::with_capacity(text.len() + id.len());
+        out.push_str(&text[..start]);
+        out.push_str(id);
+        out.push_str(&text[end..]);
+        return Some(out);
+    }
+    if element(text, "name").unwrap_or_default() == id {
+        return None;
+    }
+    Some(insert_modid(text, id))
+}
+
 /// Manifests are XML. Editors save them as UTF-8, UTF-8 with a BOM, or UTF-16.
 /// UTF-16 is also valid UTF-8 because of the embedded NULs, so it has to be
 /// detected first or `<modid>` never matches and the folder name is used instead.
@@ -193,6 +219,45 @@ fn push_id(out: &mut Vec<String>, seen: &mut HashSet<String>, disabled: &HashSet
         return;
     }
     out.push(id);
+}
+
+fn insert_modid(text: &str, id: &str) -> String {
+    let snippet = format!("<modid>{id}</modid>");
+    let lower = text.to_ascii_lowercase();
+    let at = lower.rfind("</info>").or_else(|| lower.rfind("</kcd_mod>"));
+    let Some(at) = at else {
+        return format!("{text}{snippet}");
+    };
+    let mut out = String::with_capacity(text.len() + snippet.len());
+    out.push_str(&text[..at]);
+    out.push_str(&snippet);
+    out.push_str(&text[at..]);
+    out
+}
+
+fn element_content_span(xml: &str, tag: &str) -> Option<(usize, usize)> {
+    let lower = xml.to_ascii_lowercase();
+    let open = format!("<{tag}");
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find(&open) {
+        let start = search + rel;
+        let after = start + open.len();
+        let boundary = lower.as_bytes().get(after).copied();
+        if !matches!(boundary, Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')) {
+            search = after;
+            continue;
+        }
+        let close_at = after + lower[after..].find('>')?;
+        if lower.as_bytes().get(close_at.wrapping_sub(1)) == Some(&b'/') {
+            search = close_at + 1;
+            continue;
+        }
+        let content = close_at + 1;
+        let end_tag = format!("</{tag}>");
+        let end = content + lower[content..].find(&end_tag)?;
+        return Some((content, end));
+    }
+    None
 }
 
 fn element(xml: &str, tag: &str) -> Option<String> {
