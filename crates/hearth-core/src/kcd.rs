@@ -183,6 +183,48 @@ pub fn parse_order(text: &str) -> Vec<String> {
     ids
 }
 
+/// Ids Vortex and players comment out as `#id`. A line with more than one
+/// word is a prose comment, not a disabled mod. The game ignores both.
+pub fn commented_ids(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix('#') else { continue };
+        let rest = rest.trim();
+        if rest.is_empty() || rest.split_whitespace().nth(1).is_some() {
+            continue;
+        }
+        let id = sanitize_mod_id(rest);
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        ids.push(id);
+    }
+    ids
+}
+
+/// `saved` is a drag order and wins. Otherwise `on_disk` keeps its sequence.
+/// `#id` stays disabled. Ids in `present` that are not listed yet are appended,
+/// so a whitelist does not drop a mod the scan missed.
+pub fn merge_load_order(
+    saved: Option<&[String]>,
+    on_disk: &str,
+    hearth_owns_unedited: bool,
+    present: &[String],
+    managed: &[String],
+    disabled: &[String],
+) -> Vec<String> {
+    let _ = (hearth_owns_unedited, managed);
+    if let Some(saved) = saved {
+        return resolve_order(saved, present, disabled);
+    }
+    let explicit = parse_order(on_disk);
+    let mut skip = disabled.to_vec();
+    skip.extend(commented_ids(on_disk));
+    resolve_order(&explicit, present, &skip)
+}
+
 /// File body. `None` when there is nothing to write. No trailing newline, so
 /// the bytes match Vortex's `join("\\n")` for this game.
 pub fn order_text(ids: &[String]) -> Option<String> {
@@ -360,5 +402,25 @@ mod tests {
         assert!(order_text(&[]).is_none());
         let fresh = resolve_order(&[], &present, &[]);
         assert_eq!(fresh, ["tourist_mod", "loose"]);
+    }
+
+    #[test]
+    fn commented_ids_stay_out_of_the_whitelist() {
+        let on_disk = "alpha\n#beta\n# gamma\n# this is a note\n";
+        let present = vec!["alpha".into(), "beta".into(), "gamma".into(), "note".into()];
+        let order = merge_load_order(None, on_disk, false, &present, &[], &[]);
+        assert_eq!(order, ["alpha", "note"]);
+    }
+
+    #[test]
+    fn a_user_written_file_keeps_its_sequence() {
+        let on_disk = "loose\ntourist_mod";
+        let present = vec!["tourist_mod".into(), "loose".into()];
+        let managed = vec!["tourist_mod".into(), "loose".into()];
+        let order = merge_load_order(None, on_disk, false, &present, &managed, &[]);
+        assert_eq!(order, ["loose", "tourist_mod"]);
+        let dragged = vec!["loose".into(), "workshop_example".into(), "tourist_mod".into()];
+        let saved = merge_load_order(Some(&dragged), "tourist_mod\nloose\nworkshop_example", true, &present, &managed, &[]);
+        assert_eq!(saved, dragged);
     }
 }
