@@ -143,20 +143,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn detect_installs_does_not_panic() {
-        let found = detect_installs(&builtin_games());
-        let mut seen = HashSet::new();
-        for install in &found {
-            assert!(!install.game.as_str().is_empty());
-            assert!(install.path.is_dir());
-            assert!(seen.insert((
-                install.game.as_str().to_string(),
-                identity_key(&install.path)
-            )));
-            let json = serde_json::to_string(install).unwrap();
-            let back: DetectedInstall = serde_json::from_str(&json).unwrap();
-            assert_eq!(install, &back);
-        }
+    fn deduplicated_installs_roundtrip() {
+        let fixture = tempfile::tempdir().unwrap();
+        let install = DetectedInstall {
+            game: GameId::new("skyrimse"),
+            path: fixture.path().to_path_buf(),
+            store: GameStore::Steam,
+        };
+        let found = dedupe(vec![install.clone(), install.clone()]);
+        assert_eq!(found, vec![install]);
+        let json = serde_json::to_string(&found).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<DetectedInstall>>(&json).unwrap(), found);
     }
 
     #[test]

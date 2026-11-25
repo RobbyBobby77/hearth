@@ -53,6 +53,9 @@ fn nxm_args(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
+#[cfg(debug_assertions)]
+mod test_sandbox;
+
 pub fn run() {
     // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
     let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -118,6 +121,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let defs = c.games.clone();
                 if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
+                    #[cfg(debug_assertions)]
+                    if test_sandbox::root().is_some() {
+                        return Vec::new();
+                    }
                     hearth_games::detect_installs(&defs)
                 })
                 .await

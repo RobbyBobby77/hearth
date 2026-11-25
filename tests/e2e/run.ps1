@@ -108,6 +108,7 @@ function Reset-Sandbox {
 
 function Start-App([string]$AnthropicBase, [switch]$OAuth) {
   $sandbox = @{
+    HEARTH_E2E_FIXTURE = $Fixture
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"

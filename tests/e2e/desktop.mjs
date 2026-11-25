@@ -8,6 +8,7 @@ export const debuggerUrl = `http://127.0.0.1:${cdpPort}`;
 export function sandboxDesktopEnv(fixture) {
   return {
     ...process.env,
+    HEARTH_E2E_FIXTURE: fixture,
     HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
     LOCALAPPDATA: path.join(fixture, "localappdata"),
     WEBVIEW2_USER_DATA_FOLDER: path.join(fixture, "webview"),

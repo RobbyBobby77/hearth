@@ -81,13 +81,21 @@ pub(crate) fn credential_service() -> String {
     env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string())
 }
 
+pub(crate) fn credential_entry(user: &str) -> Result<keyring::Entry, keyring::Error> {
+    #[cfg(debug_assertions)]
+    if let Some(entry) = crate::test_sandbox::credential(user) {
+        return Ok(entry);
+    }
+    keyring::Entry::new(&credential_service(), user)
+}
+
 fn keyring() -> Result<keyring::Entry, CmdError> {
-    keyring::Entry::new(&credential_service(), KEYRING_USER)
+    credential_entry(KEYRING_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
-    keyring::Entry::new(&credential_service(), KEYRING_OAUTH_USER)
+    credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
