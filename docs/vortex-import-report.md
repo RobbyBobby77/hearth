@@ -109,3 +109,63 @@ Regenerate from the repository root with
 - [game-re3remake](https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-re3remake) — custom deployment, external extension stub, unresolved Windows executable
 - [game-subnautica](https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-subnautica) — custom deployment, external extension stub, unresolved Windows executable
 - [game-subnauticabelowzero](https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-subnauticabelowzero) — custom deployment, external extension stub, unresolved Windows executable
+
+## Community extensions
+
+Reviewed 50 of 665 game entries in the
+[current Vortex catalog](https://api.nexusmods.com/v3/vortex/extensions).
+Found 9 matching public sources and imported 0 as Basic.
+The [legacy catalog](https://github.com/Nexus-Mods/Vortex-Backend/blob/main/out/extensions-manifest.json)
+supplies historical source links. Only current game entries are counted.
+“Source not public” means no matching public source could be confirmed.
+
+- [Final Fantasy XII The Zodiac Age Vortex support](https://www.nexusmods.com/site/mods/59) (ffgriever) — no public source found. **source not public** — no matching public source located.
+- [GTA V support](https://www.nexusmods.com/site/mods/62) (Tannin42) — [source](https://github.com/KernelPryanic/vortex-gta5/tree/cc63193d3073a1ec8cb5b290d94be788cab1f04a), GPL-3.0, low confidence. **skipped** — custom installer, mod types, registry lookup, setup steps.
+- [PAYDAY 2 Support](https://www.nexusmods.com/site/mods/65) (Evanitro) — no public source found. **source not public** — no matching public source located. Newer catalog entry preferred over [legacy #239](https://www.nexusmods.com/site/mods/239).
+- [Red Dead Redemption 2 Support](https://www.nexusmods.com/site/mods/68) (Tannin42) — no public source found. **source not public** — no matching public source located.
+- [Support for  S.T.A.L.K.E.R. Call of Chernobyl](https://www.nexusmods.com/site/mods/74) (W2nTeD) — no public source found. **source not public** — no matching public source located.
+- [Star Wars Jedi Fallen Order Support](https://www.nexusmods.com/site/mods/77) (Pickysaurus) — [source](https://github.com/Pickysaurus/vortex-jedi-fallen-order/tree/dc5014485b755dd4a8420aa60187603a01895a63), GPL-3.0, low confidence. **skipped** — custom installer, load order, mod types, setup steps.
+- [Support for S.T.A.L.K.E.R. Shadow of Chernobyl](https://www.nexusmods.com/site/mods/78) (W2nTeD) — no public source found. **source not public** — no matching public source located.
+- [Half-Life 2 Support](https://www.nexusmods.com/site/mods/80) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [Black Mesa Support](https://www.nexusmods.com/site/mods/81) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [Fable Anniversary Vortex Extension](https://www.nexusmods.com/site/mods/84) (xonemanlegacy) — no public source found. **source not public** — no matching public source located.
+- [World of Warcraft Support](https://www.nexusmods.com/site/mods/91) (Pickysaurus) — no public source found. **source not public** — no matching public source located.
+- [Phoenix Point Vortex Integration](https://www.nexusmods.com/site/mods/94) (Ijwu) — no public source found. **source not public** — no matching public source located.
+- [Beat Saber Support](https://www.nexusmods.com/site/mods/96) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Warhammer40K Gladius RelicsOfWar Vortex Manager Extension](https://www.nexusmods.com/site/mods/106) (Emistro) — no public source found. **source not public** — no matching public source located.
+- [Fell Seal Arbiter's Mark Support](https://www.nexusmods.com/site/mods/108) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Portal 2 Support](https://www.nexusmods.com/site/mods/109) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [Fallout 76 Support (Wastelanders)](https://www.nexusmods.com/site/mods/110) (torokoshka) — [source](https://github.com/Dakraid/Vortex_Fallout76/tree/2cc412b76bde3607ffabceca202fb15e85d16ac8), GPL-3.0, low confidence. **skipped** — custom installer, registry lookup, setup steps, tools to review, unresolved Windows executable.
+- [STAR WARS Battlefront 2 (2017) Vortex Extension CB1](https://www.nexusmods.com/site/mods/112) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-starwarsbattlefront22017), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, mod types, registration needs manual review, registry lookup, setup steps, tools to review, unresolved Windows executable, unresolved detection files, unresolved game metadata.
+- [Hacknet Support](https://www.nexusmods.com/site/mods/124) (LoneStryder) — no public source found. **source not public** — no matching public source located.
+- [Ace Combat 7 Skies Unknown Support](https://www.nexusmods.com/site/mods/125) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Left 4 Dead 2 Support](https://www.nexusmods.com/site/mods/131) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [Command and Conquer Remastered Support](https://www.nexusmods.com/site/mods/133) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Day of Defeat Source Support](https://www.nexusmods.com/site/mods/134) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [Counter-Strike Source Support](https://www.nexusmods.com/site/mods/135) (AtomicTEM) — no public source found. **source not public** — no matching public source located.
+- [MW5Mercs Game Extension](https://www.nexusmods.com/site/mods/137) (theruleslawyer) — no public source found. **source not public** — no matching public source located.
+- [Better GreedFall Vortex Extension](https://www.nexusmods.com/site/mods/142) (Dheuster) — no public source found. **source not public** — no matching public source located.
+- [Trials of Mana Support](https://www.nexusmods.com/site/mods/146) (Deleted81679508User) — no public source found. **source not public** — no matching public source located.
+- [Soul Calibur VI Support](https://www.nexusmods.com/site/mods/154) (Pickysaurus) — no public source found. **source not public** — no matching public source located.
+- [A Total War Saga TROY Support](https://www.nexusmods.com/site/mods/157) (BigBizkit) — no public source found. **source not public** — no matching public source located.
+- [Battle Brothers Support](https://www.nexusmods.com/site/mods/158) (Endur1el) — no public source found. **source not public** — no matching public source located.
+- [Farming Simulator 19 Support](https://www.nexusmods.com/site/mods/159) (Pickysaurus) — [source](https://github.com/Pickysaurus/vortex-farmingsimulator19/tree/ff94cc8b5122cb3065a8412ae0816ac9695e5ad5), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, setup steps.
+- [Control Vortex Extension](https://www.nexusmods.com/site/mods/162) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-control), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, mod types, registration needs manual review, setup steps, tools to review, unresolved Windows executable, unresolved detection files, unresolved game metadata.
+- [Octopath Traveler Vortex Extension](https://www.nexusmods.com/site/mods/166) (TerraEpon) — no public source found. **source not public** — no matching public source located.
+- [Into the Breach Support](https://www.nexusmods.com/site/mods/176) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Starsector Support](https://www.nexusmods.com/site/mods/179) (Wispborn) — no public source found. **source not public** — no matching public source located.
+- [Support for S.T.A.L.K.E.R. Clear Sky](https://www.nexusmods.com/site/mods/185) (W2nTeD) — no public source found. **source not public** — no matching public source located.
+- [Support for S.T.A.L.K.E.R. Call of Pripyat](https://www.nexusmods.com/site/mods/186) (W2nTeD) — no public source found. **source not public** — no matching public source located.
+- [Team Fortress 2 Support](https://www.nexusmods.com/site/mods/188) (AtomicTEM) — [source](https://github.com/AtomicTEM/game-teamfortress2/tree/b983fb1f32fbdc0ec72aa2ba5077c011af9ff04b), no license found, low confidence. **skipped** — custom installer, load order, tools to review.
+- [Project Wingman Support](https://www.nexusmods.com/site/mods/189) (agc93) — no public source found. **source not public** — no matching public source located.
+- [Game support - Outward](https://www.nexusmods.com/site/mods/191) (Wistipouf) — no public source found. **source not public** — no matching public source located.
+- [Dark Souls III Support](https://www.nexusmods.com/site/mods/194) (eMJson) — no public source found. **source not public** — no matching public source located.
+- [Cyberpunk 2077 Vortex Support](https://www.nexusmods.com/site/mods/196) (NexusMods) — [source](https://github.com/Nexus-Mods/game-cyberpunk2077/tree/a934850337c649002c9b3120cad26000b593157b), GPL-3.0, low confidence. **skipped** — already supported.
+- [Noita Support](https://www.nexusmods.com/site/mods/200) (cupkax) — no public source found. **source not public** — no matching public source located.
+- [Subnautica Support](https://www.nexusmods.com/site/mods/202) (toebeann) — no public source found. **source not public** — no matching public source located.
+- [Subnautica Below Zero Support](https://www.nexusmods.com/site/mods/203) (toebeann) — no public source found. **source not public** — no matching public source located.
+- [Dark Souls Remastered Support](https://www.nexusmods.com/site/mods/205) (modcollector245) — no public source found. **source not public** — no matching public source located.
+- [Support for Jurassic World Evolution](https://www.nexusmods.com/site/mods/206) (W2nTeD) — no public source found. **source not public** — no matching public source located.
+- [Valheim Support](https://www.nexusmods.com/site/mods/210) (sqrrlmstr) — no public source found. **source not public** — no matching public source located.
+- [Call of Cthulhu Dark Corners of the Earth Support](https://www.nexusmods.com/site/mods/211) (sucklead) — no public source found. **source not public** — no matching public source located.
+- [Enderal Special Edition](https://www.nexusmods.com/site/mods/218) (NexusModsCaretaker) — [source](https://github.com/Pickysaurus/vortex-game-enderal-se/tree/d0ee7a3d54f99def03bd0d54cea65332be86ae7d), GPL-3.0, low confidence. **skipped** — already supported.

@@ -7,6 +7,7 @@
 //!
 //! Store ids were checked against `vortex/extensions/games/`.
 
+mod community_imported;
 mod defs;
 mod epic;
 mod error;

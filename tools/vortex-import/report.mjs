@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { classify, readDomains, vortexRevision } from "./generate.mjs";
 import { scan } from "./scan.mjs";
 
@@ -46,4 +46,7 @@ ${groups.map(([heading, matches]) => {
   return `## ${heading} (${entries.length})\n\n${list(entries, explain)}`;
 }).join("\n\n")}
 `;
-writeFileSync(new URL("../../docs/vortex-import-report.md", import.meta.url), markdown);
+const output = new URL("../../docs/vortex-import-report.md", import.meta.url);
+const previous = existsSync(output) ? readFileSync(output, "utf8") : "";
+const community = previous.indexOf("\n## Community extensions\n");
+writeFileSync(output, community < 0 ? markdown : markdown + previous.slice(community));

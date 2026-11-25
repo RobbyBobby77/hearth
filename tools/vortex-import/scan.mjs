@@ -1,5 +1,5 @@
 // Read Vortex source as syntax only. Its modules are never loaded.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "../../app/node_modules/typescript/lib/typescript.js";
@@ -20,10 +20,14 @@ function* walk(node) {
   for (const child of node.getChildren()) yield* walk(child);
 }
 
-function sourceFiles(dir) {
+function sourceFiles(dir, recursive = true) {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(file);
+    if (entry.isDirectory()) {
+      return recursive && !/^(\.|node_modules$|dist$|build$|tests?$|fixtures$)/i.test(entry.name)
+        ? sourceFiles(file) : [];
+    }
     if (!/\.[jt]sx?$/.test(file) || /\.(test|spec|d)\.[jt]sx?$/.test(file)) return [];
     return [ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)];
   });
@@ -68,6 +72,15 @@ function constant(node, indexes, seen = new Set()) {
   const read = (child) => constant(child, indexes, new Set([...seen, node]));
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isTemplateExpression(node)) {
+    let value = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = read(span.expression);
+      if (typeof part !== "string" && typeof part !== "number") return undefined;
+      value += part + span.literal.text;
+    }
+    return value;
+  }
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)
       || ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.PlusToken) {
     return read(node.expression ?? node.operand);
@@ -245,8 +258,10 @@ const features = new Map([
   ["RegGetValue", "registry lookup"],
 ]);
 
-function scanExtension(dir, extension) {
-  const sources = sourceFiles(path.join(dir, extension, "src"));
+export function scanExtension(dir, extension, { community = false } = {}) {
+  const root = path.join(dir, extension);
+  const sources = sourceFiles(path.join(root, "src"));
+  if (community) sources.push(...sourceFiles(root, !existsSync(path.join(root, "src"))));
   const indexes = indexSources(sources);
   const reasons = new Set();
   const registrations = [];

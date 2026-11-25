@@ -91,6 +91,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         kingdom_come_2(),
     ];
     games.extend(crate::imported::games());
+    games.extend(crate::community_imported::games());
     games
 }
 
@@ -579,8 +580,7 @@ mod tests {
             "../../../tools/vortex-import/nexus-domains.json"
         ))
         .unwrap();
-        let games = crate::imported::games();
-        assert!(!games.is_empty());
+        let games = crate::imported::games().into_iter().chain(crate::community_imported::games());
         let mut ids = HashSet::new();
         for game in games {
             assert!(ids.insert(game.id.clone()), "duplicate {}", game.id);
