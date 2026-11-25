@@ -126,6 +126,26 @@ check(exists("Phoenix", "Content", "Paks", "~mods", "AAB-lanterns", "outfit_P.pa
 check(exists("Phoenix", "Binaries", "Win64", "Mods", "Mods.txt"), "LogicMods does not delete Mods.txt");
 check(!exists("Phoenix", "Content", "Paks", "LogicMods", "ue4sslogicmod.info"), "the logic marker is not deployed");
 
+const disableRobes = (enabled) => hearth((enabled) => {
+  const app = window.__hearth;
+  return app.setModsEnabled(app.mods.filter((mod) => mod.name === "Robes"), enabled);
+}, enabled);
+await disableRobes(false);
+await waitIdle();
+check(exists("Phoenix", "Content", "Paks", "~mods", "AAA-lanterns", "outfit_P.pak")
+  && !exists("Phoenix", "Content", "Paks", "~mods", "AAB-lanterns")
+  && !exists("Phoenix", "Content", "Paks", "~mods", "AAA-robes"), "disabling the first pak compacts the prefixes");
+await disableRobes(true);
+await waitIdle();
+
+const removed = await hearth(() => window.__TAURI_INTERNALS__.invoke("remove_mods", {
+  modIds: window.__hearth.mods.filter((mod) => ["Robes", "Logic"].includes(mod.name)).map((mod) => mod.id),
+}));
+check(removed.removed.length === 2 && !removed.failures.length, "bulk removal removes Robes and Logic");
+check(exists("Phoenix", "Content", "Paks", "~mods", "AAA-lanterns", "outfit_P.pak")
+  && !exists("Phoenix", "Content", "Paks", "~mods", "AAB-lanterns")
+  && !exists("Phoenix", "Content", "Paks", "~mods", "AAA-robes"), "bulk removal compacts the remaining pak prefix immediately");
+
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("purge"));
 await settle(600);
 check(exists("HogwartsLegacy.exe"), "purge keeps the game executable");
@@ -135,6 +155,15 @@ check(!exists("Phoenix", "Content", "Paks", "LogicMods"), "purge removes LogicMo
 check(!exists("Phoenix", "Binaries", "Win64", "Mods", "Spells"), "purge removes the lua mod");
 check(!exists("Phoenix", "Binaries", "Win64", "dwmapi.dll"), "purge removes dwmapi.dll");
 check(!exists("Phoenix", "Binaries", "Win64", "Mods", "Mods.txt"), "purge removes Mods.txt when it was not already there");
+
+const userModsTxt = path.join(game, "Phoenix", "Binaries", "Win64", "Mods", "Mods.txt");
+const originalModsTxt = Buffer.from("; user comment\r\nManualMod : 0\r\n");
+fs.mkdirSync(path.dirname(userModsTxt), { recursive: true });
+fs.writeFileSync(userModsTxt, originalModsTxt);
+await hearth(() => window.__TAURI_INTERNALS__.invoke("deploy"));
+check(modsTxt().includes("ManualMod : 0") && modsTxt().includes("Spells : 1"), "deploy keeps the user-owned Mods.txt entry and adds Spells");
+await hearth(() => window.__TAURI_INTERNALS__.invoke("purge"));
+check(fs.readFileSync(userModsTxt).equals(originalModsTxt), "purge restores the original user-owned Mods.txt byte for byte");
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
 await browser.close();

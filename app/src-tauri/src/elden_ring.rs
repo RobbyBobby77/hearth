@@ -32,7 +32,6 @@ struct Row {
 
 struct Staged {
     name: String,
-    enabled: bool,
     priority: i64,
     rels: Vec<String>,
 }
@@ -43,7 +42,7 @@ struct Arranged {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
     let loaded: Vec<(String, BTreeSet<String>)> = arranged
         .rows
         .iter()
@@ -81,7 +80,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.clone()).collect();
     let want: Vec<String> = names.iter().filter_map(|name| folder_id(name)).collect();
     let mut want_sorted = want.clone();
@@ -102,21 +101,23 @@ pub(crate) fn order_file(
     ctx: &AppCtx,
     active: &ActiveGame,
     dir: &Path,
+    excluded: &HashSet<ModId>,
+    previous: Option<&Manifest>,
 ) -> CmdResult<Option<GeneratedFile>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, excluded, previous)?;
     let dlls = staged_dlls(&arranged.staged);
-    let seamless_mod = arranged.staged.iter().filter(|item| item.enabled).any(|item| {
+    let seamless_mod = arranged.staged.iter().any(|item| {
         item.rels.iter().any(|rel| is_seamless_file(rel))
     });
-    let hearth_assets = arranged.staged.iter().filter(|item| item.enabled).any(|item| {
+    let hearth_assets = arranged.staged.iter().any(|item| {
         item.rels.iter().any(|rel| mod_asset(rel).is_some())
     });
     if !hearth_assets && dlls.is_empty() && !seamless_mod {
         return Ok(None);
     }
-    let seamless = seamless_path(active, &arranged.staged, previous_manifest(ctx, active).as_ref());
+    let seamless = seamless_path(active, &arranged.staged, previous);
     let ids: Vec<String> = arranged.rows.iter().filter(|row| !row.files.is_empty()).map(|row| row.id.clone()).collect();
-    let external = merge_dlls(active, previous_manifest(ctx, active).as_ref(), &dlls, seamless.as_deref());
+    let external = merge_dlls(active, previous, &dlls, seamless.as_deref());
     let text = elden::config_text(&ids, &external);
     std::fs::create_dir_all(dir)?;
     let source = dir.join("config_eldenring.toml");
@@ -132,7 +133,7 @@ pub(crate) fn order_file(
 }
 
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
     let loaded: Vec<(String, BTreeSet<String>)> = arranged
         .rows
         .iter()
@@ -150,15 +151,16 @@ pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<I
     Ok(hearth_health::mod_file_override_issues(&pairs))
 }
 
-fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active)?;
-    let previous = previous_manifest(ctx, active);
-    let (owned_folders, _, _) = owned(previous.as_ref());
+fn arrange(
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, previous: Option<&Manifest>,
+) -> CmdResult<Arranged> {
+    let staged = staged_mods(ctx, active, excluded)?;
+    let (owned_folders, _, _) = owned(previous);
     let mut by_id: HashMap<String, Row> = HashMap::new();
     let mut present = Vec::new();
 
     let mut entries = Vec::new();
-    for item in staged.iter().filter(|item| item.enabled) {
+    for item in &staged {
         let mut folders: HashMap<String, BTreeSet<String>> = HashMap::new();
         for rel in &item.rels {
             if let Some((id, inside)) = mod_asset(rel) {
@@ -220,19 +222,19 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
     Ok(Arranged { rows, staged })
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
+fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
     let store = ctx.store();
     let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
     let mut rows = store.profile_mods(active.profile)?;
     rows.sort_by_key(|row| std::cmp::Reverse(row.priority));
     Ok(rows
         .into_iter()
+        .filter(|row| row.enabled && !excluded.contains(&row.mod_id))
         .filter_map(|row| {
             let item = mods.get(&row.mod_id)?;
             item.staging_dir.is_dir().then(|| Staged {
                 name: item.name.clone(),
                 rels: rel_files(&item.staging_dir),
-                enabled: row.enabled,
                 priority: row.priority,
             })
         })
@@ -290,7 +292,7 @@ fn explicit_ids(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<String>> {
 fn staged_dlls(staged: &[Staged]) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
-    for item in staged.iter().filter(|item| item.enabled) {
+    for item in staged {
         if has_launcher(&item.rels) {
             continue;
         }
@@ -308,7 +310,7 @@ fn seamless_path(active: &ActiveGame, staged: &[Staged], previous: Option<&Manif
     let (_, _, owned_seamless) = owned(previous);
     let mut modern = false;
     let mut older = false;
-    for item in staged.iter().filter(|item| item.enabled) {
+    for item in staged {
         for rel in &item.rels {
             match seamless_kind(rel) {
                 Some(true) => modern = true,

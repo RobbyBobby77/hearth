@@ -75,6 +75,9 @@ check(!/path = "mod"\s*[,}]/.test(toml), "the engine default mod path is not kep
 
 await install("ModEngine-2.1.0.0-win64.zip");
 check(exists("Game", "modengine2", "modengine2_launcher.exe"), "Mod Engine 2 launcher lands in Game/modengine2");
+check(exists("Game", "modengine2", "modengine2", "bin", "modengine2.dll")
+  && exists("Game", "modengine2", "modengine2", "crashpad", "crashpad_handler.exe"),
+  "Mod Engine 2 keeps the release's nested runtime files");
 check(exists("Game", "modengine2", "mod", "merchant", "regulation.bin"), "installing Mod Engine 2 leaves the asset mod in place");
 toml = fs.readFileSync(tomlPath, "utf8");
 check(!toml.includes("SHIPPED CONFIG") && toml.includes("custom_hook.dll") && toml.includes("mod/merchant"), "the loader zip does not replace the live config");
@@ -95,7 +98,7 @@ check(h.some((row) => row.includes("Cleavers overrides 1 file from Merchant")), 
 
 await install("Seamless-510-1-0-1700000003.zip");
 check(exists("Game", "ersc_launcher.exe"), "Seamless Co-op launcher stays in Game/");
-check(exists("Game", "ersc_settings.ini"), "Seamless settings stay beside the launcher");
+check(exists("Game", "SeamlessCoop", "ersc_settings.ini"), "Seamless settings stay beside its DLL");
 check(exists("Game", "SeamlessCoop", "ersc.dll"), "ersc.dll stays in SeamlessCoop");
 check(exists("Game", "modengine2", "mod", "merchant", "regulation.bin"), "Seamless does not remove merchant");
 check(exists("Game", "modengine2", "mod", "cleavers", "regulation.bin"), "Seamless does not remove cleavers");
@@ -132,6 +135,16 @@ check(
 h = await waitHealth((rows) => rows.some((row) => row.includes("Merchant overrides 1 file from Cleavers")));
 console.log("  health after reorder:", h.join(" | ") || "(none)");
 check(h.some((row) => row.includes("Merchant overrides 1 file from Cleavers")), "after a drag, the first mod wins the shared file");
+
+const removed = await hearth(() => window.__TAURI_INTERNALS__.invoke("remove_mods", {
+  modIds: window.__hearth.mods.filter((mod) => ["Merchant", "Hook"].includes(mod.name)).map((mod) => mod.id),
+}));
+check(removed.removed.length === 2 && !removed.failures.length, "bulk removal removes Merchant and Hook");
+toml = fs.readFileSync(tomlPath, "utf8");
+check(toml.includes("mod/cleavers") && !toml.includes("mod/merchant"),
+  "bulk removal lists only the remaining asset mod in the TOML");
+check(toml.includes('"custom_hook.dll"') && toml.includes("../SeamlessCoop/ersc.dll") && !toml.includes('"hook.dll"'),
+  "bulk removal drops only the removed external DLL from the TOML");
 
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("purge"));
 await settle(600);

@@ -219,15 +219,19 @@ async fn run_locked_with(
                 location.input.generated.push(file);
             }
             if family == GameFamily::EldenRing && !location.external
-                && let Some(file) = crate::elden_ring::order_file(&ctx2, &active_game, &modlist_dir)?
+                && let Some(file) = crate::elden_ring::order_file(
+                    &ctx2, &active_game, &modlist_dir, &excluded, previous.as_ref(),
+                )?
             {
                 location.input.generated.push(file);
             }
-            if family == GameFamily::HogwartsLegacy && !location.external {
-                for file in crate::hogwarts::generated_files(&ctx2, &active_game, &modlist_dir)? {
-                    location.input.generated.push(file);
-                }
-            }
+            let pak_prefixes = if family == GameFamily::HogwartsLegacy && !location.external {
+                let order = crate::hogwarts::deploy_order(&ctx2, &active_game, &modlist_dir, &excluded)?;
+                location.input.generated.extend(order.generated);
+                Some(order.prefixes)
+            } else {
+                None
+            };
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
                 && !hearth_deploy::has_state(&location.backups)
@@ -238,8 +242,7 @@ async fn run_locked_with(
                 std::fs::create_dir_all(&location.input.game_root)?;
             }
             let mut plan = plan(&location.input, family)?;
-            if family == GameFamily::HogwartsLegacy && !location.external {
-                let prefixes = crate::hogwarts::pak_prefixes(&ctx2, &active_game)?;
+            if let Some(prefixes) = pak_prefixes {
                 plan.prefix_pak_folders(&prefixes);
             }
             let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;

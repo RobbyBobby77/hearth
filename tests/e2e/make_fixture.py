@@ -307,7 +307,8 @@ def make_elden_ring(out: Path):
     })
     write_zip(elden / "ModEngine-2.1.0.0-win64.zip", {
         "ModEngine-2.1.0.0-win64/modengine2_launcher.exe": b"MZ me2",
-        "ModEngine-2.1.0.0-win64/modengine2.dll": b"ME2 DLL",
+        "ModEngine-2.1.0.0-win64/modengine2/bin/modengine2.dll": b"ME2 DLL",
+        "ModEngine-2.1.0.0-win64/modengine2/crashpad/crashpad_handler.exe": b"MZ crashpad",
         "ModEngine-2.1.0.0-win64/launchmod_eldenring.bat": b"@echo off\n",
         "ModEngine-2.1.0.0-win64/config_eldenring.toml": b"SHIPPED CONFIG\n",
         "ModEngine-2.1.0.0-win64/mod/readme.txt": b"example mod",
@@ -318,7 +319,7 @@ def make_elden_ring(out: Path):
     })
     write_zip(elden / "Seamless-510-1-0-1700000003.zip", {
         "ersc_launcher.exe": b"MZ ersc",
-        "ersc_settings.ini": b"[settings]\n",
+        "SeamlessCoop/ersc_settings.ini": b"[settings]\n",
         "SeamlessCoop/ersc.dll": b"ERSC",
         "readme.txt": b"seamless readme",
     })

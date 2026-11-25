@@ -13,7 +13,7 @@ use hearth_core::hogwarts::{self, ModsTxtLine};
 use hearth_core::{DeployTarget, ModId, ProfileId};
 use hearth_deploy::GeneratedFile;
 use hearth_health::{ArchiveOverride, Issue};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MODS_MARKER: &str = "phoenix/content/paks/~mods/";
@@ -55,7 +55,7 @@ struct Arranged {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     let named = named_pairs(&arranged.rows);
     Ok(arranged
         .rows
@@ -84,7 +84,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.to_ascii_lowercase()).collect();
     let mut want: Vec<_> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
     have.sort();
@@ -97,35 +97,36 @@ pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[Strin
     Ok(())
 }
 
-/// Folder prefixes for this deploy. Keys are the lowercase `~mods` folder ids.
-pub(crate) fn pak_prefixes(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<HashMap<String, String>> {
-    let arranged = arrange(ctx, active)?;
-    Ok(prefix_map(&arranged.rows))
+pub(crate) struct DeployOrder {
+    pub prefixes: HashMap<String, String>,
+    pub generated: Vec<GeneratedFile>,
 }
 
-/// `Mods.txt` while at least one enabled mod contributes a lua folder.
-/// Omitted otherwise, so a framework's own copy becomes the file again.
-pub(crate) fn generated_files(
+/// Pak folders and Mods.txt share the same snapshot of enabled mods.
+pub(crate) fn deploy_order(
     ctx: &AppCtx,
     active: &ActiveGame,
     dir: &Path,
-) -> CmdResult<Vec<GeneratedFile>> {
-    let arranged = arrange(ctx, active)?;
+    excluded: &HashSet<ModId>,
+) -> CmdResult<DeployOrder> {
+    let arranged = arrange(ctx, active, excluded)?;
+    let prefixes = prefix_map(&arranged.rows);
     let enabled = lua_sequence(&arranged.rows);
+    // Without enabled Lua mods, a framework's own copy becomes the file again.
     if enabled.is_empty() {
-        return Ok(Vec::new());
+        return Ok(DeployOrder { prefixes, generated: Vec::new() });
     }
     let existing = existing_lines(active, &arranged.staged);
     let text = hogwarts::mods_txt(&existing, &arranged.managed_lua, &enabled);
-    let mut files = vec![write_generated(dir, "Mods.txt", WIN64_MODS, &text)?];
+    let mut generated = vec![write_generated(dir, "Mods.txt", WIN64_MODS, &text)?];
     if arranged.staged.iter().any(|item| item.enabled && item.ue4ss_lua) {
-        files.push(write_generated(dir, "ue4ss-Mods.txt", UE4SS_MODS, &text)?);
+        generated.push(write_generated(dir, "ue4ss-Mods.txt", UE4SS_MODS, &text)?);
     }
-    Ok(files)
+    Ok(DeployOrder { prefixes, generated })
 }
 
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active)?;
+    let arranged = arrange(ctx, active, &HashSet::new())?;
     Ok(hearth_health::hogwarts_pak_override_issues(&named_pairs(&arranged.rows)))
 }
 
@@ -178,8 +179,8 @@ fn lua_sequence(rows: &[Row]) -> Vec<String> {
     out
 }
 
-fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active)?;
+fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Arranged> {
+    let staged = staged_mods(ctx, active, excluded)?;
     let mut managed_lua = Vec::new();
     let mut present = Vec::new();
     let mut pending = Vec::new();
@@ -231,7 +232,7 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
     Ok(Arranged { rows, staged, managed_lua })
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
+fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
     let store = ctx.store();
     let mods: HashMap<ModId, _> = store
         .mods_for_game(&active.def.id)?
@@ -257,7 +258,7 @@ fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
         };
         staged.push(Staged {
             name: item.name.clone(),
-            enabled: row.enabled,
+            enabled: row.enabled && !excluded.contains(&row.mod_id),
             framework,
             ue4ss_lua,
             paks,
