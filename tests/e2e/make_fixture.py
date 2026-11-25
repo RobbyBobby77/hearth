@@ -130,11 +130,15 @@ def make_basic_games(out):
     game = out / "game" / "Kerbal Space Program"
     (game / "GameData" / "Squad").mkdir(parents=True)
     (game / "KSP_x64.exe").write_bytes(b"MZ fake Kerbal executable")
+    elex = out / "game" / "Elex" / "system"
+    elex.mkdir(parents=True)
+    (elex / "ELEX.exe").write_bytes(b"MZ fake Elex executable")
     archives = out / "archives" / "basic"
     for game_id, name in [
         ("kerbalspaceprogram", "GameData/ExampleParts/Parts/part.cfg"),
         ("stateofdecay", "libs/example.xml"),
         ("breakingwheel", "Example/level.json"),
+        ("elex", "wrapped/Example.pak"),
     ]:
         folder = archives / game_id
         folder.mkdir(parents=True)

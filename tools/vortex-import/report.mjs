@@ -35,7 +35,7 @@ Regenerate from the repository root with
 
 ## Imported as Basic (${imported.length})
 
-${list(imported, ({ registrations }) => registrations[0].name)}
+${list(imported, ({ registrations, reasons }) => `${registrations[0].name} (${reasons.join(", ")})`)}
 
 ## Already supported (${supported.length})
 

@@ -54,6 +54,7 @@ fn bethesda() -> GameDef {
         executable: "Fallout4.exe".into(),
         required_files: vec![],
         mod_dir: "Data".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,

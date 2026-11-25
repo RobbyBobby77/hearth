@@ -99,6 +99,8 @@ pub struct GameDef {
     /// Directory mods deploy into, relative to the install root (`"Data"` for
     /// Bethesda games, `""` for the root itself).
     pub mod_dir: String,
+    #[serde(default)]
+    pub install_rules: crate::install_rules::InstallRules,
     /// Optional script-extender loader relative to the install root
     /// (e.g. `"skse64_loader.exe"`); launched instead of `executable` if present.
     pub script_extender: Option<String>,

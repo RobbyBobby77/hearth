@@ -14,10 +14,17 @@ registration call it finds. Unresolved fields are explicit. Steam, GOG, Epic
 and Xbox identifiers are included when their store can be identified from the source.
 
 High confidence requires a fixed install-relative mod folder, a Windows
-executable, known detection files and standard deployment. Custom loaders,
-installers, mod types, load order and dynamic paths need game-specific work.
-Medium confidence includes extensions whose setup, registry lookups, launchers,
-tools or unresolved facts need review.
+executable, known detection files and standard deployment. The scanner
+translates a supported subset of installer and mod-type callbacks into
+Hearth rules. It checks the support predicate and the copy instructions,
+resolves literal paths and priorities, and records any unrecognized behavior
+in the report. The BepInEx integration emits a prerequisite check for games
+that declare the extension and use the standard plugins directory.
+
+Directory-only setup is covered by Hearth's deployment. Game-specific setup,
+custom launchers, load order, generated files, external destinations, and
+unrecognized filters or transforms need review. Archives with unmatched
+payloads or conflicting destinations open the folder picker.
 
 ## Regenerate the Basic game definitions
 

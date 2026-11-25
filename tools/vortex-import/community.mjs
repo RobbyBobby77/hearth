@@ -217,6 +217,15 @@ const reportLines = rows.map((row) => {
   return `- ${name} (${escape(row.author)}) — ${provenance}. **${row.status}** — ${row.reasons.join(", ")}${conflicts}${competing}.`;
 });
 const publicCount = rows.filter((row) => row.source).length;
+const pending = new Map();
+for (const row of rows.filter(({ status }) => status !== "imported")) {
+  for (const reason of row.reasons) {
+    const group = reason.startsWith("superseded by extension") ? "superseded catalog entry" : reason;
+    pending.set(group, (pending.get(group) ?? 0) + 1);
+  }
+}
+const reasons = [...pending].sort(([left, countLeft], [right, countRight]) =>
+  countRight - countLeft || left.localeCompare(right));
 const report = `## Community extensions
 
 Reviewed ${rows.length} of ${entries.length} game entries in the
@@ -225,6 +234,14 @@ Found ${publicCount} matching public sources and imported ${imported.length} as 
 The [legacy catalog](https://github.com/Nexus-Mods/Vortex-Backend/blob/main/out/extensions-manifest.json)
 supplies historical source links. Only current game entries are counted.
 “Source not public” means no matching public source could be confirmed.
+
+### Reasons entries were skipped
+
+An entry can have several reasons.
+
+${reasons.map(([reason, count]) => `- ${count} — ${reason}`).join("\n")}
+
+### Catalog entries
 
 ${reportLines.join("\n")}
 `;

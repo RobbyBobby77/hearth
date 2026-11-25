@@ -54,6 +54,12 @@ pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallErro
             return red_engine::analyze(&extracted, &candidate);
         }
         if game.family == GameFamily::Generic {
+            if !game.install_rules.rules.is_empty() || !game.install_rules.mod_types.is_empty() {
+                return match crate::install_rules::plan(&extracted, game)? {
+                    Some(plan) => Ok(Analysis::Simple { plan }),
+                    None => manual(&extracted),
+                };
+            }
             return analyze_plan(&extracted, &extracted, game);
         }
         if names

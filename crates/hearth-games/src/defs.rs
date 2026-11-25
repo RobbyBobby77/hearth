@@ -163,6 +163,7 @@ fn game(built: Built<'_>) -> GameDef {
         executable: built.executable.to_string(),
         required_files: vec![],
         mod_dir: "Data".to_string(),
+        install_rules: Default::default(),
         script_extender: Some(built.script_extender.to_string()),
         local_app_data_dir: Some(built.local_app_data.to_string()),
         my_games_dir: Some(built.my_games.to_string()),
@@ -319,6 +320,7 @@ fn oblivion_remastered() -> GameDef {
         executable: "OblivionRemastered.exe".into(),
         required_files: vec![],
         mod_dir: obr::DATA.into(),
+        install_rules: Default::default(),
         script_extender: Some(obr::OBSE_LOADER.into()),
         local_app_data_dir: None,
         my_games_dir: Some("Oblivion Remastered".into()),
@@ -397,6 +399,7 @@ fn baldurs_gate_3() -> GameDef {
         executable: "bin/bg3_dx11.exe".into(),
         required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: Some("Larian Studios/Baldur's Gate 3".into()),
         my_games_dir: None,
@@ -420,6 +423,7 @@ fn stardew_valley() -> GameDef {
         executable: "Stardew Valley.exe".into(),
         required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: Some("StardewModdingAPI.exe".into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -447,6 +451,7 @@ fn witcher_3() -> GameDef {
         executable: "bin/x64/witcher3.exe".into(),
         required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -470,6 +475,7 @@ fn sims_4() -> GameDef {
         executable: "Game/Bin/TS4_x64.exe".into(),
         required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -500,6 +506,7 @@ fn kingdom_come_2() -> GameDef {
         executable: "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe".into(),
         required_files: vec![],
         mod_dir: "Mods".into(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -524,6 +531,7 @@ fn cyberpunk_2077() -> GameDef {
         executable: "bin/x64/Cyberpunk2077.exe".into(),
         required_files: vec![],
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         local_app_data_dir: None,
         my_games_dir: None,
@@ -582,8 +590,10 @@ mod tests {
         .unwrap();
         let games = crate::imported::games().into_iter().chain(crate::community_imported::games());
         let mut ids = HashSet::new();
+        let mut domains = HashSet::new();
         for game in games {
             assert!(ids.insert(game.id.clone()), "duplicate {}", game.id);
+            assert!(domains.insert(game.nexus_domain.clone()), "duplicate domain {}", game.nexus_domain);
             assert_eq!(find_game(&game.id).as_ref(), Some(&game));
             assert!(!game.id.as_str().trim().is_empty());
             assert!(!game.name.trim().is_empty());
@@ -595,9 +605,19 @@ mod tests {
                 .any(|domain| domain.as_str() == Some(game.nexus_domain.as_str())));
             assert_eq!(game.support, GameSupport::Basic);
             assert_eq!(game.family, GameFamily::Generic);
+            let mut mod_types = HashSet::new();
+            for target in &game.install_rules.mod_types {
+                assert!(!target.name.is_empty());
+                assert!(mod_types.insert(&target.name), "duplicate mod type in {}", game.id);
+            }
+            let rule_paths = game.install_rules.rules.iter().map(|rule| {
+                &game.install_rules.location(&rule.target).expect("rule has a valid target").path
+            });
             for relative in [&game.mod_dir, &game.executable]
                 .into_iter()
                 .chain(&game.required_files)
+                .chain(rule_paths)
+                .chain(game.install_rules.mod_types.iter().map(|target| &target.location.path))
             {
                 assert!(!relative.is_empty());
                 assert!(Path::new(relative).components().all(|part| matches!(

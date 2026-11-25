@@ -309,6 +309,7 @@ mod tests {
             executable: "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe".into(),
             required_files: vec![],
             mod_dir: "Mods".into(),
+            install_rules: Default::default(),
             script_extender: None,
             local_app_data_dir: None,
             my_games_dir: None,

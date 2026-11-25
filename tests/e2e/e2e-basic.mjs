@@ -7,7 +7,7 @@ import { connectDesktop } from "./desktop.mjs";
 const [fixture] = process.argv.slice(2);
 const game = path.join(fixture, "game", "Kerbal Space Program");
 const archive = path.join(fixture, "archives", "basic", "kerbalspaceprogram", "Example.zip");
-const badge = "Installs and deploys mods. No health checks or load order yet.";
+const badge = "Installs and deploys mods with limited game-specific support.";
 const { browser, page } = await connectDesktop();
 
 try {
@@ -46,6 +46,16 @@ try {
   assert.equal(fs.existsSync(deployed), false);
   assert.equal(fs.existsSync(path.join(game, "GameData", "Squad")), true);
   console.log("PASS  Purge removes deployed files and keeps the stock install");
+
+  const elex = path.join(fixture, "game", "Elex");
+  await page.evaluate((install) => window.__hearth.manageGame("elex", install), elex);
+  await page.waitForFunction(() => window.__hearth.game?.id === "elex");
+  const pakArchive = path.join(fixture, "archives", "basic", "elex", "Example.zip");
+  await page.evaluate((file) => window.__hearth.installFiles([file]), pakArchive);
+  await page.waitForFunction(() => !window.__hearth.deploying && !window.__hearth.deployDirty);
+  assert.equal(fs.readFileSync(path.join(elex, "data", "packed", "Example.pak"), "utf8"), "example mod");
+  assert.equal(fs.existsSync(path.join(elex, "data", "packed", "wrapped")), false);
+  console.log("PASS  Imported Elex rule installs a wrapped .pak into data/packed");
 } finally {
   await browser.close();
 }

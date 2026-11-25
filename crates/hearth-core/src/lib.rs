@@ -8,6 +8,7 @@
 
 pub mod error;
 pub mod game;
+pub mod install_rules;
 pub mod kcd;
 pub mod model;
 pub mod oblivion_remastered;

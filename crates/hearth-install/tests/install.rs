@@ -17,6 +17,7 @@ fn game(family: GameFamily) -> GameDef {
         executable: "SkyrimSE.exe".into(),
         required_files: vec![],
         mod_dir: "Data".into(),
+        install_rules: Default::default(),
         script_extender: Some("skse64_loader.exe".into()),
         local_app_data_dir: None,
         my_games_dir: None,
@@ -376,6 +377,7 @@ fn cyberpunk() -> GameDef {
         nexus_domain: "cyberpunk2077".into(),
         executable: "bin/x64/Cyberpunk2077.exe".into(),
         mod_dir: String::new(),
+        install_rules: Default::default(),
         script_extender: None,
         ..game(GameFamily::RedEngine)
     }
