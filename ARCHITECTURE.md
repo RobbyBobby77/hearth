@@ -661,12 +661,10 @@ launch options.
 ### Monster Hunter Wilds (`re_engine`)
 
 Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The
-retail game is `MonsterHunterWilds.exe` at the install root. Store ids Hearth
-detects are Steam app `2246340` and the Steam demo `3424520` (the same
-executable; Vortex sets `EXEC_DEMO` to empty). Epic, GOG, and Xbox ids are
-null in that extension, and Hearth does not invent them. A folder picked by
-hand is accepted when it contains `MonsterHunterWilds.exe`. Steam artwork
-uses `2246340`.
+retail game is `MonsterHunterWilds.exe` at the install root. Hearth detects
+Steam app `2246340` and the Steam benchmark `3424520`, which uses the same
+executable. A manually selected folder is accepted when it contains
+`MonsterHunterWilds.exe`. Steam artwork uses `2246340`.
 
 REFramework (`dinput8.dll` in the game folder) loads scripts from
 `reframework/autorun`, plugins from `reframework/plugins`, and loose files
@@ -703,9 +701,10 @@ download REFramework or Fluffy.
 Hearth deploys to the game folder REFramework reads, all as game-root paths:
 
 - `dinput8.dll` at the game root, including when the zip wraps it in a folder.
-- a `reframework/` tree, kept from that folder down (`autorun`, `plugins`).
-- a `natives/` tree, including Fluffy's `modinfo.ini` layout. `modinfo.ini`,
-  readmes, images, licenses, and `.prt` presets are not deployed.
+- a `reframework/` tree, kept from that folder down, including runtime
+  resources under `data/`.
+- a `natives/` tree, including Fluffy's `modinfo.ini` layout. Package
+  metadata, readmes, previews, and presets outside the payload are skipped.
 - any other `.pak` to `pak_mods/<filename>`, so it cannot overwrite
   `re_chunk_000.pak`. A patch-shaped name stays at the game root under the
   name the mod shipped.
@@ -716,7 +715,9 @@ directory rule and then `reframework/autorun`. Two files that would land on
 the same path are a manual folder pick, as are `modmanager.exe`, a lone
 unknown dll, a pak beside a config file, and an archive that is only
 `modinfo.ini` or a `.prt`. FOMOD (`ModuleConfig.xml`) still opens the FOMOD
-installer. There is no load-order file for Hearth to write. Pak order is the
+installer. Wilds, Elden Ring, and Hogwarts classify the wizard's selected
+destination paths through the same routing used for simple archives.
+There is no Wilds load-order file. Pak order is the
 engine's patch number, and inventing one would collide with a title update.
 
 Health warns when a mod (or the game folder) has `natives/`,
@@ -774,9 +775,9 @@ each other:
 
 - Seamless Co-op (Nexus
   [mods/510](https://www.nexusmods.com/eldenring/mods/510), author Yui) stays
-  extracted in `Game/`: `ersc_launcher.exe`, `ersc_settings.ini`, and
-  `SeamlessCoop/ersc.dll` (or the older `elden_ring_seamless_coop.dll`). The
-  ini is found next to the dll. Vortex can land Seamless at the install root
+  extracted in `Game/`. The current release includes `ersc_launcher.exe`,
+  `SeamlessCoop/ersc_settings.ini`, and `SeamlessCoop/ersc.dll`.
+  Vortex can land Seamless at the install root
   instead of `Game/`. Hearth does not move those files into Mod Engine 2's
   `mod/` folder and does not copy `ersc.dll` away from `SeamlessCoop`. When
   both are installed, the generated config adds `../SeamlessCoop/ersc.dll`
@@ -784,8 +785,9 @@ each other:
 - Mod Engine 2 itself is installed to `Game/modengine2/`. A single wrapper
   folder that directly contains `modengine2_launcher.exe` or
   `launchmod_eldenring.bat` is stripped. The config file shipped in that zip
-  is skipped so it cannot replace the file Hearth writes. Example files under
-  the loader's `mod/` folder are skipped. Hearth does not download Mod Engine 2.
+  is skipped so it cannot replace the file Hearth writes. The official release's
+  `modengine2/bin` and `modengine2/crashpad` subdirectories stay beside the
+  launcher. Hearth does not download Mod Engine 2.
   The missing-loader fix opens
   [the GitHub releases page](https://github.com/soulsmods/ModEngine2/releases).
   Mod Engine 2 is not a Nexus mod id.
@@ -812,10 +814,11 @@ each other:
 
 Launching prefers `Game/modengine2/modengine2_launcher.exe` with
 `-t er -c config_eldenring.toml --game-path <Game/eldenring.exe>` when that
-launcher exists and the config or the mod folder has a file. Otherwise
-`Game/ersc_launcher.exe` runs when `SeamlessCoop/ersc.dll` is present.
-Otherwise a modded install starts `Game/eldenring.exe` directly so Easy
-Anti-Cheat stays off. A vanilla install starts `start_protected_game.exe`.
+launcher exists and the config or the mod folder has a file. Next in order
+is a Seamless Co-op launcher with its matching DLL, including the legacy
+`launch_elden_ring_seamlesscoop.exe` and `elden_ring_seamless_coop.dll` pair.
+A recognized modded install without a usable launcher starts
+`Game/eldenring.exe` directly. A vanilla install starts `start_protected_game.exe`.
 Hearth does not rename either launcher, does not write `steam_appid.txt`,
 and does not use a `steam://` URL. Engine DLLs that sit beside the Mod
 Engine 2 launcher are not treated as installed mods.
@@ -825,8 +828,10 @@ Profile priority is higher-wins, so Hearth writes mod folders
 Come's last-line-wins file. A dragged order is stored at
 `elden_ring.mod_order.<profile>`. Mods that are not in that list yet are
 inserted at the front. The engine default `path = "mod"` is not a mod id.
-Disabling a mod removes its line. A Mod Engine 2 install that contains only
-the launcher does not rewrite an existing config.
+Disabling or bulk-removing a mod removes its asset and external DLL entries.
+A Mod Engine 2 install that contains only the launcher does not rewrite an
+existing config. The deployment manifest backs up the original TOML and
+purge restores it byte for byte.
 
 Health uses a prominent error, not a warning, when modified files are
 installed: official online play with Easy Anti-Cheat, starting
@@ -839,8 +844,8 @@ files installed can ban you. The fix links Nexus
 online play with mods safe. The same code is reported for the setup and for
 each mod that deploys the files, so it stays visible. A config file alone,
 or Mod Engine 2's own DLLs with an empty mod folder, does not raise it.
-Asset mods warn when `modengine2_launcher.exe` is missing. A Seamless
-launcher without `ersc.dll` warns and links mods/510. File conflicts name
+Asset and external DLL mods warn when `modengine2_launcher.exe` is missing.
+A Seamless launcher with a missing DLL warns and links mods/510. File conflicts name
 the mod records (`Cleavers overrides 1 file from Merchant`) and tell the
 player to drag the loser above the winner. Hearth compares paths inside
 each mod folder. It does not open `regulation.bin`.
@@ -857,9 +862,8 @@ root (Steam app 990080, Epic catalog item
 or an Xbox package id. The engine is Unreal 4.27.2. Prior art is the official
 Vortex extension
 [Nexus-Mods/game-hogwartslegacy](https://github.com/Nexus-Mods/game-hogwartslegacy):
-`src/common.ts` (`e3410323`), `src/index.ts` (`edc7f033`),
-`src/modtypes/hogwarts-PAK-modtype.ts` (`04534a37`), and
-`src/installers/hogwarts-installer-bp-lua.ts` (`4b8bfabbf`). The extension's
+`src/common.ts`, `src/index.ts`, `src/modtypes/hogwarts-PAK-modtype.ts`, and
+`src/installers/hogwarts-installer-bp-lua.ts`. The extension's
 Nexus page is site/mods/520. The developer article is Nexus
 [articles/132](https://www.nexusmods.com/hogwartslegacy/articles/132).
 Mod Organizer 2's `basic_games` does not ship a Hogwarts plugin. The Nexus
@@ -872,8 +876,9 @@ folder (`AAA-`, `AAB-`, …, index 25 is `ABA`). Hearth keeps the stable folder
 in the install plan, decides file conflicts there, then rewrites that one
 path segment at deploy. A dragged order is stored at
 `hogwarts_legacy.mod_order.<profile>`, low priority first, and mods that are
-not listed yet are appended so a new install wins. LogicMods files are not
-prefixed and are not pak-load-order rows.
+not listed yet are appended so a new install wins. Disabling or bulk-removing
+a pak compacts the remaining prefixes in the same deploy. LogicMods files
+keep their filenames and do not appear in pak load order.
 
 A `.lua` file, a logic marker (`ue4sslogicmod.info`, `.ue4sslogicmod`,
 `.logicmod`), or a `LogicMods` path sends every pak in that archive to
@@ -893,7 +898,8 @@ mod landed there. Built-in lines such as `CheatManagerEnablerMod` stay.
 `Shared` is not added as a user mod. `Keybinds` stays last. The header says
 the file does not decide which pak wins. A non-framework `mods.txt` is not
 deployed over that file. When the lua mods are gone, Hearth stops generating
-the file so the framework's own copy can return. `enabled.txt` is skipped.
+the file so the framework's own copy can return. Purge restores any original
+player-owned `Mods.txt` byte for byte. `enabled.txt` is skipped.
 
 A `.bk2` under a `Movies` folder deploys to `Phoenix/Content/Movies/<rest>`.
 A loose `.bk2` is a manual install: Vortex searches the game's movie tree,
@@ -1027,7 +1033,8 @@ that console session, so the app does not attach. Leave the suites manual.
   REFramework checks; Elden Ring Mod Engine 2 load order, Seamless Co-op,
   and the online-ban warning; Hogwarts Legacy `~mods` prefixes, LogicMods,
   UE4SS `Mods.txt`, and pak conflicts; Cyberpunk placement, archive load
-  order and framework checks; collections on premium and free accounts, including a
+  order and framework checks; Basic game discovery and install rules;
+  collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`) that
   replays a read-only tool call, a confirmation, a decline, and an approve;
@@ -1035,8 +1042,10 @@ that console session, so the app does not attach. Leave the suites manual.
   runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
   Vite stays running across desktop restarts. Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
-  `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
-  builds expose UI state as `window.__hearth` and `window.__assistant` for
+  `HEARTH_CHAT_COMPLETIONS_API_BASE`) redirect data and API calls.
+  In debug builds, `HEARTH_E2E_FIXTURE` skips store discovery and stores
+  fake credentials inside the fixture across app restarts. Dev builds
+  expose UI state as `window.__hearth` and `window.__assistant` for
   the driver. The runner reserves four consecutive ports for WebView2, mock
   Nexus, Vite, and mock Anthropic. It starts from a hash of the checkout path
   and tries nearby blocks if needed. Set `HEARTH_E2E_PORT_BASE` to choose a

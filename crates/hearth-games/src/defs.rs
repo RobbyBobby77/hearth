@@ -517,10 +517,11 @@ fn kingdom_come_2() -> GameDef {
 }
 
 fn monster_hunter_wilds() -> GameDef {
-    // Steam app 2246340, and the Steam demo 3424520. Both ship
+    // Steam app 2246340 and the Steam benchmark 3424520. Both ship
     // MonsterHunterWilds.exe. Vortex leaves Epic, GOG, and Xbox ids null.
     // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js
     // https://steamdb.info/app/2246340/
+    // https://steamdb.info/app/3424520/config/
     GameDef {
         id: GameId::new("monsterhunterwilds"),
         name: "Monster Hunter Wilds".into(),
@@ -571,7 +572,7 @@ fn hogwarts_legacy() -> GameDef {
     // Steam app 990080. The executable Vortex requires is HogwartsLegacy.exe
     // at the install root. Epic's catalog item is the AppName below. Vortex
     // does not ship a GOG product id or an Xbox package id.
-    // https://github.com/Nexus-Mods/game-hogwartslegacy/blob/e3410323/src/common.ts
+    // https://github.com/Nexus-Mods/game-hogwartslegacy/blob/main/src/common.ts
     GameDef {
         id: GameId::new("hogwartslegacy"),
         name: "Hogwarts Legacy".into(),
