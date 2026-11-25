@@ -16,6 +16,7 @@ let brokenUpdate = false;
 let collectionUpdate = false;
 const requests = new Map();
 const downloads = {};
+let lastAuth = { authorization: null, apikey: null };
 
 // modId -> { name, author, files: { fileId: archive file name } }
 const MODS = {
@@ -85,7 +86,46 @@ const server = http.createServer((req, res) => {
     }
     if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
     if (p === "/__downloads") return json(res, 200, downloads);
+    if (p === "/__auth") return json(res, 200, lastAuth);
     requests.set(p, (requests.get(p) ?? 0) + 1);
+    lastAuth = {
+      authorization: req.headers.authorization ?? null,
+      apikey: req.headers.apikey ?? null,
+    };
+    if (p === "/oauth/authorize" && req.method === "GET") {
+      const clientId = url.searchParams.get("client_id");
+      const redirect = url.searchParams.get("redirect_uri") || "";
+      const state = url.searchParams.get("state") || "";
+      if (clientId !== "hearth-e2e-client" || url.searchParams.has("client_secret")) {
+        return json(res, 400, { error: "unauthorized_client" });
+      }
+      let redirectUrl;
+      try {
+        redirectUrl = new URL(redirect);
+      } catch {
+        return json(res, 400, { error: "invalid_redirect" });
+      }
+      if (redirectUrl.hostname !== "127.0.0.1") return json(res, 400, { error: "invalid_redirect" });
+      const join = redirect.includes("?") ? "&" : "?";
+      res.writeHead(302, { location: `${redirect}${join}code=e2e-auth-code&state=${encodeURIComponent(state)}` });
+      return res.end();
+    }
+    if ((p === "/oauth/token" || p === "/oauth/revoke") && req.method === "POST") {
+      if (body.includes("client_secret")) return json(res, 400, { error: "invalid_client" });
+      const params = new URLSearchParams(body);
+      if (params.get("client_id") !== "hearth-e2e-client") return json(res, 400, { error: "unauthorized_client" });
+      if (p === "/oauth/revoke") return json(res, 200, {});
+      const grant = params.get("grant_type");
+      if (grant !== "authorization_code" && grant !== "refresh_token") {
+        return json(res, 400, { error: "unsupported_grant_type" });
+      }
+      return json(res, 200, {
+        access_token: "e2e-access-token",
+        refresh_token: "e2e-refresh-token",
+        expires_in: 3600,
+        token_type: "Bearer",
+      });
+    }
     if (p === "/v1/users/validate.json") {
       // Same shape as the live API, which repeats each flag with and without "?".
       return json(res, 200, { user_id: 1, key: "k", name: "Tester", "is_premium?": premium, "is_supporter?": false, email: "", profile_url: "", is_supporter: false, is_premium: premium });
