@@ -114,7 +114,7 @@ check(true, "renaming a Nexus category keeps the new name");
 
 await page.getByRole("checkbox", { name: "Select Lighting Overhaul" }).check();
 await page.getByRole("checkbox", { name: `Select ${wrapped.name}` }).check();
-await page.getByRole("button", { name: "Set category" }).click();
+await page.getByRole("button", { name: "Set category…" }).click();
 await page.locator("#set-category-choice").selectOption({ label: "Riverhold" });
 await page.getByRole("heading", { name: "Set category" }).locator("xpath=ancestor::form").getByRole("button", { name: "Save" }).click();
 await page.waitForFunction(() => window.__hearth.mods.filter((m) => m.categoryName === "Riverhold").length === 2);
@@ -122,13 +122,36 @@ check(true, "bulk set category moves the selected mods");
 const groupedOrder = (await modsNow()).filter((mod) => mod.category === "Riverhold").map((mod) => mod.name);
 const groupButton = page.getByRole("button", { name: "Group by category" });
 const installed = page.getByRole("group", { name: "Installed mods" });
-const rowNames = installed.locator("[id^='mod-name-']");
+const rows = installed.locator("[data-reorder-row]");
+const rowNames = rows.locator("[id^='mod-name-']");
 const grips = installed.locator('[title="Reorder (Alt+Up or Alt+Down)"]');
 await groupButton.click();
-await page.getByRole("button", { name: /Riverhold/ }).waitFor();
-check(await grips.count() === 0, "grouping hides global drag handles");
+const riverhold = installed.getByRole("button", { name: /Riverhold/ });
+await riverhold.waitFor();
 check((await rowNames.allTextContents()).filter((name) => groupedOrder.includes(name)).join("|") === groupedOrder.join("|"), "grouping keeps priority within a category");
 check(await page.getByRole("button", { name: /Arms/ }).isVisible(), "group by category keeps a renamed Nexus group");
+const selectedNames = () => rows.filter({ has: page.locator(".mod-checkbox:checked") }).locator("[id^='mod-name-']").allTextContents();
+const displayed = await rowNames.allTextContents();
+await rowNames.first().click({ modifiers: ["Control"] });
+await rowNames.nth(1).click({ modifiers: ["Shift"] });
+check((await selectedNames()).join("|") === displayed.slice(0, 2).join("|"), "Shift-selection follows the displayed order across category groups");
+
+const selectAll = installed.getByRole("checkbox", { name: "Select all visible mods" });
+await riverhold.click();
+await page.keyboard.press("Control+a");
+check(await selectAll.isChecked() && (await selectedNames()).length === 1, "Ctrl+A selects only expanded groups");
+await riverhold.click();
+check((await selectedNames()).length === 1 && await selectAll.evaluate((checkbox) => checkbox.indeterminate), "expanding a group leaves previously hidden rows unselected");
+await page.keyboard.press("Escape");
+
+const riverholdRows = rows.filter({ has: page.getByText("Riverhold", { exact: true }) });
+const globalBefore = (await modsNow()).map((mod) => mod.name);
+const swapped = [...groupedOrder].reverse();
+const expected = globalBefore.map((name) => groupedOrder.includes(name) ? swapped.shift() : name);
+await dragToEnd(riverholdRows.first().locator("[data-mod-grip]"), riverholdRows.last());
+await page.waitForFunction((order) => window.__hearth.mods.map((mod) => mod.name).join("|") === order.join("|"), expected);
+await waitIdle();
+check(true, "dragging within a category reorders its mods in their existing global priority slots");
 await shot("a01-categories");
 await page.getByLabel("Category").selectOption({ label: "Riverhold" });
 await page.waitForFunction(() => document.querySelectorAll('[aria-label="Installed mods"] [id^="mod-name-"]').length === 2);
@@ -136,15 +159,19 @@ check(true, "the category filter shows only that category");
 await page.getByLabel("Category").selectOption({ label: "All categories" });
 await groupButton.click();
 const flatBefore = await rowNames.allTextContents();
-const grip = await grips.first().boundingBox();
-const lastRow = await installed.locator("[data-reorder-row]").last().boundingBox();
-await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
-await page.mouse.down();
-await page.mouse.move(grip.x + grip.width / 2, lastRow.y + lastRow.height - 1, { steps: 6 });
-await page.mouse.up();
+await dragToEnd(grips.first(), rows.last());
 await page.waitForFunction((first) => window.__hearth.mods.at(-1)?.name === first, flatBefore[0]);
 await waitIdle();
 check(true, "dragging in the flat view changes global priority");
+
+async function dragToEnd(handle, last) {
+  const grip = await handle.boundingBox();
+  const lastRow = await last.boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, lastRow.y + lastRow.height - 1, { steps: 6 });
+  await page.mouse.up();
+}
 
 const beforeOrder = (await modsNow()).slice().sort((a, b) => a.priority - b.priority).map((m) => m.name);
 const beforeFiles = {
@@ -161,9 +188,10 @@ check(beforeFiles.glow === "dark glow" && beforeFiles.smoke === "smoke", "the sa
 
 const draftPlugins = await hearth(() => window.__TAURI_INTERNALS__.invoke("collection_draft").then((draft) => draft.plugins));
 await hearth(() => (window.__hearth.view = "collections"));
-await page.getByRole("button", { name: "New collection" }).click();
+await page.getByRole("button", { name: "New collection Beta" }).click();
 const wizard = page.getByRole("dialog", { name: "New collection" });
 await wizard.getByRole("heading", { name: "New collection" }).waitFor();
+check(await wizard.getByText("Test your collection in Vortex before you publish it.").isVisible(), "the beta collection wizard asks authors to test in Vortex");
 await wizard.getByText("Lighting Overhaul").waitFor();
 await wizard.getByRole("button", { name: "Next" }).click();
 check(await wizard.getByText("Only include archives you have permission to redistribute.").isVisible(), "bundled mods warn about redistribution");

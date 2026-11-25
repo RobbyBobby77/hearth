@@ -154,6 +154,7 @@
   <div class="mx-6 mt-3 flex items-center gap-3">
     <button class="btn btn-primary" onclick={() => { editingId = null; creating = true; }}>
       <Package size={15} /> New collection
+      <span class="rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-semibold">Beta</span>
     </button>
     <button class="btn btn-outline" onclick={() => app.openCollectionFile()}>Open a collection file</button>
     <button class="btn btn-outline" onclick={browseCollections}>

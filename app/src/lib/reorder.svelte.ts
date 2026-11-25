@@ -2,7 +2,7 @@
 // Tauri's native file-drop handler (used for installing archives) disables it
 // inside the webview.
 //
-// Rows must carry `data-reorder-row` and be direct descendants (in order) of
+// The row selector must match the dragged list's rows in display order within
 // the scroll container passed to `start`.
 
 export class Reorder<K> {
@@ -13,6 +13,7 @@ export class Reorder<K> {
 
   #keys: K[] = [];
   #container: HTMLElement | null = null;
+  #rowSelector = "[data-reorder-row]";
   #onDrop: (keys: K[]) => void;
   #raf = 0;
   #lastY = 0;
@@ -21,11 +22,12 @@ export class Reorder<K> {
     this.#onDrop = onDrop;
   }
 
-  start(e: PointerEvent, key: K, keys: K[], container: HTMLElement) {
+  start(e: PointerEvent, key: K, keys: K[], container: HTMLElement, rowSelector = "[data-reorder-row]") {
     if (e.button !== 0) return;
     e.preventDefault();
     this.#keys = keys;
     this.#container = container;
+    this.#rowSelector = rowSelector;
     this.dragging = key;
     this.over = keys.indexOf(key);
     this.#lastY = e.clientY;
@@ -42,7 +44,7 @@ export class Reorder<K> {
   };
 
   #hitTest() {
-    const rows = this.#container?.querySelectorAll<HTMLElement>("[data-reorder-row]");
+    const rows = this.#container?.querySelectorAll<HTMLElement>(this.#rowSelector);
     if (!rows) return;
     let idx = rows.length;
     for (let i = 0; i < rows.length; i++) {

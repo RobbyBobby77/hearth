@@ -178,6 +178,21 @@ pub struct AuthoredCollectionView {
     pub mods: Vec<SavedModView>,
 }
 
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveModsResult {
+    pub removed: Vec<i64>,
+    pub failures: Vec<RemoveModFailure>,
+    pub deployment: Option<DeploySummary>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveModFailure {
+    pub mod_id: i64,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModUpdateView {

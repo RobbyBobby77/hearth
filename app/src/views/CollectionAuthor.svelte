@@ -153,6 +153,7 @@
       <h2 id="author-collection-title" class="font-display text-[18px] font-semibold">
         {collectionId === null ? "New collection" : "Save collection again"}
       </h2>
+      <p class="mt-1 text-[13px] text-dim">Test your collection in Vortex before you publish it.</p>
       <ol class="mt-3 flex flex-wrap gap-2" aria-label="Collection steps">
         {#each steps as label, index (label)}
           <li class="rounded-full px-2.5 py-1 text-[12px] {step === index ? 'bg-ember-lo font-medium text-ember' : 'text-mute'}">

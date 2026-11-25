@@ -37,9 +37,7 @@ impl Default for NexusState {
     }
 }
 
-/// Test hooks (never set in normal use): `HEARTH_NEXUS_API_BASE` points the
-/// client at a fake Nexus server; `HEARTH_KEYRING_SERVICE` keeps test keys out
-/// of the user's real credential entry.
+/// Optional overrides for development and tests.
 fn env_override(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
@@ -77,17 +75,58 @@ fn new_oauth_client(tokens: OAuthTokens) -> Result<NexusClient, NexusError> {
     Ok(client)
 }
 
-pub(crate) fn credential_service() -> String {
+fn credential_service() -> String {
     env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string())
 }
 
+pub(crate) fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
+    #[cfg(debug_assertions)]
+    if let Some(fixture) = env_override("HEARTH_E2E_FIXTURE") {
+        let path = std::path::Path::new(&fixture).join(format!("{user}.test-secret"));
+        return Ok(keyring::Entry::new_with_credential(Box::new(FixtureCredential(path))));
+    }
+    keyring::Entry::new(&credential_service(), user)
+}
+
+/// Persist synthetic credentials across desktop test restarts inside the fixture.
+#[cfg(debug_assertions)]
+struct FixtureCredential(std::path::PathBuf);
+
+#[cfg(debug_assertions)]
+impl keyring::credential::CredentialApi for FixtureCredential {
+    fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+        std::fs::write(&self.0, secret).map_err(fixture_credential_error)
+    }
+
+    fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+        std::fs::read(&self.0).map_err(fixture_credential_error)
+    }
+
+    fn delete_credential(&self) -> keyring::Result<()> {
+        std::fs::remove_file(&self.0).map_err(fixture_credential_error)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(debug_assertions)]
+fn fixture_credential_error(error: std::io::Error) -> keyring::Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        keyring::Error::NoEntry
+    } else {
+        keyring::Error::PlatformFailure(Box::new(error))
+    }
+}
+
 fn keyring() -> Result<keyring::Entry, CmdError> {
-    keyring::Entry::new(&credential_service(), KEYRING_USER)
+    credential_entry(KEYRING_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
-    keyring::Entry::new(&credential_service(), KEYRING_OAUTH_USER)
+    credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 

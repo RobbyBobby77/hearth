@@ -166,6 +166,55 @@ check(await hearth((ids) => window.__hearth.mods.filter((m) => ids.includes(m.id
 check((await hearth(() => window.__hearth.restorable)) === null, "nothing is left to restore");
 check(read(path.join(data, "textures", "armor", "iron.dds")) === "better iron", "Restore redeploys the mods' files");
 
+// 7c. Select a range in the Mods list and manage it as a batch.
+await page.getByRole("switch", { name: "Enable Wrapped Mod", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.mods.some((mod) => mod.name === "Wrapped Mod" && mod.enabled));
+await waitIdle();
+const wrappedSelect = page.getByRole("checkbox", { name: "Select Wrapped Mod", exact: true });
+const lightingSelect = page.getByRole("checkbox", { name: "Select Lighting Overhaul", exact: true });
+const armorSelect = page.getByRole("checkbox", { name: "Select Better Armor", exact: true });
+const selectAll = page.getByRole("checkbox", { name: "Select all visible mods" });
+const selectedBar = page.getByRole("group", { name: "Selected mod actions" });
+await armorSelect.click();
+await lightingSelect.click({ modifiers: ["Shift"] });
+await selectedBar.getByText("3 selected", { exact: true }).waitFor();
+check(await wrappedSelect.isChecked() && await lightingSelect.isChecked() && await armorSelect.isChecked()
+  && await selectAll.evaluate((checkbox) => checkbox.indeterminate), "Shift-click includes the middle row and marks the header checkbox mixed");
+await page.getByText("Better Armor", { exact: true }).click({ modifiers: ["Control"] });
+await selectedBar.getByText("2 selected", { exact: true }).waitFor();
+check(!(await armorSelect.isChecked()), "Ctrl-click on a row toggles its selection");
+
+const selectedFiles = ["Wrapped.esp", "LightingCore.esm"].map((name) => path.join(data, name));
+const otherFile = path.join(data, "BetterArmor.esp");
+const otherContents = read(otherFile);
+const originalFile = path.join(data, "Skyrim.esm");
+const originalContents = read(originalFile);
+check(otherContents !== null && originalContents !== null, "the unselected mod and original game plugin are present");
+await selectedBar.getByRole("button", { name: "Turn off" }).click();
+await page.getByText("Turned 2 mods off", { exact: true }).waitFor();
+await waitIdle();
+check(selectedFiles.every((file) => read(file) === null) && read(otherFile) === otherContents,
+  "bulk turn off removes the selected mods' files and keeps the other mod deployed");
+await selectedBar.getByRole("button", { name: "Turn on" }).click();
+await page.getByText("Turned 2 mods on", { exact: true }).waitFor();
+await waitIdle();
+check(selectedFiles.every((file) => read(file) !== null) && read(otherFile) === otherContents,
+  "bulk turn on deploys both selected mods again");
+
+await selectedBar.getByRole("button", { name: "Remove…" }).click();
+const removeBatch = page.getByRole("dialog", { name: "Remove 2 mods?" });
+await removeBatch.waitFor();
+check(await removeBatch.getByRole("listitem").allTextContents().then((names) => names.join(",") === "Wrapped Mod,Lighting Overhaul"),
+  "one confirmation lists both mods in display order");
+await removeBatch.getByRole("button", { name: "Remove", exact: true }).click();
+await removeBatch.waitFor({ state: "hidden" });
+check(await wrappedSelect.count() === 0 && await lightingSelect.count() === 0 && await selectedBar.count() === 0,
+  "bulk removal drops both mods and clears their selection");
+check(selectedFiles.every((file) => read(file) === null) && read(otherFile) === otherContents && read(originalFile) === originalContents,
+  "bulk removal removes the selected files and preserves the other mod and the original game file");
+check(fs.existsSync(path.join(archives, "Wrapped Mod.zip")) && fs.existsSync(path.join(archives, "Lighting FOMOD.zip")),
+  "bulk removal leaves the source archives in place");
+
 // 8. Load order view.
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(800);
