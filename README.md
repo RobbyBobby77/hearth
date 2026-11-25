@@ -1,6 +1,7 @@
 <p align="center"><img src="docs/assets/logo.svg" alt="" width="76" height="76"></p>
 <h1 align="center">Hearth</h1>
 <p align="center">A fast, friendly Windows mod manager for Nexus Mods games.</p>
+<p align="center"><a href="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml/badge.svg"></a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a></p>
 
 ![Hearth’s Mods view showing a sample Skyrim setup with enabled mods and file conflicts](docs/assets/mods.png)
