@@ -67,6 +67,8 @@ class App {
   launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
+  /** Mods "Restore" would turn back on after "Disable all", or null. */
+  restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
   healthOpen = $state(false);
   /** Set while a collection install waits for a click in the embedded browser. */
@@ -197,6 +199,25 @@ class App {
 
   async refreshMods() {
     this.mods = this.game ? await api.listMods() : [];
+    this.restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
+  }
+
+  /** Turns every mod off (for testing the game without mods). */
+  async disableAllMods() {
+    const n = await this.guard("Couldn't turn the mods off", () => api.disableAllMods());
+    if (n === undefined) return;
+    await this.refreshMods();
+    this.scheduleDeploy(0);
+    this.toast("ok", `Turned off ${n} mod${n === 1 ? "" : "s"}`, "Your game now starts without mods. Restore turns the same ones back on.");
+  }
+
+  /** Turns back on exactly the mods that were on before "Disable all". */
+  async restoreDisabledMods() {
+    const n = await this.guard("Couldn't restore the mods", () => api.restoreDisabledMods());
+    if (n === undefined) return;
+    await this.refreshMods();
+    this.scheduleDeploy(0);
+    this.toast("ok", `Turned ${n} mod${n === 1 ? "" : "s"} back on`);
   }
 
   async refreshCategories() {

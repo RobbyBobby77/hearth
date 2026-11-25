@@ -9,6 +9,7 @@
 pub mod categories;
 pub mod error;
 pub mod game;
+pub mod install_rules;
 pub mod kcd;
 pub mod model;
 pub mod oblivion_remastered;
@@ -23,7 +24,7 @@ pub use categories::{
     normalize_category_name, plan_category_sync,
 };
 pub use error::{Error, Result};
-pub use game::{GameDef, GameFamily, GameId, GameStore, StoreIds};
+pub use game::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use model::{
     ConflictWinner, DeployTarget, ModId, ModRecord, ModSource, NexusRef, Profile, ProfileId,
     ProfileMod,

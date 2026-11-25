@@ -61,7 +61,7 @@ const state: AppState = {
       id: "skyrimse",
       name: "Skyrim Special Edition",
       nexusDomain: "skyrimspecialedition",
-      family: "bethesda",
+      family: "bethesda", support: "full",
       managed: true,
       path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition",
       store: "steam",
@@ -80,7 +80,7 @@ const state: AppState = {
       id: "fallout4",
       name: "Fallout 4",
       nexusDomain: "fallout4",
-      family: "bethesda",
+      family: "bethesda", support: "full",
       managed: false,
       path: null,
       store: null,
@@ -96,7 +96,7 @@ const state: AppState = {
       id: "cyberpunk2077",
       name: "Cyberpunk 2077",
       nexusDomain: "cyberpunk2077",
-      family: "red_engine",
+      family: "red_engine", support: "full",
       managed: false,
       path: null,
       store: null,
@@ -112,7 +112,7 @@ const state: AppState = {
       id: "kingdomcomedeliverance2",
       name: "Kingdom Come: Deliverance II",
       nexusDomain: "kingdomcomedeliverance2",
-      family: "kingdom_come",
+      family: "kingdom_come", support: "full",
       managed: false,
       path: null,
       store: null,
@@ -128,7 +128,7 @@ const state: AppState = {
       id: "oblivionremastered",
       name: "The Elder Scrolls IV: Oblivion Remastered",
       nexusDomain: "oblivionremastered",
-      family: "oblivion_remastered",
+      family: "oblivion_remastered", support: "full",
       managed: false,
       path: null,
       store: null,
@@ -144,7 +144,7 @@ const state: AppState = {
       id: "falloutnv",
       name: "Fallout: New Vegas",
       nexusDomain: "newvegas",
-      family: "bethesda",
+      family: "bethesda", support: "full",
       managed: false,
       path: null,
       store: null,
@@ -186,7 +186,7 @@ if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
   });
   state.games.push({
     id: "stardewvalley", name: "Stardew Valley", nexusDomain: "stardewvalley",
-    family: "generic", managed: false, path: null, store: null,
+    family: "generic", support: "full", managed: false, path: null, store: null,
     detected: [{ path: "D:\\XboxGames\\Stardew Valley\\Content", store: "xbox" }],
     profiles: [], activeProfile: null, hasScriptExtender: false, scriptExtenderName: "SMAPI",
     stagingDir: null, steamAppId: 413150,
@@ -387,6 +387,9 @@ function reindex(entries = plugins) {
 }
 reindex();
 reindex(remasterPlugins);
+
+/** Mods that were on before "Disable all" in the preview. */
+let mockSnapshot: number[] = [];
 
 const downloads: DownloadView[] = [
   {
@@ -683,6 +686,21 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "set_mod_enabled":
       mods.find((m) => m.id === args.modId)!.enabled = args.enabled as boolean;
       return;
+    case "disable_all_mods": {
+      const on = mods.filter((m) => m.enabled);
+      if (!mockSnapshot.length) mockSnapshot = on.map((m) => m.id);
+      for (const m of on) m.enabled = false;
+      return on.length;
+    }
+    case "restore_disabled_mods": {
+      const ids = new Set(mockSnapshot);
+      let n = 0;
+      for (const m of mods) if (ids.has(m.id) && !m.enabled) { m.enabled = true; n++; }
+      mockSnapshot = [];
+      return n;
+    }
+    case "disabled_snapshot":
+      return mockSnapshot.length ? mockSnapshot.length : null;
     case "reorder_mods":
       (args.order as number[]).forEach((id, i) => (mods.find((m) => m.id === id)!.priority = i));
       mods.sort((a, b) => a.priority - b.priority);

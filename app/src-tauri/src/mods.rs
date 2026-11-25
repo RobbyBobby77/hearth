@@ -150,6 +150,66 @@ pub fn set_mod_enabled(ctx: State<'_, Ctx>, mod_id: ModId, enabled: bool) -> Cmd
     Ok(())
 }
 
+/// Which mods were on before "Disable all", per profile, so "Restore" turns
+/// exactly those back on (not mods the user had deliberately left off).
+fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
+    format!("disabled_snapshot:{profile}")
+}
+
+/// Turns every mod in the active profile off and remembers which were on.
+/// Returns how many mods were turned off.
+#[tauri::command]
+pub fn disable_all_mods(ctx: State<'_, Ctx>) -> CmdResult<usize> {
+    let active = ctx.active()?;
+    let mut store = ctx.store();
+    let on: Vec<ModId> = store
+        .profile_mods(active.profile)?
+        .into_iter()
+        .filter(|row| row.enabled)
+        .map(|row| row.mod_id)
+        .collect();
+    if on.is_empty() {
+        return Err(CmdError::user("All mods are already off."));
+    }
+    let key = disabled_snapshot_key(active.profile);
+    // Keep the first snapshot: after "Disable all", turning a mod on to test
+    // and disabling all again should still restore the original set.
+    let mut snapshot: Vec<ModId> = store.get_setting(&key)?.unwrap_or_default();
+    if snapshot.is_empty() {
+        snapshot = on.clone();
+    }
+    store.set_setting(&key, &snapshot)?;
+    Ok(store.set_profile_enabled(active.profile, &on, false)?)
+}
+
+/// Turns back on exactly the mods that were on before "Disable all".
+/// Returns how many mods were turned on.
+#[tauri::command]
+pub fn restore_disabled_mods(ctx: State<'_, Ctx>) -> CmdResult<usize> {
+    let active = ctx.active()?;
+    let mut store = ctx.store();
+    let key = disabled_snapshot_key(active.profile);
+    let snapshot: Vec<ModId> = store
+        .get_setting(&key)?
+        .ok_or_else(|| CmdError::user("There's nothing to restore."))?;
+    let changed = store.set_profile_enabled(active.profile, &snapshot, true)?;
+    store.delete_setting(&key)?;
+    Ok(changed)
+}
+
+/// How many mods "Restore" would turn back on, if there is a snapshot.
+#[tauri::command]
+pub fn disabled_snapshot(ctx: State<'_, Ctx>) -> CmdResult<Option<usize>> {
+    let active = ctx.active()?;
+    let store = ctx.store();
+    let Some(snapshot) = store.get_setting::<Vec<ModId>>(&disabled_snapshot_key(active.profile))? else {
+        return Ok(None);
+    };
+    let present: std::collections::HashSet<ModId> =
+        store.profile_mods(active.profile)?.into_iter().map(|row| row.mod_id).collect();
+    Ok(Some(snapshot.iter().filter(|id| present.contains(id)).count()))
+}
+
 #[tauri::command]
 pub fn reorder_mods(ctx: State<'_, Ctx>, order: Vec<ModId>) -> CmdResult<()> {
     let active = ctx.active()?;

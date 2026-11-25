@@ -4,6 +4,7 @@ mod archive;
 mod baldurs_gate_3;
 pub mod fomod;
 mod generic;
+mod install_rules;
 mod kingdom_come;
 mod oblivion_remastered;
 mod paths;

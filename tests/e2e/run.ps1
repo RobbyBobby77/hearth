@@ -8,7 +8,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-oauth"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-basic", "e2e-oauth"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"

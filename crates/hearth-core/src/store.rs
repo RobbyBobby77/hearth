@@ -734,6 +734,21 @@ impl Store {
         Ok(())
     }
 
+    /// Turns the given mods on or off in one profile, in one transaction.
+    /// Returns how many rows changed. Mods not in the profile are skipped.
+    pub fn set_profile_enabled(&mut self, profile: ProfileId, mods: &[ModId], enabled: bool) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut changed = 0;
+        for mod_id in mods {
+            changed += tx.execute(
+                "UPDATE profile_mods SET enabled = ?3 WHERE profile = ?1 AND mod_id = ?2 AND enabled <> ?3",
+                params![profile, mod_id, enabled],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Rewrites priorities so `order[0]` is lowest and `order[last]` highest.
     pub fn reorder_profile(&mut self, profile: ProfileId, order: &[ModId]) -> Result<()> {
         let tx = self.conn.transaction()?;
@@ -1269,5 +1284,47 @@ mod tests {
         assert_eq!(later.authored_collections(&game).unwrap().len(), 0);
         let again = Store::init(later.conn).unwrap();
         assert_eq!(again.authored_collections(&game).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn set_profile_enabled_switches_only_listed_mods_in_that_profile() {
+        let mut s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let mut ids = Vec::new();
+        for (i, name) in ["A", "B", "C"].iter().enumerate() {
+            let m = s
+                .insert_mod(&NewMod {
+                    game: game.clone(),
+                    name: (*name).into(),
+                    version: None,
+                    author: None,
+                    source: None,
+                    staging_dir: format!("C:/mods/{name}").into(),
+                    target: DeployTarget::ModDir,
+                    installed_at: 1,
+                     category_id: None,
+                })
+                .unwrap();
+            ids.push(m.id);
+            let _ = i;
+        }
+        let p = s.create_profile(&game, "Default").unwrap();
+        let other = s.create_profile(&game, "Other").unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            for profile in [p.id, other.id] {
+                s.set_profile_mod(&ProfileMod { profile, mod_id: *id, enabled: i != 2, priority: i as i64 }).unwrap();
+            }
+        }
+        // A and B are on, C was deliberately off. Turning A and B off changes 2 rows.
+        assert_eq!(s.set_profile_enabled(p.id, &ids[..2], false).unwrap(), 2);
+        assert!(s.profile_mods(p.id).unwrap().iter().all(|row| !row.enabled));
+        // The other profile is untouched.
+        assert_eq!(s.profile_mods(other.id).unwrap().iter().filter(|row| row.enabled).count(), 2);
+        // Restoring A and B leaves C off, and repeating changes nothing.
+        assert_eq!(s.set_profile_enabled(p.id, &ids[..2], true).unwrap(), 2);
+        assert_eq!(s.set_profile_enabled(p.id, &ids[..2], true).unwrap(), 0);
+        let on: Vec<_> = s.profile_mods(p.id).unwrap().into_iter().filter(|row| row.enabled).map(|row| row.mod_id).collect();
+        assert_eq!(on.len(), 2);
+        assert!(!on.contains(&ids[2]));
     }
 }
