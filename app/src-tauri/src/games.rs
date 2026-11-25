@@ -23,7 +23,10 @@ fn extender_name(def: &GameDef) -> Option<String> {
     }
     let exe = def.script_extender.as_deref()?;
     let stem = Path::new(exe).file_stem()?.to_string_lossy().to_lowercase();
-    let base = stem.trim_end_matches("_loader").trim_end_matches("64").to_uppercase();
+    let base = stem
+        .trim_end_matches("_loader")
+        .trim_end_matches("64")
+        .to_uppercase();
     Some(match base.as_str() {
         "SKSEVR" => "SKSE VR".into(),
         "F4SEVR" => "F4SE VR".into(),
@@ -38,7 +41,11 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
     let mut games = Vec::with_capacity(ctx.games.len());
     for def in &ctx.games {
         let install = installs.iter().find(|i| i.game == def.id);
-        let profiles = if install.is_some() { store.profiles(&def.id)? } else { Vec::new() };
+        let profiles = if install.is_some() {
+            store.profiles(&def.id)?
+        } else {
+            Vec::new()
+        };
         let has_se = match (install, &def.script_extender) {
             (Some(i), Some(se)) => i.path.join(se).is_file(),
             _ => false,
@@ -54,9 +61,18 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             detected: detected
                 .iter()
                 .filter(|d| d.game == def.id)
-                .map(|d| DetectedInstallView { path: d.path.display().to_string(), store: d.store })
+                .map(|d| DetectedInstallView {
+                    path: d.path.display().to_string(),
+                    store: d.store,
+                })
                 .collect(),
-            profiles: profiles.iter().map(|p| ProfileView { id: p.id, name: p.name.clone() }).collect(),
+            profiles: profiles
+                .iter()
+                .map(|p| ProfileView {
+                    id: p.id,
+                    name: p.name.clone(),
+                })
+                .collect(),
             active_profile: install.and_then(|i| i.active_profile),
             has_script_extender: has_se,
             script_extender_name: extender_name(def),
@@ -82,6 +98,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
         games,
         active_game,
         nexus,
+        nexus_oauth: hearth_nexus::oauth::configured_client_id().is_some(),
         nxm_registered: crate::nxm::is_registered(),
     })
 }
@@ -146,12 +163,16 @@ pub fn open_game_folder(ctx: State<'_, Ctx>, game: String, mods: bool) -> CmdRes
         .install(&id)?
         .ok_or_else(|| CmdError::user("That game isn't managed yet."))?;
     let path = if mods {
-        install.staging_dir.unwrap_or_else(|| ctx.paths.default_staging(&id))
+        install
+            .staging_dir
+            .unwrap_or_else(|| ctx.paths.default_staging(&id))
     } else {
         install.path
     };
     if mods && !path.is_dir() {
-        return Err(CmdError::user("The mods folder is created when you install a mod."));
+        return Err(CmdError::user(
+            "The mods folder is created when you install a mod.",
+        ));
     }
     ctx.app
         .opener()
@@ -227,7 +248,10 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
             game: id.clone(),
             path,
             store: store_kind,
-            staging_dir: existing.as_ref().and_then(|e| e.staging_dir.clone()).or(Some(staging)),
+            staging_dir: existing
+                .as_ref()
+                .and_then(|e| e.staging_dir.clone())
+                .or(Some(staging)),
             active_profile: existing.and_then(|e| e.active_profile).or(Some(profile)),
         })?;
         store.set_setting("active_game", &id)?;
@@ -236,9 +260,9 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().trim_end_matches(['\\', '/']).eq_ignore_ascii_case(
-        b.to_string_lossy().trim_end_matches(['\\', '/']),
-    )
+    a.to_string_lossy()
+        .trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
 }
 
 #[tauri::command]
@@ -281,7 +305,11 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
     }
     {
         let store = ctx.store();
-        if store.profiles(&active.def.id)?.iter().any(|p| p.name.eq_ignore_ascii_case(name)) {
+        if store
+            .profiles(&active.def.id)?
+            .iter()
+            .any(|p| p.name.eq_ignore_ascii_case(name))
+        {
             return Err(CmdError::user("A profile with that name already exists."));
         }
         let profile = store.create_profile(&active.def.id, name)?;
@@ -307,7 +335,11 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
     let active = ctx.active()?;
     {
         let store = ctx.store();
-        if !store.profiles(&active.def.id)?.iter().any(|p| p.id == profile) {
+        if !store
+            .profiles(&active.def.id)?
+            .iter()
+            .any(|p| p.id == profile)
+        {
             return Err(CmdError::user("That profile doesn't exist."));
         }
         let mut install = active.install.clone();
@@ -322,8 +354,13 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
 pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdResult<()> {
     let active = ctx.active()?;
     let pid = blocking(move || {
-        hearth_games::launch_for_store(&active.def, &active.install.path, active.install.store, use_script_extender)
-            .map_err(|e| CmdError::user(e.to_string()))
+        hearth_games::launch_for_store(
+            &active.def,
+            &active.install.path,
+            active.install.store,
+            use_script_extender,
+        )
+        .map_err(|e| CmdError::user(e.to_string()))
     })
     .await?;
     tracing::info!(pid, "game launched");

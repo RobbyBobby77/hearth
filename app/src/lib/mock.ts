@@ -51,6 +51,7 @@ const state: AppState = {
   version: "0.1.0-dev",
   activeGame: "skyrimse",
   nxmRegistered: true,
+  nexusOauth: false,
   nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
   games: [
     {
@@ -459,6 +460,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "nexus_logout":
       state.nexus = null;
       return structuredClone(state);
+    case "nexus_oauth_login":
+      state.nexus = { name: "Tester", userId: 7, isPremium: false, avatar: null, profileUrl: null };
+      return structuredClone(state);
+    case "nexus_oauth_cancel":
+      return null;
     case "switch_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       g.activeProfile = args.profile as number;

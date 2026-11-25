@@ -14,8 +14,8 @@ use hearth_core::{ConflictWinner, GameFamily, GameStore, ModId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::future::Future;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};
 
@@ -103,7 +103,10 @@ struct Scope {
 
 impl From<&crate::ctx::ActiveGame> for Scope {
     fn from(active: &crate::ctx::ActiveGame) -> Self {
-        Self { profile: active.profile, root: active.install.path.clone() }
+        Self {
+            profile: active.profile,
+            root: active.install.path.clone(),
+        }
     }
 }
 
@@ -190,7 +193,8 @@ fn anthropic_client(key: String) -> Result<Client, AssistantError> {
         && reqwest::Url::parse(base.trim()).is_ok_and(|url| {
             matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
                 && matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty() && url.password().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
         })
     {
         return Client::with_base(key, base.trim());
@@ -211,25 +215,37 @@ fn chat_path(ctx: &AppCtx, game_id: &str) -> CmdResult<PathBuf> {
 
 fn load_chat(path: &Path) -> ChatFile {
     const MAX_CHAT_FILE: u64 = 32 * 1024 * 1024;
-    let Ok(file) = std::fs::File::open(path) else { return ChatFile::default() };
+    let Ok(file) = std::fs::File::open(path) else {
+        return ChatFile::default();
+    };
     let mut bytes = Vec::new();
-    if file.take(MAX_CHAT_FILE + 1).read_to_end(&mut bytes).is_err()
-        || bytes.len() as u64 > MAX_CHAT_FILE {
+    if file
+        .take(MAX_CHAT_FILE + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() as u64 > MAX_CHAT_FILE
+    {
         return ChatFile::default();
     }
     let mut chat = serde_json::from_slice::<ChatFile>(&bytes).unwrap_or_default();
     if chat.pending_scope.is_none() {
         expire_pending(&mut chat);
-    } else if chat.pending.as_ref().is_some_and(|slots| slots.iter().all(|slot| slot.result.is_some()))
+    } else if chat
+        .pending
+        .as_ref()
+        .is_some_and(|slots| slots.iter().all(|slot| slot.result.is_some()))
         && let Some(slots) = chat.pending.take()
     {
-        chat.messages.push(tool_result_message(&saved_results(&slots)));
+        chat.messages
+            .push(tool_result_message(&saved_results(&slots)));
     }
     chat
 }
 
 fn save_chat(path: &Path, chat: &ChatFile) -> CmdResult<()> {
-    let dir = path.parent().ok_or_else(|| CmdError::user("Couldn't save the chat."))?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| CmdError::user("Couldn't save the chat."))?;
     std::fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(tmp.as_file_mut(), chat)
@@ -240,14 +256,17 @@ fn save_chat(path: &Path, chat: &ChatFile) -> CmdResult<()> {
 }
 
 fn saved_results(slots: &[SavedSlot]) -> Vec<ToolResult> {
-    slots.iter().map(|slot| match &slot.result {
-        Some(result) => ToolResult {
-            tool_use_id: slot.tool_use_id.clone(),
-            content: result.content.clone(),
-            is_error: result.is_error,
-        },
-        None => declined_result(slot.tool_use_id.clone()),
-    }).collect()
+    slots
+        .iter()
+        .map(|slot| match &slot.result {
+            Some(result) => ToolResult {
+                tool_use_id: slot.tool_use_id.clone(),
+                content: result.content.clone(),
+                is_error: result.is_error,
+            },
+            None => declined_result(slot.tool_use_id.clone()),
+        })
+        .collect()
 }
 
 fn expire_pending(chat: &mut ChatFile) {
@@ -258,8 +277,12 @@ fn expire_pending(chat: &mut ChatFile) {
                 set_decision(&mut chat.transcript, id, "declined");
             }
         }
-        chat.messages.push(tool_result_message(&saved_results(&slots)));
-        chat.transcript.push(plain("notice", "The earlier confirmation expired. Ask again to review the action."));
+        chat.messages
+            .push(tool_result_message(&saved_results(&slots)));
+        chat.transcript.push(plain(
+            "notice",
+            "The earlier confirmation expired. Ask again to review the action.",
+        ));
     }
     chat.pending_scope = None;
 }
@@ -320,7 +343,10 @@ fn prefixes(ctx: &AppCtx, active: &crate::ctx::ActiveGame) -> Vec<String> {
 
 fn redact_with(prefixes: &[String], identity: &crate::redact::Identity, value: Value) -> Value {
     match value {
-        Value::String(text) => Value::String(crate::redact::redact(&redact_paths(&text, prefixes), identity)),
+        Value::String(text) => Value::String(crate::redact::redact(
+            &redact_paths(&text, prefixes),
+            identity,
+        )),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
@@ -450,11 +476,16 @@ pub async fn assistant_send(
     stop.as_mut().enable();
     let ctx = ctx.inner().clone();
     let key = load_key()?;
-    let client = anthropic_client(key.clone()).map_err(|error| CmdError::user(error.user_message()))?;
+    let client =
+        anthropic_client(key.clone()).map_err(|error| CmdError::user(error.user_message()))?;
     let active = ctx.active()?;
     let path = chat_path(&ctx, active.def.id.as_str())?;
     let mut chat = load_chat(&path);
-    if chat.pending_scope.as_ref().is_some_and(|scope| scope != &Scope::from(&active)) {
+    if chat
+        .pending_scope
+        .as_ref()
+        .is_some_and(|scope| scope != &Scope::from(&active))
+    {
         expire_pending(&mut chat);
     }
     if chat
@@ -477,7 +508,10 @@ pub async fn assistant_send(
         text.clone()
     } else {
         chat.context_sent = true;
-        format!("{}\n\n{text}", crate::redact::redact(&context_note(&ctx, &active), &identity))
+        format!(
+            "{}\n\n{text}",
+            crate::redact::redact(&context_note(&ctx, &active), &identity)
+        )
     };
     chat.messages
         .push(json!({ "role": "user", "content": api_text }));
@@ -516,21 +550,30 @@ pub async fn assistant_decide(
         save_chat(&path, &chat)?;
         return Ok(chat_view(&chat));
     }
-    let mut slots = chat.pending.take()
+    let mut slots = chat
+        .pending
+        .take()
         .ok_or_else(|| CmdError::user("Nothing is waiting for confirmation."))?;
-    let index = slots.iter()
+    let index = slots
+        .iter()
         .position(|slot| slot.decision_id.as_deref() == Some(&tool_use_id) && slot.result.is_none())
         .ok_or_else(|| CmdError::user("That step was already answered."))?;
     let slot = &mut slots[index];
     if approve {
         let name = slot.name.clone();
         let input = slot.input.clone();
-        let card = slot.card.clone().filter(|_| hearth_assistant::valid_confirmation(&name, &input))
-            .ok_or_else(|| CmdError::user("That confirmation expired. Ask again to review the action."))?;
+        let card = slot
+            .card
+            .clone()
+            .filter(|_| hearth_assistant::valid_confirmation(&name, &input))
+            .ok_or_else(|| {
+                CmdError::user("That confirmation expired. Ask again to review the action.")
+            })?;
         // Consume the approval on disk before running it. A crash during
         // execution leaves an uncertain result instead of a second approval.
         slot.result = Some(SavedResult {
-            content: "Hearth was interrupted and could not verify whether the action completed.".into(),
+            content: "Hearth was interrupted and could not verify whether the action completed."
+                .into(),
             is_error: true,
         });
         set_decision(&mut chat.transcript, &tool_use_id, "approved");
@@ -561,7 +604,8 @@ pub async fn assistant_decide(
         return Ok(chat_view(&chat));
     }
     chat.pending_scope = None;
-    chat.messages.push(tool_result_message(&saved_results(&slots)));
+    chat.messages
+        .push(tool_result_message(&saved_results(&slots)));
     save_chat(&path, &chat)?;
     let key = match load_key() {
         Ok(key) => key,
@@ -659,7 +703,12 @@ async fn finish_turn(
                 if result.is_none() {
                     match confirm_card(ctx, active, &slot.name, &slot.input).await {
                         Ok(confirmed) => card = Some(confirmed),
-                        Err(content) => result = Some(SavedResult { content, is_error: true }),
+                        Err(content) => {
+                            result = Some(SavedResult {
+                                content,
+                                is_error: true,
+                            })
+                        }
                     }
                 }
                 saved.push(SavedSlot {
@@ -676,7 +725,8 @@ async fn finish_turn(
                 chat.pending_scope = Some(Scope::from(active));
                 chat.pending = Some(saved);
             } else {
-                chat.messages.push(tool_result_message(&saved_results(&saved)));
+                chat.messages
+                    .push(tool_result_message(&saved_results(&saved)));
                 chat.transcript.push(plain("notice", "The proposed action could not be verified. Ask again for a revised suggestion."));
             }
         }
@@ -692,10 +742,16 @@ async fn finish_turn(
 }
 
 fn absorb(chat: &mut ChatFile, start: usize, pending: &[SavedSlot]) {
-    let waiting: HashMap<_, _> = pending.iter()
-        .filter(|slot| slot.result.is_none()).filter_map(|slot| {
-            Some((slot.tool_use_id.as_str(), (slot.decision_id.as_ref()?, slot.card.as_ref()?)))
-        }).collect();
+    let waiting: HashMap<_, _> = pending
+        .iter()
+        .filter(|slot| slot.result.is_none())
+        .filter_map(|slot| {
+            Some((
+                slot.tool_use_id.as_str(),
+                (slot.decision_id.as_ref()?, slot.card.as_ref()?),
+            ))
+        })
+        .collect();
     let mut extra = Vec::new();
     for message in chat.messages.iter().skip(start) {
         if message.get("role").and_then(Value::as_str) != Some("assistant") {
@@ -780,37 +836,65 @@ async fn confirm_card(
     let (title, button) = match name {
         "install_nexus_file" => {
             let file_id = input["file_id"].as_u64().unwrap_or_default();
-            let client = ctx.app.state::<crate::nexus::NexusState>().client()
+            let client = ctx
+                .app
+                .state::<crate::nexus::NexusState>()
+                .client()
                 .map_err(|error| error.to_string())?;
             let domain = &active.def.nexus_domain;
             let (info, files) = tokio::try_join!(
                 client.mod_info(domain, id as u64),
                 client.mod_files(domain, id as u64),
-            ).map_err(|error| crate::nexus::friendly(error).to_string())?;
-            let file = files.into_iter().find(|file| file.file_id == file_id)
+            )
+            .map_err(|error| crate::nexus::map_nexus(ctx, error).to_string())?;
+            let file = files
+                .into_iter()
+                .find(|file| file.file_id == file_id)
                 .ok_or_else(|| "Nexus Mods couldn't verify that file.".to_string())?;
-            (install_title(&info.name, &file.name, file.version.as_deref().or(file.mod_version.as_deref())), "Install")
+            (
+                install_title(
+                    &info.name,
+                    &file.name,
+                    file.version.as_deref().or(file.mod_version.as_deref()),
+                ),
+                "Install",
+            )
         }
         "set_mod_enabled" => {
-            let verb = if input["enabled"].as_bool() == Some(true) { "Enable" } else { "Disable" };
+            let verb = if input["enabled"].as_bool() == Some(true) {
+                "Enable"
+            } else {
+                "Disable"
+            };
             (format!("{verb} {}?", mod_label(ctx, id)), verb)
         }
         "move_mod_priority" => {
             let priority = input["priority"].as_u64().unwrap_or_default();
-            (format!("Move {} to priority {priority}? 0 is the bottom. Higher positions win file conflicts.", mod_label(ctx, id)), "Move")
+            (
+                format!(
+                    "Move {} to priority {priority}? 0 is the bottom. Higher positions win file conflicts.",
+                    mod_label(ctx, id)
+                ),
+                "Move",
+            )
         }
         "sort_plugins" => ("Sort the plugin load order with LOOT?".into(), "Sort"),
         "apply_health_fix" => {
             let id = input["issue_id"].as_str().unwrap_or_default();
             let (title, label, fix) = crate::health::current_fix(ctx, id)
                 .ok_or_else(|| "That health fix is unavailable.".to_string())?;
-            health_fix = Some(serde_json::to_value(fix).map_err(|_| "That health fix is unavailable.")?);
+            health_fix =
+                Some(serde_json::to_value(fix).map_err(|_| "That health fix is unavailable.")?);
             (format!("{label} to address \"{title}\"?"), "Apply")
         }
         _ => return Err("That confirmation is unavailable.".into()),
     };
     let identity = crate::redact::Identity::with_credentials();
-    Ok(ConfirmCard { title: crate::redact::redact(&title, &identity), button: button.into(), health_fix })
+    Ok(ConfirmCard {
+        title: crate::redact::redact(&title, &identity),
+        button: button.into(),
+        health_fix,
+    })
 }
 
 /// The install card's text, built only from what Nexus Mods says about the
@@ -887,7 +971,11 @@ fn store_name(store: GameStore) -> &'static str {
 }
 
 async fn dispatch(
-    ctx: &Ctx, active: &crate::ctx::ActiveGame, name: &str, input: Value, approval: Option<&ConfirmCard>,
+    ctx: &Ctx,
+    active: &crate::ctx::ActiveGame,
+    name: &str,
+    input: Value,
+    approval: Option<&ConfirmCard>,
 ) -> Result<Value, String> {
     tracing::debug!(tool = %name, "assistant tool");
     if !hearth_assistant::can_dispatch(name, &input, approval.is_some()) {
@@ -907,12 +995,23 @@ async fn dispatch(
         "set_mod_enabled" => set_mod_enabled(ctx, active, &input).await,
         "move_mod_priority" => move_mod_priority(ctx, active, &input).await,
         "sort_plugins" => sort_plugins(ctx, active).await,
-        "apply_health_fix" => apply_health_fix(ctx, active, &input, approval.and_then(|card| card.health_fix.as_ref())).await,
+        "apply_health_fix" => {
+            apply_health_fix(
+                ctx,
+                active,
+                &input,
+                approval.and_then(|card| card.health_fix.as_ref()),
+            )
+            .await
+        }
         _ => Err("That tool is not available.".into()),
     };
     match value {
         Ok(value) => Ok(redact_with(&prefixes(ctx, active), &identity, value)),
-        Err(message) => Err(crate::redact::redact(&redact_paths(&message, &prefixes(ctx, active)), &identity)),
+        Err(message) => Err(crate::redact::redact(
+            &redact_paths(&message, &prefixes(ctx, active)),
+            &identity,
+        )),
     }
 }
 
@@ -955,8 +1054,8 @@ async fn conflict_list(ctx: &Ctx, active: &crate::ctx::ActiveGame) -> Vec<Confli
     let ctx = ctx.clone();
     let active = active.clone();
     blocking(move || crate::deploy::planned_conflicts(&ctx, &active))
-    .await
-    .unwrap_or_default()
+        .await
+        .unwrap_or_default()
 }
 
 fn conflict_names(
@@ -1180,7 +1279,11 @@ fn list_health(ctx: &AppCtx) -> Value {
     json!({ "issues": issues })
 }
 
-async fn recent_logs(ctx: &Ctx, active: &crate::ctx::ActiveGame, identity: &crate::redact::Identity) -> Result<Value, String> {
+async fn recent_logs(
+    ctx: &Ctx,
+    active: &crate::ctx::ActiveGame,
+    identity: &crate::redact::Identity,
+) -> Result<Value, String> {
     let dir = ctx.paths.logs();
     let prefixes = prefixes(ctx, active);
     let lines = blocking(move || Ok(read_log_lines(&dir)))
@@ -1199,8 +1302,10 @@ fn read_log_lines(dir: &Path) -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())
-            && crate::report::is_hearth_log(&entry.file_name().to_string_lossy()))
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && crate::report::is_hearth_log(&entry.file_name().to_string_lossy())
+        })
         .filter_map(|entry| {
             let modified = entry.metadata().ok()?.modified().ok()?;
             Some((modified, entry.path()))
@@ -1253,7 +1358,7 @@ async fn nexus_search(
     let hits = client
         .search_mods(&active.def.nexus_domain, &query)
         .await
-        .map_err(|error| crate::nexus::friendly(error).to_string())?;
+        .map_err(|error| crate::nexus::map_nexus(ctx, error).to_string())?;
     let mods: Vec<Value> = hits
         .into_iter()
         .take(limit)
@@ -1290,11 +1395,11 @@ async fn nexus_mod(
     let info = client
         .mod_info(&active.def.nexus_domain, mod_id as u64)
         .await
-        .map_err(|error| crate::nexus::friendly(error).to_string())?;
+        .map_err(|error| crate::nexus::map_nexus(ctx, error).to_string())?;
     let files = client
         .mod_files(&active.def.nexus_domain, mod_id as u64)
         .await
-        .map_err(|error| crate::nexus::friendly(error).to_string())?;
+        .map_err(|error| crate::nexus::map_nexus(ctx, error).to_string())?;
     let total = files.len();
     let files: Vec<Value> = files
         .into_iter()
@@ -1416,7 +1521,9 @@ async fn move_mod_priority(
             return Err("That mod isn't in this profile.".into());
         };
         order.remove(from);
-        let dest = usize::try_from(priority).ok().filter(|dest| *dest <= order.len())
+        let dest = usize::try_from(priority)
+            .ok()
+            .filter(|dest| *dest <= order.len())
             .ok_or_else(|| "That priority is outside the current mod list.".to_string())?;
         order.insert(dest, mod_id);
         store
@@ -1438,7 +1545,12 @@ async fn sort_plugins(ctx: &Ctx, active: &crate::ctx::ActiveGame) -> Result<Valu
     Ok(json!({ "sorted": true, "plugins": sorted.len() }))
 }
 
-async fn apply_health_fix(ctx: &Ctx, active: &crate::ctx::ActiveGame, input: &Value, approved: Option<&Value>) -> Result<Value, String> {
+async fn apply_health_fix(
+    ctx: &Ctx,
+    active: &crate::ctx::ActiveGame,
+    input: &Value,
+    approved: Option<&Value>,
+) -> Result<Value, String> {
     let id = input
         .get("issue_id")
         .and_then(Value::as_str)
@@ -1463,22 +1575,48 @@ mod confirm_tests {
 
     #[test]
     fn install_card_names_the_verified_nexus_file() {
-        assert_eq!(install_title("Better Armor", "Better Armor", Some("1.0")), "Install Better Armor 1.0 from Nexus Mods?");
+        assert_eq!(
+            install_title("Better Armor", "Better Armor", Some("1.0")),
+            "Install Better Armor 1.0 from Nexus Mods?"
+        );
         assert_eq!(
             install_title("SkyUI", "SkyUI_5_2_SE", Some("5.2")),
             "Install SkyUI: SkyUI_5_2_SE 5.2 from Nexus Mods?"
         );
-        assert_eq!(install_title("Mod", "", None), "Install Mod from Nexus Mods?");
+        assert_eq!(
+            install_title("Mod", "", None),
+            "Install Mod from Nexus Mods?"
+        );
     }
 
     #[test]
     fn changes_only_run_with_an_approval_and_reads_never_need_one() {
         let install = json!({ "mod_id": 1234, "file_id": 11 });
-        assert!(!hearth_assistant::can_dispatch("install_nexus_file", &install, false), "a change must not run unconfirmed");
-        assert!(hearth_assistant::can_dispatch("install_nexus_file", &install, true));
-        assert!(!hearth_assistant::can_dispatch("list_mods", &json!({}), true), "an approval can't be spent on a read");
-        assert!(hearth_assistant::can_dispatch("list_mods", &json!({}), false));
-        assert!(!hearth_assistant::can_dispatch("install_nexus_file", &json!({ "mod_id": "x" }), true), "bad input is refused");
-        assert!(!hearth_assistant::can_dispatch("delete_everything", &json!({}), true), "unknown tools are refused");
+        assert!(
+            !hearth_assistant::can_dispatch("install_nexus_file", &install, false),
+            "a change must not run unconfirmed"
+        );
+        assert!(hearth_assistant::can_dispatch(
+            "install_nexus_file",
+            &install,
+            true
+        ));
+        assert!(
+            !hearth_assistant::can_dispatch("list_mods", &json!({}), true),
+            "an approval can't be spent on a read"
+        );
+        assert!(hearth_assistant::can_dispatch(
+            "list_mods",
+            &json!({}),
+            false
+        ));
+        assert!(
+            !hearth_assistant::can_dispatch("install_nexus_file", &json!({ "mod_id": "x" }), true),
+            "bad input is refused"
+        );
+        assert!(
+            !hearth_assistant::can_dispatch("delete_everything", &json!({}), true),
+            "unknown tools are refused"
+        );
     }
 }
