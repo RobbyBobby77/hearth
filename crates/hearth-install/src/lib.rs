@@ -60,6 +60,8 @@ pub enum InstallError {
     UnmetDependencies,
     #[error("invalid FOMOD selections: {0}")]
     InvalidSelections(String),
+    #[error("the selected FOMOD files could not be routed to a supported game layout")]
+    UnsupportedFomodLayout,
 }
 
 impl InstallError {

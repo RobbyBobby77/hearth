@@ -148,6 +148,27 @@ fn mod_engine_package_strips_its_wrapper_and_skips_the_shipped_config() {
 }
 
 #[test]
+fn official_mod_engine_release_keeps_its_runtime_and_crash_handler() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &[
+        "ModEngine-2.1.0.0-win64/modengine2_launcher.exe",
+        "ModEngine-2.1.0.0-win64/modengine2/bin/modengine2.dll",
+        "ModEngine-2.1.0.0-win64/modengine2/bin/lua.dll",
+        "ModEngine-2.1.0.0-win64/modengine2/crashpad/crashpad_handler.exe",
+        "ModEngine-2.1.0.0-win64/config_eldenring.toml",
+    ]);
+    assert_eq!(
+        destinations(temp.path()),
+        [
+            "Game/modengine2/modengine2/bin/lua.dll",
+            "Game/modengine2/modengine2/bin/modengine2.dll",
+            "Game/modengine2/modengine2/crashpad/crashpad_handler.exe",
+            "Game/modengine2/modengine2_launcher.exe",
+        ]
+    );
+}
+
+#[test]
 fn elden_mod_loader_dlls_use_game_mods_and_a_lone_dll_uses_mod_engine() {
     let loader = tempfile::tempdir().unwrap();
     write(loader.path(), &["dinput8.dll", "mods/foo.dll"]);
@@ -216,4 +237,25 @@ fn fomod_still_opens() {
         include_bytes!("fixtures/ModuleConfig.xml"),
     ).unwrap();
     assert!(matches!(analyze(temp.path(), &game()).unwrap(), Analysis::Fomod { .. }));
+}
+
+#[test]
+fn fomod_routes_regulation_to_mod_engine_instead_of_the_game_file() {
+    use hearth_install::fomod::{self, FomodEnv};
+
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["optional/regulation.bin"]);
+    let xml = r#"<config><moduleName>Merchant</moduleName><requiredInstallFiles>
+      <file source="optional/regulation.bin" destination="gAmE/REGULATION.bin" />
+    </requiredInstallFiles></config>"#;
+    fs::create_dir(temp.path().join("fomod")).unwrap();
+    fs::write(temp.path().join("fomod/ModuleConfig.xml"), xml).unwrap();
+    let Analysis::Fomod { config, base } = analyze(temp.path(), &game()).unwrap() else {
+        panic!("expected a FOMOD");
+    };
+    let env = FomodEnv::default();
+    let selections = fomod::default_selections(&config, &env);
+    let plan = fomod::resolve_for_game(&config, &base, &selections, &env, &game()).unwrap();
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(plan.files[0].dst, "Game/modengine2/mod/__hearth_mod__/regulation.bin");
 }

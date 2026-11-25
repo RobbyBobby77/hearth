@@ -70,22 +70,25 @@ enum Class {
 }
 
 fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
-    let files = paths::files(root)?;
+    let anchor = root.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    plan_files(&paths::files(root)?, anchor)
+}
+
+pub(crate) fn plan_files(files: &[PlannedFile], anchor: &str) -> Result<Option<InstallPlan>, InstallError> {
     if files.is_empty() {
         return Ok(None);
     }
-    let anchor = root.file_name().and_then(|name| name.to_str()).unwrap_or("");
     // A zip often wraps the loader as REFramework/dinput8.dll. That folder is
     // the package, not the runtime reframework/ directory (which sits beside
     // the dll). Strip it before classifying. Two different wrappers conflict.
-    let package = match package_prefix(&files) {
+    let package = match package_prefix(files) {
         Prefix::Conflict => return Ok(None),
         Prefix::Dir(prefix) => prefix,
         Prefix::None => String::new(),
     };
     let mut planned = Vec::new();
     let mut luas = Vec::new();
-    for file in &files {
+    for file in files {
         if !package.is_empty() && !under_prefix(&package, &file.dst) {
             // A readme beside the wrapper is metadata. Anything else is a
             // second payload and needs a folder pick.
@@ -124,6 +127,9 @@ fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
 
 fn classify(rel: &str, anchor: &str) -> Class {
     let name = file_name(rel);
+    if ext_is(name, "exe") {
+        return Class::Stop;
+    }
     if name.eq_ignore_ascii_case("dinput8.dll") {
         return Class::Deploy("dinput8.dll".into());
     }
@@ -134,9 +140,6 @@ fn classify(rel: &str, anchor: &str) -> Class {
             format!("pak_mods/{name}")
         };
         return Class::Deploy(dst);
-    }
-    if is_doc(rel) {
-        return Class::Skip;
     }
     if let Some(dst) = from_component(rel, "natives") {
         return Class::Deploy(dst);
@@ -149,6 +152,9 @@ fn classify(rel: &str, anchor: &str) -> Class {
     }
     if anchor.eq_ignore_ascii_case("reframework") {
         return Class::Deploy(format!("reframework/{rel}"));
+    }
+    if is_doc(rel) {
+        return Class::Skip;
     }
     if is_root_file(name) {
         return Class::Deploy(name.to_ascii_lowercase());

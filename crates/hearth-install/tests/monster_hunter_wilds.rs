@@ -117,6 +117,25 @@ fn reframework_zip_puts_the_loader_at_the_game_root() {
 }
 
 #[test]
+fn explicit_reframework_folders_keep_runtime_resources() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &[
+        "Wrapped/REFramework/autorun/Hud.lua",
+        "Wrapped/REFramework/data/Hud/reticle.png",
+        "Wrapped/REFramework/data/Hud/strings.txt",
+        "Wrapped/readme.txt",
+    ]);
+    assert_eq!(
+        destinations(temp.path()),
+        [
+            "reframework/autorun/Hud.lua",
+            "reframework/data/Hud/reticle.png",
+            "reframework/data/Hud/strings.txt",
+        ]
+    );
+}
+
+#[test]
 fn loose_paks_go_to_pak_mods_and_patch_paks_stay_at_the_root() {
     let loose = tempfile::tempdir().unwrap();
     write(loose.path(), &["Cool Armor/Cool Armor.pak", "Cool Armor/readme.md"]);

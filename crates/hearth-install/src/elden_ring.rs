@@ -80,7 +80,10 @@ enum Class {
 }
 
 fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
-    let files = paths::files(root)?;
+    plan_files(&paths::files(root)?)
+}
+
+pub(crate) fn plan_files(files: &[PlannedFile]) -> Result<Option<InstallPlan>, InstallError> {
     if files.is_empty() {
         return Ok(None);
     }
@@ -89,7 +92,7 @@ fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
     {
         return Ok(None);
     }
-    let (items, fallback_id) = prepare(&files);
+    let (items, fallback_id) = prepare(files);
     let me2 = items.iter().any(|(_, rel)| is_me2_marker(rel));
     let has_asset = items.iter().any(|(_, rel)| is_strong_asset(rel));
     let mut planned = Vec::new();
@@ -247,7 +250,7 @@ fn classify(rel: &str, fallback_id: &str, me2: bool, has_asset: bool) -> Class {
         if under_name(rel, "mod") {
             return Class::Skip;
         }
-        if ext_is(name, "exe") {
+        if ext_is(name, "exe") && !rel.eq_ignore_ascii_case("modengine2/crashpad/crashpad_handler.exe") {
             return Class::Stop;
         }
         return Class::Deploy(format!("Game/modengine2/{rel}"));

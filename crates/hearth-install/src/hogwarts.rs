@@ -62,7 +62,10 @@ enum Class {
 }
 
 fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
-    let files = paths::files(root)?;
+    plan_files(&paths::files(root)?)
+}
+
+pub(crate) fn plan_files(files: &[PlannedFile]) -> Result<Option<InstallPlan>, InstallError> {
     if files.is_empty() {
         return Ok(None);
     }
