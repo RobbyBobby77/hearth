@@ -180,6 +180,11 @@ def make_kcd2(out: Path):
     mods.mkdir()
     # Trailing newline so purge can prove it restored this file, not Hearth's rewrite.
     (mods / "mod_order.txt").write_bytes(b"workshop_example\n")
+    omitted = mods / "excluded"
+    omitted.mkdir()
+    (omitted / "mod.manifest").write_bytes(
+        b"<kcd_mod><info><modid>excluded</modid></info></kcd_mod>"
+    )
     kcd = out / "archives" / "kcd2"
     kcd.mkdir(parents=True)
     manifest = (

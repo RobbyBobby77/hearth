@@ -223,6 +223,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn manifest_rejects_bad_xml_and_preserves_explicit_ids() {
+        let xml = "\u{feff}<kcd_mod><info><!-- <modid>wrong</modid> --><modid>_mod__2</modid><name>A &#38; B</name></info></kcd_mod>";
+        let info = parse_manifest(xml).unwrap();
+        assert_eq!(info.id, "_mod__2");
+        assert_eq!(info.name, "A & B");
+        assert!(parse_manifest("<kcd_mod><info><modid>valid</modid></kcd_mod>").is_none());
+        assert!(parse_manifest("<kcd_mod><info><modid>../bad</modid><name>Fallback</name></info></kcd_mod>").is_none());
+    }
+
+    #[test]
+    fn reads_utf16_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.manifest");
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><kcd_mod><info><modid>mod2</modid><name>Žlutý</name></info></kcd_mod>";
+        let bytes: Vec<_> = [0xfeff].into_iter().chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(read_manifest(&path).unwrap().name, "Žlutý");
+    }
+
+    #[test]
+    fn order_keeps_literal_ids_and_handles_windows_bom_and_crlf() {
+        assert_eq!(parse_order("\u{feff}_one__two\r\n#disabled\r\n../bad\r\nnext\r\n"), ["_one__two", "next"]);
+    }
+
+    #[test]
     fn parses_the_official_shape_and_prefers_modid() {
         let text = r#"<?xml version="1.0" encoding="us-ascii"?>
 <kcd_mod>

@@ -774,6 +774,53 @@ fn kcd_manual(root: &Path) -> bool {
 }
 
 #[test]
+fn kingdom_come_keeps_a_localization_bundle_and_root_config_in_their_mounts() {
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = temp.path().join("Download/Mods/Localization Addon");
+    fs::create_dir_all(bundle.join("Localization")).unwrap();
+    fs::write(bundle.join("mod.manifest"), kcd_manifest("_language__2", "Localization")).unwrap();
+    fs::write(bundle.join("Localization/English_xml.pak"), b"pak").unwrap();
+    fs::write(temp.path().join("Download/user.cfg"), b"config").unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        ["Mods/_language__2/Localization/English_xml.pak", "Mods/_language__2/mod.manifest", "user.cfg"]
+    );
+}
+
+#[test]
+fn kingdom_come_ignores_an_order_file_shipped_with_a_mod() {
+    let temp = tempfile::tempdir().unwrap();
+    let mods = temp.path().join("Wrapper/Mods");
+    fs::create_dir_all(mods.join("Example/Data")).unwrap();
+    fs::write(mods.join("Example/mod.manifest"), kcd_manifest("example", "Example")).unwrap();
+    fs::write(mods.join("Example/Data/example.pak"), b"pak").unwrap();
+    fs::write(mods.join("mod_order.txt"), b"example").unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        ["Mods/example/Data/example.pak", "Mods/example/mod.manifest"]
+    );
+}
+
+#[test]
+fn kingdom_come_routes_selected_fomod_files_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    fs::create_dir_all(base.join("fomod")).unwrap();
+    fs::write(base.join("fomod/ModuleConfig.xml"), r#"<config><moduleName>Example</moduleName><requiredInstallFiles>
+      <folder source="variant" destination="Mods/example"/>
+      <file source="configuration.txt" destination="user.cfg"/>
+    </requiredInstallFiles></config>"#).unwrap();
+    fs::create_dir_all(base.join("variant/Data")).unwrap();
+    fs::write(base.join("variant/mod.manifest"), kcd_manifest("example", "Example")).unwrap();
+    fs::write(base.join("variant/Data/example.pak"), b"pak").unwrap();
+    fs::write(base.join("configuration.txt"), b"config").unwrap();
+    let config = hearth_install::fomod::parse(base).unwrap();
+    let plan = hearth_install::fomod::resolve_for_game(&config, base, &Default::default(), &Default::default(), &kcd()).unwrap();
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(destinations(&plan), ["Mods/example/Data/example.pak", "Mods/example/mod.manifest", "user.cfg"]);
+}
+
+#[test]
 fn kingdom_come_installs_a_manifest_mod_by_its_modid() {
     let temp = tempfile::tempdir().unwrap();
     write(temp.path(), &["Wrapper/Cool Mod/Data/tourist.pak", "Wrapper/readme.txt"]);
