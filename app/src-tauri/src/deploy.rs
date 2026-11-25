@@ -146,6 +146,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
     let ctx2 = ctx.clone();
     let family = active.def.family;
     let profile = active.profile;
+    let active_game = active.clone();
     let modlist_dir = ctx.paths.temp().join(active.def.id.as_str());
     let started = Instant::now();
 
@@ -167,6 +168,11 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
                     &location.input.mods,
                     previous.as_ref(),
                 )?
+            {
+                location.input.generated.push(file);
+            }
+            if family == GameFamily::KingdomCome && !location.external
+                && let Some(file) = crate::kingdom_come::order_file(&ctx2, &active_game, &modlist_dir)?
             {
                 location.input.generated.push(file);
             }
@@ -245,7 +251,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    if active.def.family == GameFamily::RedEngine {
+    if matches!(active.def.family, GameFamily::RedEngine | GameFamily::KingdomCome) {
         ctx.emit("plugins-changed", ());
     }
     if replacement.is_none() {

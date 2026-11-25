@@ -1,0 +1,373 @@
+//! Kingdom Come: Deliverance II mod load order.
+//!
+//! `Mods/mod_order.txt` is a whitelist. The last line wins when two paks
+//! contain the same path. Hearth writes that file from the profile's mod
+//! priority (higher priority last) and from a dragged order. Workshop ids and
+//! local folders Hearth did not deploy stay in the file so the whitelist does
+//! not hide them. See the prior-art note in `ARCHITECTURE.md`.
+
+use crate::ctx::{ActiveGame, AppCtx};
+use crate::dto::{ArchiveOverrideView, PluginView};
+use crate::error::{CmdError, CmdResult};
+use hearth_core::{DeployTarget, ModId, ProfileId};
+use hearth_core::kcd;
+use hearth_deploy::{GeneratedFile, Manifest};
+use hearth_health::{ArchiveOverride, Issue};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+const EXTERNAL: &str = "Not from a Hearth mod";
+const WORKSHOP: &str = "Steam Workshop";
+const STEAM_APP: &str = "1771300";
+
+pub fn setting_key(profile: ProfileId) -> String {
+    format!("kingdom_come.mod_order.{profile}")
+}
+
+#[derive(Clone)]
+struct Row {
+    id: String,
+    group: String,
+    dir: Option<PathBuf>,
+}
+
+struct Staged {
+    name: String,
+    staging_dir: PathBuf,
+    enabled: bool,
+}
+
+fn staged_mods(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Staged>> {
+    let store = ctx.store();
+    let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
+    let mut rows = store.profile_mods(active.profile)?;
+    rows.sort_by_key(|row| row.priority);
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let item = mods.get(&row.mod_id)?;
+            item.staging_dir.is_dir().then(|| Staged {
+                name: item.name.clone(),
+                staging_dir: item.staging_dir.clone(),
+                enabled: row.enabled,
+            })
+        })
+        .collect())
+}
+
+fn previous_manifest(ctx: &AppCtx, active: &ActiveGame) -> Option<Manifest> {
+    let path = ctx.paths.deploy_manifests().join(format!("{}.json", active.def.id));
+    Manifest::load(&path).ok()
+}
+
+fn owned_folders(previous: Option<&Manifest>) -> HashSet<String> {
+    let mut owned = HashSet::new();
+    let Some(manifest) = previous else { return owned };
+    for file in manifest.files() {
+        if file.target != DeployTarget::GameRoot {
+            continue;
+        }
+        let mut parts = file.rel_path.components();
+        let Some(Component::Normal(top)) = parts.next() else { continue };
+        if !top.eq_ignore_ascii_case("Mods") {
+            continue;
+        }
+        let Some(Component::Normal(folder)) = parts.next() else { continue };
+        if parts.next().is_none() {
+            continue;
+        }
+        if let Some(name) = folder.to_str() {
+            owned.insert(name.to_ascii_lowercase());
+        }
+    }
+    owned
+}
+
+fn find_manifests(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 6 || out.len() >= 200 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            find_manifests(&entry.path(), out, depth + 1);
+        } else if entry.file_name().to_string_lossy().eq_ignore_ascii_case("mod.manifest") {
+            out.push(entry.path());
+        }
+    }
+}
+
+fn mods_in(dir: &Path, group: &str) -> Vec<Row> {
+    let mut manifests = Vec::new();
+    find_manifests(dir, &mut manifests, 0);
+    manifests.sort();
+    let mut rows = Vec::new();
+    for manifest in manifests {
+        let folder = manifest.parent().and_then(|path| path.file_name()).and_then(|name| name.to_str()).unwrap_or("");
+        let info = kcd::read_manifest(&manifest);
+        let id = info.as_ref().map(|info| info.id.clone()).filter(|id| !id.is_empty()).or_else(|| {
+            let id = kcd::sanitize_mod_id(folder);
+            (!id.is_empty() && id != "mods" && id != "data").then_some(id)
+        });
+        let Some(id) = id else { continue };
+        let title = info.map(|info| info.name).filter(|name| !name.is_empty()).unwrap_or_else(|| folder.to_string());
+        rows.push(Row {
+            id,
+            group: if group.is_empty() { title } else { group.to_string() },
+            dir: manifest.parent().map(Path::to_path_buf),
+        });
+    }
+    rows.sort_by(|left, right| left.id.cmp(&right.id));
+    rows
+}
+
+fn has_user_cfg(dir: &Path) -> bool {
+    let mut pending = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = pending.pop() {
+        if depth > 6 {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                pending.push((entry.path(), depth + 1));
+            } else if entry.file_name().to_string_lossy().eq_ignore_ascii_case("user.cfg") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn workshop_dir(install: &Path) -> Option<PathBuf> {
+    let parent = install.parent()?;
+    if !parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("common")) {
+        return None;
+    }
+    Some(parent.parent()?.join("workshop").join("content").join(STEAM_APP))
+}
+
+fn push_last(order: &mut Vec<String>, id: &str) {
+    order.retain(|existing| existing != id);
+    order.push(id.to_string());
+}
+
+struct Arranged {
+    rows: Vec<Row>,
+    staged: Vec<Staged>,
+}
+
+fn arrange(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Arranged> {
+    let staged = staged_mods(ctx, active)?;
+    let previous = previous_manifest(ctx, active);
+    let owned = owned_folders(previous.as_ref());
+    let mut by_id: HashMap<String, Row> = HashMap::new();
+    let mut present = Vec::new();
+
+    if let Some(root) = workshop_dir(&active.install.path)
+        && root.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&root)
+    {
+        let mut rows = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() && !kind.is_symlink() {
+                rows.extend(mods_in(&entry.path(), WORKSHOP));
+            }
+        }
+        rows.sort_by(|left, right| left.id.cmp(&right.id));
+        for row in rows {
+            push_last(&mut present, &row.id);
+            by_id.entry(row.id.clone()).or_insert(row);
+        }
+    }
+
+    let mods_dir = active.install.path.join("Mods");
+    if mods_dir.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&mods_dir)
+    {
+        let mut rows = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if !kind.is_dir() || kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if owned.contains(&name) {
+                continue;
+            }
+            rows.extend(mods_in(&entry.path(), EXTERNAL));
+        }
+        rows.sort_by(|left, right| left.id.cmp(&right.id));
+        for row in rows {
+            push_last(&mut present, &row.id);
+            by_id.entry(row.id.clone()).or_insert(row);
+        }
+    }
+
+    let mut disabled = Vec::new();
+    for item in &staged {
+        let found = mods_in(&item.staging_dir, &item.name);
+        if item.enabled {
+            for row in found {
+                push_last(&mut present, &row.id);
+                by_id.insert(row.id.clone(), row);
+            }
+        } else {
+            disabled.extend(found.into_iter().map(|row| row.id));
+        }
+    }
+
+    let explicit = explicit_ids(ctx, active)?;
+    let ids = kcd::resolve_order(&explicit, &present, &disabled);
+    let rows = ids
+        .into_iter()
+        .map(|id| by_id.remove(&id).unwrap_or(Row { id: id.clone(), group: EXTERNAL.into(), dir: None }))
+        .collect();
+    Ok(Arranged { rows, staged })
+}
+
+fn explicit_ids(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<String>> {
+    if let Some(saved) = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))? {
+        return Ok(saved);
+    }
+    let path = active.install.path.join("Mods").join("mod_order.txt");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(kcd::parse_order(&text)),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
+    rows.iter().find(|row| row.id == id).map(|row| row.group.as_str()).unwrap_or(id)
+}
+
+pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
+    let arranged = arrange(ctx, active)?;
+    let loaded: Vec<(String, std::collections::BTreeSet<String>, bool)> = arranged
+        .rows
+        .iter()
+        .map(|row| {
+            let (paths, unreadable) = row.dir.as_deref().map(hearth_health::read_pak_paths).unwrap_or_default();
+            (row.id.clone(), paths, unreadable)
+        })
+        .collect();
+    let refs: Vec<(&str, &std::collections::BTreeSet<String>)> = loaded.iter().map(|(id, paths, _)| (id.as_str(), paths)).collect();
+    let pairs = hearth_health::pak_pairs(&refs);
+    Ok(arranged
+        .rows
+        .iter()
+        .zip(&loaded)
+        .enumerate()
+        .map(|(index, (row, (_, _, unreadable)))| PluginView {
+            key: Some(row.id.clone()),
+            name: row.id.clone(),
+            active: true,
+            is_master: false,
+            is_light: false,
+            is_medium: false,
+            masters: Vec::new(),
+            missing_masters: Vec::new(),
+            locked: false,
+            load_index: Some((index + 1).to_string()),
+            group: Some(row.group.clone()),
+            overrides: pairs
+                .iter()
+                .filter(|pair| pair.winner == row.id)
+                .map(|pair| ArchiveOverrideView { name: label(&arranged.rows, &pair.loser).to_string(), count: pair.files })
+                .collect(),
+            unreadable: *unreadable,
+        })
+        .collect())
+}
+
+pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
+    let arranged = arrange(ctx, active)?;
+    let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.clone()).collect();
+    let want: Vec<String> = names.iter().map(|name| kcd::sanitize_mod_id(name)).filter(|id| !id.is_empty()).collect();
+    let mut want_sorted = want.clone();
+    have.sort();
+    want_sorted.sort();
+    if have != want_sorted {
+        return Err(CmdError::user("The mod list changed. Refresh and try again."));
+    }
+    ctx.store().set_setting(&setting_key(active.profile), &want)?;
+    Ok(())
+}
+
+/// `Mods/mod_order.txt` for this deploy. Omitted when no managed mod has an
+/// id, so a `user.cfg`-only mod does not take over a file the player wrote.
+pub(crate) fn order_file(
+    ctx: &AppCtx,
+    active: &ActiveGame,
+    dir: &Path,
+) -> CmdResult<Option<GeneratedFile>> {
+    let arranged = arrange(ctx, active)?;
+    let managed = arranged.staged.iter().filter(|item| item.enabled).any(|item| !mods_in(&item.staging_dir, &item.name).is_empty());
+    if !managed {
+        return Ok(None);
+    }
+    let ids: Vec<String> = arranged.rows.iter().map(|row| row.id.clone()).collect();
+    let Some(text) = kcd::order_text(&ids) else { return Ok(None) };
+    std::fs::create_dir_all(dir)?;
+    let source = dir.join("mod_order.txt");
+    // Drop our directory entry first. Rewriting a hardlinked source would
+    // change the copy already in the game folder.
+    if source.exists() {
+        std::fs::remove_file(&source)?;
+    }
+    std::fs::write(&source, text.as_bytes())?;
+    Ok(Some(GeneratedFile {
+        rel_path: PathBuf::from("Mods/mod_order.txt"),
+        target: DeployTarget::GameRoot,
+        source,
+    }))
+}
+
+pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
+    let arranged = arrange(ctx, active)?;
+    let mut ids: HashMap<String, Vec<String>> = HashMap::new();
+    let mut cfg_names = Vec::new();
+    for item in arranged.staged.iter().filter(|item| item.enabled) {
+        let mut seen = HashSet::new();
+        for row in mods_in(&item.staging_dir, &item.name) {
+            if seen.insert(row.id.clone()) {
+                ids.entry(row.id).or_default().push(item.name.clone());
+            }
+        }
+        if has_user_cfg(&item.staging_dir) {
+            cfg_names.push(item.name.clone());
+        }
+    }
+    let groups: Vec<(String, Vec<String>)> = ids.into_iter().collect();
+    let mut issues = hearth_health::duplicate_mod_id_issues(&groups);
+    let loaded: Vec<(String, std::collections::BTreeSet<String>)> = arranged
+        .rows
+        .iter()
+        .map(|row| {
+            let paths = row.dir.as_deref().map(hearth_health::read_pak_paths).map(|(paths, _)| paths).unwrap_or_default();
+            (row.id.clone(), paths)
+        })
+        .collect();
+    let refs: Vec<(&str, _)> = loaded.iter().map(|(id, paths)| (id.as_str(), paths)).collect();
+    let named: Vec<ArchiveOverride> = hearth_health::pak_pairs(&refs)
+        .into_iter()
+        .map(|pair| ArchiveOverride {
+            winner: label(&arranged.rows, &pair.winner).to_string(),
+            loser: label(&arranged.rows, &pair.loser).to_string(),
+            files: pair.files,
+        })
+        .collect();
+    issues.extend(hearth_health::pak_override_issues(&named));
+    let cfg: Vec<&str> = cfg_names.iter().map(String::as_str).collect();
+    issues.extend(hearth_health::user_cfg_issues(&cfg));
+    Ok(issues)
+}

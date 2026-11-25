@@ -1,6 +1,7 @@
 //! Read-only, plain-language checks for installed mods and deployed setups.
 
 mod extenders;
+mod kingdom_come;
 mod plugin_header;
 mod red_engine;
 mod sims4;
@@ -99,6 +100,10 @@ pub struct ArchiveOverride {
 pub fn archive_override_issues(pairs: &[ArchiveOverride]) -> Vec<Issue> {
     red_engine::archive_override_issues(pairs)
 }
+
+pub use kingdom_come::{
+    duplicate_mod_id_issues, pak_override_issues, pak_pairs, read_pak_paths, user_cfg_issues,
+};
 
 #[derive(Debug, Serialize)]
 pub struct SetupCheck<'a> {
@@ -206,6 +211,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     }
     if input.game.family == GameFamily::RedEngine {
         red_engine::check(input, &mut issues);
+    }
+    if input.game.family == GameFamily::KingdomCome {
+        kingdom_come::check_mod(input.staging_dir, &mut issues);
     }
     if input.game.id.as_str() == "stardewvalley" {
         stardew::check_mod(input, &mut issues);
@@ -398,6 +406,9 @@ fn missing_master_issue(plugin: &str, missing: &[&str], severity: Severity) -> I
 pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
     if input.game.id.as_str() == "witcher3" {
         return witcher::check_setup(input.game_root);
+    }
+    if input.game.family == GameFamily::KingdomCome {
+        return kingdom_come::xbox_issues(input.game_root);
     }
     if input.game.family != GameFamily::Bethesda {
         return Vec::new();

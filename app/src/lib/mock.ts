@@ -105,6 +105,22 @@ const state: AppState = {
       steamAppId: 1091500,
     },
     {
+      id: "kingdomcomedeliverance2",
+      name: "Kingdom Come: Deliverance II",
+      nexusDomain: "kingdomcomedeliverance2",
+      family: "kingdom_come",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [{ path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\KingdomComeDeliverance2", store: "steam" }],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: null,
+      stagingDir: null,
+      steamAppId: 1771300,
+    },
+    {
       id: "falloutnv",
       name: "Fallout: New Vegas",
       nexusDomain: "newvegas",
@@ -266,6 +282,36 @@ let cyberpunkArchives: PluginView[] = [
     missingMasters: [],
     locked: false,
     loadIndex: "3",
+  },
+];
+
+let kingdomMods: PluginView[] = [
+  {
+    key: "tourist_mod",
+    name: "tourist_mod",
+    group: "Tourist",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "1",
+  },
+  {
+    key: "loose",
+    name: "loose",
+    group: "Loose pak",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "2",
+    overrides: [{ name: "Tourist", count: 1 }],
   },
 ];
 
@@ -488,6 +534,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "list_plugins":
       if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);
+      if (state.activeGame === "kingdomcomedeliverance2") return structuredClone(kingdomMods);
       return state.activeGame === "skyrimse" ? structuredClone(plugins) : [];
     case "set_plugin_active":
       plugins.find((p) => p.name === args.name)!.active = args.active as boolean;
@@ -499,6 +546,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         cyberpunkArchives = order.map((n) => cyberpunkArchives.find((p) => (p.key ?? p.name) === n)!);
         cyberpunkArchives.forEach((p, i) => (p.loadIndex = String(i + 1)));
         return structuredClone(cyberpunkArchives);
+      }
+      if (state.activeGame === "kingdomcomedeliverance2") {
+        kingdomMods = order.map((n) => kingdomMods.find((p) => (p.key ?? p.name) === n)!);
+        kingdomMods.forEach((p, i) => (p.loadIndex = String(i + 1)));
+        return structuredClone(kingdomMods);
       }
       plugins = order.map((n) => plugins.find((p) => p.name === n)!);
       reindex();
