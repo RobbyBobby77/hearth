@@ -5,9 +5,9 @@ import path from "node:path";
 import { renderRust, readDomains } from "./generate.mjs";
 import { scanExtension } from "./scan.mjs";
 
-const [, , cache, gamesFile, limit] = process.argv;
-if (!cache || !gamesFile || (limit && !/^[1-9]\d*$/.test(limit))) {
-  throw new Error("Usage: node tools/vortex-import/community.mjs <community-cache> <cached-games.json> [entry-limit]");
+const [, , cache, gamesFile, limit, reuse] = process.argv;
+if (!cache || !gamesFile || (limit && !/^[1-9]\d*$/.test(limit)) || (reuse && reuse !== "--cached")) {
+  throw new Error("Usage: node tools/vortex-import/community.mjs <community-cache> <cached-games.json> [entry-limit] [--cached]");
 }
 const repoFile = (name) => new URL(`../../${name}`, import.meta.url);
 const read = (file) => existsSync(file) ? readFileSync(file, "utf8").replace(/^\uFEFF/, "") : "";
@@ -102,11 +102,13 @@ function packages(checkout) {
   });
 }
 
-const checkouts = [
-  ...["chemboy", "gdl"].map((dir) => path.join(cache, dir)),
-  ...directories(path.join(cache, "repos")).filter((dir) => existsSync(path.join(dir, ".source-ready"))),
-].filter((dir) => existsSync(path.join(dir, ".git")));
-const sources = checkouts.flatMap(packages);
+function scanSources() {
+  const checkouts = [
+    ...["chemboy", "gdl"].map((dir) => path.join(cache, dir)),
+    ...directories(path.join(cache, "repos")).filter((dir) => existsSync(path.join(dir, ".source-ready"))),
+  ].filter((dir) => existsSync(path.join(dir, ".git")));
+  return checkouts.flatMap(packages);
+}
 const defs = read(repoFile("crates/hearth-games/src/defs.rs")) + read(repoFile("crates/hearth-games/src/imported.rs"));
 const existing = new Set([...defs.matchAll(/\b(?:id|domain|nexus_domain): (?:GameId::new\()?"([^"]+)"/g)].map((match) => match[1]));
 const importedDomains = new Set();
@@ -130,7 +132,13 @@ function matchStrength(source, entry, domain, links) {
   return links.has(repo) || sameAuthor || official ? 1 : 0;
 }
 
-function result(entry) {
+const newest = new Map();
+for (const entry of entries) {
+  const former = newest.get(entry.game_id);
+  if (!former || Date.parse(entry.uploaded_at) > Date.parse(former.uploaded_at)) newest.set(entry.game_id, entry);
+}
+
+function result(entry, sources) {
   const domain = games.get(String(entry.game_id))?.domain_name;
   const old = legacyIds.get(entry.mod_id);
   const links = new Set([old?.github, ...[...(old?.description?.long ?? "")
@@ -149,6 +157,10 @@ function result(entry) {
   const prepared = { ...row, source: source.source, license: licenseAt(source.checkout, source.folder),
     registrations, confidence };
   if (!domain) return { ...prepared, status: "skipped", reasons: ["game absent from cached Nexus catalog"] };
+  if (newest.get(entry.game_id) !== entry) {
+    return { ...prepared, status: "skipped",
+      reasons: [`superseded by extension #${newest.get(entry.game_id).mod_id}`] };
+  }
   if (existing.has(domain)) return { ...prepared, status: "skipped", reasons: ["already supported"] };
   if (!simple) return { ...prepared, status: "skipped", reasons };
   const [definition] = registrations;
@@ -169,8 +181,23 @@ function result(entry) {
   return { ...prepared, status: "imported", reasons };
 }
 
-const rows = entries.slice(0, limit ? Number(limit) : entries.length).map(result);
+const analysis = path.join(cache, "community-report.json");
+let all;
+if (reuse) {
+  all = json(analysis);
+  if (entries.length !== all.length || entries.some((entry, index) => nexusPage(entry) !== all[index].nexusPage)) {
+    throw new Error("Cached analysis does not match the current manifest");
+  }
+} else {
+  const sources = scanSources();
+  all = entries.map((entry) => result(entry, sources));
+  writeFileSync(analysis, JSON.stringify(all, null, 2) + "\n");
+}
+const rows = all.slice(0, limit ? Number(limit) : all.length);
 const imported = rows.filter((row) => row.status === "imported");
+const verified = imported.map((row) => row.registrations[0].nexusDomain);
+const publicDomains = new Set(catalog.map((game) => game.domain_name));
+if (verified.some((domain) => !publicDomains.has(domain))) throw new Error("Imported domain is missing from the catalog");
 const snapshot = repoFile("docs/vortex-import-report.md");
 const bundled = read(snapshot).split("\n## Community extensions\n")[0].trimEnd();
 const escape = (value) => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/([\[\]\\])/g, "\\$1");
@@ -199,8 +226,7 @@ writeFileSync(snapshot, `${bundled}\n\n${report}`);
 writeFileSync(repoFile("crates/hearth-games/src/community_imported.rs"), renderRust(rows, null, true));
 const fixture = repoFile("tools/vortex-import/nexus-domains.json");
 const gamesFixture = json(fixture);
-gamesFixture.domains = [...new Set([...readDomains(), ...importedDomains])].sort();
+gamesFixture.domains = [...new Set([...readDomains(), ...verified])].sort();
 writeFileSync(fixture, JSON.stringify(gamesFixture, null, 2) + "\n");
-writeFileSync(path.join(cache, "community-report.json"), JSON.stringify(rows, null, 2) + "\n");
 console.log(`Reviewed ${rows.length}/${entries.length}, ${publicCount} public, ${imported.length} Basic`);
 console.log(imported.map((row) => row.registrations[0].name).join(", "));
