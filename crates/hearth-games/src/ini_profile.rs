@@ -824,8 +824,7 @@ pub fn decode_ini(bytes: &[u8]) -> String {
     let bytes = &bytes[encoding.bom().len()..];
     match encoding {
         IniEncoding::Utf16Le | IniEncoding::Utf16Be => {
-            let words = bytes.chunks_exact(2).map(|pair| {
-                let pair = [pair[0], pair[1]];
+            let words = bytes.as_chunks::<2>().0.iter().copied().map(|pair| {
                 match encoding {
                     IniEncoding::Utf16Le => u16::from_le_bytes(pair),
                     _ => u16::from_be_bytes(pair),
