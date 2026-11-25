@@ -121,6 +121,7 @@ def main():
     make_collection(out, arch)
     make_cyberpunk(out)
     make_oblivion_remastered(out)
+    make_kcd2(out)
     print(out)
 
 
@@ -156,6 +157,51 @@ def make_cyberpunk(out: Path):
     write_zip(cp / "Cyber Engine Tweaks.zip", {
         "bin/x64/plugins/cyber_engine_tweaks.asi": b"CET loader",
         "bin/x64/plugins/cyber_engine_tweaks/scripts/autoexec.lua": b"-- cet",
+    })
+
+
+def stored_pak(entries: dict) -> bytes:
+    """A stored zip. KCD2 paks are zips; the game overlays entry paths."""
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def make_kcd2(out: Path):
+    """A fake Kingdom Come: Deliverance II install and the common mod shapes."""
+    game = out / "game" / "KingdomComeDeliverance2"
+    exe = game / "Bin" / "Win64MasterMasterSteamPGO"
+    exe.mkdir(parents=True)
+    (exe / "KingdomCome.exe").write_bytes(b"MZ fake kcd2")
+    mods = game / "Mods"
+    mods.mkdir()
+    # Trailing newline so purge can prove it restored this file, not Hearth's rewrite.
+    (mods / "mod_order.txt").write_bytes(b"workshop_example\n")
+    kcd = out / "archives" / "kcd2"
+    kcd.mkdir(parents=True)
+    manifest = (
+        '<?xml version="1.0" encoding="us-ascii"?>\n'
+        "<kcd_mod><info><name>Tourist</name><modid>tourist_mod</modid>"
+        "<version>1.0</version></info></kcd_mod>\n"
+    ).encode("ascii")
+    # Same path, different bytes: the later mod really replaces the file.
+    # An identical copy is boilerplate and is not an override.
+    tourist_pak = stored_pak({"Scripts/Item.xml": b"<item/>"})
+    loose_pak = stored_pak({"Scripts/Item.xml": b"<item changed/>"})
+    write_zip(kcd / "Tourist-1-1-0-1700000001.zip", {
+        "Cool Mod/mod.manifest": manifest,
+        "Cool Mod/Data/tourist.pak": tourist_pak,
+        "Cool Mod/readme.txt": b"readme",
+    })
+    write_zip(kcd / "Loose Pak-2-1-0-1700000002.zip", {
+        "Data/loose.pak": loose_pak,
+        "notes.txt": b"notes",
+    })
+    write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {
+        "user.cfg": b"sys_maxfps = 60\n",
     })
 
 

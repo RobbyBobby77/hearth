@@ -10,9 +10,10 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Fallout 3** (including GOTY), **Fallout 4**, **Fallout 4 VR**,
 **Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
-(family `generic`), **The Sims 4** (family `sims4`), and
-**Cyberpunk 2077** (family `red_engine`), and **The Elder Scrolls IV:
-Oblivion Remastered** (family `oblivion_remastered`).
+(family `generic`), **The Sims 4** (family `sims4`),
+**Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
+Oblivion Remastered** (family `oblivion_remastered`), and **Kingdom Come:
+Deliverance II** (family `kingdom_come`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -170,8 +171,9 @@ Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activa
 
 `generated` files are applied after mod files, so they win their path, and
 they are not reported as mod conflicts. Hearth uses this for Cyberpunk's
-`archive/pc/mod/modlist.txt`. The source has to sit outside the game folder.
-Leaving the file out of the next plan removes it when Hearth still owns it.
+`archive/pc/mod/modlist.txt` and for Kingdom Come's `Mods/mod_order.txt`.
+The source has to sit outside the game folder. Leaving the file out of the
+next plan removes it when Hearth still owns it.
 
 ### hearth-plugins
 
@@ -556,6 +558,88 @@ order is not that manifest. Hearth reads an optional `archiveLoadOrder`
 array of archive file names when a manifest has one, and ignores the field
 when it is absent so a collection cannot wipe an order the user set.
 
+### Kingdom Come: Deliverance II (`kingdom_come`)
+
+Retail mods live in `Mods/<modid>/` under the install. Each mod has
+`mod.manifest` (`<modid>`, `<name>`, `<version>`) and usually `Data/*.pak`.
+A pak is a zip (the official notes say stored, 0 compression) whose entry
+paths mirror the game's data. Optional files are `mod.cfg`,
+`Localization/`, and `Engine/`. The retail loader ignores other loose files
+in the mod folder. With no `mod_order.txt`, Steam Workshop mods load first,
+then folders under `Mods/` in alphabetical order. When the file exists it is
+a whitelist: one id per line, `#` comments ignored, and anything not listed
+does not load. The last listed mod wins a shared path. Sources: Warhorse's
+modding notes as snapshotted in
+[muyuanjin/kcd2-mod-docs](https://github.com/muyuanjin/kcd2-mod-docs)
+(KM-A-56 and KM-A-3) and Vortex's KCD2 extension
+([ChemGuy1611/ChemBoy1-Vortex-Games `game-kingdomcomedeliverance2`](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/main/game-kingdomcomedeliverance2),
+extension 1.1.4).
+
+Store ids Hearth detects: Steam app `1771300`, GOG product `1248083010`,
+Epic catalog `278984b84235407d922da634b9d7d247`. The executable folder
+depends on the store (`Bin/Win64MasterMasterSteamPGO`, `EpicPGO`, or
+`GogPGO`, each with `KingdomCome.exe`). The Game Pass package
+`DeepSilver.77536C3FE941` starts through `gamelaunchhelper.exe` and reads
+mods from `Documents\kingdomcome_mods`. Hearth deploys into the install's
+`Mods` folder and warns when the only executable it finds is the Game Pass
+helper. Saves under `Saved Games\kingdomcome2` are out of scope.
+
+`mod_dir` stays `Mods` so the games list can show it, but every install plan
+uses `DeployTarget::GameRoot` with paths already prefixed by `Mods/`. A
+`ModDir` plan would nest a second `Mods` folder. `user.cfg` is the game-root
+file next to `system.cfg`, in the same plan.
+
+What the other tools do:
+
+- Vortex (ChemBoy1) installs a folder that contains `mod.manifest` as
+  `Mods/<modid>/`, and generates a basic manifest when it sees `data`,
+  `localization`, `engine`, or `mod.cfg` and no readable manifest. It
+  overwrites a manifest it cannot parse. Its cfg installer copies `*.cfg`
+  onto the game root; the last deploy wins and lines are not merged. Load
+  order writes `Mods/mod_order.txt` with `\n`, no trailing newline, `id` for
+  enabled and `#id` for disabled. New local and Workshop ids are appended,
+  so they load later and win. Workshop manifests are read from
+  `steamapps/workshop/content/1771300/<id>/mod.manifest`.
+- No MO2 plugin for this game showed up. The Kingdom Come: Deliverance
+  (the first game) plugin in `modorganizer-basic_games` uses a different
+  layout (`bin/Win64/KingdomCome.exe`, Steam `379430`) and is not a source
+  for this support. The Nexus Mods App has no KCD2 installer.
+- Community notes disagree with the official "letters and underscore only"
+  line and with Vortex's author notes that reject digits. A 2026
+  r/kingdomcome write-up says `mod_order.txt` lines are lowercase letters,
+  digits, and underscore, and that `<modid>` is used when both `<modid>` and
+  `<name>` exist. Some guides say to delete `mod_order.txt` so everything
+  loads alphabetically; keeping a manager-written whitelist hides Workshop
+  mods that are not in the file. Guides also disagree on launch options:
+  many Nexus pages ask for `-devmode +exec user.cfg`, while
+  [KCD2-CFG-ECT](https://github.com/smo0ths/KCD2-CFG-ECT) treats `+exec user.cfg`
+  as the switch that loads the file and `-devmode` as the console.
+
+Hearth follows the retail whitelist and Vortex's "append new ids" rule, and
+it lines that up with Hearth's own file priority (higher priority wins, and
+the last line wins). It writes `Mods/mod_order.txt` through deployment
+whenever a managed mod has an id. The file lists Workshop ids Hearth could
+scan, then local folders it did not deploy, then managed mods from low
+priority to high. A saved drag order keeps its sequence; new ids are
+appended. Ids already in an existing file stay, including ones Hearth did
+not scan, so the whitelist does not drop them. Disabled mods are left out.
+Hearth does not write `#id` lines. An empty list omits the file so a deploy
+removes one Hearth still owns, and purge restores the previous bytes.
+
+Digits stay in mod ids (`mod2` and `mod1` must not collapse). A loose
+`Data/*.pak` is wrapped into `Mods/<id>/` with a generated manifest, because
+Vortex and the mod pages do that. A manifest that is present but has no
+`<modid>` or `<name>` is not overwritten; the folder name is the fallback
+and health says the file is broken. Dlls and a `bin/` tree outside `Data`
+are a manual folder pick, not Vortex's copy-to-root guess. `user.cfg` is
+deployed to the game root and is not also copied into the mod. Two of them
+in one archive are a manual pick. Two enabled mods that each ship one are a
+health warning: the higher-priority file replaces the whole file. Health
+also names duplicate mod ids and paks that share an internal path (the mod
+later in `mod_order.txt` wins). It tells the player to add
+`-devmode +exec user.cfg` when a mod page asks, and it does not edit store
+launch options.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -664,7 +748,8 @@ that console session, so the app does not attach. Leave the suites manual.
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Oblivion Remastered mixed archives, plugin
-  lists and Steam and Xbox deployment; Cyberpunk placement, archive load
+  lists and Steam and Xbox deployment; Kingdom Come install, mod order and
+  purge; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that

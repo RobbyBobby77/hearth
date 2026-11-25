@@ -269,6 +269,12 @@ pub async fn check_setup(ctx: &Ctx) {
                 Err(error) => tracing::warn!(%error, "archive override check failed"),
             }
         }
+        if active.def.family == GameFamily::KingdomCome {
+            match crate::kingdom_come::setup_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "kingdom come check failed"),
+            }
+        }
         Ok(issues)
     })
     .await;

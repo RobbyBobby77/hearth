@@ -45,8 +45,8 @@
   let navElement = $state<HTMLElement>();
   let navFocus = $state<View | null>(null);
 
-  // Games whose load order Hearth manages (plugins for Bethesda, mods for BG3, archives for Cyberpunk).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine"];
+  // Games whose load order Hearth manages (plugins for Bethesda and Oblivion Remastered, mods for BG3, archives for Cyberpunk, mod ids for Kingdom Come).
+  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
     { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },

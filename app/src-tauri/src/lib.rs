@@ -13,6 +13,7 @@ mod error;
 mod games;
 mod health;
 mod install;
+mod kingdom_come;
 mod mod_updates;
 mod mods;
 mod nexus;
