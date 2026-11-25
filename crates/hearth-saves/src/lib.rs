@@ -11,7 +11,7 @@ mod read;
 use parse::{Parsed, Shot};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const READ_LIMIT: u64 = 16 * 1024 * 1024;
@@ -250,6 +250,9 @@ pub fn deletion_paths(saves_dir: &Path, save: &Path, kind: SaveKind, confirm: bo
         return Err(SaveError::NotConfirmed);
     }
     let save = confine(saves_dir, save)?;
+    if !save.is_file() || !extension_is(&save, kind.extension()) {
+        return Err(SaveError::Bad("Choose a save file.".into()));
+    }
     let mut paths = vec![save.clone()];
     if let Some(extra) = companion(&save, kind)
         && extra.is_file()
@@ -283,15 +286,22 @@ pub fn backup_save(saves_dir: &Path, save: &Path, dest_dir: &Path, kind: SaveKin
     {
         return Err(SaveError::Bad("backup name is not usable".into()));
     }
-    let save = confine(saves_dir, save)?;
+    let paths = deletion_paths(saves_dir, save, kind, true)?;
     std::fs::create_dir_all(dest_dir).map_err(|source| SaveError::io(dest_dir, source))?;
-    let mut written = vec![copy_named(&save, dest_dir, stamp)?];
-    if let Some(extra) = companion(&save, kind)
-        && extra.is_file()
-    {
-        written.push(copy_named(&confine(saves_dir, &extra)?, dest_dir, stamp)?);
+    for attempt in 0.. {
+        let prefix = if attempt == 0 { stamp.to_owned() } else { format!("{stamp}-{attempt}") };
+        let destinations: Vec<_> = paths.iter().map(|src| {
+            dest_dir.join(format!("{prefix}-{}", src.file_name().unwrap_or_default().to_string_lossy()))
+        }).collect();
+        if destinations.iter().any(|path| path.exists()) {
+            continue;
+        }
+        for (src, dest) in paths.iter().zip(&destinations) {
+            copy_backup(src, dest, dest_dir)?;
+        }
+        return Ok(destinations);
     }
-    Ok(written)
+    unreachable!()
 }
 
 fn summary_from(kind: SaveKind, file_name: &str, parsed: Parsed) -> SaveSummary {
@@ -466,30 +476,12 @@ fn confine(root: &Path, candidate: &Path) -> Result<PathBuf, SaveError> {
     }
 }
 
-fn copy_named(src: &Path, dest_dir: &Path, stamp: &str) -> Result<PathBuf, SaveError> {
-    let name = src.file_name().and_then(|n| n.to_str()).ok_or_else(|| SaveError::Bad("unnamed save".into()))?;
-    let dest = dest_dir.join(format!("{stamp}-{name}"));
-    let bytes = std::fs::read(src).map_err(|source| SaveError::io(src, source))?;
-    write_atomic(&dest, &bytes)?;
-    Ok(dest)
-}
-
-fn write_atomic(dest: &Path, bytes: &[u8]) -> Result<(), SaveError> {
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| SaveError::io(parent, source))?;
-    }
-    let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
-    tmp_name.push(".hearth-tmp");
-    let tmp = dest.with_file_name(tmp_name);
-    {
-        let mut file = File::create(&tmp).map_err(|source| SaveError::io(&tmp, source))?;
-        file.write_all(bytes).map_err(|source| SaveError::io(&tmp, source))?;
-        file.sync_all().map_err(|source| SaveError::io(&tmp, source))?;
-    }
-    if dest.exists() {
-        std::fs::remove_file(dest).map_err(|source| SaveError::io(dest, source))?;
-    }
-    std::fs::rename(&tmp, dest).map_err(|source| SaveError::io(dest, source))?;
+fn copy_backup(src: &Path, dest: &Path, dest_dir: &Path) -> Result<(), SaveError> {
+    let mut file = File::open(src).map_err(|source| SaveError::io(src, source))?;
+    let mut temp = tempfile::NamedTempFile::new_in(dest_dir).map_err(|source| SaveError::io(dest, source))?;
+    std::io::copy(&mut file, &mut temp).map_err(|source| SaveError::io(dest, source))?;
+    temp.as_file().sync_all().map_err(|source| SaveError::io(dest, source))?;
+    temp.persist_noclobber(dest).map_err(|error| SaveError::io(dest, error.error))?;
     Ok(())
 }
 
@@ -509,6 +501,7 @@ fn modified_unix(meta: &std::fs::Metadata) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
     use super::*;
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
@@ -832,6 +825,9 @@ mod tests {
         assert_eq!(again.character, summary.character);
         assert_eq!(again.plugins, summary.plugins);
         assert!(again.readable);
+        // A small declared expansion may never produce an arbitrarily large chunk.
+        wrapped[32..40].copy_from_slice(&16u64.to_le_bytes());
+        assert!(!inspect(SaveKind::Starfield, "Save.sfs", &wrapped).readable);
     }
 
     #[test]
@@ -900,6 +896,55 @@ mod tests {
         assert_eq!(recycled.len(), 2);
         assert!(!save.exists());
         assert!(!save.with_extension("skse").exists());
+    }
+
+    #[test]
+    fn recycling_rejects_directories_and_non_saves_inside_the_save_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("notes.txt");
+        let folder = dir.path().join("folder.ess");
+        std::fs::write(&notes, b"notes").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        for candidate in [&notes, &folder] {
+            let result = recycle_save(dir.path(), candidate, SaveKind::SkyrimSe, true, |_| panic!("invalid target reached the recycler"));
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
+    fn a_recycle_error_leaves_the_save_and_companion_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = dir.path().join("Quick.ess");
+        let extra = save.with_extension("skse");
+        std::fs::write(&save, b"save").unwrap();
+        std::fs::write(&extra, b"companion").unwrap();
+        let mut calls = 0;
+        let result = recycle_save(dir.path(), &save, SaveKind::SkyrimSe, true, |_| {
+            calls += 1;
+            Err(std::io::Error::other("Recycle Bin unavailable"))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+        assert!(save.is_file());
+        assert!(extra.is_file());
+    }
+
+    #[test]
+    fn a_second_backup_with_the_same_stamp_preserves_the_first_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = dir.path().join("Quick.ess");
+        let extra = save.with_extension("skse");
+        let dest = dir.path().join("backups");
+        std::fs::write(&save, b"first save").unwrap();
+        std::fs::write(&extra, b"first companion").unwrap();
+        let first = backup_save(dir.path(), &save, &dest, SaveKind::SkyrimSe, "test").unwrap();
+        std::fs::write(&save, b"second save").unwrap();
+        std::fs::write(&extra, b"second companion").unwrap();
+        let second = backup_save(dir.path(), &save, &dest, SaveKind::SkyrimSe, "test").unwrap();
+        assert_eq!(std::fs::read(&first[0]).unwrap(), b"first save");
+        assert_eq!(std::fs::read(&first[1]).unwrap(), b"first companion");
+        assert_eq!(std::fs::read(&second[0]).unwrap(), b"second save");
+        assert_eq!(std::fs::read(&second[1]).unwrap(), b"second companion");
     }
 
     #[test]

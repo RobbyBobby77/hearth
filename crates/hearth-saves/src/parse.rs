@@ -411,7 +411,10 @@ fn unwrap_bcps(bytes: &[u8]) -> Result<Vec<u8>, SaveError> {
         if comp_size == 0 || comp_size > MAX_INFLATE || comp_at.saturating_add(comp_size) > bytes.len() {
             return Err(SaveError::Compression);
         }
-        let chunk = inflate_zlib(&bytes[comp_at..comp_at + comp_size], MAX_INFLATE)?;
+        let chunk = inflate_zlib(
+            &bytes[comp_at..comp_at + comp_size],
+            chunk_size.min(target - plain.len()),
+        )?;
         plain.extend_from_slice(&chunk);
         let padded = comp_size.div_ceil(align).saturating_mul(align);
         comp_at = comp_at.saturating_add(padded);
