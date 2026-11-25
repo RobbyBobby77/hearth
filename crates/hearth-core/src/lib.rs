@@ -8,6 +8,7 @@
 
 pub mod elden;
 pub mod error;
+pub mod hogwarts;
 pub mod game;
 pub mod kcd;
 pub mod model;

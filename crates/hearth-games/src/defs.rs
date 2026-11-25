@@ -91,6 +91,7 @@ pub fn builtin_games() -> Vec<GameDef> {
         kingdom_come_2(),
         monster_hunter_wilds(),
         elden_ring(),
+        hogwarts_legacy(),
     ]
 }
 
@@ -536,6 +537,29 @@ fn elden_ring() -> GameDef {
     }
 }
 
+fn hogwarts_legacy() -> GameDef {
+    // Steam app 990080. The executable Vortex requires is HogwartsLegacy.exe
+    // at the install root. Epic's catalog item is the AppName below. Vortex
+    // does not ship a GOG product id or an Xbox package id.
+    // https://github.com/Nexus-Mods/game-hogwartslegacy/blob/e3410323/src/common.ts
+    GameDef {
+        id: GameId::new("hogwartslegacy"),
+        name: "Hogwarts Legacy".into(),
+        nexus_domain: "hogwartslegacy".into(),
+        family: GameFamily::HogwartsLegacy,
+        store_ids: StoreIds {
+            steam: vec![990_080],
+            epic: vec!["fa4240e57a3c46b39f169041b7811293".into()],
+            ..StoreIds::default()
+        },
+        executable: "HogwartsLegacy.exe".into(),
+        mod_dir: String::new(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn cyberpunk_2077() -> GameDef {
     // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
@@ -648,6 +672,24 @@ mod tests {
         assert!(game.mod_dir.is_empty());
         assert!(game.script_extender.is_none());
         assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"elden_ring\"");
+    }
+
+    #[test]
+    fn hogwarts_legacy_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("hogwartslegacy")).unwrap();
+        assert_eq!(game.name, "Hogwarts Legacy");
+        assert_eq!(game.nexus_domain, "hogwartslegacy");
+        assert_eq!(game.family, GameFamily::HogwartsLegacy);
+        assert_eq!(game.store_ids.steam, [990_080]);
+        assert!(game.store_ids.gog.is_empty());
+        assert_eq!(game.store_ids.epic, ["fa4240e57a3c46b39f169041b7811293"]);
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "HogwartsLegacy.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert!(game.local_app_data_dir.is_none());
+        assert!(game.my_games_dir.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"hogwarts_legacy\"");
     }
 
     #[test]

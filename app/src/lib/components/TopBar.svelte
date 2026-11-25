@@ -46,7 +46,7 @@
   let navFocus = $state<View | null>(null);
 
   // Games whose load order Hearth manages (plugins for Bethesda and Oblivion Remastered, mods for BG3, archives for Cyberpunk, mod ids for Kingdom Come).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come", "elden_ring"];
+  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come", "elden_ring", "hogwarts_legacy"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
     { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },

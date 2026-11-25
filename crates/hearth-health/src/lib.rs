@@ -2,6 +2,7 @@
 
 mod elden_ring;
 mod extenders;
+mod hogwarts;
 mod kingdom_come;
 mod oblivion_remastered;
 mod re_engine;
@@ -105,6 +106,7 @@ pub fn archive_override_issues(pairs: &[ArchiveOverride]) -> Vec<Issue> {
 }
 
 pub use elden_ring::mod_file_override_issues;
+pub use hogwarts::{file_override_pairs, pak_override_issues as hogwarts_pak_override_issues};
 pub use kingdom_come::{
     duplicate_mod_id_issues, pak_override_issues, pak_pairs, read_pak_paths, user_cfg_issues,
 };
@@ -224,6 +226,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     }
     if input.game.family == GameFamily::EldenRing {
         elden_ring::check_mod(input, &mut issues);
+    }
+    if input.game.family == GameFamily::HogwartsLegacy {
+        hogwarts::check_mod(input, &mut issues);
     }
     if input.game.id.as_str() == "stardewvalley" {
         stardew::check_mod(input, &mut issues);
@@ -428,6 +433,9 @@ pub fn check_setup(input: &SetupCheck<'_>) -> Vec<Issue> {
     }
     if input.game.family == GameFamily::EldenRing {
         return elden_ring::setup_issues(input.game_root);
+    }
+    if input.game.family == GameFamily::HogwartsLegacy {
+        return hogwarts::setup_issues(input.game_root);
     }
     if !input.game.family.uses_bethesda_plugins() {
         return Vec::new();

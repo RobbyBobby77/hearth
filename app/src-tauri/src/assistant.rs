@@ -875,6 +875,7 @@ fn family_note(family: GameFamily) -> &'static str {
         GameFamily::KingdomCome => "Kingdom Come mod order (mod_order.txt, last line wins)",
         GameFamily::ReEngine => "Monster Hunter Wilds files (natives, REFramework, pak mods), no plugin list",
         GameFamily::EldenRing => "Elden Ring mod order (config_eldenring.toml, first mod wins)",
+        GameFamily::HogwartsLegacy => "Hogwarts Legacy pak order (~mods prefixes, last mod wins) and UE4SS Mods.txt",
         GameFamily::Generic => "a mod folder, no plugin list",
     }
 }

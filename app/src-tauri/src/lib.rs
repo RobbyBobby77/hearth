@@ -13,6 +13,7 @@ mod dto;
 mod error;
 mod games;
 mod health;
+mod hogwarts;
 mod install;
 mod kingdom_come;
 mod mod_updates;

@@ -124,6 +124,7 @@ def main():
     make_kcd2(out)
     make_monster_hunter_wilds(out)
     make_elden_ring(out)
+    make_hogwarts_legacy(out)
     print(out)
 
 
@@ -304,6 +305,46 @@ def make_elden_ring(out: Path):
     write_zip(elden / "Hook-4-1-0-1700000004.zip", {
         "hook.dll": b"HOOK",
         "hook.ini": b"hook=1\n",
+    })
+
+
+def make_hogwarts_legacy(out: Path):
+    """A fake Hogwarts Legacy install. The official pak must survive mods and purge."""
+    game = out / "game" / "HogwartsLegacy"
+    game.mkdir(parents=True)
+    (game / "HogwartsLegacy.exe").write_bytes(b"MZ fake hogwarts")
+    paks = game / "Phoenix" / "Content" / "Paks"
+    paks.mkdir(parents=True)
+    (paks / "pakchunk0-Windows.pak").write_bytes(b"ORIGINAL PAK")
+    hog = out / "archives" / "hogwarts"
+    hog.mkdir(parents=True)
+    write_zip(hog / "Lanterns-1-1-0-1700000001.zip", {
+        "Lanterns/outfit_P.pak": b"LANTERN OUTFIT",
+        "Lanterns/lanterns_P.pak": b"LANTERN PAK",
+        "Lanterns/lanterns_P.ucas": b"LANTERN UCAS",
+        "Lanterns/lanterns_P.utoc": b"LANTERN UTOC",
+        "Lanterns/readme.txt": b"readme",
+    })
+    write_zip(hog / "Robes-2-1-0-1700000002.zip", {
+        "Robes/outfit_P.pak": b"ROBE OUTFIT",
+        "Robes/robes_P.pak": b"ROBE PAK",
+    })
+    write_zip(hog / "Spells-3-1-0-1700000003.zip", {
+        "Spells/Scripts/main.lua": b"print('spell')\n",
+        "Spells/enabled.txt": b"1\n",
+        "readme.txt": b"lua readme",
+    })
+    write_zip(hog / "RE-UE4SS-4-1-0-1700000004.zip", {
+        "dwmapi.dll": b"DWMAP",
+        "UE4SS.dll": b"UE4SS",
+        "Mods/mods.txt": b"Keybinds : 1\r\nCheatManagerEnablerMod : 1\r\n",
+        "Mods/Keybinds/Scripts/main.lua": b"print('keys')\n",
+    })
+    write_zip(hog / "Logic-5-1-0-1700000005.zip", {
+        "Apparition/ue4sslogicmod.info": b"logic",
+        "Apparition/spell.pak": b"LOGIC PAK",
+        "Apparition/spell.ucas": b"LOGIC UCAS",
+        "Apparition/spell.utoc": b"LOGIC UTOC",
     })
 
 

@@ -48,6 +48,10 @@ pub enum GameFamily {
     /// Elden Ring. Mod Engine 2 reads `Game/modengine2/config_eldenring.toml`.
     /// The first enabled mod wins. Seamless Co-op stays in the `Game` folder.
     EldenRing,
+    /// Hogwarts Legacy. Pak order is a Vortex-style prefix on
+    /// `Phoenix/Content/Paks/~mods/<id>` (the last folder wins). Lua mods are
+    /// listed in `Phoenix/Binaries/Win64/Mods/Mods.txt`.
+    HogwartsLegacy,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

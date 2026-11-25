@@ -888,3 +888,48 @@ fn generated_modlist_round_trip_owns_removes_and_preserves() {
     assert!(!dest.exists());
     assert_eq!(manifest.files().count(), 0);
 }
+
+#[test]
+fn hogwarts_prefixes_are_applied_after_conflicts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Hogwarts");
+    fs::create_dir_all(&root).unwrap();
+    let lanterns = temp.path().join("lanterns");
+    let robes = temp.path().join("robes");
+    write(&lanterns.join("Phoenix/Content/Paks/~mods/lanterns/outfit_P.pak"), "lantern");
+    write(&lanterns.join("Phoenix/Content/Paks/LogicMods/spell.pak"), "logic");
+    write(&robes.join("Phoenix/Content/Paks/~mods/robes/outfit_P.pak"), "robe");
+    let mut planned = plan(&DeployInput {
+        game_root: root,
+        mod_dir: PathBuf::new(),
+        mods: vec![
+            DeployMod {
+                id: 1,
+                name: "Lanterns".into(),
+                staging_dir: lanterns,
+                target: DeployTarget::GameRoot,
+            },
+            DeployMod {
+                id: 2,
+                name: "Robes".into(),
+                staging_dir: robes,
+                target: DeployTarget::GameRoot,
+            },
+        ],
+        generated: Vec::new(),
+    })
+    .unwrap();
+    assert!(planned.conflicts().is_empty(), "distinct folders are not conflicts");
+    let mut prefixes = std::collections::HashMap::new();
+    prefixes.insert("lanterns".into(), "AAA".into());
+    prefixes.insert("robes".into(), "AAB".into());
+    planned.prefix_pak_folders(&prefixes);
+    let paths: Vec<String> = planned
+        .winners()
+        .iter()
+        .map(|file| file.rel_path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/~mods/AAA-lanterns/outfit_P.pak"));
+    assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/~mods/AAB-robes/outfit_P.pak"));
+    assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/LogicMods/spell.pak"));
+}

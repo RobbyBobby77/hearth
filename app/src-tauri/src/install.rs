@@ -266,7 +266,7 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
     if plan.files.is_empty() {
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
     }
-    rewrite_elden_placeholder(active, &mut plan, &meta.name);
+    rewrite_placeholders(active, &mut plan, &meta.name);
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
@@ -313,6 +313,29 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
     Ok(crate::mods::view(&record, &row, stats, Default::default()))
 }
 
+fn rewrite_placeholders(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    rewrite_elden_placeholder(active, plan, name);
+    rewrite_hogwarts_placeholder(active, plan, name);
+}
+
+fn rewrite_hogwarts_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    if active.def.family != GameFamily::HogwartsLegacy {
+        return;
+    }
+    let id = hearth_core::hogwarts::sanitize_mod_id(name);
+    let id = if id.is_empty() { "mod".to_string() } else { id };
+    const PAK: &str = "Phoenix/Content/Paks/~mods/__hearth_mod__/";
+    const LUA: &str = "Phoenix/Binaries/Win64/Mods/__hearth_mod__/";
+    for file in &mut plan.files {
+        let dst = file.dst.replace('\\', "/");
+        if let Some(rest) = dst.strip_prefix(PAK) {
+            file.dst = format!("Phoenix/Content/Paks/~mods/{id}/{rest}");
+        } else if let Some(rest) = dst.strip_prefix(LUA) {
+            file.dst = format!("Phoenix/Binaries/Win64/Mods/{id}/{rest}");
+        }
+    }
+}
+
 fn rewrite_elden_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
     if active.def.family != GameFamily::EldenRing {
         return;
@@ -331,7 +354,7 @@ fn rewrite_elden_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: 
 async fn replace(
     ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
 ) -> CmdResult<ModView> {
-    rewrite_elden_placeholder(active, &mut plan, &meta.name);
+    rewrite_placeholders(active, &mut plan, &meta.name);
     let _guard = ctx.deploy_lock.lock().await;
     let current = ctx.active()?;
     let expected = &replacement.original;

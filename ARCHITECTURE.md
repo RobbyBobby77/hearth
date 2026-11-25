@@ -14,7 +14,8 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
 Oblivion Remastered** (family `oblivion_remastered`), **Kingdom Come:
 Deliverance II** (family `kingdom_come`), **Monster Hunter Wilds**
-(family `re_engine`), and **Elden Ring** (family `elden_ring`).
+(family `re_engine`), **Elden Ring** (family `elden_ring`), and **Hogwarts Legacy**
+(family `hogwarts_legacy`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -832,6 +833,62 @@ Mod Organizer 2's `basic_games` plugin does not list Elden Ring. The Nexus
 Mods App repository was archived on 20 February 2026 and has no Elden Ring
 support.
 
+### Hogwarts Legacy (`hogwarts_legacy`)
+
+The retail executable Vortex requires is `HogwartsLegacy.exe` at the install
+root (Steam app 990080, Epic catalog item
+`fa4240e57a3c46b39f169041b7811293`). Hearth does not invent a GOG product id
+or an Xbox package id. The engine is Unreal 4.27.2. Prior art is the official
+Vortex extension
+[Nexus-Mods/game-hogwartslegacy](https://github.com/Nexus-Mods/game-hogwartslegacy):
+`src/common.ts` (`e3410323`), `src/index.ts` (`edc7f033`),
+`src/modtypes/hogwarts-PAK-modtype.ts` (`04534a37`), and
+`src/installers/hogwarts-installer-bp-lua.ts` (`4b8bfabbf`). The extension's
+Nexus page is site/mods/520. The developer article is Nexus
+[articles/132](https://www.nexusmods.com/hogwartslegacy/articles/132).
+Mod Organizer 2's `basic_games` does not ship a Hogwarts plugin. The Nexus
+Mods App repository was archived on 20 February 2026; Hearth does not claim
+Hogwarts support there.
+
+Asset archives deploy under `Phoenix/Content/Paks/~mods/<id>/`. Unreal does
+not read a Hearth order file. Vortex makes the later mod win by prefixing the
+folder (`AAA-`, `AAB-`, …, index 25 is `ABA`). Hearth keeps the stable folder
+in the install plan, decides file conflicts there, then rewrites that one
+path segment at deploy. A dragged order is stored at
+`hogwarts_legacy.mod_order.<profile>`, low priority first, and mods that are
+not listed yet are appended so a new install wins. LogicMods files are not
+prefixed and are not pak-load-order rows.
+
+A `.lua` file, a logic marker (`ue4sslogicmod.info`, `.ue4sslogicmod`,
+`.logicmod`), or a `LogicMods` path sends every pak in that archive to
+`Phoenix/Content/Paks/LogicMods/<basename>`. That matches Vortex's blueprint
+installer. Lua whose path contains `scripts` goes to
+`Phoenix/Binaries/Win64/Mods/<folder>/`. An archive that already contains a
+`ue4ss/` segment keeps `Phoenix/Binaries/Win64/ue4ss/<rest>`. Hearth does not
+relocate the 2023 `Win64/Mods` layout into `ue4ss/`, or the reverse. The live
+injector `dwmapi.dll` always lands in `Phoenix/Binaries/Win64`. RE-UE4SS is
+Nexus [mods/942](https://www.nexusmods.com/hogwartslegacy/mods/942) (Narknon).
+Hearth does not download it. Asset paks in `~mods` do not warn about a
+missing injector. LogicMods and lua mods do.
+
+`Mods.txt` is written at `Phoenix/Binaries/Win64/Mods/Mods.txt` only while an
+enabled mod contributes a lua folder, and also beside `ue4ss/Mods` when a lua
+mod landed there. Built-in lines such as `CheatManagerEnablerMod` stay.
+`Shared` is not added as a user mod. `Keybinds` stays last. The header says
+the file does not decide which pak wins. A non-framework `mods.txt` is not
+deployed over that file. When the lua mods are gone, Hearth stops generating
+the file so the framework's own copy can return. `enabled.txt` is skipped.
+
+A `.bk2` under a `Movies` folder deploys to `Phoenix/Content/Movies/<rest>`.
+A loose `.bk2` is a manual install: Vortex searches the game's movie tree,
+and analyze() has no game root. `HogwartsLegacy.exe`,
+`EOSSDK-Win64-Shipping.dll`, `steam_api64.dll`, unknown executables, and
+unknown root DLLs are manual installs.
+
+Health names the later mod (`Robes overrides 1 file from Lanterns`) and tells
+the player to drag the loser below the winner. It compares relative paths
+inside each `~mods` folder and does not open the paks.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -943,7 +1000,8 @@ that console session, so the app does not attach. Leave the suites manual.
   lists and Steam and Xbox deployment; Kingdom Come install, mod order and
   purge; Monster Hunter Wilds natives, scripts, pak deployment and
   REFramework checks; Elden Ring Mod Engine 2 load order, Seamless Co-op,
-  and the online-ban warning; Cyberpunk placement, archive load
+  and the online-ban warning; Hogwarts Legacy `~mods` prefixes, LogicMods,
+  UE4SS `Mods.txt`, and pak conflicts; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
   fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that

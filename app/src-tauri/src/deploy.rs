@@ -208,6 +208,11 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             {
                 location.input.generated.push(file);
             }
+            if family == GameFamily::HogwartsLegacy && !location.external {
+                for file in crate::hogwarts::generated_files(&ctx2, &active_game, &modlist_dir)? {
+                    location.input.generated.push(file);
+                }
+            }
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
                 && !hearth_deploy::has_state(&location.backups)
@@ -217,7 +222,11 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
             if location.external {
                 std::fs::create_dir_all(&location.input.game_root)?;
             }
-            let plan = plan(&location.input, family)?;
+            let mut plan = plan(&location.input, family)?;
+            if family == GameFamily::HogwartsLegacy && !location.external {
+                let prefixes = crate::hogwarts::pak_prefixes(&ctx2, &active_game)?;
+                plan.prefix_pak_folders(&prefixes);
+            }
             let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;
             if let Some(dir) = location.manifest.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -286,7 +295,7 @@ pub(crate) async fn run_locked(ctx: &Ctx, active: &ActiveGame, replacement: Opti
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing) {
+    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
     if replacement.is_none() {
@@ -327,7 +336,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     })
     .await?;
     lock(&ctx.conflicts).clear();
-    if matches!(family, GameFamily::OblivionRemastered | GameFamily::EldenRing) {
+    if matches!(family, GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
     if preserved > 0 {

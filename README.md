@@ -12,11 +12,12 @@
 - **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.
 - **Deploy with hardlinks.** Deploy quickly without duplicating mod files on the same drive. Hearth tracks what it puts in the game folder, backs up originals, and restores them when you purge.
 - **Catch problems before playing.** Health checks identify missing masters, script extenders, frameworks, and corrupted downloads, with a fix when Hearth can offer one.
-- **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, arrange Baldur’s Gate 3 PAKs in its Public profile, order Kingdom Come: Deliverance II mods (the last one wins), and order Elden Ring mods (the first one wins).
+- **Manage your load order.** Sort Bethesda plugins with LOOT, see Starfield’s small and medium masters, arrange Baldur’s Gate 3 PAKs in its Public profile, order Kingdom Come: Deliverance II mods (the last one wins), order Elden Ring mods (the first one wins), and order Hogwarts Legacy paks (the last pak wins).
 - **Mod Cyberpunk 2077.** Hearth places common archive, CET, redscript, RED4ext, ArchiveXL, TweakXL, and ASI files where the game expects them.
 - **Mod Kingdom Come: Deliverance II.** Hearth installs `Mods/<id>` folders, writes `mod_order.txt`, and warns when two mods change the same file inside a `.pak`.
 - **Mod Monster Hunter Wilds.** Hearth installs REFramework, loose `natives/` files, scripts, and `.pak` mods where the game loads them.
 - **Mod Elden Ring.** Hearth installs Mod Engine 2 mods under `Game/modengine2/mod`, writes `config_eldenring.toml` (the first mod wins), keeps Seamless Co-op in the Game folder, and warns that official online play with modified files can ban the account.
+- **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
 - **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
 
 ## Supported games
@@ -32,6 +33,7 @@
 | Stardew Valley | The Sims 4 |
 | The Witcher 3: Wild Hunt | Kingdom Come: Deliverance II |
 | Monster Hunter Wilds | Elden Ring |
+| Hogwarts Legacy | |
 
 ## Screenshots
 
