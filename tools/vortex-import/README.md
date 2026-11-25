@@ -58,6 +58,16 @@ GitHub manifest links, public GitHub repository searches, and extension-owned
 checkouts in the cache's `repos/` directory and create a `.source-ready` file
 at the checkout root. Keep the Nexus games list in a separate local file.
 The scanner emits Rust facts, a Markdown report and a JSON analysis in the
-cache. Pass an optional entry limit followed by `--cached` to publish a
-checkpoint from that analysis without rescanning. The helper uses public
-metadata and source only.
+cache. It checks licenses directly from the source and reports missing or
+unrecognized licenses as “needs independent sourcing.” Only high-confidence
+static definitions with an allowlisted GPL-compatible license are eligible.
+Pass `--refresh-catalog` to the cache helper before each pass to refresh
+the [public extension catalog](https://api.nexusmods.com/v3/vortex/extensions).
+If over 25 additions qualify, supply an optional third
+argument pointing to a JSON object mapping Nexus mod IDs to their public total
+download counts. Remaining candidates are listed as deferred.
+
+The same report data generates the community credits in
+`app/src/lib/credits.generated.json` and `docs/credits.html`. Dependency
+licenses for the selected packages come from Cargo metadata and installed
+npm package manifests. Run `npm ci --prefix app` before regenerating.
