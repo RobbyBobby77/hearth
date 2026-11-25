@@ -6,7 +6,7 @@ use hearth_core::install_rules::{InstallLocation, InstallRule, InstallRules, Mod
 
 pub(crate) fn games() -> Vec<GameDef> {
     vec![
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-breakingwheel
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-breakingwheel
         GameDef {
             id: GameId::new("breakingwheel"),
             name: "Breaking Wheel".into(),
@@ -27,7 +27,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-elex
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-elex
         GameDef {
             id: GameId::new("elex"),
             name: "Elex".into(),
@@ -62,7 +62,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-enderal
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-enderal
         GameDef {
             id: GameId::new("enderal"),
             name: "Enderal".into(),
@@ -83,7 +83,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-grimdawn
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-grimdawn
         GameDef {
             id: GameId::new("grimdawn"),
             name: "Grim Dawn".into(),
@@ -104,7 +104,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-kerbalspaceprogram
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-kerbalspaceprogram
         GameDef {
             id: GameId::new("kerbalspaceprogram"),
             name: "Kerbal Space Program".into(),
@@ -125,7 +125,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-stateofdecay
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-stateofdecay
         GameDef {
             id: GameId::new("stateofdecay"),
             name: "State of Decay".into(),
@@ -146,7 +146,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-teamfortress2
+        // AtomicTEM: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-teamfortress2
         GameDef {
             id: GameId::new("teamfortress2"),
             name: "Team Fortress 2".into(),
@@ -181,7 +181,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-witcher
+        // Evanito: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-witcher
         GameDef {
             id: GameId::new("witcher"),
             name: "The Witcher".into(),
@@ -221,7 +221,7 @@ pub(crate) fn games() -> Vec<GameDef> {
             local_app_data_dir: None,
             my_games_dir: None,
         },
-        // Nexus Mods Vortex contributors: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-witcher2
+        // Black Tree Gaming Ltd.: https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-witcher2
         GameDef {
             id: GameId::new("witcher2"),
             name: "The Witcher 2".into(),

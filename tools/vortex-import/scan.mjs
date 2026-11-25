@@ -269,9 +269,15 @@ const features = new Map([
 export function scanExtension(dir, extension, { community = false } = {}) {
   const root = path.join(dir, extension);
   let author;
-  try {
-    author = JSON.parse(readFileSync(path.join(root, "info.json"), "utf8")).author;
-  } catch { /* Optional attribution metadata. */ }
+  for (const metadata of ["info.json", "package.json"]) {
+    try {
+      const entry = JSON.parse(readFileSync(path.join(root, metadata), "utf8")).author;
+      const name = typeof entry === "string" ? entry : entry?.name;
+      author = name?.split(/[<(\r\n]/, 1)[0].trim();
+      if (author?.includes("@")) author = undefined;
+      if (author) break;
+    } catch { /* Optional attribution metadata. */ }
+  }
   const sources = sourceFiles(path.join(root, "src"));
   if (community) sources.push(...sourceFiles(root, !existsSync(path.join(root, "src"))));
   const indexes = indexSources(sources);
@@ -409,7 +415,7 @@ export function scanExtension(dir, extension, { community = false } = {}) {
     "dynamic or external mod path", "extension dependency",
   ].includes(reason));
   return {
-    extension, author: typeof author === "string" ? author.replace(/[\r\n]/g, " ") : undefined,
+    extension, author,
     confidence: simple ? "high" : low ? "low" : "medium", simple,
     reasons: simple ? [registrations[0].installRules.length ? "static install rules"
       : "fixed mod path and Windows executable with standard deployment", ...notes] : [...reasons].sort(),
