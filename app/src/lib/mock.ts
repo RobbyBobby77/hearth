@@ -4,6 +4,7 @@
 
 import type {
   AppState,
+  AssistantProvider,
   AuthoredCollectionView,
   CategoryView,
   CollectionProgress,
@@ -53,6 +54,7 @@ const state: AppState = {
   version: "0.1.0-dev",
   activeGame: "skyrimse",
   nxmRegistered: true,
+  nexusOauth: false,
   nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
   games: [
     {
@@ -105,6 +107,22 @@ const state: AppState = {
       scriptExtenderName: null,
       stagingDir: null,
       steamAppId: 1091500,
+    },
+    {
+      id: "kingdomcomedeliverance2",
+      name: "Kingdom Come: Deliverance II",
+      nexusDomain: "kingdomcomedeliverance2",
+      family: "kingdom_come",
+      managed: false,
+      path: null,
+      store: null,
+      detected: [{ path: "C:\\Program Files (x86)\\Steam\\steamapps\\common\\KingdomComeDeliverance2", store: "steam" }],
+      profiles: [],
+      activeProfile: null,
+      hasScriptExtender: false,
+      scriptExtenderName: null,
+      stagingDir: null,
+      steamAppId: 1771300,
     },
     {
       id: "oblivionremastered",
@@ -302,6 +320,36 @@ let cyberpunkArchives: PluginView[] = [
   },
 ];
 
+let kingdomMods: PluginView[] = [
+  {
+    key: "tourist_mod",
+    name: "tourist_mod",
+    group: "Tourist",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "1",
+  },
+  {
+    key: "loose",
+    name: "loose",
+    group: "Loose pak",
+    active: true,
+    isMaster: false,
+    isLight: false,
+    isMedium: false,
+    masters: [],
+    missingMasters: [],
+    locked: false,
+    loadIndex: "2",
+    overrides: [{ name: "Tourist", count: 1 }],
+  },
+];
+
 const plugins: PluginView[] = pluginNames.map(([name, isMaster, isLight, locked], i) => ({
   name,
   active: i !== 7,
@@ -476,6 +524,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "nexus_logout":
       state.nexus = null;
       return structuredClone(state);
+    case "nexus_oauth_login":
+      state.nexus = { name: "Tester", userId: 7, isPremium: false, avatar: null, profileUrl: null };
+      return structuredClone(state);
+    case "nexus_oauth_cancel":
+      return null;
     case "switch_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       g.activeProfile = args.profile as number;
@@ -651,8 +704,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "list_plugins":
       if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);
+      if (state.activeGame === "kingdomcomedeliverance2") return structuredClone(kingdomMods);
       return ["skyrimse", "oblivionremastered"].includes(state.activeGame ?? "") ? structuredClone(activeBethesdaPlugins()) : [];
     case "set_plugin_active": {
+      if (state.activeGame === "kingdomcomedeliverance2") {
+        throw new Error("Enable or disable the mod. Kingdom Come mods don't switch on one by one.");
+      }
       const entries = activeBethesdaPlugins();
       const plugin = entries.find((p) => p.name === args.name);
       if (plugin && !plugin.locked) plugin.active = args.active as boolean;
@@ -665,6 +722,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         cyberpunkArchives = order.map((n) => cyberpunkArchives.find((p) => (p.key ?? p.name) === n)!);
         cyberpunkArchives.forEach((p, i) => (p.loadIndex = String(i + 1)));
         return structuredClone(cyberpunkArchives);
+      }
+      if (state.activeGame === "kingdomcomedeliverance2") {
+        kingdomMods = order.map((n) => kingdomMods.find((p) => (p.key ?? p.name) === n)!);
+        kingdomMods.forEach((p, i) => (p.loadIndex = String(i + 1)));
+        return structuredClone(kingdomMods);
       }
       const entries = activeBethesdaPlugins();
       const reordered = order.map((n) => entries.find((p) => p.name === n)!);
@@ -827,23 +889,30 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "assistant_status":
       return assistantStatus();
+    case "assistant_set_provider": {
+      const provider = args.provider as AssistantProvider;
+      if (provider !== assistantProvider || (args.customBase && args.customBase !== assistantBase)) {
+        assistantTranscript = [];
+        assistantPending = false;
+      }
+      assistantProvider = provider;
+      if (typeof args.customBase === "string") assistantBase = args.customBase;
+      return assistantStatus();
+    }
     case "assistant_save_key": {
       const typed = String(args.typed ?? "").trim();
-      if (!typed.startsWith("sk-ant-") || typed.length < 20 || /\s/.test(typed) || typed.includes("://")) {
-        throw new Error("That doesn't look like an Anthropic API key.");
-      }
-      assistantKey = true;
+      if (!typed || /\s/.test(typed) || typed.includes("://")) throw new Error("Enter an API key.");
+      assistantKeys.add(assistantProvider);
       return assistantStatus();
     }
     case "assistant_remove_key":
-      assistantKey = false;
+      assistantKeys.delete(assistantProvider);
       return assistantStatus();
-    case "assistant_set_model": {
-      const id = String(args.model ?? "");
-      if (!assistantModels.some((model) => model.id === id)) throw new Error("That model isn't available.");
-      assistantModel = id;
+    case "assistant_set_model":
+      assistantModelIds[assistantProvider] = String(args.model ?? "");
       return assistantStatus();
-    }
+    case "assistant_models":
+      return assistantProvider === "anthropic" ? assistantModels : [{ id: "example-chat-model", blurb: "" }];
     case "assistant_load":
       return { transcript: assistantTranscript, pending: assistantPending };
     case "assistant_new_chat":
@@ -899,11 +968,19 @@ const assistantModels = [
   { id: "claude-sonnet-5-5", blurb: "faster, cheaper" },
   { id: "claude-haiku-5-5", blurb: "fastest, cheapest" },
 ];
-let assistantKey = false;
-let assistantModel = "claude-opus-5-5";
+const assistantKeys = new Set<AssistantProvider>();
+const assistantModelIds: Partial<Record<AssistantProvider, string>> = { anthropic: "claude-opus-5-5" };
+let assistantProvider: AssistantProvider = "anthropic";
+let assistantBase = "";
 let assistantPending = false;
 let assistantTranscript: { kind: string; text: string; name?: string; toolUseId?: string; button?: string; decision?: string }[] = [];
 
 function assistantStatus() {
-  return { hasKey: assistantKey, model: assistantModel, models: assistantModels };
+  return {
+    provider: assistantProvider,
+    customBase: assistantBase,
+    hasKey: assistantKeys.has(assistantProvider),
+    model: assistantModelIds[assistantProvider] ?? "",
+    models: assistantProvider === "anthropic" ? assistantModels : [],
+  };
 }

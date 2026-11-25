@@ -751,3 +751,232 @@ fn apply_plan_rolls_back_and_preserves_populated_destination() {
     assert!(stage.join("existing.txt").exists());
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
 }
+
+fn kcd() -> GameDef {
+    hearth_games::find_game(&GameId::new("kingdomcomedeliverance2")).unwrap()
+}
+
+fn kcd_manifest(id: &str, name: &str) -> String {
+    format!(
+        "<kcd_mod><info><name>{name}</name><modid>{id}</modid><version>1.0</version></info></kcd_mod>"
+    )
+}
+
+fn kcd_plan(root: &Path) -> InstallPlan {
+    let Analysis::Simple { plan } = analyze(root, &kcd()).unwrap() else {
+        panic!("expected a Kingdom Come plan");
+    };
+    plan
+}
+
+fn kcd_manual(root: &Path) -> bool {
+    matches!(analyze(root, &kcd()).unwrap(), Analysis::NeedsManual { .. })
+}
+
+#[test]
+fn kingdom_come_installs_a_manifest_mod_by_its_modid() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Wrapper/Cool Mod/Data/tourist.pak", "Wrapper/readme.txt"]);
+    fs::write(
+        temp.path().join("Wrapper/Cool Mod/mod.manifest"),
+        kcd_manifest("tourist_mod", "Tourist"),
+    )
+    .unwrap();
+    let plan = kcd_plan(temp.path());
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Mods/tourist_mod/Data/tourist.pak",
+            "Mods/tourist_mod/mod.manifest",
+        ]
+    );
+}
+
+#[test]
+fn kingdom_come_does_not_nest_an_archive_that_already_has_mods() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Mods/tourist_mod/Data/tourist.pak"]);
+    fs::write(
+        temp.path().join("Mods/tourist_mod/mod.manifest"),
+        kcd_manifest("tourist_mod", "Tourist"),
+    )
+    .unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        [
+            "Mods/tourist_mod/Data/tourist.pak",
+            "Mods/tourist_mod/mod.manifest",
+        ]
+    );
+}
+
+#[test]
+fn kingdom_come_installs_two_mods_from_one_archive() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Alpha/Data/a.pak", "Beta/Data/b.pak"]);
+    fs::write(temp.path().join("Alpha/mod.manifest"), kcd_manifest("alpha_mod", "Alpha")).unwrap();
+    fs::write(temp.path().join("Beta/mod.manifest"), kcd_manifest("beta_mod", "Beta")).unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        [
+            "Mods/alpha_mod/Data/a.pak",
+            "Mods/alpha_mod/mod.manifest",
+            "Mods/beta_mod/Data/b.pak",
+            "Mods/beta_mod/mod.manifest",
+        ]
+    );
+}
+
+#[test]
+fn kingdom_come_wraps_a_loose_data_folder_and_keeps_a_broken_manifest() {
+    let loose = tempfile::tempdir().unwrap();
+    write(loose.path(), &["Data/loose.pak"]);
+    let plan = kcd_plan(loose.path());
+    assert_eq!(
+        destinations(&plan),
+        ["Mods/loose/Data/loose.pak", "Mods/loose/mod.manifest"]
+    );
+    let body = fs::read_to_string(loose.path().join("mod.manifest")).unwrap();
+    assert!(body.contains("<modid>loose</modid>"));
+    let staging = tempfile::tempdir().unwrap();
+    apply_plan(&plan, staging.path(), noop_sink()).unwrap();
+    assert_eq!(
+        fs::read_to_string(staging.path().join("Mods/loose/Data/loose.pak")).unwrap(),
+        "Data/loose.pak"
+    );
+
+    let broken = tempfile::tempdir().unwrap();
+    write(broken.path(), &["Cool Mod/Data/a.pak"]);
+    fs::write(broken.path().join("Cool Mod/mod.manifest"), "not a manifest").unwrap();
+    let plan = kcd_plan(broken.path());
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Mods/cool_mod/Data/a.pak",
+            "Mods/cool_mod/mod.manifest",
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(broken.path().join("Cool Mod/mod.manifest")).unwrap(),
+        "not a manifest"
+    );
+}
+
+#[test]
+fn kingdom_come_treats_mod_cfg_as_a_mod_and_lifts_user_cfg() {
+    let cfg = tempfile::tempdir().unwrap();
+    write(cfg.path(), &["Pack/mod.cfg", "Pack/Data/x.pak"]);
+    let plan = kcd_plan(cfg.path());
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Mods/pack/Data/x.pak",
+            "Mods/pack/mod.cfg",
+            "Mods/pack/mod.manifest",
+        ]
+    );
+
+    let mixed = tempfile::tempdir().unwrap();
+    write(mixed.path(), &["Tour/Data/a.pak", "Tour/user.cfg", "cover.png"]);
+    fs::write(mixed.path().join("Tour/mod.manifest"), kcd_manifest("tour", "Tour")).unwrap();
+    fs::write(mixed.path().join("Tour/user.cfg"), "sys_maxfps = 60\n").unwrap();
+    let plan = kcd_plan(mixed.path());
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(
+        destinations(&plan),
+        [
+            "Mods/tour/Data/a.pak",
+            "Mods/tour/mod.manifest",
+            "user.cfg",
+        ]
+    );
+    assert!(!plan.files.iter().any(|file| file.dst.contains("Mods/tour/user.cfg")));
+
+    let only = tempfile::tempdir().unwrap();
+    write(only.path(), &["user.cfg"]);
+    assert_eq!(destinations(&kcd_plan(only.path())), ["user.cfg"]);
+}
+
+#[test]
+fn kingdom_come_asks_for_a_folder_when_the_archive_is_ambiguous() {
+    let dll = tempfile::tempdir().unwrap();
+    write(dll.path(), &["MyMod/mod.manifest", "MyMod/Data/a.pak", "bin/native.dll"]);
+    fs::write(dll.path().join("MyMod/mod.manifest"), kcd_manifest("my_mod", "My")).unwrap();
+    assert!(kcd_manual(dll.path()));
+
+    let twins = tempfile::tempdir().unwrap();
+    write(twins.path(), &["Foo Bar/Data/a.pak", "foo_bar/Data/b.pak"]);
+    assert!(kcd_manual(twins.path()));
+
+    let cfgs = tempfile::tempdir().unwrap();
+    write(cfgs.path(), &["user.cfg", "Extra/user.cfg"]);
+    assert!(kcd_manual(cfgs.path()));
+
+    let bare = tempfile::tempdir().unwrap();
+    write(bare.path(), &["orphan.pak"]);
+    assert!(kcd_manual(bare.path()));
+}
+
+fn utf16_le(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn kingdom_come_reads_a_utf16_manifest_modid() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Wrapper/Data/a.pak"]);
+    fs::write(temp.path().join("Wrapper/mod.manifest"), utf16_le(&kcd_manifest("real_mod", "Real Mod"))).unwrap();
+    assert_eq!(
+        destinations(&kcd_plan(temp.path())),
+        ["Mods/real_mod/Data/a.pak", "Mods/real_mod/mod.manifest"]
+    );
+    let decoded = hearth_core::kcd::read_manifest(&temp.path().join("Wrapper/mod.manifest"));
+    assert_eq!(decoded.as_ref().map(|info| info.id.as_str()), Some("real_mod"));
+}
+
+#[test]
+fn kingdom_come_rewrites_modids_the_game_rejects() {
+    for (raw, id) in [("../My Mod", "my_mod"), ("Town Square", "town_square"), ("město", "m_sto")] {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), &["Wrapper/Data/a.pak"]);
+        fs::write(temp.path().join("Wrapper/mod.manifest"), kcd_manifest(raw, "Display")).unwrap();
+        let plan = kcd_plan(temp.path());
+        let staging = tempfile::tempdir().unwrap();
+        apply_plan(&plan, staging.path(), noop_sink()).unwrap();
+        let manifest = staging.path().join(format!("Mods/{id}/mod.manifest"));
+        let body = fs::read_to_string(&manifest).unwrap_or_else(|_| format!("missing {manifest:?}"));
+        assert!(body.contains(&format!("<modid>{id}</modid>")), "{raw} staged as {body}");
+        assert!(!body.contains(raw), "{raw} was left for the loader to ignore");
+        let top: Vec<_> = fs::read_dir(staging.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(top, ["Mods"], "{raw} wrote outside Mods: {top:?}");
+    }
+
+    let named = tempfile::tempdir().unwrap();
+    write(named.path(), &["Wrapper/Data/a.pak"]);
+    fs::write(named.path().join("Wrapper/mod.manifest"), "<info><name>Town Square</name></info>").unwrap();
+    let plan = kcd_plan(named.path());
+    let staging = tempfile::tempdir().unwrap();
+    apply_plan(&plan, staging.path(), noop_sink()).unwrap();
+    let body = fs::read_to_string(staging.path().join("Mods/town_square/mod.manifest")).unwrap();
+    assert!(body.contains("<modid>town_square</modid>"), "{body}");
+}
+
+#[test]
+fn kingdom_come_still_opens_a_fomod() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["fomod/ModuleConfig.xml", "Data/a.pak"]);
+    fs::write(
+        temp.path().join("fomod/ModuleConfig.xml"),
+        include_bytes!("fixtures/ModuleConfig.xml"),
+    )
+    .unwrap();
+    assert!(matches!(analyze(temp.path(), &kcd()).unwrap(), Analysis::Fomod { .. }));
+}

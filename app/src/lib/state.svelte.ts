@@ -75,6 +75,12 @@ class App {
   browserTarget = $state<string | null>(null);
   /** True while guiding the user through copying their Nexus API key. */
   nexusGuide = $state(false);
+  /** True while the browser sign-in is waiting for Nexus Mods to redirect back. */
+  oauthPending = $state(false);
+  /** Authorize URL from a debug build, so tests can finish the login without a browser. */
+  oauthUrl = $state("");
+  /** Shown when a saved Nexus Mods login can no longer be refreshed. */
+  reauthPrompt = $state(false);
   #viewBeforeGuide: View = "mods";
   collectionPreview = $state<CollectionPreview | null>(null);
   collectionLoading = $state(false);
@@ -95,7 +101,7 @@ class App {
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
-    this.report !== null || this.assistantOpen,
+    this.report !== null || this.assistantOpen || this.oauthPending || this.reauthPrompt,
   );
 
   game: GameView | null = $derived(
@@ -161,6 +167,7 @@ class App {
         if (g) this.view = "browse";
       });
       await listen<AppState>("state-changed", (s) => (this.state = s));
+      await listen<null>("nexus-reauth", () => (this.reauthPrompt = true));
       await listen<{ title: string; body?: string; kind?: Toast["kind"] }>("toast", (t) =>
         this.toast(t.kind ?? "info", t.title, t.body),
       );
@@ -201,7 +208,7 @@ class App {
   }
 
   async refreshPlugins() {
-    if (!this.game || !["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine"].includes(this.game.family)) {
+    if (!this.game || !["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"].includes(this.game.family)) {
       this.plugins = [];
       return;
     }
@@ -558,6 +565,37 @@ class App {
   }
 
   // ---- Nexus account -----------------------------------------------------
+
+  /** Browser login. The command stays open until Nexus redirects back, or the user cancels. */
+  async loginWithNexus() {
+    if (this.oauthPending) return;
+    this.oauthUrl = "";
+    this.oauthPending = true;
+    const stop = await listen<string>("nexus-oauth-url", (url) => {
+      this.oauthUrl = url;
+    });
+    try {
+      const next = await this.guard("Couldn't sign in to Nexus Mods", () => api.nexusOauthLogin());
+      if (!next) return;
+      this.state = next;
+      this.reauthPrompt = false;
+      if (next.nexus) {
+        this.toast(
+          "ok",
+          `Connected as ${next.nexus.name}`,
+          next.nexus.isPremium ? "Premium: downloads run on their own." : undefined,
+        );
+      }
+    } finally {
+      stop();
+      this.oauthPending = false;
+      this.oauthUrl = "";
+    }
+  }
+
+  async cancelNexusLogin() {
+    await api.nexusOauthCancel();
+  }
 
   /** Opens the API key page inside Hearth with step-by-step help. */
   connectNexus() {

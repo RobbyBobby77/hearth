@@ -9,6 +9,7 @@
 pub mod categories;
 pub mod error;
 pub mod game;
+pub mod kcd;
 pub mod model;
 pub mod oblivion_remastered;
 pub mod paths;

@@ -45,6 +45,23 @@ fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
             return dx12;
         }
     }
+    if def.id.as_str() == "kingdomcomedeliverance2" {
+        // Store builds use different Bin folders. Game Pass ships
+        // gamelaunchhelper.exe and loads mods from Documents, not the
+        // install's Mods folder.
+        // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-kingdomcomedeliverance2/index.js
+        for rel in [
+            "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterEpicPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterGogPGO/KingdomCome.exe",
+            "gamelaunchhelper.exe",
+        ] {
+            let path = install.join(rel);
+            if path.is_file() {
+                return path;
+            }
+        }
+    }
     install.join(&def.executable)
 }
 
@@ -263,6 +280,24 @@ mod tests {
         std::fs::write(&path, []).unwrap();
         assert!(verify_install(&def, temp.path()));
         assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
+    fn kingdom_come_accepts_each_store_executable() {
+        let def = find_game(&GameId::new("kingdomcomedeliverance2")).unwrap();
+        for rel in [
+            "Bin/Win64MasterMasterSteamPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterEpicPGO/KingdomCome.exe",
+            "Bin/Win64MasterMasterGogPGO/KingdomCome.exe",
+            "gamelaunchhelper.exe",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, []).unwrap();
+            assert!(verify_install(&def, temp.path()), "{rel}");
+            assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+        }
     }
 
     #[test]

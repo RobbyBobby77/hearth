@@ -8,7 +8,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-oblivion-remastered", "e2e-collections", "e2e-authoring", "e2e-assistant"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-oauth"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -67,22 +67,42 @@ function Reset-Sandbox {
   python -I "$Here\make_fixture.py" $Fixture | Out-Null
 }
 
-function Start-App([string]$AnthropicBase) {
+function Start-App([string]$AnthropicBase, [switch]$OAuth) {
   $sandbox = @{
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
     HEARTH_NEXUS_API_BASE = "http://127.0.0.1:9444/v1"
+    # Other suites must not inherit a client id from the parent shell.
+    HEARTH_NEXUS_CLIENT_ID = $null
+    HEARTH_NEXUS_OAUTH_ISSUER = $null
+    HEARTH_NEXUS_OAUTH_NO_BROWSER = $null
   }
   # Only the assistant suite talks to the fake Claude server. Leaving the
   # variable unset everywhere else keeps the other suites off that port.
-  if ($AnthropicBase) { $sandbox["HEARTH_ANTHROPIC_API_BASE"] = $AnthropicBase }
+  if ($AnthropicBase) {
+    $sandbox["HEARTH_ANTHROPIC_API_BASE"] = $AnthropicBase
+    $sandbox["HEARTH_CHAT_COMPLETIONS_API_BASE"] = "$AnthropicBase/v1"
+  }
+  # Only the OAuth suite turns on browser login. The id is a test value, not a
+  # client id issued to another app.
+  if ($OAuth) {
+    $sandbox["HEARTH_NEXUS_CLIENT_ID"] = "hearth-e2e-client"
+    $sandbox["HEARTH_NEXUS_OAUTH_ISSUER"] = "http://127.0.0.1:9444"
+    $sandbox["HEARTH_NEXUS_OAUTH_NO_BROWSER"] = "1"
+  }
   $previous = @{}
   $log = Join-Path $Root "app.log"
   try {
     foreach ($key in $sandbox.Keys) {
       $previous[$key] = [Environment]::GetEnvironmentVariable($key)
       [Environment]::SetEnvironmentVariable($key, $sandbox[$key])
+    }
+    if (-not $OAuth) {
+      foreach ($key in @("HEARTH_NEXUS_CLIENT_ID", "HEARTH_NEXUS_OAUTH_ISSUER", "HEARTH_NEXUS_OAUTH_NO_BROWSER")) {
+        if (-not $previous.ContainsKey($key)) { $previous[$key] = [Environment]::GetEnvironmentVariable($key) }
+        [Environment]::SetEnvironmentVariable($key, $null)
+      }
     }
     Start-Process -FilePath $Exe -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden -PassThru
   } finally {
@@ -138,7 +158,9 @@ try {
     }
     $app = $null
     try {
-      if ($name -eq "e2e-assistant") { $app = Start-App "http://127.0.0.1:9555" } else { $app = Start-App }
+      if ($name -eq "e2e-assistant") { $app = Start-App "http://127.0.0.1:9555" }
+      elseif ($name -eq "e2e-oauth") { $app = Start-App -OAuth }
+      else { $app = Start-App }
       Wait-Debugger
       # Node writes progress to stderr. Under Stop, PowerShell 5.1 treats that as terminating.
       $savedPreference = $ErrorActionPreference

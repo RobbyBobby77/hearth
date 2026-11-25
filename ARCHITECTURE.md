@@ -10,9 +10,10 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 **Fallout 3** (including GOTY), **Fallout 4**, **Fallout 4 VR**,
 **Fallout: New Vegas**, and **Starfield** (family `bethesda`), **Baldur's Gate 3**
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
-(family `generic`), **The Sims 4** (family `sims4`), and
-**Cyberpunk 2077** (family `red_engine`), and **The Elder Scrolls IV:
-Oblivion Remastered** (family `oblivion_remastered`).
+(family `generic`), **The Sims 4** (family `sims4`),
+**Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
+Oblivion Remastered** (family `oblivion_remastered`), and **Kingdom Come:
+Deliverance II** (family `kingdom_come`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -97,11 +98,27 @@ impl FromStr for NxmLink;  // nxm://skyrimspecialedition/mods/12604/files/35407?
 pub fn register_nxm_handler(exe: &Path) -> Result<(), NexusError>; // HKCU\Software\Classes\nxm
 pub mod sso { pub async fn login(app_slug: &str, open_url: impl Fn(&str)) -> Result<String /*api key*/, NexusError>; }
 ```
-API v1 base `https://api.nexusmods.com/v1`, header `apikey`. Free accounts can
-only download via `nxm://` links (key + expires); premium can request links
-directly. SSO is `wss://sso.nexusmods.com` and needs an app slug registered
-with Nexus. API-key paste is the always-available fallback. Never impersonate
-Vortex's slug or user agent.
+API v1 base `https://api.nexusmods.com/v1`. A personal API key is sent as
+`apikey`. An OAuth login is sent as `Authorization: Bearer` on v1 and v2, and
+a 401 refreshes the access token once. Free accounts can only download via
+`nxm://` links (key + expires); premium can request links directly. SSO is
+`wss://sso.nexusmods.com` and needs an app slug registered with Nexus.
+API-key paste is the always-available fallback. Never impersonate Vortex's
+slug or user agent.
+
+OAuth stays off until Nexus issues Hearth a client id (`HEARTH_NEXUS_CLIENT_ID`
+at build time). Debug builds may set that variable for tests. The redirect to
+register is `http://127.0.0.1:47391/callback` and the scope is `openid public`.
+There is no client secret. Hearth does not use another app's client id.
+
+Prior art for the login, not copied wholesale: Amethyst Mod Manager
+(GPL-3.0, `src/Nexus/nexus_oauth.py`) showed PKCE, a loopback callback, token
+refresh, and revocation. Hearth does not use Amethyst's client id, client
+secret, or port 7890. The endpoints and scopes come from
+`https://users.nexusmods.com/.well-known/openid-configuration`. The public-client
+PKCE shape and the Bearer header come from
+`https://modding.wiki/en/api/oauth2-guide`. Tokens live in Windows Credential
+Manager under the user `nexus-oauth`, separate from `nexus-api-key`.
 
 ### hearth-download
 
@@ -170,8 +187,9 @@ Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activa
 
 `generated` files are applied after mod files, so they win their path, and
 they are not reported as mod conflicts. Hearth uses this for Cyberpunk's
-`archive/pc/mod/modlist.txt`. The source has to sit outside the game folder.
-Leaving the file out of the next plan removes it when Hearth still owns it.
+`archive/pc/mod/modlist.txt` and for Kingdom Come's `Mods/mod_order.txt`.
+The source has to sit outside the game folder. Leaving the file out of the
+next plan removes it when Hearth still owns it.
 
 ### hearth-plugins
 
@@ -579,6 +597,88 @@ order is not that manifest. Hearth reads an optional `archiveLoadOrder`
 array of archive file names when a manifest has one, and ignores the field
 when it is absent so a collection cannot wipe an order the user set.
 
+### Kingdom Come: Deliverance II (`kingdom_come`)
+
+Retail mods live in `Mods/<modid>/` under the install. Each mod has
+`mod.manifest` (`<modid>`, `<name>`, `<version>`) and usually `Data/*.pak`.
+A pak is a zip (the official notes say stored, 0 compression) whose entry
+paths mirror the game's data. Optional files are `mod.cfg`,
+`Localization/`, and `Engine/`. The retail loader ignores other loose files
+in the mod folder. With no `mod_order.txt`, Steam Workshop mods load first,
+then folders under `Mods/` in alphabetical order. When the file exists it is
+a whitelist: one id per line, `#` comments ignored, and anything not listed
+does not load. The last listed mod wins a shared path. Sources: Warhorse's
+modding notes as snapshotted in
+[muyuanjin/kcd2-mod-docs](https://github.com/muyuanjin/kcd2-mod-docs)
+(KM-A-56 and KM-A-3) and Vortex's KCD2 extension
+([ChemGuy1611/ChemBoy1-Vortex-Games `game-kingdomcomedeliverance2`](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/main/game-kingdomcomedeliverance2),
+extension 1.1.4).
+
+Store ids Hearth detects: Steam app `1771300`, GOG product `1248083010`,
+Epic catalog `278984b84235407d922da634b9d7d247`. The executable folder
+depends on the store (`Bin/Win64MasterMasterSteamPGO`, `EpicPGO`, or
+`GogPGO`, each with `KingdomCome.exe`). The Game Pass package
+`DeepSilver.77536C3FE941` starts through `gamelaunchhelper.exe` and reads
+mods from `Documents\kingdomcome_mods`. Hearth deploys into the install's
+`Mods` folder and warns when the only executable it finds is the Game Pass
+helper. Saves under `Saved Games\kingdomcome2` are out of scope.
+
+`mod_dir` stays `Mods` so the games list can show it, but every install plan
+uses `DeployTarget::GameRoot` with paths already prefixed by `Mods/`. A
+`ModDir` plan would nest a second `Mods` folder. `user.cfg` is the game-root
+file next to `system.cfg`, in the same plan.
+
+What the other tools do:
+
+- Vortex (ChemBoy1) installs a folder that contains `mod.manifest` as
+  `Mods/<modid>/`, and generates a basic manifest when it sees `data`,
+  `localization`, `engine`, or `mod.cfg` and no readable manifest. It
+  overwrites a manifest it cannot parse. Its cfg installer copies `*.cfg`
+  onto the game root; the last deploy wins and lines are not merged. Load
+  order writes `Mods/mod_order.txt` with `\n`, no trailing newline, `id` for
+  enabled and `#id` for disabled. New local and Workshop ids are appended,
+  so they load later and win. Workshop manifests are read from
+  `steamapps/workshop/content/1771300/<id>/mod.manifest`.
+- No MO2 plugin for this game showed up. The Kingdom Come: Deliverance
+  (the first game) plugin in `modorganizer-basic_games` uses a different
+  layout (`bin/Win64/KingdomCome.exe`, Steam `379430`) and is not a source
+  for this support. The Nexus Mods App has no KCD2 installer.
+- Community notes disagree with the official "letters and underscore only"
+  line and with Vortex's author notes that reject digits. A 2026
+  r/kingdomcome write-up says `mod_order.txt` lines are lowercase letters,
+  digits, and underscore, and that `<modid>` is used when both `<modid>` and
+  `<name>` exist. Some guides say to delete `mod_order.txt` so everything
+  loads alphabetically; keeping a manager-written whitelist hides Workshop
+  mods that are not in the file. Guides also disagree on launch options:
+  many Nexus pages ask for `-devmode +exec user.cfg`, while
+  [KCD2-CFG-ECT](https://github.com/smo0ths/KCD2-CFG-ECT) treats `+exec user.cfg`
+  as the switch that loads the file and `-devmode` as the console.
+
+Hearth follows the retail whitelist and Vortex's "append new ids" rule, and
+it lines that up with Hearth's own file priority (higher priority wins, and
+the last line wins). It writes `Mods/mod_order.txt` through deployment
+whenever a managed mod has an id. The file lists Workshop ids Hearth could
+scan, then local folders it did not deploy, then managed mods from low
+priority to high. A saved drag order keeps its sequence; new ids are
+appended. Ids already in an existing file stay, including ones Hearth did
+not scan, so the whitelist does not drop them. Disabled mods are left out.
+Hearth does not write `#id` lines. An empty list omits the file so a deploy
+removes one Hearth still owns, and purge restores the previous bytes.
+
+Digits stay in mod ids (`mod2` and `mod1` must not collapse). A loose
+`Data/*.pak` is wrapped into `Mods/<id>/` with a generated manifest, because
+Vortex and the mod pages do that. A manifest that is present but has no
+`<modid>` or `<name>` is not overwritten; the folder name is the fallback
+and health says the file is broken. Dlls and a `bin/` tree outside `Data`
+are a manual folder pick, not Vortex's copy-to-root guess. `user.cfg` is
+deployed to the game root and is not also copied into the mod. Two of them
+in one archive are a manual pick. Two enabled mods that each ship one are a
+health warning: the higher-priority file replaces the whole file. Health
+also names duplicate mod ids and paks that share an internal path (the mod
+later in `mod_order.txt` wins). It tells the player to add
+`-devmode +exec user.cfg` when a mod page asks, and it does not edit store
+launch options.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -603,36 +703,45 @@ when it is absent so a collection cannot wipe an order the user set.
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
   archive when needed. Recent terminal sessions remain available as history.
-- **Secrets**: the Nexus API key lives in Windows Credential Manager
-  (`keyring`), never in the database.
+- **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
+  configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
+  Windows Credential Manager (`keyring`), never in the database. Logout
+  revokes the refresh token when the revocation endpoint is available, then
+  clears the local entry.
 
 ## Ask Hearth
 
-Ask Hearth triages mod problems inside the app. It stays off until the user
-saves their own Anthropic API key, and the rest of Hearth works without it.
-There is no Hearth server and no proxy. The app calls Anthropic over HTTPS
-with `reqwest`.
+Ask Hearth triages mod problems inside the app. It offers Claude, OpenAI,
+OpenRouter, Gemini, Ollama, LM Studio, and custom OpenAI-compatible servers.
+The rest of Hearth works without assistant setup.
 
-- **Key.** Windows Credential Manager, service `Hearth Mod Manager`, account
-  `anthropic-api-key` (`keyring`). Tests override the service with
-  `HEARTH_KEYRING_SERVICE`, the same switch as the Nexus key. The clipboard is
-  read only when the user clicks Paste & save, and only a plausible key is
-  kept. The key is never written to SQLite, logs, or the UI after that.
-- **Model.** Setting `assistant.model`: `claude-opus-5-5` (default),
-  `claude-sonnet-5-5`, or `claude-haiku-5-5`.
-- **Protocol.** `crates/hearth-assistant` owns the streaming Messages call and
-  the tool loop. The request uses `anthropic-version: 2026-10-21`, adaptive
-  summarized thinking, effort `medium`, an ephemeral prompt cache, and
-  server-side fallbacks (`fallbacks: default` plus beta
-  `server-side-fallback-2026-07-01`). `HEARTH_ANTHROPIC_API_BASE` points tests
-  at a fake server. Tests never call the real API.
+- **Provider and model.** Settings and the setup card explain where each
+  provider sends messages. Model IDs are saved per provider. Users can fetch
+  the provider's model list or enter an ID. Claude is the default, with
+  `claude-opus-5-5` as the default model.
+- **Credentials.** Windows Credential Manager service `Hearth Mod Manager`,
+  account `<provider>-api-key`. The existing `anthropic-api-key` remains valid.
+  `HEARTH_KEYRING_SERVICE` overrides the service for tests. Ollama and
+  LM Studio use loopback without keys. A custom endpoint may have a key.
+  Changing the custom URL clears its saved key. Keys stay out of SQLite,
+  logs, and reports.
+- **Protocol.** `crates/hearth-assistant` owns the typed conversation, tool
+  schemas, argument validation, and confirmation gate. Adapters normalize SSE
+  into text, reasoning, tool calls, finish reasons, usage, and errors. The
+  Claude adapter uses adaptive summarized thinking, medium effort, an
+  ephemeral cache, and server-side fallbacks. All other presets use Chat
+  Completions. Both adapters use direct HTTP requests with redirects disabled.
+  Debug builds accept loopback overrides `HEARTH_ANTHROPIC_API_BASE` and
+  `HEARTH_CHAT_COMPLETIONS_API_BASE` for tests.
 - **Tools.** `app/src-tauri/src/assistant.rs` runs read-only tools immediately.
   Installing a Nexus file, enabling or disabling a mod, moving priority,
   sorting with LOOT, and applying a health fix pause for a confirmation card.
   Nothing deletes files. The game folder changes only through the normal deploy.
-- **Chat.** One JSON file per game, `assistant/<game-id>.json`, under the app
-  data folder. New chat deletes that file. Thinking blocks go back to the
-  model with their signatures.
+- **Chat.** One JSON file per game under the app data folder. New chat
+  deletes the file. Switching providers starts a fresh conversation and
+  invalidates old chats. Each answer records the selected provider and model.
+  Pending confirmations are scoped to the active game and profile revision.
+  Provider signatures needed for tool-result replay travel with their blocks.
 - **UI.** A side panel over the current page. Focus stays inside it until
   Escape or Close, and that open state hides the embedded Nexus browser the
   same way other modals do. A mentioned mod or health issue is a chip that
@@ -640,20 +749,64 @@ with `reqwest`.
 
 ## Testing
 
+### CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and on pull
+requests to `main`, on `windows-latest`. The check job runs `cargo clippy
+--workspace --all-targets -- -D warnings`, `cargo test --workspace`, `npm ci`
+and `npx svelte-check --threshold warning` in `app/`, and
+`tools/check-privacy.ps1`.
+
+`cargo fmt --check` is not part of the job. The tree is not currently
+formatted, and CI does not reformat it. Add that step once `cargo fmt --all
+-- --check` is clean.
+
+There is no `rust-toolchain.toml`. The workspace MSRV in `Cargo.toml` is
+1.89. CI installs stable Rust, which is newer, and Node 22 for the npm
+lockfile. Cargo and npm are cached. The workflow has `permissions: contents:
+read` and cancels a superseded run on the same ref. It has no secrets. The
+updater signing key is never used in CI. Publishing stays a manual
+`tools/release.ps1` run.
+
+`tools/check-privacy.ps1` fails the job when a tracked file contains an email
+address other than a GitHub noreply address (`@users.noreply.github.com`) or
+an RFC 2606 example domain (`example.com`, `example.org`, `example.net`), or
+a Windows profile path (`C:\Users\<name>`, either slash style, including a
+source-escaped backslash). The redaction tests use the fictional account
+Casey Quinn with `casey.quinn@example.com`. That account is the one allowed
+profile name. Any other account fails the check.
+
+The desktop suites (`tests/e2e/run.ps1`) need WebView2 and an interactive
+session. They are a separate job that runs only from `workflow_dispatch`,
+with `continue-on-error`, so they do not block pull requests. The job logs
+whether WebView2 is installed and which Windows session it landed in.
+
+A hosted probe on 2026-11-25 found WebView2 157.0.4341.46 and an active
+console session for the runner account. The first attempt never reached the
+suites: `query user` prints the session table and exits 1, and the Actions
+PowerShell wrapper treats that leftover exit code as a failed step. After
+that code was cleared, the second attempt compiled the dev app (about 10
+minutes) and Vite came up. `Wait-Debugger` then threw after 60 seconds
+because port 9333 never listed the window. The Actions process is not in
+that console session, so the app does not attach. Leave the suites manual.
+
 - `cargo test --workspace`: unit and integration tests per crate.
 - `powershell -File tests/e2e/run.ps1`: builds and launches the real app
   against a fake game install and a fake Nexus API
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Oblivion Remastered mixed archives, plugin
-  lists and Steam and Xbox deployment; Cyberpunk placement, archive load
+  lists and Steam and Xbox deployment; Kingdom Come install, mod order and
+  purge; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; Ask Hearth against a
-  fake Anthropic server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
-  replays a read-only tool call, a confirmation, a decline, and an approve.
+  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`, port 9555) that
+  replays a read-only tool call, a confirmation, a decline, and an approve;
+  OAuth login against the same fake Nexus server (`e2e-oauth`), which only
+  runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
   Vite stays running across desktop restarts. Test-only switches
   (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
-  `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
+  `HEARTH_CHAT_COMPLETIONS_API_BASE`, `HEARTH_KEYRING_SERVICE`) keep tests away from real data and accounts; dev
   builds expose UI state as `window.__hearth` and `window.__assistant` for
   the driver. `-Exe` selects the app binary. The default follows
   `CARGO_TARGET_DIR`, or the shared debug build.
