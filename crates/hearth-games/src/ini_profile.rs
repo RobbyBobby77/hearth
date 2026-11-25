@@ -61,6 +61,8 @@ struct DiskState {
     #[serde(default)]
     previous_save_paths: BTreeMap<String, PathMem>,
     #[serde(default)]
+    save_path_overlays: BTreeMap<String, SavePathOverlay>,
+    #[serde(default)]
     journal: Option<Journal>,
 }
 
@@ -69,6 +71,13 @@ struct DiskState {
 enum PathMem {
     Absent,
     Value { text: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavePathOverlay {
+    separate: bool,
+    value: String,
+    originals: BTreeMap<String, Option<Vec<u8>>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +144,9 @@ impl ProfileFiles {
         self.resume()?;
         self.ensure_originals()?;
         self.seed(profile)?;
+        if self.load()?.live_owner != Some(profile) {
+            self.check_swap_writable(Some(profile))?;
+        }
         self.activate(profile)
     }
 
@@ -145,6 +157,7 @@ impl ProfileFiles {
         self.resume()?;
         let state = self.load()?;
         if let Some(owner) = state.live_owner {
+            self.check_swap_writable(None)?;
             let mut state = self.load()?;
             self.save_owner(&mut state, owner, None)?;
             let mut state = self.load()?;
@@ -176,14 +189,20 @@ impl ProfileFiles {
         self.resume()?;
         let spec = self.spec(storage)?.clone();
         let state = self.load()?;
-        let bytes = text.as_bytes();
+        let source = if state.live_owner == Some(profile) || !separate {
+            self.live_path(&spec)
+        } else {
+            self.stored(profile, &spec)
+        };
+        let original = read_optional(&source)?;
+        let bytes = ini_encoding(original.as_deref().unwrap_or_default()).encode(text);
         if separate {
             let dest = self.stored(profile, &spec);
-            replace_file(&dest, bytes)?;
+            replace_file(&dest, &bytes)?;
             let _ = fs::remove_file(marker(&dest));
         }
         if !separate || state.live_owner == Some(profile) || state.live_owner.is_none() {
-            replace_file(&self.live_path(&spec), bytes)?;
+            replace_file(&self.live_path(&spec), &bytes)?;
         }
         Ok(())
     }
@@ -200,19 +219,54 @@ impl ProfileFiles {
         let mut state = self.load()?;
         let key = profile.to_string();
         if enabled {
-            if let std::collections::btree_map::Entry::Vacant(entry) = state.previous_save_paths.entry(key) {
-                entry.insert(self.current_save_path(profile, separate)?);
+            let value = windows_dir(absolute);
+            if !state.previous_save_paths.contains_key(&key)
+                && let std::collections::btree_map::Entry::Vacant(entry) = state.save_path_overlays.entry(key)
+            {
+                let originals = self.save_key_paths(profile, separate, state.live_owner)
+                    .into_iter()
+                    .map(|(key, path, _)| Ok((key, read_optional(&path)?)))
+                    .collect::<Result<_>>()?;
+                entry.insert(SavePathOverlay { separate, value: value.clone(), originals });
                 self.store(&state)?;
             }
-            let value = windows_dir(absolute);
             self.write_save_key(profile, separate, Some(&value))?;
-        } else if let Some(previous) = state.previous_save_paths.remove(&key) {
+        } else if let Some(overlay) = state.save_path_overlays.get(&key) {
+            self.restore_save_overlay(profile, overlay, state.live_owner)?;
+            state.save_path_overlays.remove(&key);
             self.store(&state)?;
+        } else if let Some(previous) = state.previous_save_paths.get(&key) {
             let value = match previous {
                 PathMem::Absent => None,
-                PathMem::Value { text } => Some(text),
+                PathMem::Value { text } => Some(text.as_str()),
             };
-            self.write_save_key(profile, separate, value.as_deref())?;
+            self.write_save_key(profile, separate, value)?;
+            state.previous_save_paths.remove(&key);
+            self.store(&state)?;
+        }
+        Ok(())
+    }
+
+    /// Remove the current overlay before changing which set of INIs is live.
+    pub fn prepare_local_saves(&self, profile: i64, separate: bool) -> Result<()> {
+        self.recover_atomics()?;
+        self.resume()?;
+        let mut state = self.load()?;
+        let target = profile.to_string();
+        let mut restored = Vec::new();
+        for (key, overlay) in &state.save_path_overlays {
+            if key == &target && overlay.separate == separate {
+                continue;
+            }
+            let owner = key.parse().map_err(|error| Error::Other(format!("invalid save path owner: {error}")))?;
+            self.restore_save_overlay(owner, overlay, state.live_owner)?;
+            restored.push(key.clone());
+        }
+        if !restored.is_empty() {
+            for key in restored {
+                state.save_path_overlays.remove(&key);
+            }
+            self.store(&state)?;
         }
         Ok(())
     }
@@ -227,6 +281,9 @@ impl ProfileFiles {
         self.recover_atomics()?;
         self.resume()?;
         let state = self.load()?;
+        if let Some(overlay) = state.save_path_overlays.get(&profile.to_string()) {
+            return self.restore_save_overlay(profile, overlay, state.live_owner);
+        }
         let Some(previous) = state.previous_save_paths.get(&profile.to_string()).cloned() else {
             return Ok(());
         };
@@ -274,9 +331,9 @@ impl ProfileFiles {
     }
 
     fn secure_from(&self, state: &mut DiskState, start: usize) -> Result<()> {
-        for (index, spec) in self.specs.iter().enumerate().skip(start) {
-            state.journal = Some(Journal { op: "secure".into(), profile: 0, index, next_profile: None });
-            self.store(state)?;
+        state.journal = Some(Journal { op: "secure".into(), profile: 0, index: start, next_profile: None });
+        self.store(state)?;
+        for spec in self.specs.iter().skip(start) {
             self.secure_one(spec)?;
         }
         state.originals_secured = true;
@@ -289,9 +346,7 @@ impl ProfileFiles {
         if dest.is_file() || marker(&dest).is_file() {
             return Ok(());
         }
-        let live = self.live_path(spec);
-        if live.is_file() {
-            let bytes = fs::read(&live).map_err(|e| Error::io(&live, e))?;
+        if let Some(bytes) = read_optional(&self.live_path(spec))? {
             replace_file(&dest, &bytes)
         } else {
             write_bytes(&marker(&dest), b"absent")
@@ -299,13 +354,13 @@ impl ProfileFiles {
     }
 
     fn seed(&self, profile: i64) -> Result<()> {
-        if self.profile_has_copy(profile) {
-            return Ok(());
-        }
         let state = self.load()?;
         let from_originals = state.live_owner.is_some_and(|owner| owner != profile);
         for spec in &self.specs {
             let dest = self.stored(profile, spec);
+            if dest.is_file() || marker(&dest).is_file() {
+                continue;
+            }
             if from_originals {
                 let orig = self.original(spec);
                 if orig.is_file() {
@@ -332,14 +387,9 @@ impl ProfileFiles {
     }
 
     fn save_from(&self, state: &mut DiskState, profile: i64, start: usize, next: Option<i64>) -> Result<()> {
-        for (index, spec) in self.specs.iter().enumerate().skip(start) {
-            state.journal = Some(Journal {
-                op: "save".into(),
-                profile,
-                index,
-                next_profile: next,
-            });
-            self.store(state)?;
+        state.journal = Some(Journal { op: "save".into(), profile, index: start, next_profile: next });
+        self.store(state)?;
+        for spec in self.specs.iter().skip(start) {
             self.save_one(profile, spec)?;
         }
         Ok(())
@@ -347,9 +397,7 @@ impl ProfileFiles {
 
     fn save_one(&self, profile: i64, spec: &IniSpec) -> Result<()> {
         let dest = self.stored(profile, spec);
-        let live = self.live_path(spec);
-        if live.is_file() {
-            let bytes = fs::read(&live).map_err(|e| Error::io(&live, e))?;
+        if let Some(bytes) = read_optional(&self.live_path(spec))? {
             replace_file(&dest, &bytes)?;
             let _ = fs::remove_file(marker(&dest));
         } else {
@@ -362,57 +410,74 @@ impl ProfileFiles {
     }
 
     fn install_from(&self, state: &mut DiskState, profile: i64, start: usize) -> Result<()> {
-        for (index, spec) in self.specs.iter().enumerate().skip(start) {
-            state.journal = Some(Journal { op: "install".into(), profile, index, next_profile: None });
-            self.store(state)?;
-            self.install_one(profile, spec)?;
+        state.journal = Some(Journal { op: "install".into(), profile, index: start, next_profile: None });
+        self.store(state)?;
+        for spec in self.specs.iter().skip(start) {
+            self.install_one(profile, spec, state.live_owner)?;
         }
         state.live_owner = Some(profile);
         state.journal = None;
         self.store(state)
     }
 
-    fn install_one(&self, profile: i64, spec: &IniSpec) -> Result<()> {
-        let stored = self.stored(profile, spec);
+    fn install_one(&self, profile: i64, spec: &IniSpec, saved_owner: Option<i64>) -> Result<()> {
         let live = self.live_path(spec);
-        if stored.is_file() {
-            let bytes = fs::read(&stored).map_err(|e| Error::io(&stored, e))?;
-            self.keep_divergent(spec, Some(&bytes))?;
-            replace_file(&live, &bytes)
-        } else if self.original(spec).is_file() {
-            let orig = self.original(spec);
-            let bytes = fs::read(&orig).map_err(|e| Error::io(&orig, e))?;
-            self.keep_divergent(spec, Some(&bytes))?;
-            replace_file(&live, &bytes)
-        } else {
-            self.keep_divergent(spec, None)?;
-            remove_file(&live)
+        let incoming = self.incoming_ini(Some(profile), spec)?;
+        self.keep_divergent(spec, incoming.as_deref(), saved_owner)?;
+        match incoming {
+            Some(bytes) => replace_file(&live, &bytes),
+            None => remove_file(&live),
         }
     }
 
+    fn incoming_ini(&self, profile: Option<i64>, spec: &IniSpec) -> Result<Option<Vec<u8>>> {
+        if let Some(profile) = profile {
+            let stored = self.stored(profile, spec);
+            let bytes = read_optional(&stored)?;
+            if bytes.is_some() || marker(&stored).is_file() {
+                return Ok(bytes);
+            }
+        }
+        read_optional(&self.original(spec))
+    }
+
+    fn check_swap_writable(&self, profile: Option<i64>) -> Result<()> {
+        for spec in &self.specs {
+            let live = self.live_path(spec);
+            if let Err(error) = check_writable(&live)
+                && read_optional(&live)? != self.incoming_ini(profile, spec)?
+            {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     fn restore_from(&self, state: &mut DiskState, start: usize) -> Result<()> {
-        for (index, spec) in self.specs.iter().enumerate().skip(start) {
-            state.journal = Some(Journal {
-                op: "restore".into(),
-                profile: state.live_owner.unwrap_or(0),
-                index,
-                next_profile: None,
-            });
-            self.store(state)?;
-            self.restore_one(spec)?;
+        state.journal = Some(Journal {
+            op: "restore".into(),
+            profile: state.live_owner.unwrap_or(0),
+            index: start,
+            next_profile: None,
+        });
+        self.store(state)?;
+        for spec in self.specs.iter().skip(start) {
+            self.restore_one(spec, state.live_owner)?;
         }
         state.live_owner = None;
         state.journal = None;
         self.store(state)
     }
 
-    fn restore_one(&self, spec: &IniSpec) -> Result<()> {
+    fn restore_one(&self, spec: &IniSpec, saved_owner: Option<i64>) -> Result<()> {
         let orig = self.original(spec);
         let live = self.live_path(spec);
         if orig.is_file() {
             let bytes = fs::read(&orig).map_err(|e| Error::io(&orig, e))?;
+            self.keep_divergent(spec, Some(&bytes), saved_owner)?;
             replace_file(&live, &bytes)
         } else {
+            self.keep_divergent(spec, None, saved_owner)?;
             remove_file(&live)
         }
     }
@@ -420,13 +485,18 @@ impl ProfileFiles {
     /// Keep a live file that matches neither the incoming profile nor the
     /// first-enable backup, so an edit made while separate settings were off
     /// is not thrown away. Turning the feature off still restores the backup.
-    fn keep_divergent(&self, spec: &IniSpec, incoming: Option<&[u8]>) -> Result<()> {
+    fn keep_divergent(&self, spec: &IniSpec, incoming: Option<&[u8]>, saved_owner: Option<i64>) -> Result<()> {
         let live = self.live_path(spec);
         if !live.is_file() {
             return Ok(());
         }
         let live_bytes = fs::read(&live).map_err(|e| Error::io(&live, e))?;
         if incoming.is_some_and(|bytes| bytes == live_bytes) {
+            return Ok(());
+        }
+        if let Some(owner) = saved_owner
+            && read_optional(&self.stored(owner, spec))?.as_deref() == Some(&live_bytes)
+        {
             return Ok(());
         }
         let orig = self.original(spec);
@@ -510,41 +580,50 @@ impl ProfileFiles {
 
     fn write_save_key(&self, profile: i64, separate: bool, value: Option<&str>) -> Result<()> {
         let state = self.load()?;
-        let touch_live = !separate || state.live_owner == Some(profile) || state.live_owner.is_none();
-        for storage in &self.save_path {
-            let Some(spec) = self.specs.iter().find(|spec| &spec.storage == storage).cloned() else {
-                continue;
-            };
-            if separate {
-                self.set_key_on(&self.stored(profile, &spec), &spec, value)?;
-            }
-            if touch_live {
-                self.set_key_on(&self.live_path(&spec), &spec, value)?;
+        for (_, path, creatable) in self.save_key_paths(profile, separate, state.live_owner) {
+            let current = read_optional(&path)?;
+            if let Some(updated) = edit_save_key(current.as_deref(), creatable, value) {
+                replace_file(&path, &updated)?;
             }
         }
         Ok(())
     }
 
-    fn set_key_on(&self, path: &Path, spec: &IniSpec, value: Option<&str>) -> Result<()> {
-        let exists = path.is_file();
-        let creatable = spec.storage.to_ascii_lowercase().contains("custom") || self.save_path.len() == 1;
-        if !exists && (!creatable || value.is_none()) {
-            return Ok(());
+    fn save_key_paths(&self, profile: i64, separate: bool, owner: Option<i64>) -> Vec<(String, PathBuf, bool)> {
+        let mut paths = Vec::new();
+        for spec in self.specs.iter().filter(|spec| self.save_path.contains(&spec.storage)) {
+            let creatable = spec.storage.to_ascii_lowercase().contains("custom") || self.save_path.len() == 1;
+            if separate {
+                paths.push((format!("profile/{}", spec.storage), self.stored(profile, spec), creatable));
+            }
+            if !separate || owner.is_none() || owner == Some(profile) {
+                paths.push((format!("live/{}", spec.storage), self.live_path(spec), creatable));
+            }
         }
-        let current = if exists {
-            decode_ini(&fs::read(path).map_err(|e| Error::io(path, e))?)
-        } else {
-            String::new()
-        };
-        let updated = ini_set(&current, "General", "SLocalSavePath", value);
-        replace_file(path, updated.as_bytes())
+        paths
     }
 
-    fn profile_has_copy(&self, profile: i64) -> bool {
-        self.specs.iter().any(|spec| {
-            let path = self.stored(profile, spec);
-            path.is_file() || marker(&path).is_file()
-        })
+    fn restore_save_overlay(&self, profile: i64, overlay: &SavePathOverlay, owner: Option<i64>) -> Result<()> {
+        for (key, path, creatable) in self.save_key_paths(profile, overlay.separate, owner) {
+            let Some(original) = overlay.originals.get(&key) else { continue };
+            let current = read_optional(&path)?;
+            if &current == original || current.is_none() {
+                continue;
+            }
+            if current == edit_save_key(original.as_deref(), creatable, Some(&overlay.value)) {
+                match original {
+                    Some(bytes) => replace_file(&path, bytes)?,
+                    None => remove_file(&path)?,
+                }
+            } else {
+                let old_value = original.as_deref()
+                    .and_then(|bytes| ini_get(&decode_ini(bytes), "General", "SLocalSavePath"));
+                if let Some(updated) = edit_save_key(current.as_deref(), creatable, old_value.as_deref()) {
+                    replace_file(&path, &updated)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn spec(&self, storage: &str) -> Result<&IniSpec> {
@@ -692,11 +771,70 @@ fn catalog(game_id: &str, xbox: bool) -> Option<GameCatalog> {
     Some(game)
 }
 
+#[derive(Clone, Copy)]
+enum IniEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    SingleByte,
+}
+
+impl IniEncoding {
+    fn bom(self) -> &'static [u8] {
+        match self {
+            Self::Utf8Bom => &[0xef, 0xbb, 0xbf],
+            Self::Utf16Le => &[0xff, 0xfe],
+            Self::Utf16Be => &[0xfe, 0xff],
+            _ => &[],
+        }
+    }
+
+    fn encode(self, text: &str) -> Vec<u8> {
+        let mut bytes = self.bom().to_vec();
+        match self {
+            Self::Utf16Le => bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes)),
+            Self::Utf16Be => bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes)),
+            Self::SingleByte if text.chars().all(|ch| u8::try_from(ch).is_ok()) => {
+                bytes.extend(text.chars().map(|ch| ch as u8));
+            }
+            Self::SingleByte => return Self::Utf16Le.encode(text),
+            _ => bytes.extend_from_slice(text.as_bytes()),
+        }
+        bytes
+    }
+}
+
+fn ini_encoding(bytes: &[u8]) -> IniEncoding {
+    for encoding in [IniEncoding::Utf16Le, IniEncoding::Utf16Be] {
+        if bytes.starts_with(encoding.bom()) {
+            return encoding;
+        }
+    }
+    if let Some(body) = bytes.strip_prefix(IniEncoding::Utf8Bom.bom())
+        && std::str::from_utf8(body).is_ok()
+    {
+        return IniEncoding::Utf8Bom;
+    }
+    if std::str::from_utf8(bytes).is_ok() { IniEncoding::Utf8 } else { IniEncoding::SingleByte }
+}
+
 pub fn decode_ini(bytes: &[u8]) -> String {
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.trim_start_matches('\u{feff}').to_string(),
-        Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
+    let encoding = ini_encoding(bytes);
+    let bytes = &bytes[encoding.bom().len()..];
+    match encoding {
+        IniEncoding::Utf16Le | IniEncoding::Utf16Be => {
+            let words = bytes.chunks_exact(2).map(|pair| {
+                let pair = [pair[0], pair[1]];
+                match encoding {
+                    IniEncoding::Utf16Le => u16::from_le_bytes(pair),
+                    _ => u16::from_be_bytes(pair),
+                }
+            });
+            char::decode_utf16(words).map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
+        }
+        IniEncoding::SingleByte => bytes.iter().map(|&byte| char::from(byte)).collect(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
 
@@ -822,7 +960,8 @@ fn section_name(trimmed: &str) -> Option<String> {
         return None;
     }
     let end = trimmed.find(']')?;
-    if trimmed[end + 1..].trim().is_empty() && end > 1 {
+    let suffix = trimmed[end + 1..].trim();
+    if (suffix.is_empty() || is_comment(suffix)) && end > 1 {
         let name = trimmed[1..end].trim();
         if name.is_empty() { None } else { Some(name.to_string()) }
     } else {
@@ -909,33 +1048,50 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Temp file, fsync, ready marker, then rename. A crash at any step is finished
-/// or rolled back by [`recover_file`] the next time a profile is touched.
-fn replace_file(dest: &Path, bytes: &[u8]) -> Result<()> {
-    recover_file(dest)?;
-    let tmp = sibling(dest, ".hearth-tmp");
-    let ready = sibling(dest, ".hearth-ready");
-    let prev = sibling(dest, ".hearth-prev");
-    write_bytes(&tmp, bytes)?;
-    write_bytes(&ready, b"ready")?;
-    if dest.exists() {
-        if prev.exists() {
-            fs::remove_file(&prev).map_err(|e| Error::io(&prev, e))?;
-        }
-        fs::rename(dest, &prev).map_err(|e| Error::io(dest, e))?;
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::io(path, error)),
     }
-    if let Err(source) = fs::rename(&tmp, dest) {
-        return Err(Error::io(dest, source));
-    }
-    if prev.exists() {
-        let _ = fs::remove_file(&prev);
-    }
-    if ready.exists() {
-        let _ = fs::remove_file(&ready);
-    }
-    Ok(())
 }
 
+fn check_writable(path: &Path) -> Result<()> {
+    match fs::metadata(path) {
+        Ok(meta) if meta.permissions().readonly() => Err(Error::io(path, std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied, "the INI file is read-only",
+        ))),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Error::io(path, error)),
+    }
+}
+
+fn edit_save_key(original: Option<&[u8]>, creatable: bool, value: Option<&str>) -> Option<Vec<u8>> {
+    if original.is_none() && (!creatable || value.is_none()) {
+        return None;
+    }
+    let bytes = original.unwrap_or_default();
+    let text = ini_set(&decode_ini(bytes), "General", "SLocalSavePath", value);
+    Some(ini_encoding(bytes).encode(&text))
+}
+
+/// Sync a sibling file before renaming it over the destination. Rust's rename
+/// replaces an existing file on both Unix and Windows. If interrupted before
+/// the rename, the old file is still live and the journal can retry the phase.
+fn replace_file(dest: &Path, bytes: &[u8]) -> Result<()> {
+    recover_file(dest)?;
+    if read_optional(dest)?.as_deref() == Some(bytes) {
+        return Ok(());
+    }
+    check_writable(dest)?;
+    let tmp = sibling(dest, ".hearth-tmp");
+    write_bytes(&tmp, bytes)?;
+    fs::rename(&tmp, dest).map_err(|source| Error::io(dest, source))
+}
+
+// Older builds used a second rename and a ready marker. Finish their pending
+// replacements before writing with the single-rename scheme.
 fn recover_file(dest: &Path) -> Result<()> {
     let tmp = sibling(dest, ".hearth-tmp");
     let ready = sibling(dest, ".hearth-ready");
@@ -944,6 +1100,7 @@ fn recover_file(dest: &Path) -> Result<()> {
         fs::remove_file(&tmp).map_err(|e| Error::io(&tmp, e))?;
     }
     if ready.is_file() && tmp.is_file() && dest.is_file() {
+        check_writable(dest)?;
         if prev.is_file() {
             fs::remove_file(&prev).map_err(|e| Error::io(&prev, e))?;
         }
@@ -976,6 +1133,7 @@ fn recover_file(dest: &Path) -> Result<()> {
 fn remove_file(path: &Path) -> Result<()> {
     recover_file(path)?;
     if path.exists() {
+        check_writable(path)?;
         fs::remove_file(path).map_err(|e| Error::io(path, e))?;
     }
     Ok(())
@@ -1004,6 +1162,151 @@ mod tests {
 
     fn live(dir: &tempfile::TempDir, name: &str) -> String {
         fs::read_to_string(dir.path().join("docs").join("My Games").join("Skyrim Special Edition").join(name)).unwrap()
+    }
+
+    #[test]
+    fn resuming_an_interrupted_seed_copies_the_remaining_shared_edits() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        files.disarm().unwrap();
+        let primary = files.spec("Skyrim.ini").unwrap();
+        let prefs = files.spec("SkyrimPrefs.ini").unwrap();
+        let edited = b"[Display]\r\niSize W=1600\r\n";
+        fs::write(files.live_path(prefs), edited).unwrap();
+        files.save_one(2, primary).unwrap();
+        files.engage(2).unwrap();
+        assert_eq!(fs::read(files.live_path(prefs)).unwrap(), edited);
+        assert_eq!(fs::read(files.stored(2, prefs)).unwrap(), edited);
+    }
+
+    #[test]
+    fn a_non_file_in_place_of_a_live_ini_does_not_erase_the_profile_copy() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        let spec = files.spec("Skyrim.ini").unwrap();
+        let live = files.live_path(spec);
+        let saved = fs::read(files.stored(1, spec)).unwrap();
+        fs::remove_file(&live).unwrap();
+        fs::create_dir(&live).unwrap();
+        assert!(files.engage(1).is_err());
+        assert_eq!(fs::read(files.stored(1, spec)).unwrap(), saved);
+    }
+
+    #[test]
+    fn measure_normal_profile_ini_switch() {
+        let (_dir, files) = sandbox();
+        let body = "; standard game settings\r\n".repeat(460);
+        for spec in &files.specs {
+            fs::write(files.live_path(spec), format!("[General]\r\nsProfile=one\r\n{body}")).unwrap();
+        }
+        files.engage(1).unwrap();
+        files.engage(2).unwrap();
+        for spec in &files.specs {
+            files.write_ini(2, true, &spec.storage, &format!("[General]\r\nsProfile=two\r\n{body}")).unwrap();
+        }
+        let mut switches = Vec::new();
+        for profile in [1, 2].into_iter().cycle().take(30) {
+            let start = std::time::Instant::now();
+            files.prepare_local_saves(profile, true).unwrap();
+            files.engage(profile).unwrap();
+            switches.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        switches.sort_by(f64::total_cmp);
+        eprintln!("INI-only switch, 30 samples, three 12 KiB INIs: median {:.2} ms, p95 {:.2} ms, max {:.2} ms",
+            (switches[14] + switches[15]) / 2.0, switches[28], switches[29]);
+        assert_eq!(files.owner().unwrap(), Some(2));
+    }
+
+    #[test]
+    fn read_only_ini_stops_the_swap_before_another_ini_changes() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        files.engage(2).unwrap();
+        files.write_ini(2, true, "SkyrimPrefs.ini", "[Display]\niSize W=800\n").unwrap();
+        files.write_ini(2, true, "Skyrim.ini", "[General]\nsTest=two\n").unwrap();
+        files.engage(1).unwrap();
+        let prefs = files.my_games.join("SkyrimPrefs.ini");
+        let original_permissions = fs::metadata(&prefs).unwrap().permissions();
+        let mut read_only = original_permissions.clone();
+        read_only.set_readonly(true);
+        fs::set_permissions(&prefs, read_only).unwrap();
+        let result = files.engage(2);
+        fs::set_permissions(&prefs, original_permissions).unwrap();
+        assert!(result.is_err());
+        assert_eq!(files.owner().unwrap(), Some(1));
+        assert_eq!(fs::read(files.my_games.join("Skyrim.ini")).unwrap(), b"[General]\r\nsTest=shared\r\n");
+        assert!(files.load().unwrap().journal.is_none());
+    }
+
+    #[test]
+    fn switching_back_preserves_a_deleted_profile_ini() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        let path = files.my_games.join("Skyrim.ini");
+        fs::remove_file(&path).unwrap();
+        files.engage(2).unwrap();
+        assert!(path.is_file());
+        files.engage(1).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn resuming_restore_keeps_an_edit_made_since_save_back() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        let spec = files.spec("Skyrim.ini").unwrap();
+        let mut state = files.load().unwrap();
+        files.save_owner(&mut state, 1, None).unwrap();
+        state.journal = Some(Journal { op: "restore".into(), profile: 1, index: 0, next_profile: None });
+        files.store(&state).unwrap();
+        let changed = b"[General]\r\nsTest=after-crash\r\n";
+        fs::write(files.live_path(spec), changed).unwrap();
+        files.disarm().unwrap();
+        assert_eq!(fs::read(files.live_path(spec)).unwrap(), b"[General]\r\nsTest=shared\r\n");
+        let kept = fs::read_dir(files.storage.join("kept")).unwrap();
+        assert!(kept.map(|entry| fs::read(entry.unwrap().path()).unwrap()).any(|bytes| bytes == changed));
+    }
+
+    #[test]
+    fn local_saves_restore_each_ini_and_remove_the_created_override() {
+        let (dir, files) = sandbox();
+        let primary = files.my_games.join("Skyrim.ini");
+        let custom = files.my_games.join("SkyrimCustom.ini");
+        let original = b"[General]\r\nSLocalSavePath=SharedSaves\\\r\n";
+        fs::write(&primary, original).unwrap();
+        let saves = dir.path().join("Sauvegardes").join("\u{5c71}");
+        files.set_local_saves(1, false, true, &saves).unwrap();
+        assert!(custom.is_file());
+        files.set_local_saves(1, false, false, &saves).unwrap();
+        assert_eq!(fs::read(&primary).unwrap(), original);
+        assert!(!custom.exists());
+        let other = b"[General]\r\nSLocalSavePath=CustomSaves\\\r\n";
+        fs::write(&custom, other).unwrap();
+        files.set_local_saves(1, false, true, &saves).unwrap();
+        files.set_local_saves(1, false, false, &saves).unwrap();
+        assert_eq!(fs::read(&primary).unwrap(), original);
+        assert_eq!(fs::read(&custom).unwrap(), other);
+    }
+
+    #[test]
+    fn editor_accepts_ini_spacing_comments_and_bom() {
+        assert!(validate_ini("\u{feff}[General] ; options\r\niSize W = 1920 ; pixels\r\nsEmpty=\r\n").is_ok());
+        assert!(validate_ini("[Unclosed\nsEmpty=").is_err());
+    }
+
+    #[test]
+    fn editing_an_ini_preserves_utf16_and_unrelated_unicode() {
+        let (_dir, files) = sandbox();
+        let path = files.my_games.join("Skyrim.ini");
+        let text = "[General]\r\nsName=\u{5c71}\r\nsTest=shared\r\n";
+        let utf16 = |text: &str| {
+            [0xff, 0xfe].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<_>>()
+        };
+        fs::write(&path, utf16(text)).unwrap();
+        let edited = files.read_ini(1, false, "Skyrim.ini").unwrap().replace("shared", "edited");
+        assert_eq!(edited, text.replace("shared", "edited"));
+        files.write_ini(1, false, "Skyrim.ini", &edited).unwrap();
+        assert_eq!(fs::read(path).unwrap(), utf16(&edited));
     }
 
     #[test]
@@ -1069,6 +1372,7 @@ mod tests {
             originals_secured: true,
             live_owner: Some(1),
             previous_save_paths: BTreeMap::new(),
+            save_path_overlays: BTreeMap::new(),
             journal: Some(Journal { op: "install".into(), profile: 2, index: 1, next_profile: None }),
         };
         fs::write(dir.path().join("settings").join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
@@ -1131,7 +1435,7 @@ mod tests {
         assert!(live(&dir, "Skyrim.ini").contains("sTest=shared"));
         assert!(ini_get(&live(&dir, "Skyrim.ini"), "General", "SLocalSavePath").is_some());
         files.set_local_saves(1, true, false, &saves).unwrap();
-        assert!(ini_get(&live(&dir, "SkyrimCustom.ini"), "General", "SLocalSavePath").is_none());
+        assert!(!files.my_games.join("SkyrimCustom.ini").exists());
         assert!(ini_get(&live(&dir, "Skyrim.ini"), "General", "SLocalSavePath").is_none());
         assert!(live(&dir, "Skyrim.ini").contains("sTest=shared"));
     }
@@ -1143,14 +1447,14 @@ mod tests {
         files.set_local_saves(1, false, true, &saves).unwrap();
         files.hide_local_save(1).unwrap();
         let custom = dir.path().join("docs").join("My Games").join("Skyrim Special Edition").join("SkyrimCustom.ini");
-        assert!(ini_get(&fs::read_to_string(&custom).unwrap(), "General", "SLocalSavePath").is_none());
-        let stolen = ini_set(&fs::read_to_string(&custom).unwrap(), "General", "SLocalSavePath", Some(r"D:\Stolen\"));
+        assert!(!custom.exists());
+        let stolen = ini_set("", "General", "SLocalSavePath", Some(r"D:\Stolen\"));
         fs::write(&custom, stolen).unwrap();
         // Memory still says the key was absent, so turning the folder back on
         // must not adopt the path someone else wrote in between.
         files.set_local_saves(1, false, true, &saves).unwrap();
         files.set_local_saves(1, false, false, &saves).unwrap();
-        let text = fs::read_to_string(&custom).unwrap();
+        let text = fs::read_to_string(&custom).unwrap_or_default();
         assert!(ini_get(&text, "General", "SLocalSavePath").is_none(), "{text}");
         assert!(!text.contains("Stolen"), "{text}");
     }
