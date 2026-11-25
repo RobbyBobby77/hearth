@@ -61,6 +61,8 @@ export interface AppState {
   games: GameView[];
   activeGame: string | null;
   nexus: NexusUser | null;
+  /** True when this build can log in with Nexus Mods. False leaves the API-key flow unchanged. */
+  nexusOauth: boolean;
   nxmRegistered: boolean;
 }
 
@@ -399,6 +401,8 @@ export const api = {
   /** Connects with the key the user just copied (read only on this explicit call). */
   nexusConnectFromClipboard: () => call<AppState>("nexus_connect_from_clipboard"),
   nexusLogout: () => call<AppState>("nexus_logout"),
+  nexusOauthLogin: () => call<AppState>("nexus_oauth_login"),
+  nexusOauthCancel: () => call<void>("nexus_oauth_cancel"),
   registerNxm: () => call<AppState>("register_nxm"),
   /** Delivers nxm:// links that arrived before the UI was listening. */
   takePendingLinks: () => call<void>("take_pending_links"),
@@ -407,9 +411,12 @@ export const api = {
   launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
 
   assistantStatus: () => call<AssistantStatus>("assistant_status"),
-  assistantSaveKey: (typed: string) => call<AssistantStatus>("assistant_save_key", { typed }),
-  assistantRemoveKey: () => call<AssistantStatus>("assistant_remove_key"),
-  assistantSetModel: (model: string) => call<AssistantStatus>("assistant_set_model", { model }),
+  assistantSaveKey: (provider: AssistantProvider, typed: string) => call<AssistantStatus>("assistant_save_key", { provider, typed }),
+  assistantRemoveKey: (provider: AssistantProvider) => call<AssistantStatus>("assistant_remove_key", { provider }),
+  assistantSetModel: (provider: AssistantProvider, model: string) => call<AssistantStatus>("assistant_set_model", { provider, model }),
+  assistantSetProvider: (provider: AssistantProvider, customBase?: string) =>
+    call<AssistantStatus>("assistant_set_provider", { provider, customBase }),
+  assistantModels: (provider: AssistantProvider) => call<AssistantModel[]>("assistant_models", { provider }),
   assistantLoad: () => call<AssistantChat>("assistant_load"),
   assistantNewChat: () => call<AssistantChat>("assistant_new_chat"),
   assistantSend: (text: string) => call<AssistantChat>("assistant_send", { text }),
@@ -423,7 +430,11 @@ export interface AssistantModel {
   blurb: string;
 }
 
+export type AssistantProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "ollama" | "lmstudio" | "custom";
+
 export interface AssistantStatus {
+  provider: AssistantProvider;
+  customBase: string;
   hasKey: boolean;
   model: string;
   models: AssistantModel[];
@@ -436,6 +447,8 @@ export interface AssistantItem {
   toolUseId?: string;
   button?: string;
   decision?: string;
+  provider?: AssistantProvider;
+  model?: string;
 }
 
 export interface AssistantChat {

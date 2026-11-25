@@ -1,11 +1,11 @@
 //! The tool loop. Read-only tools run immediately. Confirm tools pause the
 //! loop until the app supplies a tool result for each of them.
 
-use crate::client::{Client, StreamPiece};
+use crate::provider::{Block, Message, Provider, StopReason, StreamPiece, ToolResult};
 use crate::error::AssistantError;
 use crate::schema::validate;
 use crate::tools::find_tool;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -14,13 +14,6 @@ pub const MAX_TOOL_ROUNDS: u32 = 20;
 pub const DECLINED: &str = "The user declined.";
 
 pub type ToolFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
-
-#[derive(Debug, Clone)]
-pub struct ToolResult {
-    pub tool_use_id: String,
-    pub content: String,
-    pub is_error: bool,
-}
 
 #[derive(Debug, Clone)]
 pub struct ToolSlot {
@@ -55,10 +48,10 @@ pub enum RunOutcome {
 /// `messages` gains the assistant turn (content unchanged, including thinking
 /// signatures) and, when tools finish, one user turn holding every tool result.
 pub async fn run_turn(
-    client: &Client,
+    client: &dyn Provider,
     model: &str,
     system: &str,
-    messages: &mut Vec<Value>,
+    messages: &mut Vec<Message>,
     tool_rounds: &mut u32,
     host: &(dyn Fn(String, Value) -> ToolFuture + Send + Sync),
     on_event: &mut (dyn FnMut(StreamPiece) + Send),
@@ -73,55 +66,40 @@ pub async fn run_turn(
                 ),
             });
         }
-        let mut completion = client.complete(model, system, messages, on_event).await?;
-        let mut index = 0;
-        let mut kept = 0;
-        let mut invalid = Vec::new();
-        let fallback = completion.content.iter().rposition(|block| block["type"] == "fallback");
-        completion.content.retain(|block| {
-            let kind = block["type"].as_str().unwrap_or_default();
-            let abandoned = fallback.is_some_and(|boundary| index < boundary)
-                && !matches!(kind, "text" | "fallback");
-            let is_tool = kind == "tool_use";
-            let keep = !abandoned && (!is_tool || completion.stop_reason == "tool_use");
-            if keep && completion.invalid_inputs.contains(&index) {
-                invalid.push(kept);
-            }
-            kept += usize::from(keep);
-            index += 1;
-            keep
-        });
-        if completion.stop_reason == "tool_use" {
+        let mut completion = client.stream_turn(model, system, messages, on_event).await?;
+        if completion.stop_reason == StopReason::ToolCalls {
             validate_tool_ids(&completion.content)?;
+        } else {
+            completion.content.retain(|block| !matches!(block, Block::ToolUse { .. }));
+            if !completion.content.is_empty() {
+                messages.push(Message::assistant(completion.content.clone()));
+            }
         }
-        if completion.stop_reason != "tool_use" && !completion.content.is_empty() {
-            messages.push(json!({ "role": "assistant", "content": completion.content }));
-        }
-        match completion.stop_reason.as_str() {
-            "end_turn" => {
+        match completion.stop_reason {
+            StopReason::EndTurn => {
                 return Ok(RunOutcome::Finished {
                     stop: StopKind::EndTurn,
                     notice: None,
                 });
             }
-            "refusal" => {
+            StopReason::Refusal => {
                 return Ok(RunOutcome::Finished {
                     stop: StopKind::Refusal,
                     notice: Some("I can't help with that one.".into()),
                 });
             }
-            "max_tokens" | "model_context_window_exceeded" => {
+            StopReason::MaxTokens => {
                 return Ok(RunOutcome::Finished {
                     stop: StopKind::MaxTokens,
                     notice: Some("That answer was cut off. Ask me to continue.".into()),
                 });
             }
-            "pause_turn" => {
+            StopReason::Pause => {
                 *tool_rounds += 1;
             }
-            "tool_use" => {
-                let slots = execute_tools(&completion.content, &invalid, host).await;
-                messages.push(json!({ "role": "assistant", "content": completion.content }));
+            StopReason::ToolCalls => {
+                let slots = execute_tools(&completion.content, &completion.invalid_inputs, host).await;
+                messages.push(Message::assistant(completion.content));
                 *tool_rounds += 1;
                 if slots.iter().any(|slot| slot.result.is_none()) {
                     return Ok(RunOutcome::NeedsConfirm { slots });
@@ -141,22 +119,16 @@ pub async fn run_turn(
                     });
                 }
             }
-            _ => {
-                return Ok(RunOutcome::Finished {
-                    stop: StopKind::EndTurn,
-                    notice: None,
-                });
-            }
         }
     }
 }
 
-fn validate_tool_ids(content: &[Value]) -> Result<(), AssistantError> {
+fn validate_tool_ids(content: &[Block]) -> Result<(), AssistantError> {
     let mut ids = HashSet::new();
-    for block in content.iter().filter(|block| block["type"] == "tool_use") {
-        let id = block["id"].as_str().filter(|id| !id.is_empty())
-            .ok_or(AssistantError::Incomplete)?;
-        if !ids.insert(id) {
+    for block in content {
+        if let Block::ToolUse { id, .. } = block
+            && (id.is_empty() || !ids.insert(id))
+        {
             return Err(AssistantError::Incomplete);
         }
     }
@@ -174,39 +146,21 @@ pub fn declined_result(tool_use_id: impl Into<String>) -> ToolResult {
     }
 }
 
-pub fn tool_result_message(results: &[ToolResult]) -> Value {
-    json!({
-        "role": "user",
-        "content": results.iter().map(|result| json!({
-            "type": "tool_result",
-            "tool_use_id": result.tool_use_id,
-            "content": result.content,
-            "is_error": result.is_error,
-        })).collect::<Vec<_>>(),
-    })
+pub fn tool_result_message(results: &[ToolResult]) -> Message {
+    Message::tool_results(results)
 }
 
 async fn execute_tools(
-    content: &[Value],
+    content: &[Block],
     invalid_inputs: &[usize],
     host: &(dyn Fn(String, Value) -> ToolFuture + Send + Sync),
 ) -> Vec<ToolSlot> {
     let mut slots = Vec::new();
     for (index, block) in content.iter().enumerate() {
-        if block.get("type").and_then(Value::as_str) != Some("tool_use") {
+        let Block::ToolUse { id, name, input, .. } = block else {
             continue;
-        }
-        let id = block
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let name = block
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let input = block.get("input").cloned().unwrap_or(Value::Null);
+        };
+        let (id, name, input) = (id.clone(), name.clone(), input.clone());
         if invalid_inputs.contains(&index) || input.is_null() {
             slots.push(done(
                 id,

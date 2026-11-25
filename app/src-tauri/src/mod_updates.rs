@@ -262,8 +262,8 @@ fn check_error(ctx: &Ctx, error: NexusError) -> CmdError {
         let _ = ctx.store().set_setting(RETRY_AFTER, &(seconds() + 300));
         return CmdError::user(RATE_LIMITED);
     }
-    if matches!(error, NexusError::Unauthorized) {
-        return crate::nexus::friendly(error);
+    if matches!(error, NexusError::Unauthorized | NexusError::SessionExpired) {
+        return crate::nexus::map_nexus(ctx, error);
     }
     CmdError::user(OFFLINE)
 }
@@ -444,7 +444,9 @@ pub fn start_mod_updates(
         if offers.first().is_some_and(|offer| {
             offer.collection.is_some() && confirmed_file_id != Some(offer.file_id)
         }) {
-            return Err(CmdError::user("Review and confirm the collection mod's update before installing it."));
+            return Err(CmdError::user(
+                "Review and confirm the collection mod's update before installing it.",
+            ));
         }
     } else {
         offers.retain(|offer| offer.collection.is_none());

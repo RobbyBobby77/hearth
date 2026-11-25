@@ -16,6 +16,7 @@
 - **Mod Cyberpunk 2077.** Hearth places common archive, CET, redscript, RED4ext, ArchiveXL, TweakXL, and ASI files where the game expects them.
 - **Mod Kingdom Come: Deliverance II.** Hearth installs `Mods/<id>` folders, writes `mod_order.txt`, and warns when two mods change the same file inside a `.pak`.
 - **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
+- **Ask Hearth about mod problems.** Use Claude, OpenAI, OpenRouter, Google Gemini, Ollama, LM Studio, or a custom OpenAI-compatible server. Review and approve each proposed change in chat.
 
 ## Supported games
 

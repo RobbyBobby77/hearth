@@ -124,6 +124,12 @@
             <LogOut size={14} /> Disconnect
           </button>
         </div>
+      {:else if app.state?.nexusOauth}
+        <p class="mt-1 text-dim">Log in with Nexus Mods, or use a personal API key.</p>
+        <div class="mt-3 flex flex-wrap gap-2">
+          <button class="btn btn-primary" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
+          <button class="btn btn-outline" onclick={() => app.connectNexus()}>Use an API key instead</button>
+        </div>
       {:else}
         <p class="mt-1 text-dim">Connect your account to download mods and collections. It takes two clicks: Hearth opens your key page and walks you through it.</p>
         <button class="btn btn-primary mt-3" onclick={() => app.connectNexus()}>
@@ -156,15 +162,6 @@
     <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
       <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
       <div class="mt-3"><AssistantSetup /></div>
-      {#if assistant.hasKey}
-        <label class="mt-4 block text-[12.5px] text-dim" for="ask-model">Model</label>
-        <select id="ask-model" class="field mt-1 w-full" value={assistant.model} onchange={(e) => assistant.setModel(e.currentTarget.value)}>
-          {#each assistant.models as model (model.id)}
-            <option value={model.id}>{model.id} · {model.blurb}</option>
-          {/each}
-        </select>
-        <button class="btn btn-ghost mt-3" onclick={() => assistant.removeKey()}>Remove key</button>
-      {/if}
     </section>
 
     <!-- Games -->

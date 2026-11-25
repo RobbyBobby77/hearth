@@ -4,10 +4,20 @@
   import { Sparkles, X } from "@lucide/svelte";
   import { untrack } from "svelte";
   import AssistantSetup from "../lib/components/AssistantSetup.svelte";
-  import { assistant, segments } from "../lib/assistant.svelte";
+  import { assistant, assistantProviders, segments } from "../lib/assistant.svelte";
   import { app } from "../lib/state.svelte";
 
   let draft = $state("");
+
+  // A question offered from an error or a health issue.
+  $effect(() => {
+    const suggestion = assistant.suggestion;
+    if (!suggestion || !assistant.ready) return;
+    untrack(() => {
+      draft = suggestion;
+      assistant.suggestion = "";
+    });
+  });
   let scroller = $state<HTMLDivElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
 
@@ -104,14 +114,14 @@
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-line-soft px-3">
       <Sparkles size={15} class="text-ember" />
       <h2 class="flex-1 font-display text-[14px] font-semibold">Ask Hearth</h2>
-      <button class="btn btn-ghost h-7 px-2 text-[12px]" disabled={assistant.busy} onclick={() => assistant.newChat()}>New chat</button>
+      <button class="btn btn-ghost h-7 px-2 text-[12px]" disabled={assistant.busy || assistant.configuring} onclick={() => assistant.newChat()}>New chat</button>
       <button class="grid h-7 w-7 place-items-center rounded-md text-dim hover:bg-hover hover:text-fg" aria-label="Close Ask Hearth" onclick={() => assistant.setOpen(false)}>
         <X size={15} />
       </button>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3" bind:this={scroller}>
-      {#if !assistant.hasKey}
+      {#if !assistant.ready}
         <AssistantSetup />
       {:else if assistant.transcript.length === 0 && !assistant.busy}
         <p class="px-1 text-[13px] leading-relaxed text-dim">
@@ -119,7 +129,7 @@
         </p>
       {/if}
 
-      {#if assistant.hasKey}
+      {#if assistant.ready}
         <div class="flex flex-col gap-2.5">
           {#each assistant.transcript as item, i (i)}
             {#if item.kind === "user"}
@@ -138,10 +148,10 @@
                 <p class="text-[13px] font-medium">{item.text}</p>
                 {#if item.decision === "pending" || !item.decision}
                   <div class="mt-2 flex gap-2">
-                    <button class="btn btn-primary h-8" disabled={assistant.busy} onclick={() => assistant.decide(item.toolUseId ?? "", true)}>
+                    <button class="btn btn-primary h-8" disabled={assistant.busy || assistant.configuring} onclick={() => assistant.decide(item.toolUseId ?? "", true)}>
                       {item.button ?? "Run"}
                     </button>
-                    <button class="btn btn-ghost h-8" disabled={assistant.busy} onclick={() => assistant.decide(item.toolUseId ?? "", false)}>Cancel</button>
+                    <button class="btn btn-ghost h-8" disabled={assistant.busy || assistant.configuring} onclick={() => assistant.decide(item.toolUseId ?? "", false)}>Cancel</button>
                   </div>
                 {:else}
                   <p class="mt-1.5 text-[12px] text-mute">{item.decision === "approved" ? "Confirmed" : "Cancelled"}</p>
@@ -158,6 +168,9 @@
                   {/if}
                 {/each}
               </div>
+              {#if item.provider && item.model}
+                <p class="text-[11px] text-mute">{assistantProviders[item.provider].label} &middot; {item.model}</p>
+              {/if}
             {/if}
           {/each}
 
@@ -177,10 +190,10 @@
           {/if}
         </div>
       {/if}
-      {#if assistant.error && assistant.hasKey}<p class="mt-3 text-[12.5px] text-bad">{assistant.error}</p>{/if}
+      {#if assistant.error && assistant.ready}<p class="mt-3 text-[12.5px] text-bad">{assistant.error}</p>{/if}
     </div>
 
-    {#if assistant.hasKey}
+    {#if assistant.ready}
       <form class="shrink-0 border-t border-line-soft p-3" onsubmit={(e) => { e.preventDefault(); send(); }}>
         <textarea
           class="field max-h-36 min-h-16 w-full resize-none text-[13px]"

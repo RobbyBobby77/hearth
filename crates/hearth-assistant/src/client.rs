@@ -6,7 +6,8 @@
 
 use crate::error::AssistantError;
 use crate::sse::SseParser;
-use crate::tools::tools;
+use crate::provider::{Block, Completion, Message, Provider, ProviderTurn, StopReason, StreamPiece, Usage};
+use crate::tools::{ToolSpec, tools};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::{Map, Value, json};
@@ -15,26 +16,9 @@ use std::time::Duration;
 pub const ANTHROPIC_VERSION: &str = "2026-10-21";
 pub const ANTHROPIC_BETA: &str = "server-side-fallback-2026-07-01";
 pub const DEFAULT_API_ORIGIN: &str = "https://api.anthropic.com";
-const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_STREAM_BYTES: usize = 8 * 1024 * 1024;
 const MAX_CONTENT_BLOCKS: usize = 512;
 const MAX_RETRY_WAIT: u64 = 60;
-
-#[derive(Debug, Clone, Default)]
-pub struct Usage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_input_tokens: u64,
-    pub cache_creation_input_tokens: u64,
-}
-
-#[derive(Debug, Clone)]
-pub struct Completion {
-    pub content: Vec<Value>,
-    pub stop_reason: String,
-    pub usage: Usage,
-    /// Tool inputs that did not parse. Keyed by content-block index.
-    pub invalid_inputs: Vec<usize>,
-}
 
 #[derive(Clone)]
 pub struct Client {
@@ -110,11 +94,31 @@ impl Client {
         })
     }
 
+    pub async fn models(&self) -> Result<Vec<String>, AssistantError> {
+        // https://platform.claude.com/docs/en/api/models/list
+        let url = api_url(&self.base, "models");
+        let mut key = HeaderValue::from_str(&self.api_key)
+            .map_err(|_| AssistantError::Unauthorized)?;
+        key.set_sensitive(true);
+        let response = self.http.get(url)
+            .header("x-api-key", key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .timeout(Duration::from_secs(15))
+            .send().await.map_err(|_| AssistantError::Network)?;
+        match response.status().as_u16() {
+            200..=299 => crate::model_ids(response).await,
+            401 | 403 => Err(AssistantError::Unauthorized),
+            429 => Err(AssistantError::RateLimited { retry_after_secs: retry_after(response.headers()) }),
+            500..=599 => Err(AssistantError::Overloaded),
+            status => Err(AssistantError::Rejected { status }),
+        }
+    }
+
     pub async fn complete(
         &self,
         model: &str,
         system: &str,
-        messages: &[Value],
+        messages: &[Message],
         on_event: &mut (dyn FnMut(StreamPiece) + Send),
     ) -> Result<Completion, AssistantError> {
         let mut server_tries = 0usize;
@@ -155,7 +159,7 @@ impl Client {
         &self,
         model: &str,
         system: &str,
-        messages: &[Value],
+        messages: &[Message],
         on_event: &mut (dyn FnMut(StreamPiece) + Send),
     ) -> Result<Completion, AssistantError> {
         let url = messages_url(&self.base);
@@ -190,6 +194,11 @@ impl Client {
                 tracing::debug!(status = %status, "anthropic server error");
                 return Err(AssistantError::Overloaded);
             }
+            if matches!(status.as_u16(), 400 | 422)
+                && crate::chat_completions::response_lacks_tools(response).await
+            {
+                return Err(AssistantError::ToolsUnsupported);
+            }
             tracing::debug!(status = %status, "anthropic request rejected");
             return Err(AssistantError::Rejected {
                 status: status.as_u16(),
@@ -220,15 +229,37 @@ impl Client {
     }
 }
 
-/// `https://host/v1/messages`, whether `base` already ends in `/v1` or not.
-pub fn messages_url(base: &str) -> String {
-    let base = base.trim().trim_end_matches('/');
-    let root = base.strip_suffix("/v1").unwrap_or(base);
-    format!("{root}/v1/messages")
+impl Provider for Client {
+    fn stream_turn<'a>(
+        &'a self,
+        model: &'a str,
+        system: &'a str,
+        messages: &'a [Message],
+        on_event: &'a mut (dyn FnMut(StreamPiece) + Send),
+    ) -> ProviderTurn<'a> {
+        Box::pin(self.complete(model, system, messages, on_event))
+    }
 }
 
-pub fn request_body(model: &str, system: &str, messages: &[Value]) -> Value {
-    let tools: Vec<Value> = tools().iter().map(crate::tools::ToolSpec::to_api).collect();
+/// `https://host/v1/messages`, whether `base` already ends in `/v1` or not.
+pub fn messages_url(base: &str) -> String {
+    api_url(base, "messages")
+}
+
+fn api_url(base: &str, resource: &str) -> String {
+    let base = base.trim().trim_end_matches('/');
+    let root = base.strip_suffix("/v1").unwrap_or(base);
+    format!("{root}/v1/{resource}")
+}
+
+pub fn request_body(model: &str, system: &str, messages: &[Message]) -> Value {
+    let tools: Vec<Value> = tools().iter().map(|tool: &ToolSpec| json!({
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": tool.schema(),
+        "strict": true,
+        "eager_input_streaming": true,
+    })).collect();
     let mut body = json!({
         "model": model,
         "max_tokens": 64000,
@@ -250,13 +281,7 @@ fn server_fallback(model: &str) -> bool {
     matches!(model, "claude-opus-5-5" | "claude-sonnet-5-5")
 }
 
-#[derive(Debug, Clone)]
-pub enum StreamPiece {
-    Text(String),
-    Thinking(String),
-}
-
-struct Block {
+struct WireBlock {
     obj: Map<String, Value>,
     json_buf: String,
     invalid_input: bool,
@@ -264,7 +289,7 @@ struct Block {
 
 #[derive(Default)]
 struct Assembler {
-    blocks: Vec<Block>,
+    blocks: Vec<WireBlock>,
     stop_reason: String,
     usage: Usage,
     stopped: bool,
@@ -303,7 +328,7 @@ impl Assembler {
                 }
                 let obj = value.get("content_block").and_then(Value::as_object)
                     .ok_or(AssistantError::Incomplete)?.clone();
-                self.blocks.push(Block {
+                self.blocks.push(WireBlock {
                     obj,
                     json_buf: String::new(),
                     invalid_input: false,
@@ -342,21 +367,33 @@ impl Assembler {
         for block in &mut self.blocks {
             finish_input(block);
         }
+        let stop_reason = match self.stop_reason.as_str() {
+            "tool_use" => StopReason::ToolCalls,
+            "refusal" => StopReason::Refusal,
+            "max_tokens" | "model_context_window_exceeded" => StopReason::MaxTokens,
+            "pause_turn" => StopReason::Pause,
+            _ => StopReason::EndTurn,
+        };
+        let fallback = self.blocks.iter().rposition(|block| block.obj.get("type").is_some_and(|kind| kind == "fallback"));
         let mut invalid_inputs = Vec::new();
-        let content = self
-            .blocks
-            .into_iter()
-            .enumerate()
-            .map(|(index, block)| {
-                if block.invalid_input {
-                    invalid_inputs.push(index);
-                }
-                Value::Object(block.obj)
-            })
-            .collect();
+        let mut content = Vec::new();
+        for (index, block) in self.blocks.into_iter().enumerate() {
+            let kind = block.obj.get("type").and_then(Value::as_str).unwrap_or_default();
+            if fallback.is_some_and(|boundary| index < boundary)
+                && !matches!(kind, "text" | "fallback")
+            {
+                continue;
+            }
+            let parsed: Block = serde_json::from_value(Value::Object(block.obj))
+                .map_err(|_| AssistantError::Incomplete)?;
+            if block.invalid_input {
+                invalid_inputs.push(content.len());
+            }
+            content.push(parsed);
+        }
         Ok(Completion {
             content,
-            stop_reason: self.stop_reason,
+            stop_reason,
             usage: self.usage,
             invalid_inputs,
         })
@@ -369,7 +406,7 @@ fn block_index(value: &Value) -> Result<usize, AssistantError> {
         .ok_or(AssistantError::Incomplete)
 }
 
-fn apply_delta(block: &mut Block, delta: &Value, on_event: &mut dyn FnMut(StreamPiece)) {
+fn apply_delta(block: &mut WireBlock, delta: &Value, on_event: &mut dyn FnMut(StreamPiece)) {
     match delta.get("type").and_then(Value::as_str) {
         Some("text_delta") => {
             let piece = delta.get("text").and_then(Value::as_str).unwrap_or("");
@@ -398,7 +435,7 @@ fn apply_delta(block: &mut Block, delta: &Value, on_event: &mut dyn FnMut(Stream
     }
 }
 
-fn finish_input(block: &mut Block) {
+fn finish_input(block: &mut WireBlock) {
     if block.obj.get("type").and_then(Value::as_str) != Some("tool_use") {
         return;
     }
@@ -485,7 +522,7 @@ fn map_stream_error(value: &Value) -> AssistantError {
     }
 }
 
-fn retry_after(headers: &HeaderMap) -> u64 {
+pub(crate) fn retry_after(headers: &HeaderMap) -> u64 {
     let Some(raw) = headers.get("retry-after").and_then(|v| v.to_str().ok()) else {
         return 1;
     };

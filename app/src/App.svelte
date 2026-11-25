@@ -130,6 +130,27 @@
   </div>
 {/if}
 
+<Modal open={app.oauthPending} onclose={() => app.cancelNexusLogin()} labelledby="nexus-oauth-title" width="420px">
+  <div class="p-5">
+    <h2 id="nexus-oauth-title" class="font-display text-[16px] font-semibold">Finish signing in</h2>
+    <p class="mt-2 text-dim">Finish signing in in the browser, then come back to Hearth.</p>
+    <div class="mt-5 flex justify-end">
+      <button class="btn btn-ghost" onclick={() => app.cancelNexusLogin()}>Cancel</button>
+    </div>
+  </div>
+</Modal>
+
+<Modal open={app.reauthPrompt} onclose={() => (app.reauthPrompt = false)} labelledby="nexus-reauth-title" width="420px">
+  <div class="p-5">
+    <h2 id="nexus-reauth-title" class="font-display text-[16px] font-semibold">Nexus Mods signed you out</h2>
+    <p class="mt-2 text-dim">The login could not be refreshed. Log in again to keep downloading.</p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={() => (app.reauthPrompt = false)}>Not now</button>
+      <button class="btn btn-primary" onclick={() => { app.reauthPrompt = false; app.loginWithNexus(); }}>Log in again</button>
+    </div>
+  </div>
+</Modal>
+
 <Modal open={app.collectionUpdate !== null} onclose={() => (app.collectionUpdate = null)} labelledby="collection-mod-update-title" width="460px">
   {#if app.collectionUpdate?.update.collection}
     {@const { name, update } = app.collectionUpdate}
