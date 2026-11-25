@@ -112,9 +112,9 @@ Regenerate from the repository root with
 
 ## Community extensions
 
-Reviewed 650 of 665 game entries in the
+Reviewed 665 of 665 game entries in the
 [current Vortex catalog](https://api.nexusmods.com/v3/vortex/extensions).
-Found 364 matching public sources and imported 0 as Basic.
+Found 366 matching public sources and imported 0 as Basic.
 The [legacy catalog](https://github.com/Nexus-Mods/Vortex-Backend/blob/main/out/extensions-manifest.json)
 supplies historical source links. Only current game entries are counted.
 “Source not public” means no matching public source could be confirmed.
@@ -769,3 +769,18 @@ supplies historical source links. Only current game entries are counted.
 - [Godzilla Destroy All Monsters Melee Remastered Vortex Extension](https://www.nexusmods.com/site/mods/2591) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-godzilladestroyallmonstersmeleeremastered), GPL-3.0, low confidence. **skipped** — custom installer, dynamic or external mod path, load order, mod types, registration needs manual review, registry lookup, unresolved Windows executable, unresolved detection files, unresolved game metadata.
 - [Harvest Moon Echoes of Teradea Vortex Extension](https://www.nexusmods.com/site/mods/2592) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-harvestmoonechoesofteradea), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, mod types, registration needs manual review, registry lookup, setup steps, tools to review, unresolved Windows executable, unresolved detection files, unresolved game metadata.
 - [Infection Free Zone](https://www.nexusmods.com/site/mods/2596) (Xienfe) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Underkeep Vortex Extension](https://www.nexusmods.com/site/mods/2597) (Flo66) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Dreadmoor Vortex Extension](https://www.nexusmods.com/site/mods/2598) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-dreadmoor), GPL-3.0, low confidence. **skipped** — custom installer, dynamic or external mod path, load order, mod types, registration needs manual review, registry lookup, unresolved Windows executable, unresolved detection files, unresolved game metadata.
+- [The Callisto Protocol Vortex Extension](https://www.nexusmods.com/site/mods/2599) (GreatDanish) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [The Survival of Sarah Rose - Vortex Extension](https://www.nexusmods.com/site/mods/2600) (DomovikXus) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Ranch Simulator Extension for Vortex](https://www.nexusmods.com/site/mods/2605) (Theb0yys) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Fallout London Vortex Extender](https://www.nexusmods.com/site/mods/2611) (Theb0yys) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Arcanum Of Steamworks and Magick Obscura Vortex Extension](https://www.nexusmods.com/site/mods/2613) (utherix) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Risen 2 Vortex Extension](https://www.nexusmods.com/site/mods/2614) (utherix) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Mafia 2 Game Extension](https://www.nexusmods.com/site/mods/2619) (mitaywalle) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Heavy Metal Fakk 2 Game Extension](https://www.nexusmods.com/site/mods/2620) (mitaywalle) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [American McGee's Alice Game Extension](https://www.nexusmods.com/site/mods/2621) (mitaywalle) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Watch Dogs 2 Game Extension](https://www.nexusmods.com/site/mods/2622) (mitaywalle) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Watch Dogs Legion Vortex Extension](https://www.nexusmods.com/site/mods/2631) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/73fdc0862fef103464dbbca8c2a97a25d073e37b/game-watchdogslegion), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, mod types, registration needs manual review, registry lookup, setup steps, tools to review, unresolved detection files, unresolved game metadata.
+- [Kingdom Rush Genesis  Vortex Extension](https://www.nexusmods.com/site/mods/2635) (EspirituDeLucha) — no public source found, license unavailable. **source not public** — no matching public source located.
+- [Tyranny Support for Vortex](https://www.nexusmods.com/site/mods/2641) (voices4all) — no public source found, license unavailable. **source not public** — no matching public source located.
