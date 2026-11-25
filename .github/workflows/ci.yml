@@ -76,10 +76,10 @@ jobs:
     name: Desktop end-to-end
     runs-on: windows-latest
     # WebView2 and a desktop session. Not part of pull requests.
-    # The push clause is a one-shot probe (commit message [e2e-probe]) so this
-    # branch can record a hosted run before the workflow exists on main.
-    # The follow-up commit removes it. After that, only workflow_dispatch runs.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[e2e-probe]'))
+    # A hosted probe built the app and started Vite, then Hearth never opened
+    # its debug port. The runner service is not in the console session, so
+    # this stays manual. See the CI section in ARCHITECTURE.md.
+    if: github.event_name == 'workflow_dispatch'
     continue-on-error: true
     timeout-minutes: 90
     steps:

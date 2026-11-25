@@ -649,6 +649,15 @@ session. They are a separate job that runs only from `workflow_dispatch`,
 with `continue-on-error`, so they do not block pull requests. The job logs
 whether WebView2 is installed and which Windows session it landed in.
 
+A hosted probe on 2026-11-25 found WebView2 157.0.4341.46 and an active
+console session for the runner account. The first attempt never reached the
+suites: `query user` prints the session table and exits 1, and the Actions
+PowerShell wrapper treats that leftover exit code as a failed step. After
+that code was cleared, the second attempt compiled the dev app (about 10
+minutes) and Vite came up. `Wait-Debugger` then threw after 60 seconds
+because port 9333 never listed the window. The Actions process is not in
+that console session, so the app does not attach. Leave the suites manual.
+
 - `cargo test --workspace`: unit and integration tests per crate.
 - `powershell -File tests/e2e/run.ps1`: builds and launches the real app
   against a fake game install and a fake Nexus API
