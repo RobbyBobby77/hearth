@@ -8,6 +8,16 @@
   import { app } from "../lib/state.svelte";
 
   let draft = $state("");
+
+  // A question offered from an error or a health issue.
+  $effect(() => {
+    const suggestion = assistant.suggestion;
+    if (!suggestion || !assistant.ready) return;
+    untrack(() => {
+      draft = suggestion;
+      assistant.suggestion = "";
+    });
+  });
   let scroller = $state<HTMLDivElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
 

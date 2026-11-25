@@ -162,10 +162,13 @@
   </div>
 
   {#if setup}
-    {#if app.view === "browse"}
-      <!-- Connecting Nexus before any game is set up: a way back. -->
+    {#if app.view === "browse" || app.view === "settings"}
+      <!-- Connecting Nexus or setting up Ask Hearth before any game is set up: a way back. -->
       <div class="flex items-center">
-        <button class="btn btn-ghost h-8" onclick={() => app.cancelNexusGuide()}><ArrowLeft size={15} /> Back to setup</button>
+        <button
+          class="btn btn-ghost h-8"
+          onclick={() => (app.view === "browse" ? app.cancelNexusGuide() : (app.view = "mods"))}
+        ><ArrowLeft size={15} /> Back to setup</button>
       </div>
     {/if}
   {:else}

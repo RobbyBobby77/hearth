@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { CircleAlert, Info, ShieldCheck, TriangleAlert, Wrench } from "@lucide/svelte";
+  import { CircleAlert, Info, ShieldCheck, Sparkles, TriangleAlert, Wrench } from "@lucide/svelte";
+  import { assistant } from "../lib/assistant.svelte";
   import type { IssueView } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
@@ -64,11 +65,19 @@
                 </div>
               {/if}
             </div>
-            {#if i.fixLabel}
-              <button class="btn btn-outline h-8 shrink-0 self-center text-[12.5px]" disabled={fixing !== null} onclick={() => fix(i)}>
-                <Wrench size={13} /> {fixing === i.id ? "Fixing…" : i.fixLabel}
+            <div class="flex shrink-0 flex-col items-end gap-1.5 self-center">
+              {#if i.fixLabel}
+                <button class="btn btn-outline h-8 text-[12.5px]" disabled={fixing !== null} onclick={() => fix(i)}>
+                  <Wrench size={13} /> {fixing === i.id ? "Fixing…" : i.fixLabel}
+                </button>
+              {/if}
+              <button
+                class="btn btn-ghost h-7 text-[12px]"
+                onclick={() => assistant.askAbout(`Hearth's health check says: "${i.title}". ${i.detail} What should I do?`)}
+              >
+                <Sparkles size={12} /> Ask Hearth about this
               </button>
-            {/if}
+            </div>
           </li>
         {/each}
       </ul>

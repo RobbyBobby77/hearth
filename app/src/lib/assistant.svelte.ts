@@ -104,6 +104,9 @@ class Assistant {
   draftText = $state("");
   draftThinking = $state("");
   draftTool = $state<string | null>(null);
+  /** A question offered from elsewhere in the app (an error, a health issue).
+   *  The panel puts it in the message box for the user to edit and send. */
+  suggestion = $state("");
   /** Mod row to ring after a chip click. */
   highlightMod = $state<number | null>(null);
   /** Bumped so a slow reload can't overwrite a send that started later. */
@@ -117,6 +120,14 @@ class Assistant {
 
   toggle() {
     this.setOpen(!this.open);
+  }
+
+  /** Open the panel with a ready-made question about a problem. Never sends
+   *  by itself: the user reviews it first (and it may cost them API usage). */
+  askAbout(question: string) {
+    app.healthOpen = false;
+    this.suggestion = question;
+    this.setOpen(true);
   }
 
   applyStatus(status: AssistantStatus) {
