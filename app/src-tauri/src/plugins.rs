@@ -16,17 +16,25 @@ pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
     if active.def.family == GameFamily::OblivionRemastered {
         return Ok(PluginManager::new(&active.def, &active.install.path)?);
     }
-    let folder = hearth_games::local_app_data_dir(&active.def, active.install.store)
+    hearth_games::local_app_data_dir(&active.def, active.install.store)
         .ok_or_else(|| CmdError::user("Couldn't find this game's settings folder."))?;
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| CmdError::user("LOCALAPPDATA isn't set."))?
-        .join(folder);
-    Ok(PluginManager::with_local_app_data(
+    let local = hearth_games::game_local_data(&active.def, &active.install.path, active.install.store)?
+        .ok_or_else(|| CmdError::user("LOCALAPPDATA isn't set."))?;
+    let manager = PluginManager::with_local_app_data(
         &active.def,
         &active.install.path,
         &local,
-    )?)
+    )?;
+    #[cfg(target_os = "linux")]
+    let manager = {
+        let mut manager = manager;
+        manager.use_proton_data_directory(hearth_games::game_path(
+            &active.install.path,
+            &active.def.mod_dir,
+        ));
+        manager
+    };
+    Ok(manager)
 }
 
 /// Must run under deploy_lock, so the ownership record and the files stay in

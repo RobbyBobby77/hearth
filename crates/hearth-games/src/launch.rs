@@ -11,13 +11,13 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
         return false;
     }
     if matches!(def.id.as_str(), "enderalse" | "skyrimse") {
-        let enderal = path.join("Data/Enderal - Forgotten Stories.esm").is_file();
+        let enderal = crate::game_path(path, "Data/Enderal - Forgotten Stories.esm").is_file();
         if enderal != (def.id.as_str() == "enderalse") {
             return false;
         }
     }
     game_executable(def, path).is_file()
-        && def.required_files.iter().all(|file| path.join(file).exists())
+        && def.required_files.iter().all(|file| crate::game_path(path, file).exists())
 }
 
 fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
@@ -63,7 +63,7 @@ fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
             }
         }
     }
-    install.join(&def.executable)
+    crate::game_path(install, &def.executable)
 }
 
 /// Spawn the script extender when `use_script_extender` is set and that loader
@@ -74,6 +74,34 @@ pub fn launch(def: &GameDef, install: &Path, use_script_extender: bool) -> Resul
 }
 
 /// Start the game or its store launcher and return the spawned process ID.
+#[cfg(target_os = "linux")]
+pub fn launch_for_store(
+    def: &GameDef,
+    install: &Path,
+    _store: GameStore,
+    _use_script_extender: bool,
+) -> Result<u32, GameError> {
+    let id = crate::linux_steam::steam_app_id(def, install)?;
+    // Steam retains the game's configured Proton runtime and launch options.
+    // NaK uses the same Steam URI handoff in src/scripts/steam_launch.sh.
+    let executable = Path::new("xdg-open");
+    let mut child = Command::new(executable)
+        .arg(format!("steam://rungameid/{id}"))
+        .spawn()
+        .map_err(|err| GameError::Launch { path: executable.into(), message: err.to_string() })?;
+    let pid = child.id();
+    // Some desktop handlers wait for the application they open. Reap the
+    // launcher without tying up Hearth's launch command for the game session.
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) if status.success() => {}
+        Ok(status) => tracing::warn!(%status, "Steam could not open the game link"),
+        Err(error) => tracing::warn!(%error, "could not wait for the Steam link handler"),
+    });
+    Ok(pid)
+}
+
+/// Start the game or its store launcher and return the spawned process ID.
+#[cfg(not(target_os = "linux"))]
 pub fn launch_for_store(
     def: &GameDef,
     install: &Path,
@@ -108,6 +136,7 @@ pub fn launch_for_store(
     spawn(&executable, &mut command)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
     match command.spawn() {
         Ok(child) => Ok(child.id()),
@@ -194,6 +223,7 @@ fn registered_game_app<'a>(packages: &[String], app_ids: &'a str) -> Option<&'a 
     matches.nth(1).is_none().then_some(first)
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 pub(crate) fn launch_executable(
     def: &GameDef,
     install: &Path,
@@ -224,6 +254,7 @@ pub(crate) fn launch_executable(
     }
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn script_extender_if_present(
     def: &GameDef,
     install: &Path,
@@ -255,6 +286,7 @@ fn script_extender_if_present(
     loader_path.is_file().then_some(loader_path)
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn fallout_3_patched(def: &GameDef, install: &Path) -> bool {
     game_executable(def, install)
         .file_stem()
@@ -424,6 +456,7 @@ mod tests {
         ));
     }
 
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn launch_reports_a_spawn_failure() {
         let tmp = tempfile::tempdir().unwrap();
@@ -433,5 +466,13 @@ mod tests {
         assert!(matches!(err, GameError::Launch { .. }));
         let back: GameError = serde_json::from_str(&serde_json::to_string(&err).unwrap()).unwrap();
         assert_eq!(err, back);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_requires_a_steam_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("SkyrimSE.exe"), b"MZ").unwrap();
+        assert_eq!(launch(&skyrim(), tmp.path(), false), Err(GameError::NotSteamInstall));
     }
 }

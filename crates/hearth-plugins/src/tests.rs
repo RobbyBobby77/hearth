@@ -118,7 +118,7 @@ impl Fixture {
     }
 
     fn plugins_txt(&self, contents: &str) {
-        fs::write(self.local.join("plugins.txt"), contents).unwrap();
+        fs::write(self.manager.settings.active_plugins_file(), contents).unwrap();
     }
 }
 
@@ -231,7 +231,7 @@ fn starfield_uses_asterisks_and_distinguishes_small_and_medium_masters() {
             .locked
     );
     fixture.manager.set_active("Small.esl", true).unwrap();
-    let contents = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    let contents = fs::read_to_string(fixture.manager.settings.active_plugins_file()).unwrap();
     assert!(contents.lines().any(|line| line == "*Small.esl"));
     assert!(!contents.contains("Ship.esm"));
 }
@@ -261,7 +261,7 @@ fn classic_skyrim_keeps_the_order_and_activation_files_in_sync() {
             .collect::<Vec<_>>(),
         ["Skyrim.esm", "First.esp", "Second.esp"]
     );
-    let active = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    let active = fs::read_to_string(fixture.manager.settings.active_plugins_file()).unwrap();
     assert!(active.contains("First.esp") && active.contains("Second.esp"));
     assert!(!active.contains("*First.esp"));
 }
@@ -285,7 +285,7 @@ fn enderal_keeps_bundled_plugins_enabled_when_writing() {
     }
     assert!(fixture.manager.set_active("SkyUI_SE.esp", false).is_err());
     fixture.manager.set_active("Mod.esp", true).unwrap();
-    let active = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    let active = fs::read_to_string(fixture.manager.settings.active_plugins_file()).unwrap();
     assert!(
         active.contains("*Enderal - Forgotten Stories.esm") && active.contains("*SkyUI_SE.esp")
     );
@@ -327,7 +327,7 @@ fn writes_reordered_plugins_and_activation() {
         .manager
         .set_order(&["First.esp".into(), "Second.esp".into()])
         .unwrap();
-    let written = fs::read_to_string(fixture.local.join("plugins.txt")).unwrap();
+    let written = fs::read_to_string(fixture.manager.settings.active_plugins_file()).unwrap();
     let lines: Vec<_> = written
         .lines()
         .filter(|line| !line.starts_with('#'))

@@ -64,7 +64,7 @@ impl AppCtx {
             app,
             paths,
             store: Mutex::new(store),
-            games: hearth_games::builtin_games(),
+            games: hearth_games::supported_games(),
             detected: Mutex::new(Vec::new()),
             installs: Mutex::new(HashMap::new()),
             deploy_lock: tokio::sync::Mutex::new(()),

@@ -81,7 +81,7 @@ pub(crate) fn scan_steam_root(steam_root: &Path, defs: &[GameDef]) -> Vec<Detect
     found
 }
 
-fn read_install_dir(path: &Path) -> std::io::Result<Option<String>> {
+pub(crate) fn read_install_dir(path: &Path) -> std::io::Result<Option<String>> {
     let text = read_text(path)?;
     let doc = vdf::parse(&text)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;

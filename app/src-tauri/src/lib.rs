@@ -54,6 +54,11 @@ fn nxm_args(argv: &[String]) -> Vec<String> {
 }
 
 pub fn run() {
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    if std::env::var_os("HEARTH_E2E_FIXTURE").is_some() {
+        eprintln!("The end-to-end fixture requires a debug build of Hearth.");
+        return;
+    }
     // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
     let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {
         Some(dir) => AppPaths::at(dir),

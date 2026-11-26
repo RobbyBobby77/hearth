@@ -9,15 +9,21 @@
 
 mod community_imported;
 mod defs;
+#[cfg(any(windows, test))]
 mod epic;
 mod error;
 mod imported;
 mod launch;
+#[cfg(any(not(target_os = "linux"), test))]
 mod sims;
 mod steam;
 mod util;
 mod vdf;
+#[cfg(any(windows, test))]
 mod xbox;
+mod paths;
+#[cfg(target_os = "linux")]
+mod linux_steam;
 
 #[cfg(windows)]
 mod registry;
@@ -30,6 +36,7 @@ pub use defs::{
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use launch::{launch, launch_for_store, verify_install};
+pub use paths::{game_path, game_local_data, game_my_games, game_external_mods};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -37,12 +44,25 @@ use std::path::PathBuf;
 
 use crate::util::identity_key;
 
+/// Game definitions exposed by the desktop app on this platform.
+pub fn supported_games() -> Vec<GameDef> {
+    let games = builtin_games();
+    #[cfg(target_os = "linux")]
+    let games = games.into_iter().filter(linux_steam::supports).collect();
+    games
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_steam::require_proton;
+
 /// Resolve Windows' known folder, including a redirected Documents folder.
+#[cfg(not(target_os = "linux"))]
 pub fn documents_directory() -> Option<PathBuf> {
     dirs::document_dir()
 }
 
 /// Path for games whose regular mod files live outside the installation.
+#[cfg(not(target_os = "linux"))]
 pub fn external_mod_directory(def: &GameDef) -> Option<PathBuf> {
     match def.family {
         GameFamily::BaldursGate3 => {
@@ -85,7 +105,7 @@ pub fn detect_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
 }
 
 fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
-    let mut found = Vec::new();
+    let mut found: Vec<DetectedInstall> = Vec::new();
     #[cfg(windows)]
     {
         if let Some(root) = registry::steam_install_dir() {
@@ -104,7 +124,11 @@ fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
             crate::util::push_install(&mut found, &def.id, path, GameStore::Manual);
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    for root in linux_steam::steam_roots() {
+        found.extend(steam::scan_steam_root(&root, defs));
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (defs, &mut found);
     }

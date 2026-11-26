@@ -46,7 +46,7 @@ rayon = "1.10"
 walkdir = "2"
 regex = "1"
 url = "2"
-keyring = { version = "3", features = ["windows-native"] }
+keyring = "3"
 arboard = { version = "3", default-features = false }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
@@ -57,6 +57,10 @@ dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5"
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 wiremock = "0.6"

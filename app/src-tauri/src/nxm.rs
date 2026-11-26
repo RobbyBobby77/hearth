@@ -75,7 +75,7 @@ fn redact(link: &str) -> &str {
     link.split('?').next().unwrap_or(link)
 }
 
-/// Whether Windows sends `nxm://` links to this executable.
+/// Whether the desktop sends `nxm://` links to this executable.
 pub fn is_registered() -> bool {
     #[cfg(windows)]
     {
@@ -86,13 +86,27 @@ pub fn is_registered() -> bool {
             .and_then(|k| k.get_string(""))
             .is_ok_and(|v| v.eq_ignore_ascii_case(&expected))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        launcher_path().is_ok_and(|exe| hearth_nexus::nxm_handler_is_registered(&exe))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     false
+}
+
+fn launcher_path() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(appimage) = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from)
+        && appimage.is_absolute() && appimage.is_file()
+    {
+        return Ok(appimage);
+    }
+    std::env::current_exe()
 }
 
 #[tauri::command]
 pub fn register_nxm(ctx: State<'_, Ctx>) -> CmdResult<crate::dto::AppStateView> {
-    let exe = std::env::current_exe()?;
+    let exe = launcher_path()?;
     hearth_nexus::register_nxm_handler(&exe).map_err(|e| CmdError::user(e.to_string()))?;
     crate::games::build_state(&ctx)
 }

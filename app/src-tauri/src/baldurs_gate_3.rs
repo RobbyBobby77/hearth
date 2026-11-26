@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 const MANAGED_IDS: &str = "baldursgate3.managed-modules";
 
 pub(crate) fn directory(active: &ActiveGame) -> CmdResult<PathBuf> {
-    hearth_games::external_mod_directory(&active.def)
+    hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)?
         .ok_or_else(|| CmdError::user("Couldn't find the Baldur’s Gate 3 Mods folder. Check that Windows has a Local AppData folder for your account."))
 }
 
 fn profile(directory: &Path) -> PathBuf {
-    directory.with_file_name("PlayerProfiles").join("Public/modsettings.lsx")
+    directory.parent()
+        .map(|root| hearth_games::game_path(root, "PlayerProfiles/Public/modsettings.lsx"))
+        .unwrap_or_else(|| directory.with_file_name("PlayerProfiles").join("Public/modsettings.lsx"))
 }
 
 pub(crate) fn sync(ctx: &AppCtx, directory: &Path, names: &HashSet<String>) -> CmdResult<()> {

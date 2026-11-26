@@ -79,6 +79,7 @@ pub(crate) fn identity_key(path: &Path) -> String {
 
 /// Trim whitespace, one pair of surrounding quotes, and a trailing slash.
 /// `C:\` stays a drive root. Empty input is `None`.
+#[cfg(any(windows, test))]
 pub(crate) fn trim_path(raw: &str) -> Option<PathBuf> {
     let text = raw.trim().trim_matches('"').trim();
     if text.is_empty() {
@@ -126,6 +127,7 @@ pub(crate) fn push_install(
 /// Older Bethesda releases put each translated game in a separate directory.
 /// Use the English release if present, matching Vortex's default, then try
 /// the other shipped editions in a stable order.
+#[cfg(any(windows, test))]
 pub(crate) fn localized_install(def: &hearth_core::GameDef, root: &Path) -> Option<PathBuf> {
     let prefix = match def.id.as_str() {
         "fallout3" => "Fallout 3 GOTY",

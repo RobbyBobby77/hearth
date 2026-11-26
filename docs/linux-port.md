@@ -50,7 +50,9 @@ These references were studied for behavior. No source was copied.
 The first WSL baseline attempt on Ubuntu 26.04 stopped before compilation
 because Cargo was missing. WSL also lacked the C toolchain and WebKitGTK
 development packages. The installed toolchain and package set will be used
-to build a copy of the baseline on the WSL filesystem.
+to build a copy of the baseline on the WSL filesystem. After setup the
+baseline reached Rust compilation and hit E0282 in `hearth-games` because
+the Windows-only discovery branch was the only source of the vector's type.
 
 ## Verification order
 

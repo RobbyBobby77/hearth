@@ -73,7 +73,7 @@
         <h2 id="s-look" class="flex-1 font-display text-[15px] font-semibold">Appearance</h2>
         <label class="flex cursor-pointer items-center gap-2 text-[12.5px] text-dim">
           <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : "ember")} />
-          Match Windows light/dark
+          {app.state?.linux ? "Match system light/dark" : "Match Windows light/dark"}
         </label>
       </div>
       <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">

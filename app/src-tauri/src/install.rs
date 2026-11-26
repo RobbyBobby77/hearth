@@ -737,7 +737,9 @@ pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
 #[cfg(test)]
 mod folder_name_tests {
     use super::*;
+    #[cfg(windows)]
     use hearth_core::store::{GameInstall, Store};
+    #[cfg(windows)]
     use hearth_core::{DeployTarget, GameStore};
 
     #[test]

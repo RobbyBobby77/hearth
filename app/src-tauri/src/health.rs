@@ -86,7 +86,7 @@ fn plugins_in(dir: &Path) -> impl Iterator<Item = String> {
 /// Every plugin the game could load: the Data folder plus enabled mods.
 fn available_plugins(ctx: &AppCtx, active: &ActiveGame, extra: &Path) -> Vec<String> {
     let mut names: Vec<String> =
-        plugins_in(&active.install.path.join(&active.def.mod_dir)).collect();
+        plugins_in(&hearth_games::game_path(&active.install.path, &active.def.mod_dir)).collect();
     let store = ctx.store();
     let rows: Vec<ProfileMod> = store.profile_mods(active.profile).unwrap_or_default();
     for row in rows.iter().filter(|r| r.enabled) {
@@ -128,11 +128,10 @@ fn run_mod_check(
     expected_md5: Option<&str>,
 ) -> Vec<Issue> {
     let available = available_plugins(ctx, active, &record.staging_dir);
-    let external_mods = hearth_games::external_mod_directory(&active.def);
-    let my_games =
-        hearth_games::my_games_dir(&active.def, active.install.store).and_then(|folder| {
-            hearth_games::documents_directory().map(|docs| docs.join("My Games").join(folder))
-        });
+    let external_mods = hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)
+        .ok().flatten();
+    let my_games = hearth_games::game_my_games(&active.def, &active.install.path, active.install.store)
+        .ok().flatten();
     // Frameworks (SKSE plugins, CET, RED4ext, ...) installed in Hearth count
     // even before they're deployed.
     let others: Vec<&Path> = enabled
@@ -260,7 +259,7 @@ pub async fn check_setup(ctx: &Ctx) {
         } else {
             Vec::new()
         };
-        let mod_dir: PathBuf = active.install.path.join(&active.def.mod_dir);
+        let mod_dir = hearth_games::game_path(&active.install.path, &active.def.mod_dir);
         let mut issues = hearth_health::check_setup(&SetupCheck {
             game: &active.def,
             game_root: &active.install.path,

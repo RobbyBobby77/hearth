@@ -90,7 +90,7 @@ fn locations(
     if !matches!(active.def.family, GameFamily::BaldursGate3 | GameFamily::Sims4) {
         return Ok(vec![location]);
     }
-    let mod_root = hearth_games::external_mod_directory(&active.def)
+    let mod_root = hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)?
         .ok_or_else(|| crate::error::CmdError::user(format!("Couldn't find the Windows Mods folder for {}.", active.def.name)))?;
     let (mods, root_mods) = location.input.mods.into_iter().partition(|item| item.target == DeployTarget::ModDir);
     location.input.mods = root_mods;

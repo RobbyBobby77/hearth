@@ -66,6 +66,7 @@ export interface AppState {
   /** True when this build can log in with Nexus Mods. False leaves the API-key flow unchanged. */
   nexusOauth: boolean;
   nxmRegistered: boolean;
+  linux: boolean;
 }
 
 export interface NexusLink {

@@ -47,7 +47,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             Vec::new()
         };
         let has_se = match (install, &def.script_extender) {
-            (Some(i), Some(se)) => i.path.join(se).is_file(),
+            (Some(i), Some(se)) => hearth_games::game_path(&i.path, se).is_file(),
             _ => false,
         };
         games.push(GameView {
@@ -101,6 +101,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
         nexus,
         nexus_oauth: hearth_nexus::oauth::configured_client_id().is_some(),
         nxm_registered: crate::nxm::is_registered(),
+        linux: cfg!(target_os = "linux"),
     })
 }
 
@@ -182,20 +183,29 @@ pub fn open_game_folder(ctx: State<'_, Ctx>, game: String, mods: bool) -> CmdRes
 }
 
 /// The drive root of a path (`D:\`), used to keep staging on the game's volume.
+#[cfg(not(target_os = "linux"))]
 fn volume_root(p: &Path) -> Option<PathBuf> {
     p.ancestors().last().map(Path::to_path_buf)
 }
 
-/// Hardlink deployment needs staging on the same volume as the game. Default
-/// to `%APPDATA%\Hearth\mods\<game>` when that's the case, else `<drive>\HearthMods\<game>`.
+/// Use Hearth's data directory on Linux. On Windows, put staging on the game
+/// drive when Hearth's data directory is on a different volume.
 fn default_staging(ctx: &AppCtx, game: &GameId, game_path: &Path) -> PathBuf {
     let appdata = ctx.paths.default_staging(game);
-    if hearth_deploy::check_same_volume(&ctx.paths.root, game_path) {
-        return appdata;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = game_path;
+        appdata
     }
-    match volume_root(game_path) {
-        Some(root) if root.exists() => root.join("HearthMods").join(game.as_str()),
-        _ => appdata,
+    #[cfg(not(target_os = "linux"))]
+    {
+        if hearth_deploy::check_same_volume(&ctx.paths.root, game_path) {
+            return appdata;
+        }
+        match volume_root(game_path) {
+            Some(root) if root.exists() => root.join("HearthMods").join(game.as_str()),
+            _ => appdata,
+        }
     }
 }
 
@@ -227,6 +237,12 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
             def.name, needed
         )));
     }
+    #[cfg(target_os = "linux")]
+    let store_kind = {
+        hearth_games::require_proton(&def, &path)?;
+        GameStore::Steam
+    };
+    #[cfg(not(target_os = "linux"))]
     let store_kind = lock(&ctx.detected)
         .iter()
         .find(|d| d.game == id && same_path(&d.path, &path))
@@ -240,7 +256,7 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
                 GameStore::Manual
             }
         });
-    let external_mods = hearth_games::external_mod_directory(&def);
+    let external_mods = hearth_games::game_external_mods(&def, &path, store_kind)?;
     let staging = default_staging(&ctx, &id, external_mods.as_deref().unwrap_or(&path));
     {
         let store = ctx.store();
@@ -270,6 +286,7 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
     build_state(&ctx)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn same_path(a: &Path, b: &Path) -> bool {
     a.to_string_lossy()
         .trim_end_matches(['\\', '/'])
@@ -475,7 +492,10 @@ pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdR
         .map_err(|e| CmdError::user(e.to_string()))
     })
     .await?;
+    #[cfg(not(target_os = "linux"))]
     tracing::info!(pid, "game launched");
+    #[cfg(target_os = "linux")]
+    tracing::info!(launcher_pid = pid, "launch requested through Steam");
     Ok(())
 }
 

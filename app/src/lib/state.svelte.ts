@@ -366,7 +366,7 @@ class App {
       if (!(await this.setGame(id)) || !(await this.#finishDeployment())) return;
       const game = this.game;
       if (game?.id === id) {
-        await this.guard("Couldn't launch", () => api.launchGame(game.hasScriptExtender));
+        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender));
       }
     } finally {
       setTimeout(() => (this.launchingGame = null), 2500);

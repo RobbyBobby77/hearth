@@ -338,10 +338,14 @@
         class="btn btn-primary h-8 px-4 font-semibold"
         disabled={!app.game || app.switchingGame || app.launchingGame !== null}
         onclick={() => app.playGame()}
-        title={app.game?.hasScriptExtender ? `Launches through ${app.game.scriptExtenderName}` : "Deploys any changes, then starts the game"}
+        title={app.state?.linux
+          ? app.game?.scriptExtenderName
+            ? `Starts through Steam. Configure Steam launch options to use ${app.game.scriptExtenderName} under Proton.`
+            : "Deploys any changes, then starts the game through Steam"
+          : app.game?.hasScriptExtender ? `Launches through ${app.game.scriptExtenderName}` : "Deploys any changes, then starts the game"}
       >
         <Play size={14} fill="currentColor" />
-        {app.launchingGame ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
+        {app.launchingGame ? "Launching…" : app.state?.linux ? "Play through Steam" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
       </button>
 
       <button

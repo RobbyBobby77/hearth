@@ -57,6 +57,7 @@ const state: AppState = {
   activeGame: "skyrimse",
   nxmRegistered: true,
   nexusOauth: false,
+  linux: false,
   nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
   games: [
     {
