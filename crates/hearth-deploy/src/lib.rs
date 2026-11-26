@@ -1,5 +1,6 @@
 //! Incremental filesystem deployment with verified ownership and crash recovery.
 
+mod case_paths;
 mod filesystem;
 mod transaction;
 
