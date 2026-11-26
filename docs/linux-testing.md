@@ -2,10 +2,15 @@
 
 ## Install and detect Steam games
 
-1. Download the signed Linux x86-64 AppImage from the release. Save it in a
-   writable folder where it can stay between updates. Run
+1. Use the unsigned x86-64 test AppImage. On the Windows build machine, find
+   it in `%LOCALAPPDATA%\hearth-build\linux-test\`. Once **Linux test AppImage**
+   is on the repository’s default branch, run it from **Actions** and download
+   the `hearth-linux-test-x86_64` artifact from the completed run. Extract
+   the artifact ZIP and copy the AppImage to your Linux machine. Run
    `chmod +x Hearth*.AppImage` and open it. On Steam Deck, switch to Desktop
-   Mode before opening Hearth.
+   Mode first. Test builds do not self-update. A signed release AppImage
+   with updates will come later. If your machine lacks FUSE support, use
+   `APPIMAGE_EXTRACT_AND_RUN=1 ./Hearth*.AppImage`.
 2. Install the Steam versions of Skyrim Special Edition, Fallout 4,
    Cyberpunk 2077, and Baldur's Gate 3. If Steam offers a native build, select
    Proton under the game's Compatibility settings for this test.
@@ -63,9 +68,9 @@ through this test.
 4. In Hearth's **Browse** view, try the same button. If the page or link
    fails in WebKitGTK, use **Open in browser** and the registered link
    handler. Check the same flow on KDE Desktop Mode and GNOME if available.
-5. Open the game and staging folders from Hearth. When a newer *signed*
-   AppImage exists for the same architecture, update through Hearth and
-   check that it restarts at the new version.
+5. Open the game and staging folders from Hearth. Once signed releases
+   are available, use a signed release AppImage to verify the update to
+   the next signed version.
 
 ## Automated tests
 
@@ -105,8 +110,7 @@ trees, app data, credential fixture, and loopback page.
   lists that differ only by case.
 - SKSE and F4SE require a user-configured Steam launch path. Windows PE
   version checks, real game sessions, and Steam Deck behavior need manual
-  verification. AppImage distribution and update installation require
-  signed release artifacts.
+  verification. AppImage self-updates require signed release artifacts.
 
 An owner-approved Linux release can build on an x86-64 Ubuntu desktop
 baseline with WebKitGTK 4.1, Node 22, and the CI system dependencies. In
