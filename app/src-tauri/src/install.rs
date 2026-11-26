@@ -114,10 +114,48 @@ fn folder_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .take(80)
         .collect();
-    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
-    let cleaned: String = cleaned.chars().take(80).collect();
-    if cleaned.is_empty() { "mod".into() } else { cleaned }
+    // Trim after shortening: Windows drops a trailing space or dot from a folder
+    // name, and a cut can leave one, so the record wouldn't match the folder.
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']);
+    if cleaned.is_empty() {
+        return "mod".into();
+    }
+    let stem = cleaned.split('.').next().unwrap_or(cleaned).trim_end().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved { format!("_{cleaned}") } else { cleaned.to_owned() }
+}
+
+/// Before 0.2.13 a long mod name could be cut so that it ended in a space or a
+/// dot. Windows drops those when it creates the folder, so the saved path no
+/// longer matched it: health checks saw no files and removal refused. Point
+/// such records at the folder that actually exists.
+pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
+    let Ok(installs) = store.installs() else { return };
+    for install in installs {
+        let Ok(mods) = store.mods_for_game(&install.game) else { continue };
+        for mut m in mods {
+            let Some(name) = m.staging_dir.file_name().and_then(|n| n.to_str()) else { continue };
+            let fixed = name.trim_end_matches([' ', '.']);
+            if fixed.len() == name.len() || fixed.is_empty() {
+                continue;
+            }
+            let Some(parent) = m.staging_dir.parent() else { continue };
+            let repaired = parent.join(fixed);
+            if !repaired.is_dir() {
+                continue;
+            }
+            m.staging_dir = repaired;
+            match store.update_mod(&m) {
+                Ok(()) => tracing::info!(mod_id = m.id, "repaired a mod folder path that ended in a space or dot"),
+                Err(error) => tracing::warn!(%error, mod_id = m.id, "couldn't repair a mod folder path"),
+            }
+        }
+    }
 }
 
 fn unique_dir(root: &Path, name: &str) -> PathBuf {
@@ -694,4 +732,69 @@ pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
         cleanup(s.work_dir);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod folder_name_tests {
+    use super::*;
+    use hearth_core::store::{GameInstall, Store};
+    use hearth_core::{DeployTarget, GameStore};
+
+    #[test]
+    fn a_cut_never_leaves_a_trailing_space_or_dot() {
+        // The real name that hit this: the 80th character was a space.
+        let long = "Hidden Melee Weapons Pack (Fire and Psycho axes - Broken Bottle - Screwdriver - Long Sword)";
+        let name = folder_name(long);
+        assert!(name.chars().count() <= 80);
+        assert!(!name.ends_with(' ') && !name.ends_with('.'), "{name:?}");
+        assert!(name.starts_with("Hidden Melee Weapons Pack"));
+        let dotted = format!("{}.{}", "a".repeat(79), "rest");
+        assert!(!folder_name(&dotted).ends_with('.'));
+    }
+
+    #[test]
+    fn reserved_windows_names_get_a_prefix() {
+        assert_eq!(folder_name("CON"), "_CON");
+        assert_eq!(folder_name("nul.txt"), "_nul.txt");
+        assert_eq!(folder_name("COM1"), "_COM1");
+        assert_eq!(folder_name("Console Tweaks"), "Console Tweaks");
+        assert_eq!(folder_name("COMET"), "COMET");
+        assert_eq!(folder_name("  ...  "), "mod");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_repair_points_old_records_at_the_real_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let real = root.join("Weapons Pack -");
+        std::fs::create_dir_all(&real).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let game = GameId::new("cyberpunk2077");
+        store.upsert_install(&GameInstall {
+            game: game.clone(),
+            path: temp.path().join("game"),
+            store: GameStore::Steam,
+            staging_dir: None,
+            active_profile: None,
+        }).unwrap();
+        let add = |dir: std::path::PathBuf| store.insert_mod(&NewMod {
+            game: game.clone(),
+            name: "Weapons Pack".into(),
+            version: None,
+            author: None,
+            source: None,
+            staging_dir: dir,
+            target: DeployTarget::ModDir,
+            installed_at: 1,
+            category_id: None,
+        }).unwrap().id;
+        let broken = add(root.join("Weapons Pack - "));
+        let fine = add(root.join("Other"));
+
+        repair_staging_names(&store);
+
+        assert_eq!(store.mod_by_id(broken).unwrap().unwrap().staging_dir, real);
+        assert_eq!(store.mod_by_id(fine).unwrap().unwrap().staging_dir, root.join("Other"));
+    }
 }

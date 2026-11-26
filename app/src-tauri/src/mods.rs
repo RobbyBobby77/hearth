@@ -265,16 +265,19 @@ fn mods_to_remove(store: &Store, game: &GameId, ids: Vec<ModId>, result: &mut Re
 
 fn delete_staging_dir(dir: &Path, root: &Path) -> CmdResult<()> {
     // Installations use a dedicated child of the staging root for each mod.
-    let Some(name) = dir.file_name().filter(|_| dir.parent() == Some(root)) else {
+    if dir.file_name().is_none() || dir.parent() != Some(root) {
         return Err(CmdError::user("The mod folder is outside Hearth's staging folders."));
-    };
+    }
     match dir.symlink_metadata() {
         Ok(meta) => {
-            let expected = root.canonicalize()?.join(name);
-            if !meta.is_dir() || dir.canonicalize()? != expected {
+            // Compare where the folder really is: Windows drops a trailing space
+            // or dot from a folder name, so an older record can differ from the
+            // folder on disk by exactly that.
+            let real = dir.canonicalize()?;
+            if !meta.is_dir() || real.parent() != Some(root.canonicalize()?.as_path()) {
                 return Err(CmdError::user("The mod folder is no longer a Hearth staging folder."));
             }
-            std::fs::remove_dir_all(dir)?;
+            std::fs::remove_dir_all(&real)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -398,6 +401,20 @@ mod tests {
         assert_eq!(result.failures[0].reason, "Mod not found.");
         assert_eq!(result.failures[1].mod_id, foreign);
         assert_eq!(result.failures[1].reason, "That mod belongs to another game.");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn staging_cleanup_finds_a_folder_recorded_with_a_trailing_space() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("staging");
+        let real = root.join("Weapons Pack -");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("mod.archive"), "x").unwrap();
+        // The record kept the space that Windows dropped when creating the folder.
+        delete_staging_dir(&root.join("Weapons Pack - "), &root).unwrap();
+        assert!(!real.exists());
+        assert!(root.exists());
     }
 
     #[test]
