@@ -4,7 +4,6 @@
 
 import type {
   AppState,
-  AssistantProvider,
   AuthoredCollectionView,
   SaveCollectionInput,
   CategoryView,
@@ -977,100 +976,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       };
       return session;
     }
-    case "assistant_status":
-      return assistantStatus();
-    case "assistant_set_provider": {
-      const provider = args.provider as AssistantProvider;
-      if (provider !== assistantProvider || (args.customBase && args.customBase !== assistantBase)) {
-        assistantTranscript = [];
-        assistantPending = false;
-      }
-      assistantProvider = provider;
-      if (typeof args.customBase === "string") assistantBase = args.customBase;
-      return assistantStatus();
-    }
-    case "assistant_save_key": {
-      const typed = String(args.typed ?? "").trim();
-      if (!typed || /\s/.test(typed) || typed.includes("://")) throw new Error("Enter an API key.");
-      assistantKeys.add(assistantProvider);
-      return assistantStatus();
-    }
-    case "assistant_remove_key":
-      assistantKeys.delete(assistantProvider);
-      return assistantStatus();
-    case "assistant_set_model":
-      assistantModelIds[assistantProvider] = String(args.model ?? "");
-      return assistantStatus();
-    case "assistant_models":
-      return assistantProvider === "anthropic" ? assistantModels : [{ id: "example-chat-model", blurb: "" }];
-    case "assistant_load":
-      return { transcript: assistantTranscript, pending: assistantPending };
-    case "assistant_new_chat":
-      assistantTranscript = [];
-      assistantPending = false;
-      return { transcript: [], pending: false };
-    case "assistant_send": {
-      const text = String(args.text ?? "");
-      assistantTranscript = [
-        ...assistantTranscript,
-        { kind: "user", text },
-        { kind: "thinking", text: "Checking which mods touch the main menu." },
-        { kind: "tool", text: "Looked at your mods", name: "list_mods" },
-        {
-          kind: "text",
-          text: "SkyUI is the one to look at first.\n\n1. Open [[mod:3|SkyUI]] and check it is enabled.\n2. Read [[issue:missing-master|3|SkyUI.esp|SkyUI is missing a master]] if it is listed under health.",
-        },
-        {
-          kind: "confirm",
-          text: "Install Better Armor 1.2 from Nexus Mods?",
-          name: "install_nexus_file",
-          toolUseId: "tool_install",
-          button: "Install",
-          decision: "pending",
-        },
-      ];
-      assistantPending = true;
-      return { transcript: assistantTranscript, pending: true };
-    }
-    case "assistant_decide": {
-      const approve = Boolean(args.approve);
-      assistantTranscript = assistantTranscript.map((item) =>
-        item.kind === "confirm" && item.toolUseId === args.toolUseId
-          ? { ...item, decision: approve ? "approved" : "declined" }
-          : item,
-      );
-      assistantPending = assistantTranscript.some((item) => item.kind === "confirm" && item.decision === "pending");
-      if (!assistantPending) {
-        assistantTranscript = [
-          ...assistantTranscript,
-          { kind: "text", text: approve ? "Download started. Hearth will show the installer if this mod has one." : "Left that mod alone." },
-        ];
-      }
-      return { transcript: assistantTranscript, pending: assistantPending };
-    }
     default:
       return;
   }
-}
-
-const assistantModels = [
-  { id: "claude-opus-5-5", blurb: "most capable" },
-  { id: "claude-sonnet-5-5", blurb: "faster, cheaper" },
-  { id: "claude-haiku-5-5", blurb: "fastest, cheapest" },
-];
-const assistantKeys = new Set<AssistantProvider>();
-const assistantModelIds: Partial<Record<AssistantProvider, string>> = { anthropic: "claude-opus-5-5" };
-let assistantProvider: AssistantProvider = "anthropic";
-let assistantBase = "";
-let assistantPending = false;
-let assistantTranscript: { kind: string; text: string; name?: string; toolUseId?: string; button?: string; decision?: string }[] = [];
-
-function assistantStatus() {
-  return {
-    provider: assistantProvider,
-    customBase: assistantBase,
-    hasKey: assistantKeys.has(assistantProvider),
-    model: assistantModelIds[assistantProvider] ?? "",
-    models: assistantProvider === "anthropic" ? assistantModels : [],
-  };
 }

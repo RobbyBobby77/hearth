@@ -1850,7 +1850,6 @@ version = "0.2.13"
 dependencies = [
  "arboard",
  "dirs",
- "hearth-assistant",
  "hearth-bg3",
  "hearth-collections",
  "hearth-core",
@@ -1888,20 +1887,6 @@ dependencies = [
  "windows-registry",
  "wiremock",
  "zip 7.3.0",
-]
-
-[[package]]
-name = "hearth-assistant"
-version = "0.2.13"
-dependencies = [
- "futures-util",
- "httpdate",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "wiremock",
 ]
 
 [[package]]

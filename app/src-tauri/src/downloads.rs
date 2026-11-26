@@ -36,6 +36,7 @@ pub struct DlMeta {
     pub collection: Option<CollectionTag>,
     /// Install as soon as it finishes (single downloads; collections drive their own installs).
     pub auto_install: bool,
+    /// Keep the intended profile on persisted downloads from older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_profile: Option<hearth_core::ProfileId>,
     #[serde(default)]
@@ -47,7 +48,6 @@ pub struct DlMeta {
 
 pub enum DownloadPurpose {
     Install,
-    InstallFor(GameId, hearth_core::ProfileId),
     Collection(CollectionTag),
     Update(GameId),
 }
@@ -632,9 +632,7 @@ pub async fn start_nexus_file(
     purpose: DownloadPurpose,
 ) -> CmdResult<u64> {
     let game = match &purpose {
-        DownloadPurpose::Update(game) | DownloadPurpose::InstallFor(game, _) => {
-            ctx.game_def(game)?
-        }
+        DownloadPurpose::Update(game) => ctx.game_def(game)?,
         _ => ctx
             .games
             .iter()
@@ -679,14 +677,8 @@ pub async fn start_nexus_file(
             .or_else(|| info.as_ref().and_then(|i| i.version.clone())),
         author: info.as_ref().and_then(|i| i.author.clone()),
         nexus_category_id: info.as_ref().and_then(|i| i.category_id).filter(|id| *id > 0),
-        auto_install: matches!(
-            purpose,
-            DownloadPurpose::Install | DownloadPurpose::InstallFor(..)
-        ),
-        install_profile: match &purpose {
-            DownloadPurpose::InstallFor(_, profile) => Some(*profile),
-            _ => None,
-        },
+        auto_install: matches!(purpose, DownloadPurpose::Install),
+        install_profile: None,
         mod_update: matches!(purpose, DownloadPurpose::Update(_)),
         collection: match purpose {
             DownloadPurpose::Collection(tag) => Some(tag),

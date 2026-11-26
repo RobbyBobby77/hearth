@@ -20,14 +20,12 @@
     RotateCw,
     Settings,
     SlidersHorizontal,
-    Sparkles,
     Square,
     UserRound,
     X,
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri } from "../api";
-  import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import ProfilesDialog from "./ProfilesDialog.svelte";
@@ -127,7 +125,7 @@
 
   async function onShortcut(event: KeyboardEvent) {
     if (setup || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-      || document.querySelector("dialog[open]") || assistant.open) return;
+      || document.querySelector("dialog[open]")) return;
     if (event.key.toLowerCase() === "f") {
       event.preventDefault();
       closeGameMenu();
@@ -166,7 +164,7 @@
 
   {#if setup}
     {#if app.view === "browse" || app.view === "settings"}
-      <!-- Connecting Nexus or setting up Ask Hearth before any game is set up: a way back. -->
+      <!-- A way back when connecting Nexus before any game is set up. -->
       <div class="flex items-center">
         <button
           class="btn btn-ghost h-8"
@@ -342,16 +340,6 @@
       >
         <Play size={14} fill="currentColor" />
         {app.launchingGame ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
-      </button>
-
-      <button
-        class="grid h-8 w-8 place-items-center rounded-lg transition-colors {assistant.open ? 'bg-hover text-ember' : 'text-dim hover:bg-hover hover:text-fg'}"
-        onclick={() => assistant.toggle()}
-        title="Ask Hearth"
-        aria-label="Ask Hearth"
-        aria-pressed={assistant.open}
-      >
-        <Sparkles size={16} />
       </button>
 
       {#if !app.state?.nexus && app.state?.nexusOauth}

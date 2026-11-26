@@ -79,7 +79,7 @@ fn credential_service() -> String {
     env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string())
 }
 
-pub(crate) fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
+fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
     #[cfg(debug_assertions)]
     if let Some(fixture) = env_override("HEARTH_E2E_FIXTURE") {
         let path = std::path::Path::new(&fixture).join(format!("{user}.test-secret"));

@@ -13,7 +13,6 @@
   import CollectionsView from "./views/CollectionsView.svelte";
   import DownloadsView from "./views/DownloadsView.svelte";
   import FomodWizard from "./views/FomodWizard.svelte";
-  import AssistantPanel from "./views/AssistantPanel.svelte";
   import GamesView from "./views/GamesView.svelte";
   import HealthPanel from "./views/HealthPanel.svelte";
   import ModsView from "./views/ModsView.svelte";
@@ -171,7 +170,6 @@
 
 <FomodWizard />
 <HealthPanel />
-<AssistantPanel />
 <RootPicker />
 <ReportDialog />
 <Toasts />

@@ -328,32 +328,26 @@ pub(crate) fn issue_views(health: &Health) -> Vec<IssueView> {
     all_issues(health).iter().map(view).collect()
 }
 
-pub fn open_issues(ctx: &AppCtx) -> Vec<IssueView> {
-    let health = ctx.app.state::<Health>();
-    issue_views(&health)
-}
-
 #[tauri::command]
 pub fn health_issues(health: State<'_, Health>) -> Vec<IssueView> {
     issue_views(&health)
 }
 
-pub(crate) fn current_fix(ctx: &AppCtx, id: &str) -> Option<(String, String, Fix)> {
-    let issue = all_issues(&ctx.app.state::<Health>())
+fn current_fix(ctx: &AppCtx, id: &str) -> Option<Fix> {
+    all_issues(&ctx.app.state::<Health>())
         .into_iter()
-        .find(|issue| issue_id(issue) == id)?;
-    let fix = issue.fix?;
-    Some((issue.title, fix_label(&fix), fix))
+        .find(|issue| issue_id(issue) == id)?
+        .fix
 }
 
 pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
     let active = ctx.active()?;
-    let (_, _, fix) = current_fix(ctx, id)
+    let fix = current_fix(ctx, id)
         .ok_or_else(|| CmdError::user("That problem has already been resolved."))?;
     run_fix(ctx, &active, fix).await
 }
 
-pub(crate) async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
+async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
     match fix {
         Fix::EnablePlugin { name } => {
             let c = ctx.clone();

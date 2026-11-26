@@ -105,7 +105,7 @@ where
     blocking(move || mutate(&ctx, &active, f)).await
 }
 
-/// Load order for the active game. Games without one return an error the assistant can explain.
+/// Load order for the active game. Games without one return an error.
 pub async fn load(ctx: Ctx) -> CmdResult<Vec<PluginView>> {
     let active = ctx.active()?;
     load_for(ctx, active).await
