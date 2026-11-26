@@ -1,9 +1,14 @@
 # Hearth Mod Manager: architecture
 
-A fast, small Windows mod manager for Nexus Mods games, written in Rust with a
+A fast, small desktop mod manager for Nexus Mods games, written in Rust with a
 Tauri 2 shell and a Svelte UI. GPL-3.0-or-later. Vortex (`./vortex`, a local
 reference clone, not part of the build) is read for behaviour, never copied
 wholesale.
+
+The Linux build exposes four Steam games under Proton. See
+[Linux port design](docs/linux-port.md) for platform paths and
+[Linux testing](docs/linux-testing.md) for the WebKitGTK suite and AppImage
+release verification.
 
 Supported games: **Skyrim Special Edition**, **Skyrim VR**, **Skyrim Classic /
 Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
