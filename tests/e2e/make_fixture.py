@@ -122,6 +122,9 @@ def main():
     make_cyberpunk(out)
     make_oblivion_remastered(out)
     make_kcd2(out)
+    make_monster_hunter_wilds(out)
+    make_elden_ring(out)
+    make_hogwarts_legacy(out)
     make_basic_games(out)
     print(out)
 
@@ -227,6 +230,147 @@ def make_kcd2(out: Path):
     })
     write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {
         "user.cfg": b"sys_maxfps = 60\n",
+    })
+
+
+def make_monster_hunter_wilds(out: Path):
+    """A fake Monster Hunter Wilds install and the common mod shapes.
+
+    The chunk paks stand in for Capcom's files. Mods must not replace them.
+    """
+    game = out / "game" / "MonsterHunterWilds"
+    game.mkdir(parents=True)
+    (game / "MonsterHunterWilds.exe").write_bytes(b"MZ fake wilds")
+    (game / "re_chunk_000.pak").write_bytes(b"ORIGINAL CHUNK")
+    (game / "re_chunk_000.pak.sub_000.pak.patch_001.pak").write_bytes(b"ORIGINAL PATCH")
+    (game / "nvngx_dlss.dll").write_bytes(b"ORIGINAL DLSS")
+    wilds = out / "archives" / "wilds"
+    wilds.mkdir(parents=True)
+    write_zip(wilds / "Fluffy Armor-1-1-0-1700000001.zip", {
+        "Armor/modinfo.ini": b"[mod]\nname=Armor\n",
+        "Armor/natives/STM/player/body.tex": b"BODY TEX",
+        "Armor/readme.txt": b"readme",
+        "Armor/preview.png": PNG,
+    })
+    write_zip(wilds / "Loose Lua-2-1-0-1700000002.zip", {
+        "scripts/mark.lua": b"print('mark')\n",
+    })
+    write_zip(wilds / "Cool Pak-3-1-0-1700000003.zip", {
+        "Cool Armor.pak": b"PAK BYTES",
+        "readme.md": b"readme",
+    })
+    write_zip(wilds / "Patch Pak-4-1-0-1700000004.zip", {
+        "re_chunk_000.pak.sub_000.pak.patch_016.pak": b"PATCH 016",
+    })
+    write_zip(wilds / "REFramework-5-1-0-1700000005.zip", {
+        "dinput8.dll": b"REFRAMEWORK",
+        "reframework/plugins/sample.dll": b"PLUGIN",
+        "readme.txt": b"extract dinput8.dll",
+    })
+    write_zip(wilds / "DLSS-6-1-0-1700000006.zip", {
+        "nvngx_dlss.dll": b"NEW DLSS",
+    })
+
+
+def make_elden_ring(out: Path):
+    """A fake Elden Ring install plus Mod Engine 2, Seamless Co-op, and asset mods.
+
+    Game/regulation.bin and the pre-seeded config must survive installs and come
+    back on purge. The loader zip's config must not replace the live file.
+    """
+    game = out / "game" / "EldenRing" / "Game"
+    game.mkdir(parents=True)
+    (game / "eldenring.exe").write_bytes(b"MZ fake elden ring")
+    (game / "start_protected_game.exe").write_bytes(b"MZ protected")
+    (game / "regulation.bin").write_bytes(b"ORIGINAL REG")
+    me2 = game / "modengine2"
+    me2.mkdir()
+    (me2 / "config_eldenring.toml").write_text(
+        "# ORIGINAL TOML\n"
+        "[modengine]\n"
+        "debug = false\n"
+        "external_dlls = [\n"
+        "  \"custom_hook.dll\",\n"
+        "]\n"
+        "\n"
+        "[extension.mod_loader]\n"
+        "enabled = true\n"
+        "loose_params = false\n"
+        "mods = [\n"
+        "  { enabled = true, name = \"default\", path = \"mod\" },\n"
+        "]\n"
+        "\n"
+        "[extension.scylla_hide]\n"
+        "enabled = false\n",
+        encoding="utf-8",
+    )
+    elden = out / "archives" / "elden"
+    elden.mkdir(parents=True)
+    write_zip(elden / "Merchant-1-1-0-1700000001.zip", {
+        "Merchant/regulation.bin": b"MERCHANT REG",
+        "Merchant/readme.txt": b"readme",
+    })
+    write_zip(elden / "ModEngine-2.1.0.0-win64.zip", {
+        "ModEngine-2.1.0.0-win64/modengine2_launcher.exe": b"MZ me2",
+        "ModEngine-2.1.0.0-win64/modengine2/bin/modengine2.dll": b"ME2 DLL",
+        "ModEngine-2.1.0.0-win64/modengine2/crashpad/crashpad_handler.exe": b"MZ crashpad",
+        "ModEngine-2.1.0.0-win64/launchmod_eldenring.bat": b"@echo off\n",
+        "ModEngine-2.1.0.0-win64/config_eldenring.toml": b"SHIPPED CONFIG\n",
+        "ModEngine-2.1.0.0-win64/mod/readme.txt": b"example mod",
+    })
+    write_zip(elden / "Cleavers-2-1-0-1700000002.zip", {
+        "Cleavers/regulation.bin": b"CLEAVERS REG",
+        "Cleavers/Parts/wp_a_0000.partsbnd.dcx": b"PARTS",
+    })
+    write_zip(elden / "Seamless-510-1-0-1700000003.zip", {
+        "ersc_launcher.exe": b"MZ ersc",
+        "SeamlessCoop/ersc_settings.ini": b"[settings]\n",
+        "SeamlessCoop/ersc.dll": b"ERSC",
+        "readme.txt": b"seamless readme",
+    })
+    write_zip(elden / "Hook-4-1-0-1700000004.zip", {
+        "hook.dll": b"HOOK",
+        "hook.ini": b"hook=1\n",
+    })
+
+
+def make_hogwarts_legacy(out: Path):
+    """A fake Hogwarts Legacy install. The official pak must survive mods and purge."""
+    game = out / "game" / "HogwartsLegacy"
+    game.mkdir(parents=True)
+    (game / "HogwartsLegacy.exe").write_bytes(b"MZ fake hogwarts")
+    paks = game / "Phoenix" / "Content" / "Paks"
+    paks.mkdir(parents=True)
+    (paks / "pakchunk0-Windows.pak").write_bytes(b"ORIGINAL PAK")
+    hog = out / "archives" / "hogwarts"
+    hog.mkdir(parents=True)
+    write_zip(hog / "Lanterns-1-1-0-1700000001.zip", {
+        "Lanterns/outfit_P.pak": b"LANTERN OUTFIT",
+        "Lanterns/lanterns_P.pak": b"LANTERN PAK",
+        "Lanterns/lanterns_P.ucas": b"LANTERN UCAS",
+        "Lanterns/lanterns_P.utoc": b"LANTERN UTOC",
+        "Lanterns/readme.txt": b"readme",
+    })
+    write_zip(hog / "Robes-2-1-0-1700000002.zip", {
+        "Robes/outfit_P.pak": b"ROBE OUTFIT",
+        "Robes/robes_P.pak": b"ROBE PAK",
+    })
+    write_zip(hog / "Spells-3-1-0-1700000003.zip", {
+        "Spells/Scripts/main.lua": b"print('spell')\n",
+        "Spells/enabled.txt": b"1\n",
+        "readme.txt": b"lua readme",
+    })
+    write_zip(hog / "RE-UE4SS-4-1-0-1700000004.zip", {
+        "dwmapi.dll": b"DWMAP",
+        "UE4SS.dll": b"UE4SS",
+        "Mods/mods.txt": b"Keybinds : 1\r\nCheatManagerEnablerMod : 1\r\n",
+        "Mods/Keybinds/Scripts/main.lua": b"print('keys')\n",
+    })
+    write_zip(hog / "Logic-5-1-0-1700000005.zip", {
+        "Apparition/ue4sslogicmod.info": b"logic",
+        "Apparition/spell.pak": b"LOGIC PAK",
+        "Apparition/spell.ucas": b"LOGIC UCAS",
+        "Apparition/spell.utoc": b"LOGIC UTOC",
     })
 
 

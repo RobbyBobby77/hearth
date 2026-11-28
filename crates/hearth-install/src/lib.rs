@@ -2,10 +2,13 @@
 
 mod archive;
 mod baldurs_gate_3;
+mod elden_ring;
+mod hogwarts;
 pub mod fomod;
 mod generic;
 mod install_rules;
 mod kingdom_come;
+mod monster_hunter;
 mod oblivion_remastered;
 mod paths;
 mod red_engine;
@@ -57,6 +60,8 @@ pub enum InstallError {
     UnmetDependencies,
     #[error("invalid FOMOD selections: {0}")]
     InvalidSelections(String),
+    #[error("the selected FOMOD files could not be routed to a supported game layout")]
+    UnsupportedFomodLayout,
 }
 
 impl InstallError {

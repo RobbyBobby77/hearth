@@ -11,7 +11,9 @@
 
   const cp = $derived(app.game?.family === "red_engine");
   const kcd = $derived(app.game?.family === "kingdom_come");
-  const ordered = $derived(cp || kcd);
+  const er = $derived(app.game?.family === "elden_ring");
+  const hl = $derived(app.game?.family === "hogwarts_legacy");
+  const ordered = $derived(cp || kcd || er || hl);
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
     if (!q) return app.plugins;
@@ -38,7 +40,7 @@
 
   function overrideLine(p: PluginView): string {
     const rows = p.overrides ?? [];
-    const what = kcd ? "pak" : "archive";
+    const what = er || hl ? "file" : kcd ? "pak" : "archive";
     if (rows.length === 0) return p.unreadable ? `Couldn't read this ${what}` : "";
     const parts = rows.map((row) => `${row.count} ${row.count === 1 ? "file" : "files"} from ${row.name}`);
     return `overrides ${parts.join(" and ")}`;
@@ -67,8 +69,10 @@
       <p class="mt-0.5 text-[12.5px] text-mute tabular">
         {#if cp}
           {app.plugins.length} archives · the first one to load wins
-        {:else if kcd}
+        {:else if kcd || hl}
           {app.plugins.length} mods · the last one to load wins
+        {:else if er}
+          {app.plugins.length} mods · the first one to load wins
         {:else if bg3}
           {active.filter((p) => !p.locked).length} active mods
         {:else}
@@ -81,7 +85,7 @@
     </div>
     <label class="relative">
       <Search size={14} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-mute" />
-      <input class="field w-56 pl-8" placeholder={kcd ? "Search mods" : cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} bind:value={query} aria-label={kcd ? "Search mods" : cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} />
+      <input class="field w-56 pl-8" placeholder={kcd || er || hl ? "Search mods" : cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} bind:value={query} aria-label={kcd || er || hl ? "Search mods" : cp ? "Search archives" : bg3 ? "Search mods" : "Search plugins"} />
     </label>
     {#if !bg3 && !ordered}
       <button class="btn btn-outline" disabled={sorting} onclick={sort}>
@@ -94,14 +98,14 @@
   <div class="mx-6 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] border border-line bg-surface">
     {#if ordered}
       <div class="grid grid-cols-[28px_56px_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
-        <span></span><span>Index</span><span>{kcd ? "Mod id" : "Archive"}</span><span>Mod</span><span>Conflicts</span>
+        <span></span><span>Index</span><span>{er || hl ? "Mod folder" : kcd ? "Mod id" : "Archive"}</span><span>Mod</span><span>Conflicts</span>
       </div>
     {:else}
     <div class="grid grid-cols-[28px_44px_64px_minmax(0,1fr)_120px] items-center gap-2 border-b border-line px-2 py-2 text-[11px] font-semibold tracking-wider text-mute uppercase">
       <span></span><span></span><span>Index</span><span>{bg3 ? "Mod" : "Plugin"}</span><span>{bg3 ? "" : "Flags"}</span>
     </div>
     {/if}
-    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label={kcd ? "Mods" : cp ? "Archives" : bg3 ? "Mods" : "Plugins"}>
+    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label={kcd || er || hl ? "Mods" : cp ? "Archives" : bg3 ? "Mods" : "Plugins"}>
       {#if ordered}
         {#each shown as p, i (key(p))}
           <div

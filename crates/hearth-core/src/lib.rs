@@ -7,7 +7,9 @@
 //! the only place they are wired together.
 
 pub mod categories;
+pub mod elden;
 pub mod error;
+pub mod hogwarts;
 pub mod game;
 pub mod install_rules;
 pub mod kcd;
