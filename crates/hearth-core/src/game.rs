@@ -41,6 +41,17 @@ pub enum GameFamily {
     /// Kingdom Come: Deliverance II. Each mod is `Mods/<modid>` and
     /// `Mods/mod_order.txt` is a whitelist. The last line wins.
     KingdomCome,
+    /// RE Engine games whose mods land in the game folder. Monster Hunter
+    /// Wilds is the first: REFramework, a `natives/` tree, and `.pak` files.
+    /// This is not CDPR's `RedEngine`.
+    ReEngine,
+    /// Elden Ring. Mod Engine 2 reads `Game/modengine2/config_eldenring.toml`.
+    /// The first enabled mod wins. Seamless Co-op stays in the `Game` folder.
+    EldenRing,
+    /// Hogwarts Legacy. Pak order is a Vortex-style prefix on
+    /// `Phoenix/Content/Paks/~mods/<id>` (the last folder wins). Lua mods are
+    /// listed in `Phoenix/Binaries/Win64/Mods/Mods.txt`.
+    HogwartsLegacy,
     /// Mods are dropped into one folder; no load order.
     Generic,
 }

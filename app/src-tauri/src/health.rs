@@ -279,6 +279,18 @@ pub async fn check_setup(ctx: &Ctx) {
                 Err(error) => tracing::warn!(%error, "kingdom come check failed"),
             }
         }
+        if active.def.family == GameFamily::EldenRing {
+            match crate::elden_ring::setup_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "elden ring check failed"),
+            }
+        }
+        if active.def.family == GameFamily::HogwartsLegacy {
+            match crate::hogwarts::setup_issues(&ctx2, &active) {
+                Ok(extra) => issues.extend(extra),
+                Err(error) => tracing::warn!(%error, "hogwarts legacy check failed"),
+            }
+        }
         Ok(issues)
     })
     .await;
