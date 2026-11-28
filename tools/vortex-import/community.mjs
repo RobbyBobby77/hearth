@@ -2,12 +2,14 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { licenseAt, licenseStatus } from "./community-license.mjs";
+import { writeCredits } from "./credits.mjs";
 import { renderRust, readDomains } from "./generate.mjs";
 import { scanExtension } from "./scan.mjs";
 
-const [, , cache, gamesFile, limit, reuse] = process.argv;
-if (!cache || !gamesFile || (limit && !/^[1-9]\d*$/.test(limit)) || (reuse && reuse !== "--cached")) {
-  throw new Error("Usage: node tools/vortex-import/community.mjs <community-cache> <cached-games.json> [entry-limit] [--cached]");
+const [, , cache, gamesFile, downloadsFile] = process.argv;
+if (!cache || !gamesFile || process.argv.length > 5) {
+  throw new Error("Usage: node tools/vortex-import/community.mjs <community-cache> <cached-games.json> [download-counts.json]");
 }
 const repoFile = (name) => new URL(`../../${name}`, import.meta.url);
 const read = (file) => existsSync(file) ? readFileSync(file, "utf8").replace(/^\uFEFF/, "") : "";
@@ -20,6 +22,33 @@ const entries = json(path.join(cache, "v3.json")).data.extensions
   .filter((entry) => entry.type === "game")
   .sort((left, right) => Number(left.mod_id) - Number(right.mod_id));
 const nexusPage = (entry) => `https://www.nexusmods.com/site/mods/${entry.mod_id}`;
+const catalogNotes = new Map([
+  ["1120", "The independently documented Paks layout does not establish support for ProjectCoral/Content/Paks/mods. See the independent sourcing section"],
+  ["2648", "A public Obenseuer project has a custom installer, launcher, and BepInEx setup, and its link to this catalog entry could not be verified"],
+]);
+const independent = [{
+  status: "independently sourced",
+  description: "Carrier Command 2 retains Basic support for legacy loose-file overrides under `rom_0`. Steam Workshop and the game's current mod loader use a separate workflow.",
+  evidence: [
+    { label: "Steam configuration (app ID and Windows executable)", url: "https://steamdb.info/app/1489630/config/" },
+    { label: "CC2 Mod Development Wiki (install layout and rom_0)", url: "https://github.com/cc2modteam/knowledgebase/wiki/Lua-Script-Debugging" },
+    { label: "Legacy mod author's install instructions (loose-file overrides)", url: "https://www.nexusmods.com/carriercommand2/mods/3" },
+    { label: "Nexus Mods game page (domain)", url: "https://www.nexusmods.com/games/carriercommand2" },
+  ],
+  registrations: [{
+    id: "carriercommand2", nexusDomain: "carriercommand2", name: "Carrier Command 2",
+    executable: "carrier_command.exe", requiredFiles: ["carrier_command.exe"], modFolder: "rom_0",
+    storeIds: { steam: [1489630], gog: [], epic: [], xbox: [] }, installRules: [], namedTargets: [],
+  }],
+}];
+const existingCommunityCredits = [
+  { author: "E1337Kat and contributors", name: "Cyberpunk 2077", license: "GPL-3.0",
+    nexusPage: "https://www.nexusmods.com/site/mods/196",
+    source: "https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/50ffd727fb713a12ebc446fe93c80ab410663324/src/index.metadata.ts" },
+  { author: "ChemBoy1", name: "Kingdom Come: Deliverance II", license: "GPL-3.0",
+    nexusPage: "https://www.nexusmods.com/site/mods/1146",
+    source: "https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-kingdomcomedeliverance2/index.js" },
+];
 const slug = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const git = (root, ...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 const repoUrl = (value) => value?.match(/^(?:https:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i)?.[1];
@@ -36,35 +65,6 @@ function packageDirs(root, levels) {
   return [...(packageFile ? [root] : []), ...(levels
     ? directories(root).filter((dir) => !/[/\\](src|lib|docs|tools)$/i.test(dir))
       .flatMap((dir) => packageDirs(dir, levels - 1)) : [])];
-}
-
-function licenseAt(checkout, folder) {
-  for (let current = folder; ; current = path.dirname(current)) {
-    const license = readdirSync(current, { withFileTypes: true })
-      .find((file) => file.isFile() && /^(?:license|copying)(?:\.(?:md|txt))?$/i.test(file.name));
-    if (license) {
-      const text = read(path.join(current, license.name));
-      if (/GNU GENERAL PUBLIC LICENSE\s+Version 3/i.test(text)) return "GPL-3.0";
-      if (/GNU GENERAL PUBLIC LICENSE\s+Version 2/i.test(text)) return "GPL-2.0";
-      if (/GNU (?:LESSER|AFFERO) GENERAL PUBLIC LICENSE/i.test(text)) {
-        return /AFFERO/i.test(text.split("\n")[0]) ? "AGPL" : "LGPL";
-      }
-      if (/Permission is hereby granted, free of charge, to any person obtaining a copy/i.test(text)) return "MIT";
-      if (/Apache License\s+Version 2\.0/i.test(text)) return "Apache-2.0";
-      if (/Mozilla Public License Version 2\.0/i.test(text)) return "MPL-2.0";
-      if (/Redistribution and use in source and binary forms/i.test(text)) {
-        return /Neither the name|may be used to endorse/i.test(text) ? "BSD-3-Clause" : "BSD-2-Clause";
-      }
-      if (/Creative Commons Zero|CC0 1\.0 Universal/i.test(text)) return "CC0-1.0";
-      if (/This is free and unencumbered software released into the public domain/i.test(text)) return "Unlicense";
-      return "license file, SPDX identifier undetermined";
-    }
-    try {
-      const value = json(path.join(current, "package.json")).license;
-      if (typeof value === "string" && value !== "UNLICENSED") return value;
-    } catch { /* An unpublished or missing package file carries no license. */ }
-    if (current === checkout) return "no license found";
-  }
 }
 
 function packages(checkout) {
@@ -111,6 +111,10 @@ function scanSources() {
 }
 const defs = read(repoFile("crates/hearth-games/src/defs.rs")) + read(repoFile("crates/hearth-games/src/imported.rs"));
 const existing = new Set([...defs.matchAll(/\b(?:id|domain|nexus_domain): (?:GameId::new\()?"([^"]+)"/g)].map((match) => match[1]));
+for (const { registrations: [{ id, nexusDomain }] } of independent) {
+  existing.add(id);
+  existing.add(nexusDomain);
+}
 const importedDomains = new Set();
 const importedIds = new Set();
 
@@ -153,6 +157,7 @@ function result(entry, sources) {
   const alternatives = legacy.filter((item) => item.modId && String(item.modId) !== entry.mod_id
     && domain && item.gameId === domain && Date.parse(entry.uploaded_at) > Number(item.timestamp) * 1000);
   const row = { name: entry.name, domain, nexusPage: nexusPage(entry), author: entry.author_name,
+    modId: String(entry.mod_id), note: catalogNotes.get(String(entry.mod_id)),
     alternatives: alternatives.map((item) => String(item.modId)), competingSources: matches.length };
   if (!source) {
     const reasons = ["no matching public source located"];
@@ -162,13 +167,15 @@ function result(entry, sources) {
   const { registrations, confidence, simple, reasons } = source;
   const prepared = { ...row, source: source.source, license: licenseAt(source.checkout, source.folder),
     registrations, confidence };
+  const status = licenseStatus(prepared.license);
+  if (status) return { ...prepared, status, reasons: [prepared.license] };
   if (!domain) return { ...prepared, status: "skipped", reasons: ["game absent from cached Nexus catalog"] };
   if (newest.get(entry.game_id) !== entry) {
     return { ...prepared, status: "skipped",
       reasons: [`superseded by extension #${newest.get(entry.game_id).mod_id}`] };
   }
   if (existing.has(domain)) return { ...prepared, status: "skipped", reasons: ["already supported"] };
-  if (!simple) return { ...prepared, status: "skipped", reasons };
+  if (!simple || confidence !== "high") return { ...prepared, status: "skipped", reasons };
   const [definition] = registrations;
   if (definition.nexusDomain !== domain) {
     if (!source.declared || definition.nexusDomain !== definition.id
@@ -187,21 +194,29 @@ function result(entry, sources) {
   return { ...prepared, status: "imported", reasons };
 }
 
-const analysis = path.join(cache, "community-report.json");
-let all;
-if (reuse) {
-  all = json(analysis);
-  if (entries.length !== all.length || entries.some((entry, index) => nexusPage(entry) !== all[index].nexusPage)) {
-    throw new Error("Cached analysis does not match the current manifest");
+const sources = scanSources();
+const rows = entries.map((entry) => result(entry, sources));
+const rustFile = repoFile("crates/hearth-games/src/community_imported.rs");
+const previouslyImported = new Set([...read(rustFile).matchAll(/nexus_domain: "([^"]+)"/g)]
+  .map((match) => match[1]));
+const additions = rows.filter((row) => row.status === "imported" && !previouslyImported.has(row.domain));
+const cap = 25;
+if (additions.length > cap) {
+  // The public extension catalog does not currently include download totals.
+  // Require a complete snapshot rather than ranking unknown counts as zero.
+  const downloads = downloadsFile ? json(downloadsFile) : {};
+  if (additions.some(({ modId }) => !Number.isSafeInteger(downloads[modId]) || downloads[modId] < 0)) {
+    throw new Error(`Provide public Nexus download totals for mod IDs: ${additions.map(({ modId }) => modId).join(", ")}`);
   }
-} else {
-  const sources = scanSources();
-  all = entries.map((entry) => result(entry, sources));
-  writeFileSync(analysis, JSON.stringify(all, null, 2) + "\n");
+  additions.sort((left, right) => downloads[right.modId] - downloads[left.modId] || Number(left.modId) - Number(right.modId));
+  for (const row of additions.slice(cap)) {
+    row.status = "deferred";
+    row.reasons = [`qualified beyond the ${cap}-game cap (${downloads[row.modId]} downloads)`];
+  }
 }
-const rows = all.slice(0, limit ? Number(limit) : all.length);
+writeFileSync(path.join(cache, "community-report.json"), JSON.stringify({ rows, independent, existingCommunityCredits }, null, 2) + "\n");
 const imported = rows.filter((row) => row.status === "imported");
-const verified = imported.map((row) => row.registrations[0].nexusDomain);
+const verified = [...imported, ...independent].map((row) => row.registrations[0].nexusDomain);
 const publicDomains = new Set(catalog.map((game) => game.domain_name));
 if (verified.some((domain) => !publicDomains.has(domain))) throw new Error("Imported domain is missing from the catalog");
 const snapshot = repoFile("docs/vortex-import-report.md");
@@ -214,13 +229,14 @@ const reportLines = rows.map((row) => {
   const conflicts = row.alternatives.length ? `. Newer catalog entry preferred over ${row.alternatives.map((id) =>
     `[legacy #${id}](https://www.nexusmods.com/site/mods/${id})`).join(", ")}` : "";
   const competing = row.competingSources > 1 ? ". Selected the strongest source match, preferring the newest checkout on ties" : "";
-  return `- ${name} (${escape(row.author)}) — ${provenance}. **${row.status}** — ${row.reasons.join(", ")}${conflicts}${competing}.`;
+  return `- ${name} (${escape(row.author)}) — ${provenance}. **${row.status}** — ${row.reasons.map(escape).join(", ")}${conflicts}${competing}.${row.note ? ` ${row.note}.` : ""}`;
 });
 const publicCount = rows.filter((row) => row.source).length;
 const pending = new Map();
 for (const row of rows.filter(({ status }) => status !== "imported")) {
   for (const reason of row.reasons) {
-    const group = reason.startsWith("superseded by extension") ? "superseded catalog entry" : reason;
+    const group = ["needs independent sourcing", "incompatible license", "deferred"].includes(row.status)
+      ? row.status : reason.startsWith("superseded by extension") ? "superseded catalog entry" : reason;
     pending.set(group, (pending.get(group) ?? 0) + 1);
   }
 }
@@ -231,9 +247,27 @@ const report = `## Community extensions
 Reviewed ${rows.length} of ${entries.length} game entries in the
 [current Vortex catalog](https://api.nexusmods.com/v3/vortex/extensions).
 Found ${publicCount} matching public sources and imported ${imported.length} as Basic.
+Added ${additions.filter(({ status }) => status === "imported").length} new community definitions in this pass.
 The [legacy catalog](https://github.com/Nexus-Mods/Vortex-Backend/blob/main/out/extensions-manifest.json)
 supplies historical source links. Only current game entries are counted.
 “Source not public” means no matching public source could be confirmed.
+
+### Sources for existing Full support
+
+${existingCommunityCredits.map(({ author, name, license, nexusPage, source }) =>
+  `- [${name} extension](${nexusPage}) (${author}) — [game metadata source](${source}), ${license}.`).join("\n")}
+
+### Independent sourcing
+
+${independent.map(({ description, evidence }) => `${description}
+Sources: ${evidence.map(({ label, url }) => `[${label}](${url})`).join(", ")}.
+See also the [CC2 Community Wiki](https://wiki.cc2-home.net/modding) for the current workflow.`).join("\n\n")}
+
+Coral Island was removed. The [Steam configuration](https://steamdb.info/app/1158160/config/)
+and [Windows depot](https://steamdb.info/depot/1158161/) confirm the app ID and executables.
+An [independent mod author's instructions](https://www.nexusmods.com/coralisland/mods/48?tab=description)
+document deploying \`.pak\` files directly into \`ProjectCoral/Content/Paks\`. The extension's
+\`ProjectCoral/Content/Paks/mods\` deployment path could not be independently confirmed.
 
 ### Reasons entries were skipped
 
@@ -247,7 +281,8 @@ ${reportLines.join("\n")}
 `;
 
 writeFileSync(snapshot, `${bundled}\n\n${report}`);
-writeFileSync(repoFile("crates/hearth-games/src/community_imported.rs"), renderRust(rows, null, true));
+writeFileSync(rustFile, renderRust([...independent, ...rows], null, true));
+writeCredits([...existingCommunityCredits, ...imported.map((row) => ({ ...row, name: row.registrations[0].name }))]);
 const fixture = repoFile("tools/vortex-import/nexus-domains.json");
 const gamesFixture = json(fixture);
 gamesFixture.domains = [...new Set([...readDomains(), ...verified])].sort();

@@ -1,0 +1,152 @@
+[
+  {
+    "title": "Bundled Vortex game data",
+    "entries": [
+      {
+        "name": "Vortex (Nexus Mods)",
+        "license": "GPL-3.0",
+        "url": "https://github.com/Nexus-Mods/Vortex"
+      }
+    ]
+  },
+  {
+    "title": "Community extensions",
+    "entries": [
+      {
+        "name": "E1337Kat and contributors — Cyberpunk 2077",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/196"
+      },
+      {
+        "name": "ChemBoy1 — Kingdom Come: Deliverance II",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/1146"
+      },
+      {
+        "name": "p1xel8ted — Potion Permit",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/663"
+      },
+      {
+        "name": "p1xel8ted — My Time at Sandrock",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/688"
+      },
+      {
+        "name": "p1xel8ted — Godsworn",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/833"
+      },
+      {
+        "name": "p1xel8ted — Farthest Frontier",
+        "license": "GPL-3.0",
+        "url": "https://www.nexusmods.com/site/mods/834"
+      },
+      {
+        "name": "awaitstheweekend — Luma Island",
+        "license": "MIT",
+        "url": "https://www.nexusmods.com/site/mods/1374"
+      }
+    ]
+  },
+  {
+    "title": "Load order and plugin tools",
+    "entries": [
+      {
+        "name": "LOOT",
+        "license": "GPL-3.0",
+        "url": "https://github.com/loot/loot"
+      },
+      {
+        "name": "LOOT masterlists",
+        "license": "CC0-1.0",
+        "url": "https://github.com/loot"
+      },
+      {
+        "name": "libloot",
+        "license": "GPL-3.0-or-later",
+        "url": "https://github.com/loot/libloot"
+      },
+      {
+        "name": "libloadorder",
+        "license": "GPL-3.0",
+        "url": "https://github.com/Ortham/libloadorder"
+      },
+      {
+        "name": "esplugin",
+        "license": "GPL-3.0",
+        "url": "https://github.com/Ortham/esplugin"
+      }
+    ]
+  },
+  {
+    "title": "Selected Rust and npm dependencies",
+    "entries": [
+      {
+        "name": "tauri",
+        "license": "Apache-2.0 OR MIT",
+        "url": "https://github.com/tauri-apps/tauri"
+      },
+      {
+        "name": "tokio",
+        "license": "MIT",
+        "url": "https://github.com/tokio-rs/tokio"
+      },
+      {
+        "name": "reqwest",
+        "license": "MIT OR Apache-2.0",
+        "url": "https://github.com/seanmonstar/reqwest"
+      },
+      {
+        "name": "rusqlite",
+        "license": "MIT",
+        "url": "https://github.com/rusqlite/rusqlite"
+      },
+      {
+        "name": "serde",
+        "license": "MIT OR Apache-2.0",
+        "url": "https://github.com/serde-rs/serde"
+      },
+      {
+        "name": "svelte",
+        "license": "MIT",
+        "url": "https://www.npmjs.com/package/svelte"
+      },
+      {
+        "name": "vite",
+        "license": "MIT",
+        "url": "https://www.npmjs.com/package/vite"
+      },
+      {
+        "name": "tailwindcss",
+        "license": "MIT",
+        "url": "https://www.npmjs.com/package/tailwindcss"
+      },
+      {
+        "name": "@lucide/svelte",
+        "license": "ISC",
+        "url": "https://www.npmjs.com/package/@lucide/svelte"
+      },
+      {
+        "name": "@tauri-apps/api",
+        "license": "Apache-2.0 OR MIT",
+        "url": "https://www.npmjs.com/package/@tauri-apps/api"
+      },
+      {
+        "name": "@tauri-apps/plugin-dialog",
+        "license": "MIT OR Apache-2.0",
+        "url": "https://www.npmjs.com/package/@tauri-apps/plugin-dialog"
+      },
+      {
+        "name": "@tauri-apps/plugin-process",
+        "license": "MIT OR Apache-2.0",
+        "url": "https://www.npmjs.com/package/@tauri-apps/plugin-process"
+      },
+      {
+        "name": "@tauri-apps/plugin-updater",
+        "license": "MIT OR Apache-2.0",
+        "url": "https://www.npmjs.com/package/@tauri-apps/plugin-updater"
+      }
+    ]
+  }
+]
