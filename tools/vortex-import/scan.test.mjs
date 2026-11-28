@@ -3,7 +3,34 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { licenseAt, licenseStatus } from "./community-license.mjs";
 import { relativePath, scan, scanExtension } from "./scan.mjs";
+
+test("community imports require a recognized compatible license", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "hearth-vortex-license-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = path.join(root, "extension");
+  mkdirSync(folder);
+  const status = () => licenseStatus(licenseAt(root, folder));
+  assert.equal(status(), "needs independent sourcing");
+
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({ license: "MIT" }));
+  assert.equal(status(), null);
+  writeFileSync(path.join(folder, "LICENSE"), "Permission restricted to personal use.");
+  assert.equal(status(), "needs independent sourcing");
+
+  writeFileSync(path.join(folder, "LICENSE"), "GNU GENERAL PUBLIC LICENSE\nVersion 2");
+  assert.equal(status(), "incompatible license");
+  writeFileSync(path.join(folder, "package.json"), JSON.stringify({ license: "GPL-2.0-or-later" }));
+  assert.equal(status(), null);
+  writeFileSync(path.join(folder, "LICENSE"), "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 3\nGNU GENERAL PUBLIC LICENSE\nVersion 3");
+  assert.equal(status(), "incompatible license");
+
+  for (const license of ["GPL-3.0", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "MPL-2.0", "Unlicense", "ISC"]) {
+    assert.equal(licenseStatus(license), null, license);
+  }
+  assert.equal(licenseStatus("SEE LICENSE IN TERMS"), "needs independent sourcing");
+});
 
 test("reads imported constants and store facts without executing the extension", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "hearth-vortex-scan-"));

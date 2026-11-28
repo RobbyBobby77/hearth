@@ -6,7 +6,16 @@
   import Toggle from "../lib/components/Toggle.svelte";
   import { updates } from "../lib/updates.svelte";
   import { app, initials } from "../lib/state.svelte";
+  import credits from "../lib/credits.generated.json";
   import { loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
+
+  const sourceUrl = "https://github.com/RobbyBobby77/hearth-releases/releases";
+
+  function openCreditLink(event: MouseEvent, url: string) {
+    if (!isTauri) return;
+    event.preventDefault();
+    void app.guard("Couldn't open link", () => api.openUrl(url));
+  }
 
   let theme = $state<ThemeChoice>(loadChoice());
   function pickTheme(t: ThemeChoice) {
@@ -284,8 +293,35 @@
       </button>
     </section>
 
-    <section class="px-1 text-[12px] text-mute">
-      Hearth {app.state?.version} · Free software under the GNU GPL v3. Not affiliated with Nexus Mods.
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-about">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="s-about" class="font-display text-[15px] font-semibold">About &amp; credits</h2>
+        {#if app.state?.version}
+          <span class="text-[12px] text-mute tabular">Hearth {app.state.version}</span>
+        {/if}
+      </div>
+      <p class="mt-2 text-dim">
+        Hearth is free software under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+        <a href={sourceUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
+          onclick={(event) => openCreditLink(event, sourceUrl)}>Download the source code from the releases page</a>.
+      </p>
+      <p class="mt-2 text-dim">
+        Hearth works with Nexus Mods and Vortex collections. Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.
+      </p>
+      <details class="mt-4 border-t border-line-soft pt-3">
+        <summary class="cursor-pointer font-medium">Third-party credits</summary>
+        {#each credits as group (group.title)}
+          <h3 class="mt-3 font-medium">{group.title}</h3>
+          <ul class="mt-1 list-disc space-y-1 pl-5 text-dim">
+            {#each group.entries as credit (credit.url)}
+              <li>
+                <a href={credit.url} target="_blank" rel="noopener noreferrer" class="text-ember underline"
+                  onclick={(event) => openCreditLink(event, credit.url)}>{credit.name}</a> · {credit.license}
+              </li>
+            {/each}
+          </ul>
+        {/each}
+      </details>
     </section>
   </div>
 </section>

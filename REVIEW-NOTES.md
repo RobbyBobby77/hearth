@@ -1,9 +1,10 @@
 # Profile settings and saves merge review
 
 Merged `origin/profiles-saves-reviewed` into Hearth 0.2.14, then incorporated
-main's Monster Hunter Wilds, Elden Ring, and Hogwarts Legacy update. The
-merged tree keeps main's profile manager, multi-select Mods list, and
-per-checkout desktop test ports. Ask Hearth stays removed.
+main's Monster Hunter Wilds, Elden Ring, Hogwarts Legacy, and About & credits
+updates. The merged tree keeps main's profile manager, multi-select Mods
+list, and per-checkout desktop test ports. Conflict resolution dropped
+the incoming Ask Hearth references.
 
 ## Changes
 
