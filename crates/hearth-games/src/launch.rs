@@ -68,7 +68,13 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
         && def.required_files.iter().all(|file| path.join(file).exists())
 }
 
-fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
+/// The Game Pass launcher every Xbox PC title ships. It says nothing about
+/// which game a folder holds.
+pub(crate) fn is_shared_xbox_launcher(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("gamelaunchhelper.exe"))
+}
+
+pub(crate) fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
     if def.family == GameFamily::OblivionRemastered {
         // The Xbox launcher is shared by many games. Require a game-specific
         // executable for discovery, even if we use the launcher to start it.

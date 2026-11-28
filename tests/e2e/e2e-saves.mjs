@@ -88,8 +88,9 @@ check(await hearthSave.getByText("This save needs 2 mods you don't have enabled"
   "a disabled installed plugin still counts as needed");
 check(await hearthSave.getByText("not installed").isVisible(), "Ghost.esl is still not installed");
 await hearthSave.getByRole("button", { name: "Enable" }).click();
-await waitIdle();
 await page.getByText("This save needs 1 mod you don't have enabled").waitFor({ timeout: 15000 });
+// The save list updates after Enable has queued the deployment.
+await waitIdle();
 const armor = await call(() => window.__hearth.mods.find((mod) => mod.name === "Better Armor"));
 check(armor?.enabled === true, "Enable turns the installed mod on");
 check(await hearthSave.getByRole("button", { name: "Enable" }).count() === 0, "Enable hides once nothing installed is off");
