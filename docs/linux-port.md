@@ -46,26 +46,13 @@ These references were studied for behavior. No source was copied.
 | Launch and health | Windows spawns an executable or opens a store URI. Linux asks Steam to launch the app through its configured Proton runtime. Steam launch options control script extenders, Mod Engine 2 and Seamless Co-op. Keep `.exe` names for install verification and extender health, and don't use a spawned Steam client PID as the game PID. Win32 version probing remains Windows-only and needs separate validation for PE file versions under Proton. |
 | System integration | Replace the registry NXM handler and Windows Credential Manager with desktop registration and Secret Service on Linux. Test registration with isolated XDG directories. Verify the opener, clipboard, updater, and WebKitGTK child views there. Use the system browser and registered NXM handler when the embedded flow cannot run safely. |
 | Build and tests | Gate `windows-registry`, `windows-sys`, and `winreg` to Windows. Check Linux WebKitGTK, GTK and AppIndicator development dependencies and run clippy on all targets. Windows PowerShell suites use WebView2 CDP, so run the core UI flow with a Linux-native test driver, isolated XDG data, and fake Steam/Proton. |
-| Packaging | Add a Linux Tauri config for the AppImage target and signed updater artifacts. Document the Linux entry in the update manifest and build on a supported Ubuntu baseline. Keep `tools/release.ps1` as the Windows release path. |
+| Packaging | The manual workflow builds an unsigned AppImage on Ubuntu 22.04. The [testing guide](linux-testing.md) describes signing and updater metadata for a future release. |
 
-The first WSL baseline attempt on Ubuntu 26.04 stopped before compilation
-because Cargo was missing. WSL also lacked the C toolchain and WebKitGTK
-development packages. The installed toolchain and package set will be used
-to build a copy of the baseline on the WSL filesystem. After setup the
-baseline reached Rust compilation and hit E0282 in `hearth-games` because
-the Windows-only discovery branch was the only source of the vector's type.
+## Verification
 
-## Verification order
-
-1. Build and lint the unmodified workspace. Address Linux-only build and
-   test failures before relying on feature tests.
-2. Exercise discovery, prefix resolution, and case-matched deploy/purge
-   against temporary trees before connecting them to app commands.
-3. Run a WebKitGTK desktop session with a fake Steam library, fake Proton
-   prefix and case-mixed archives over
-   [Tauri WebDriver](https://v2.tauri.app/develop/tests/webdriver/) or isolated
-   test-only IPC. Cover install, conflict priority, disable, enable, and purge.
-4. Add Linux workspace clippy and tests to CI, verify Windows regression
-   suites in their interactive session, and document real-game checks and
-   [AppImage](https://v2.tauri.app/distribute/appimage/)
-   [updater](https://v2.tauri.app/plugin/updater/) packaging.
+Linux CI runs workspace Clippy and tests. The WebKitGTK desktop suite
+uses a fake Steam library, Proton prefix, and case-mixed archives to check
+Steam launch, install, conflict priority, disable, enable, purge, and NXM
+discovery and registration. Run the Windows desktop suites in an
+interactive Windows session. See the [testing guide](linux-testing.md) for
+commands and real-game checks.

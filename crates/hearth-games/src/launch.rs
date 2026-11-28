@@ -163,10 +163,17 @@ fn launch_spec(
     } else {
         install.to_path_buf()
     };
+    // Coral Island's pak mods load when the game starts with this flag.
+    // https://www.nexusmods.com/coralisland/mods/12
+    let args = if def.id.as_str() == "coralisland" {
+        vec!["-fileopenlog".into()]
+    } else {
+        Vec::new()
+    };
     Ok(LaunchSpec {
         executable,
         working_dir,
-        args: Vec::new(),
+        args,
     })
 }
 
@@ -440,6 +447,26 @@ mod tests {
         std::fs::write(&path, []).unwrap();
         assert!(verify_install(&def, temp.path()));
         assert_eq!(launch_executable(&def, temp.path(), false).unwrap(), path);
+    }
+
+    #[test]
+    fn coral_island_verifies_the_steam_install_and_launches_with_pak_support() {
+        let def = find_game(&GameId::new("coralisland")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let launcher = root.join("ProjectCoral.exe");
+        std::fs::write(&launcher, []).unwrap();
+        assert!(!verify_install(&def, root));
+
+        let shipping = root.join("ProjectCoral/Binaries/Win64/ProjectCoral-Win64-Shipping.exe");
+        std::fs::create_dir_all(shipping.parent().unwrap()).unwrap();
+        std::fs::write(shipping, []).unwrap();
+        assert!(verify_install(&def, root));
+
+        let spec = launch_spec(&def, root, false).unwrap();
+        assert_eq!(spec.executable, launcher);
+        assert_eq!(spec.working_dir, root);
+        assert_eq!(spec.args, ["-fileopenlog"]);
     }
 
     #[test]

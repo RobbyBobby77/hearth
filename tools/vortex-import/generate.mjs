@@ -81,7 +81,7 @@ export function renderRust(report, revision, community = false) {
     const [game] = entry.registrations;
     const { id, name, nexusDomain, storeIds, executable, modFolder, requiredFiles } = game;
     const credit = entry.evidence
-      ? ["// Independently sourced game metadata. Legacy loose-file mods only.",
+      ? ["// Independently sourced game metadata.",
         ...entry.evidence.map(({ url, label }) => `// ${label}: ${url}`)].join("\n        ")
       : community
       ? `// ${entry.author.replace(/[\r\n]/g, " ")}: ${entry.nexusPage}\n        // Source: ${entry.source} (${entry.license})`

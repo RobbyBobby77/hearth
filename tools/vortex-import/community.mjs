@@ -23,12 +23,14 @@ const entries = json(path.join(cache, "v3.json")).data.extensions
   .sort((left, right) => Number(left.mod_id) - Number(right.mod_id));
 const nexusPage = (entry) => `https://www.nexusmods.com/site/mods/${entry.mod_id}`;
 const catalogNotes = new Map([
-  ["1120", "The independently documented Paks layout does not establish support for ProjectCoral/Content/Paks/mods. See the independent sourcing section"],
   ["2648", "A public Obenseuer project has a custom installer, launcher, and BepInEx setup, and its link to this catalog entry could not be verified"],
 ]);
+const excludedCoralIslandExtension = "1120";
+const excludedCoralIslandRepository = "rakibei/coral-island-vortexextension";
 const independent = [{
   status: "independently sourced",
   description: "Carrier Command 2 retains Basic support for legacy loose-file overrides under `rom_0`. Steam Workshop and the game's current mod loader use a separate workflow.",
+  notes: "See also the [CC2 Community Wiki](https://wiki.cc2-home.net/modding) for the current workflow.",
   evidence: [
     { label: "Steam configuration (app ID and Windows executable)", url: "https://steamdb.info/app/1489630/config/" },
     { label: "CC2 Mod Development Wiki (install layout and rom_0)", url: "https://github.com/cc2modteam/knowledgebase/wiki/Lua-Script-Debugging" },
@@ -39,6 +41,22 @@ const independent = [{
     id: "carriercommand2", nexusDomain: "carriercommand2", name: "Carrier Command 2",
     executable: "carrier_command.exe", requiredFiles: ["carrier_command.exe"], modFolder: "rom_0",
     storeIds: { steam: [1489630], gog: [], epic: [], xbox: [] }, installRules: [], namedTargets: [],
+  }],
+}, {
+  status: "independently sourced",
+  description: "Coral Island has Basic support for Steam on Windows. Hearth deploys pak mods to `ProjectCoral/Content/Paks/mods` and launches the game with `-fileopenlog`. Set the same launch option when starting the game from Steam.",
+  evidence: [
+    { label: "Steam configuration (app ID and Windows executable)", url: "https://steamdb.info/app/1158160/config/" },
+    { label: "Steam Windows depot (shipping executable)", url: "https://steamdb.info/depot/1158161/" },
+    { label: "Nick's 100 Percent Chance Skills (pak mod directory)", url: "https://www.nexusmods.com/coralisland/mods/119?category=archived&tab=files" },
+    { label: "Edit Character (Nexus domain and launch option)", url: "https://www.nexusmods.com/coralisland/mods/12" },
+  ],
+  notes: "Xbox PC uses the package identity `HumbleBundle.CoralIsland` (store product `9N1T1MQ92PVS`) and a separate `ProjectCoralGDK` layout. This Basic definition covers the Steam layout. The GOG listing is a Dreamlist request. The store search yielded no Epic Games Store ID. [Microsoft catalog](https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9N1T1MQ92PVS&market=US&languages=en-US), [Xbox installation layout](https://sinnerclownceviri.net/konu/coral-island-tuerkce-yama-guencel-ock-cikti.15093/), [GOG Dreamlist](https://www.gog.com/dreamlist/game/coral-island-2023).",
+  registrations: [{
+    id: "coralisland", nexusDomain: "coralisland", name: "Coral Island",
+    executable: "ProjectCoral.exe", requiredFiles: ["ProjectCoral/Binaries/Win64/ProjectCoral-Win64-Shipping.exe"],
+    modFolder: "ProjectCoral/Content/Paks/mods",
+    storeIds: { steam: [1158160], gog: [], epic: [], xbox: [] }, installRules: [], namedTargets: [],
   }],
 }];
 const existingCommunityCredits = [
@@ -79,6 +97,8 @@ function packageDirs(root, levels) {
 function packages(checkout) {
   const remote = repoUrl(git(checkout, "remote", "get-url", "origin"));
   if (!remote) throw new Error("Expected a public GitHub checkout");
+  // Older caches may still contain this checkout.
+  if (remote.toLowerCase() === excludedCoralIslandRepository) return [];
   const revision = git(checkout, "rev-parse", "HEAD");
   const updatedAt = Number(git(checkout, "show", "-s", "--format=%ct", "HEAD"));
   return packageDirs(checkout, 4).map((folder) => {
@@ -155,6 +175,13 @@ for (const entry of entries) {
 
 function result(entry, sources) {
   const domain = games.get(String(entry.game_id))?.domain_name;
+  if (String(entry.mod_id) === excludedCoralIslandExtension) {
+    return {
+      name: entry.name, domain, nexusPage: nexusPage(entry), author: entry.author_name,
+      modId: excludedCoralIslandExtension, status: "skipped",
+      reasons: ["covered by an independently sourced definition"],
+    };
+  }
   const old = legacyIds.get(entry.mod_id);
   const links = new Set([old?.github, ...[...(old?.description?.long ?? "")
     .matchAll(/https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)/gi)].map((match) => match[1])]
@@ -233,6 +260,9 @@ const bundled = read(snapshot).replaceAll("\r\n", "\n").split("\n## Community ex
 const escape = (value) => String(value ?? "").replace(/[\r\n]+/g, " ").replace(/([\[\]\\])/g, "\\$1");
 const reportLines = rows.map((row) => {
   const name = `[${escape(row.name)}](${row.nexusPage})`;
+  if (row.modId === excludedCoralIslandExtension) {
+    return `- ${name} — **${row.status}** — ${row.reasons[0]}.`;
+  }
   const provenance = row.source ? `[source](${row.source}), ${escape(row.license)}, ${row.confidence} confidence`
     : "no public source found, license unavailable";
   const conflicts = row.alternatives.length ? `. Newer catalog entry preferred over ${row.alternatives.map((id) =>
@@ -268,15 +298,10 @@ ${existingCommunityCredits.map(({ author, name, license, nexusPage, source }) =>
 
 ### Independent sourcing
 
-${independent.map(({ description, evidence }) => `${description}
-Sources: ${evidence.map(({ label, url }) => `[${label}](${url})`).join(", ")}.
-See also the [CC2 Community Wiki](https://wiki.cc2-home.net/modding) for the current workflow.`).join("\n\n")}
+${independent.map(({ description, evidence, notes }) => `${description}
+${evidence.map(({ label, url }) => `[${label}](${url})`).join(", ")}.
 
-Coral Island was removed. The [Steam configuration](https://steamdb.info/app/1158160/config/)
-and [Windows depot](https://steamdb.info/depot/1158161/) confirm the app ID and executables.
-An [independent mod author's instructions](https://www.nexusmods.com/coralisland/mods/48?tab=description)
-document deploying \`.pak\` files directly into \`ProjectCoral/Content/Paks\`. The extension's
-\`ProjectCoral/Content/Paks/mods\` deployment path could not be independently confirmed.
+${notes}`).join("\n\n")}
 
 ### Reasons entries were skipped
 
