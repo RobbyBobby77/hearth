@@ -476,6 +476,24 @@ mod tests {
     }
 
     #[test]
+    fn different_localization_languages_do_not_conflict() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let pak = stored_zip(&[("text_ui.xml", b"translations")]);
+        touch(&first, "Localization/English_xml.pak", &pak);
+        touch(&second, "Localization/German_xml.pak", &pak);
+        let (english, _) = read_pak_paths(&first);
+        let (german, _) = read_pak_paths(&second);
+        assert!(!english.is_empty() && !german.is_empty());
+        assert!(pak_pairs(&[("english", &english), ("german", &german)]).is_empty());
+        let third = temp.path().join("third");
+        touch(&third, "Localization/English_xml.pak", &stored_zip(&[("text_ui.xml", b"other translations")]));
+        let (same_language, _) = read_pak_paths(&third);
+        assert_eq!(pak_pairs(&[("first", &english), ("third", &same_language)]).len(), 1);
+    }
+
+    #[test]
     fn user_cfg_and_duplicate_ids_and_game_pass_are_setup_checks() {
         let dup = duplicate_mod_id_issues(&[("tourist_mod".into(), vec!["Tourist".into(), "Copy".into()])]);
         assert_eq!(dup[0].code, "duplicate-mod-id");
