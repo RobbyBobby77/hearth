@@ -821,7 +821,7 @@ fn kingdom_come_keeps_a_localization_bundle_and_root_config_in_their_mounts() {
     fs::write(temp.path().join("Download/user.cfg"), b"config").unwrap();
     assert_eq!(
         destinations(&kcd_plan(temp.path())),
-        ["Mods/_language__2/Localization/English_xml.pak", "Mods/_language__2/mod.manifest", "user.cfg"]
+        ["Mods/language_2/Localization/English_xml.pak", "Mods/language_2/mod.manifest", "user.cfg"]
     );
 }
 
@@ -856,6 +856,42 @@ fn kingdom_come_routes_selected_fomod_files_once() {
     let plan = hearth_install::fomod::resolve_for_game(&config, base, &Default::default(), &Default::default(), &kcd()).unwrap();
     assert_eq!(plan.target, DeployTarget::GameRoot);
     assert_eq!(destinations(&plan), ["Mods/example/Data/example.pak", "Mods/example/mod.manifest", "user.cfg"]);
+}
+
+#[test]
+fn kingdom_come_fomod_destinations_are_relative_to_mods_like_vortex() {
+    // Vortex's KCD2 mod path is <game>/Mods, so most FOMODs name the mod folder
+    // directly. A manifest-less option still gets an id and a generated manifest.
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    fs::create_dir_all(base.join("fomod")).unwrap();
+    fs::write(base.join("fomod/ModuleConfig.xml"), r#"<config><moduleName>Example</moduleName><requiredInstallFiles>
+      <folder source="lite" destination="better_hud"/>
+    </requiredInstallFiles></config>"#).unwrap();
+    fs::create_dir_all(base.join("lite/Data")).unwrap();
+    fs::write(base.join("lite/Data/better_hud.pak"), b"pak").unwrap();
+    // A manifest for an option that was not picked must not be touched.
+    fs::create_dir_all(base.join("better_hud")).unwrap();
+    fs::write(base.join("better_hud/mod.manifest"), b"untouched").unwrap();
+    let config = hearth_install::fomod::parse(base).unwrap();
+    let plan = hearth_install::fomod::resolve_for_game(&config, base, &Default::default(), &Default::default(), &kcd()).unwrap();
+    assert_eq!(plan.target, DeployTarget::GameRoot);
+    assert_eq!(destinations(&plan), ["Mods/better_hud/Data/better_hud.pak", "Mods/better_hud/mod.manifest"]);
+    assert_eq!(fs::read(base.join("better_hud/mod.manifest")).unwrap(), b"untouched");
+}
+
+#[test]
+fn kingdom_come_fomod_with_loose_binaries_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    fs::create_dir_all(base.join("fomod")).unwrap();
+    fs::write(base.join("fomod/ModuleConfig.xml"), r#"<config><moduleName>Example</moduleName><requiredInstallFiles>
+      <file source="hook.dll" destination="hook.dll"/>
+    </requiredInstallFiles></config>"#).unwrap();
+    fs::write(base.join("hook.dll"), b"dll").unwrap();
+    let config = hearth_install::fomod::parse(base).unwrap();
+    let err = hearth_install::fomod::resolve_for_game(&config, base, &Default::default(), &Default::default(), &kcd()).unwrap_err();
+    assert!(matches!(err, hearth_install::InstallError::UnsupportedFomodLayout), "{err:?}");
 }
 
 #[test]
