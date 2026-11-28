@@ -1,7 +1,5 @@
 <script lang="ts">
   // Manage the active game's profiles: switch, rename, copy and delete.
-  // A profile is a set of mods turned on plus their order; installed mods,
-  // downloads and saves are shared, so deleting one never deletes mods.
 
   import { Check, Copy, Pencil, Plus, Trash2 } from "@lucide/svelte";
   import { tick } from "svelte";
@@ -91,8 +89,15 @@
       <h2 id="profiles-title" class="font-display text-[16px] font-semibold">Delete “{deleting.name}”?</h2>
       <p class="mt-2 text-dim">
         This forgets which mods the profile turns on and their order.
+        {#if deleting.separateSettings} It also deletes this profile's game settings.{/if}
         <b class="text-fg">Your installed mods, downloads and saves stay.</b>
       </p>
+      {#if deleting.localSavePath}
+        <p class="mt-2 text-dim">
+          Any saves in this profile's own folder will stay in
+          <span class="break-all text-fg">{deleting.localSavePath}</span>.
+        </p>
+      {/if}
       {#if fallback}
         <p class="mt-2 text-dim">It's the profile you're using, so Hearth switches to <b class="text-fg">{fallback.name}</b> and updates your game folder to match.</p>
       {/if}

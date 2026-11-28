@@ -8,7 +8,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-basic", "e2e-oauth"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-basic", "e2e-oauth", "e2e-saves"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -115,6 +115,7 @@ function Start-App([switch]$OAuth) {
     HEARTH_E2E_FIXTURE = $Fixture
     HEARTH_SKIP_INSTALL_DISCOVERY = "1"
     APPDATA = Join-Path $Fixture "appdata"
+    HEARTH_DOCUMENTS_DIR = Join-Path $Fixture "documents"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $webviewArgs

@@ -42,6 +42,8 @@ try {
   const game = await page.evaluate(() => window.__hearth.game);
   check(game?.family === "oblivion_remastered" && game.steamAppId === 2623190, "remaster managed with Steam artwork");
   check(await page.getByRole("navigation").getByText("Load order", { exact: true }).isVisible(), "Load order tab is available");
+  check(game?.managesInis === true && game?.managesLocalSaves === false, "remaster has separate INIs and one shared save folder");
+  check(await page.getByRole("navigation").getByText("Saves", { exact: true }).isVisible(), "Saves tab is available for Oblivion Remastered");
   await install("Hybrid.zip");
   check(exists(steam, `${data}/Trails.esp`) && exists(steam, `${data}/Trails.bsa`), "ESP and BSA deploy to the buried Data directory");
   check(["pak", "utoc", "ucas"].every((ext) => exists(steam, `${paks}/~mods/Trails.${ext}`)), "Unreal container files deploy together under ~mods");

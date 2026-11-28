@@ -2,11 +2,13 @@
   let {
     checked,
     disabled = false,
+    menuItem = false,
     label,
     onchange,
   }: {
     checked: boolean;
     disabled?: boolean;
+    menuItem?: boolean;
     label: string;
     onchange: (v: boolean) => void;
   } = $props();
@@ -14,7 +16,8 @@
 
 <button
   type="button"
-  role="switch"
+  role={menuItem ? "menuitemcheckbox" : "switch"}
+  tabindex={menuItem ? -1 : undefined}
   aria-checked={checked}
   aria-label={label}
   {disabled}

@@ -42,6 +42,7 @@ crates/
   hearth-install   archive extraction, install heuristics, FOMOD    (GPT)
   hearth-deploy    hardlink deployment, conflicts, purge            (GPT)
   hearth-plugins   plugins.txt / load order / LOOT sort            (GPT)
+  hearth-saves     Bethesda save headers and plugin gaps
   hearth-bg3       package metadata and modsettings.lsx
   hearth-collections collection.json parsing + install planning    (GPT)
   hearth-health    plain-language install/setup health checks       (GPT)
@@ -211,6 +212,35 @@ For timestamp-based games, load-order writes update the durable deploy
 manifest only for files whose contents and identity still match, so the next
 deploy or purge recognizes files Hearth redated.
 Reference: `vortex/src/renderer/src/extensions/gamebryo_plugin_management`.
+
+### hearth-saves
+
+Reads Bethesda save headers and says which of a save's plugins are missing or
+turned off. It never panics on corrupt input: a bad file is one unreadable
+row. The Windows app sends a confirmed delete through the Shell's
+`ITransferSource::RecycleItem` method. This crate only
+returns the paths.
+
+```rust
+pub enum SaveKind { SkyrimLe, SkyrimSe, Fallout4, Fallout3, FalloutNv, Oblivion, Starfield, OblivionRemastered }
+pub fn inspect(kind: SaveKind, file_name: &str, bytes: &[u8]) -> SaveSummary;
+pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave>;
+pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<PluginGap>;
+pub fn gap_sentence(count: usize) -> Option<String>; // "This save needs N mods you don't have enabled"
+pub fn recycle_save(saves_dir: &Path, save: &Path, kind: SaveKind, confirm: bool, delete: impl Fn(&Path) -> io::Result<()>) -> Result<(), SaveError>;
+```
+
+Skyrim `.ess` follows UESP's `TESV_SAVEGAME` layout (`char[13]`, header size
+at `0x0D`). A 13-byte magic with a trailing NUL is accepted only when that
+header size still matches. SE/VR/Enderal may be zlib or LZ4 after the
+screenshot. Fallout 4 `.fos` is the same shape (`FO4_SAVEGAME`). Fallout 3
+and New Vegas use the pipe-delimited `FO3SAVEGAME` header. Oblivion classic
+is `TES4SAVEGAME`. Starfield `.sfs` is the `BCPS` / `SFS_SAVEGAME` header
+from Wrye Bash and StarfieldSaveTool; the current header has no screenshot.
+Oblivion Remastered saves are GVAS, so the readable fields come from the
+file name. Plugin name lengths are byte counts, as in Wrye Bash
+`save_headers.py` and MO2 `gamebryosavegame.cpp`. Screenshot dimensions are
+capped before any buffer is allocated.
 
 ### hearth-collections
 
@@ -702,6 +732,73 @@ later in `mod_order.txt` wins). It tells the player to add
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
+## Profile INI files and saves
+
+Bethesda games (and Oblivion Remastered) can keep a copy of their INI files
+per profile. The toggle is off until the user turns on "Use separate game
+settings for this profile". Hearth has no virtual filesystem, so the swap is
+a real copy. The first time it runs, the live files are backed up under
+`game-settings/<game>/originals` and that backup is never overwritten.
+Profile copies live in `game-settings/<game>/profiles/<id>`. Switching
+profile or pressing Play writes the files that are live now back to the
+profile that owns them, then installs the destination profile. Turning the
+toggle off does that save-back and then restores the originals. Each
+replacement syncs a temp file in the same directory and renames it over the
+destination. `state.json` records the current phase so an interrupted swap
+can replay it. Hearth keeps any live INI that differs from the incoming
+file, the saved outgoing copy, and the originals under
+`game-settings/<game>/kept` before replacing it. On Windows Hearth checks
+that the game and its script extender have closed before changing the INIs.
+
+"Keep this profile's saves in their own folder" writes `SLocalSavePath` to
+an absolute path with a trailing backslash,
+`saves/<game>/<profile>/` under Hearth's data directory. The key is written
+into every INI that can win for that game, including `SkyrimCustom.ini` (and
+the Fallout, Enderal, and Starfield equivalents), because a Custom.ini
+overrides the main INI. Hearth records each affected file before applying
+the override. It restores that file when the override comes off and keeps
+unrelated edits made while the override was in use. It removes an unchanged
+override file that it created. Oblivion Remastered has no such key, so the
+toggle is hidden. The desktop harness sets `HEARTH_DOCUMENTS_DIR` on every
+launch and restart and skips store install discovery.
+
+Copying a profile copies its two INI and save settings flags and its stored
+INIs, including live edits if the source owns the live files. Hearth strips
+its save path override from the copied INIs. A copy with local saves enabled
+starts with a new empty save folder, and selecting it writes its own
+`SLocalSavePath`. Deleting a profile switches to the next profile's INIs
+or the shared originals if the deleted profile owns the live files. Hearth
+then removes that profile's INI copies and save path bookkeeping. Any saves
+and co-saves under `saves/<game>/<id>` stay there. Profile IDs are never reused.
+
+The Saves tab reads metadata and plugin requirements through `hearth-saves`.
+Oblivion Remastered metadata comes from the save filename. Back up copies a
+save and its co-save into `backups/<game>/saves`. Deleting an individual save
+uses the Recycle Bin on Windows and the system trash elsewhere.
+
+**Mod Organizer 2.** Local INIs are on by default for a new profile. The
+profile directory holds the authoritative ini files, and USVFS redirects
+`Documents\My Games\…\*.ini` at those copies, so MO2 does not copy them on
+each launch. Local saves are off by default. Turning them on writes
+`[General] SLocalSavePath=__MO_Saves\` and maps that dummy directory, through
+USVFS, onto `profiles/<name>/saves`. The previous `SLocalSavePath` is stored
+in the profile's `savepath.ini` and restored when local saves are turned off
+(`modorganizer-game_gamebryo` `gamebryolocalsavegames.cpp`, commit
+`6645c40`).
+
+**Vortex.** A new profile can enable profile-specific game settings and
+profile-specific saves. The save folder is a subdirectory of the normal
+Saves directory. Deploy writes `SLocalSavePath=Saves\<profile id>\` into the
+game INI (TanninOne, Vortex issues 3238 and 3459). `SkyrimCustom.ini` and
+`Fallout4Custom.ini` override the main INI, so a key left only in the main
+file is ignored. The change is applied on deploy, not the moment the
+checkbox changes (Vortex wiki, "Managing Save Games"). Profile INI copies
+live with the profile and are written into Documents while that profile is
+active. In-game edits are not reliably copied back into the profile file
+(Vortex issue 5226). Hearth therefore saves the live files back on profile
+switch and on Play, and it writes `SLocalSavePath` into the Custom.ini as
+well as the main ini.
+
 ## How the app runs things
 
 - **Installs** extract next to the staging folder (same volume, so staging is
@@ -785,11 +882,13 @@ that console session, so the app does not attach. Leave the suites manual.
   purge; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; collection authoring;
-  basic game support; and OAuth login against the same fake Nexus server
+  basic game support; profile INI switching, copying and deletion plus
+  Skyrim save management (`e2e-saves`); and OAuth login against the same fake Nexus server
   (`e2e-oauth`), which sets `HEARTH_NEXUS_CLIENT_ID` to the test id
   `hearth-e2e-client`.
   Vite stays running across desktop restarts. The runner redirects app data
-  with `HEARTH_DATA_DIR`, skips game discovery with
+  with `HEARTH_DATA_DIR`, redirects Documents with `HEARTH_DOCUMENTS_DIR`,
+  skips game discovery with
   `HEARTH_SKIP_INSTALL_DISCOVERY`, points `HEARTH_NEXUS_API_BASE` at the mock,
   and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Dev builds
   expose UI state as `window.__hearth` for the driver. The runner reserves

@@ -205,6 +205,28 @@
           <button class="btn btn-outline" disabled={app.deploying} onclick={() => app.deploy()}>Deploy now</button>
           <button class="btn btn-ghost text-bad hover:bg-bad-lo hover:text-bad" onclick={() => (purgeOpen = true)}>Remove all mods from game folder</button>
         </div>
+        {#if app.game.managesInis}
+          {@const profile = app.game.profiles.find((item) => item.id === app.game?.activeProfile)}
+          {#if profile}
+            <div class="mt-4 flex items-center gap-3 border-t border-line-soft pt-4">
+              <div class="min-w-0 flex-1">
+                <div class="font-medium">Use separate game settings for this profile</div>
+                <div class="text-[12.5px] text-mute">Swaps this profile's INI files in when you switch to it or press Play, and puts the shared files back when you turn this off.</div>
+              </div>
+              <Toggle checked={profile.separateSettings} label="Use separate game settings for this profile" onchange={(value) => app.setSeparateSettings(value)} />
+            </div>
+            {#if app.game.managesLocalSaves}
+              <div class="mt-4 flex items-center gap-3">
+                <div class="min-w-0 flex-1">
+                  <div class="font-medium">Keep this profile's saves in their own folder</div>
+                  <div class="text-[12.5px] text-mute">Writes SLocalSavePath so this playthrough doesn't share the game's Saves folder.</div>
+                </div>
+                <Toggle checked={profile.localSaves} label="Keep this profile's saves in their own folder" onchange={(value) => app.setLocalSaves(value)} />
+              </div>
+            {/if}
+            <button class="btn btn-outline mt-4" onclick={() => app.openIniEditor(app.game?.id ?? "")}>Edit INI files…</button>
+          {/if}
+        {/if}
       </section>
     {/if}
 

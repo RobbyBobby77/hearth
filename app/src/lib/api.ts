@@ -20,6 +20,9 @@ export interface ProfileView {
   name: string;
   /** How many mods this profile turns on. */
   enabledMods: number;
+  separateSettings: boolean;
+  localSaves: boolean;
+  localSavePath?: string | null;
 }
 
 export interface GameOverview {
@@ -48,6 +51,34 @@ export interface GameView {
   stagingDir: string | null;
   /** For artwork; null when the game isn't sold on Steam. */
   steamAppId: number | null;
+  managesInis: boolean;
+  managesLocalSaves: boolean;
+}
+
+export interface IniFileView {
+  storage: string;
+  name: string;
+}
+
+export interface SaveGapView {
+  name: string;
+  kind: "missing" | "disabled";
+  modId: number | null;
+}
+
+export interface SaveView {
+  path: string;
+  fileName: string;
+  character: string | null;
+  level: number | null;
+  location: string | null;
+  playTime: string | null;
+  savedAt: number | null;
+  thumbnail: string | null;
+  readable: boolean;
+  note: string | null;
+  gaps: SaveGapView[];
+  summary: string | null;
 }
 
 export interface NexusUser {
@@ -463,6 +494,16 @@ export const api = {
     call<PluginView[]>("set_plugin_active", { name, active }),
   setPluginOrder: (names: string[]) => call<PluginView[]>("set_plugin_order", { names }),
   sortPlugins: () => call<PluginView[]>("sort_plugins"),
+
+  listSaves: () => call<SaveView[]>("list_saves"),
+  enableSavePlugins: (names: string[]) => call<SaveView[]>("enable_save_plugins", { names }),
+  deleteSave: (path: string, confirm: boolean) => call<void>("delete_save", { path, confirm }),
+  backupSave: (path: string) => call<string[]>("backup_save", { path }),
+  listGameInis: (game: string) => call<IniFileView[]>("list_game_inis", { game }),
+  readGameIni: (game: string, storage: string) => call<string>("read_game_ini", { game, storage }),
+  writeGameIni: (game: string, storage: string, text: string) => call<void>("write_game_ini", { game, storage, text }),
+  setSeparateSettings: (enabled: boolean) => call<AppState>("set_profile_separate_inis", { enabled }),
+  setLocalSaves: (enabled: boolean) => call<AppState>("set_profile_local_saves", { enabled }),
 
   listDownloads: () => call<DownloadView[]>("list_downloads"),
   pauseDownload: (id: number) => call<void>("pause_download", { id }),

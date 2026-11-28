@@ -25,6 +25,7 @@ hearth-plugins = { path = "../../crates/hearth-plugins" }
 hearth-redarchive = { path = "../../crates/hearth-redarchive" }
 hearth-collections = { path = "../../crates/hearth-collections" }
 hearth-health = { path = "../../crates/hearth-health" }
+hearth-saves = { path = "../../crates/hearth-saves" }
 
 # `unstable` enables child webviews (embedded Nexus Mods browser).
 tauri = { version = "2", features = ["unstable", "protocol-asset"] }
@@ -54,8 +55,12 @@ tempfile = "3"
 zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 dirs = "6"
 
+[target.'cfg(not(windows))'.dependencies]
+trash = "5"
+
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.5"
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [dev-dependencies]
 wiremock = "0.6"

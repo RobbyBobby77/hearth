@@ -246,6 +246,11 @@ impl Store {
         }
         ensure_categories(&conn)?;
         ensure_authored(&conn)?;
+        // Added beside whatever user_version another branch may have reached,
+        // so a higher version cannot skip these columns and this cannot skip
+        // theirs. SQLite accepts NOT NULL here because a default is present.
+        ensure_profile_column(&conn, "separate_inis")?;
+        ensure_profile_column(&conn, "local_saves")?;
         Ok(Self { conn })
     }
 
@@ -697,26 +702,34 @@ impl Store {
     // ---- profiles -------------------------------------------------------
 
     pub fn create_profile(&self, game: &GameId, name: &str) -> Result<Profile> {
-        let id = Self::insert_profile(&self.conn, game, name)?;
-        Ok(Profile { id, game: game.clone(), name: name.into() })
+        Self::insert_profile(&self.conn, game, name, false, false)
     }
 
     /// SQLite hands a deleted profile's id to the next new row. Settings and
     /// files are keyed by profile id, so ids are never reused: a high-water
     /// mark in `settings` remembers the largest id ever issued.
-    fn insert_profile(conn: &Connection, game: &GameId, name: &str) -> Result<ProfileId> {
+    fn insert_profile(
+        conn: &Connection,
+        game: &GameId,
+        name: &str,
+        separate_inis: bool,
+        local_saves: bool,
+    ) -> Result<Profile> {
         let used: Option<String> =
             conn.query_row("SELECT value FROM settings WHERE key = ?1", [PROFILE_ID_HIGH_WATER], |r| r.get(0)).optional()?;
         let used: ProfileId = used.and_then(|v| v.parse().ok()).unwrap_or(0);
         let max: ProfileId = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM profiles", [], |r| r.get(0))?;
         let id = used.max(max) + 1;
-        conn.execute("INSERT INTO profiles(id, game, name) VALUES (?1, ?2, ?3)", params![id, game.as_str(), name])?;
+        conn.execute(
+            "INSERT INTO profiles(id, game, name, separate_inis, local_saves) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, game.as_str(), name, separate_inis, local_saves],
+        )?;
         conn.execute(
             "INSERT INTO settings(key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![PROFILE_ID_HIGH_WATER, id.to_string()],
         )?;
-        Ok(id)
+        Ok(Profile { id, game: game.clone(), name: name.into(), separate_inis, local_saves })
     }
 
     /// A new profile with the same mods on, in the same order, plus copies of
@@ -729,7 +742,16 @@ impl Store {
         keys: impl Fn(ProfileId) -> Vec<String>,
     ) -> Result<Profile> {
         let tx = self.conn.transaction()?;
-        let id = Self::insert_profile(&tx, game, name)?;
+        let (separate_inis, local_saves) = tx
+            .query_row(
+                "SELECT separate_inis, local_saves FROM profiles WHERE id = ?1 AND game = ?2",
+                params![from, game.as_str()],
+                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("profile {from}")))?;
+        let copy = Self::insert_profile(&tx, game, name, separate_inis, local_saves)?;
+        let id = copy.id;
         tx.execute(
             "INSERT INTO profile_mods(profile, mod_id, enabled, priority)
              SELECT ?2, mod_id, enabled, priority FROM profile_mods WHERE profile = ?1",
@@ -743,16 +765,36 @@ impl Store {
             )?;
         }
         tx.commit()?;
-        Ok(Profile { id, game: game.clone(), name: name.into() })
+        Ok(copy)
     }
 
     pub fn profiles(&self, game: &GameId) -> Result<Vec<Profile>> {
-        let mut stmt =
-            self.conn.prepare("SELECT id, name FROM profiles WHERE game = ?1 ORDER BY id")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, separate_inis, local_saves FROM profiles WHERE game = ?1 ORDER BY id",
+        )?;
         let rows = stmt.query_map([game.as_str()], |r| {
-            Ok(Profile { id: r.get(0)?, game: game.clone(), name: r.get(1)? })
+            Ok(Profile {
+                id: r.get(0)?,
+                game: game.clone(),
+                name: r.get(1)?,
+                separate_inis: r.get::<_, i64>(2)? != 0,
+                local_saves: r.get::<_, i64>(3)? != 0,
+            })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_profile_separate_inis(&self, id: ProfileId, enabled: bool) -> Result<()> {
+        self.conn.execute(
+            "UPDATE profiles SET separate_inis = ?2 WHERE id = ?1",
+            params![id, enabled],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_profile_local_saves(&self, id: ProfileId, enabled: bool) -> Result<()> {
+        self.conn.execute("UPDATE profiles SET local_saves = ?2 WHERE id = ?1", params![id, enabled])?;
+        Ok(())
     }
 
     pub fn rename_profile(&self, id: ProfileId, name: &str) -> Result<()> {
@@ -936,6 +978,20 @@ impl Store {
     }
 }
 
+fn ensure_profile_column(conn: &Connection, name: &str) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(profiles)")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let column: String = row.get(1)?;
+        if column.eq_ignore_ascii_case(name) {
+            return Ok(());
+        }
+    }
+    let ddl = format!("ALTER TABLE profiles ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0");
+    conn.execute(&ddl, [])?;
+    Ok(())
+}
+
 const MOD_SELECT: &str =
     "SELECT id, game, name, version, author, source, staging_dir, target, installed_at, category_id FROM mods";
 
@@ -1112,6 +1168,24 @@ fn path_str(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_flags_are_added_even_when_another_migration_raised_the_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(MIGRATION_1).unwrap();
+        conn.execute_batch(MIGRATION_2).unwrap();
+        conn.execute_batch(MIGRATION_3).unwrap();
+        conn.pragma_update(None, "user_version", 4).unwrap();
+        let store = Store::init(conn).unwrap();
+        let game = GameId::new("skyrimse");
+        let profile = store.create_profile(&game, "Default").unwrap();
+        assert!(!profile.separate_inis);
+        assert!(!profile.local_saves);
+        store.set_profile_separate_inis(profile.id, true).unwrap();
+        store.set_profile_local_saves(profile.id, true).unwrap();
+        let again = store.profiles(&game).unwrap();
+        assert!(again[0].separate_inis && again[0].local_saves);
+    }
 
     #[test]
     fn collection_membership_migrates_and_stays_with_the_installed_mod() {
@@ -1394,7 +1468,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_copies_mod_choices_order_and_named_settings_only() {
+    fn duplicate_copies_mod_choices_order_named_settings_and_flags() {
         let mut s = Store::open_in_memory().unwrap();
         let game = GameId::new("skyrimse");
         let (p, ids) = profile_with_mods(&mut s, &game);
@@ -1402,8 +1476,14 @@ mod tests {
         s.reorder_profile(p.id, &[ids[2], ids[0], ids[1]]).unwrap();
         s.set_setting(&format!("order.{}", p.id), &vec!["x", "y"]).unwrap();
         s.set_setting(&format!("snapshot.{}", p.id), &1).unwrap();
+        assert!(!p.separate_inis && !p.local_saves);
+        s.set_profile_separate_inis(p.id, true).unwrap();
+        s.set_profile_local_saves(p.id, true).unwrap();
 
         let copy = s.duplicate_profile(p.id, &game, "Copy", |id| vec![format!("order.{id}")]).unwrap();
+        assert!(copy.separate_inis && copy.local_saves);
+        let stored = s.profiles(&game).unwrap().into_iter().find(|p| p.id == copy.id).unwrap();
+        assert!(stored.separate_inis && stored.local_saves);
 
         let rows = |s: &Store, profile| {
             s.profile_mods(profile).unwrap().into_iter().map(|r| (r.mod_id, r.enabled)).collect::<Vec<_>>()

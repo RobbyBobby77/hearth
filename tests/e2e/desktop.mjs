@@ -12,6 +12,7 @@ export function sandboxDesktopEnv(fixture) {
     HEARTH_E2E_FIXTURE: fixture,
     HEARTH_SKIP_INSTALL_DISCOVERY: "1",
     APPDATA: path.join(fixture, "appdata"),
+    HEARTH_DOCUMENTS_DIR: path.join(fixture, "documents"),
     LOCALAPPDATA: path.join(fixture, "localappdata"),
     WEBVIEW2_USER_DATA_FOLDER: path.join(fixture, "webview"),
     HEARTH_NEXUS_API_BASE: `${mockNexusUrl}/v1`,

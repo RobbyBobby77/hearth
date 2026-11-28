@@ -49,6 +49,8 @@ const g = await hearth(() => window.__hearth.game);
 check(g?.id === "cyberpunk2077" && g.family === "red_engine", "Cyberpunk 2077 managed (RedEngine)");
 const nav = await page.locator("nav").innerText();
 check(nav.includes("Load order"), "Load order page is available for Cyberpunk archives");
+check(!nav.includes("Saves"), "Saves tab stays hidden for Cyberpunk");
+check(g?.managesInis === false && g?.managesLocalSaves === false, "Cyberpunk has no profile INIs or local saves");
 
 await install("Better Lights-1234-1-0-1700000002.zip");
 check(exists("archive", "pc", "mod", "BetterLights.archive"), "loose .archive goes to archive/pc/mod");

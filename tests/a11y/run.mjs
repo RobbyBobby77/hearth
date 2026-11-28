@@ -138,6 +138,15 @@ try {
     await press("End");
     await focusIs(gameMenu.getByRole("menuitem", { name: "Manage profiles…" }));
     await press("ArrowUp");
+    const localSaves = gameMenu.getByRole("menuitemcheckbox", { name: "Keep this profile's saves in their own folder" });
+    await focusIs(localSaves);
+    await press("Space");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-checked") === "true");
+    await press("Space");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-checked") === "false");
+    await press("ArrowUp");
+    await focusIs(gameMenu.getByRole("menuitemcheckbox", { name: "Use separate game settings for this profile" }));
+    await press("ArrowUp");
     await focusIs(gameMenu.getByRole("menuitem", { name: "New profile" }));
     await press("Enter");
     await focusIs(page.getByRole("textbox", { name: "Profile name" }));
@@ -224,6 +233,9 @@ try {
     await press("Space");
     const optionsMenu = page.getByRole("menu", { name: /^More options for / });
     await focusIs(optionsMenu.getByRole("menuitem", { name: "Open game folder" }));
+    // Up from the first item wraps. Skyrim's menu ends with the INI editor.
+    await press("ArrowUp");
+    await focusIs(optionsMenu.getByRole("menuitem", { name: "Game INI files…" }));
     await press("ArrowUp");
     await focusIs(optionsMenu.getByRole("menuitem", { name: "Game settings" }));
     await press("Escape");

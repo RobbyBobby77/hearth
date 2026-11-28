@@ -18,6 +18,12 @@ pub struct ProfileView {
     pub name: String,
     /// How many mods this profile turns on.
     pub enabled_mods: u64,
+    /// This profile keeps its own copies of the game's INI files.
+    pub separate_settings: bool,
+    /// This profile's saves live in Hearth's data folder.
+    pub local_saves: bool,
+    /// Where this profile's own saves remain after the profile is deleted.
+    pub local_save_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,6 +45,44 @@ pub struct GameView {
     pub staging_dir: Option<String>,
     /// For artwork (Steam's public header image); `None` when not sold on Steam.
     pub steam_app_id: Option<u32>,
+    /// Bethesda games (and Oblivion Remastered) can keep per-profile INI files.
+    pub manages_inis: bool,
+    /// The same games, except Oblivion Remastered, can keep per-profile saves.
+    pub manages_local_saves: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IniFileView {
+    pub storage: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveGapView {
+    pub name: String,
+    /// `missing` or `disabled`.
+    pub kind: String,
+    pub mod_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveView {
+    pub path: String,
+    pub file_name: String,
+    pub character: Option<String>,
+    pub level: Option<u32>,
+    pub location: Option<String>,
+    pub play_time: Option<String>,
+    pub saved_at: Option<i64>,
+    pub thumbnail: Option<String>,
+    pub readable: bool,
+    pub note: Option<String>,
+    pub gaps: Vec<SaveGapView>,
+    /// Plain sentence such as "This save needs 3 mods you don't have enabled".
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

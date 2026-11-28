@@ -6,11 +6,13 @@ type MenuOptions = {
 // Menu items are reached with arrows. Tab resumes from the opener in the
 // surrounding tab order, including when the popup is rendered elsewhere.
 export function menuKeyboard(node: HTMLElement, options: MenuOptions) {
-  const items = () => [...node.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled')];
+  const items = () => [...node.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled, button[role="menuitemcheckbox"]:enabled')];
   items()[0]?.focus();
 
   function onkeydown(event: KeyboardEvent) {
-    const onItem = event.target instanceof HTMLButtonElement && event.target.getAttribute("role") === "menuitem";
+    const buttons = items();
+    const index = event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
+    const onItem = index >= 0;
     if (event.key === "Escape" || (event.key === "Tab" && onItem)) {
       if (event.key === "Escape") event.preventDefault();
       event.stopPropagation();
@@ -19,10 +21,7 @@ export function menuKeyboard(node: HTMLElement, options: MenuOptions) {
       return;
     }
 
-    const buttons = items();
-    if (!(event.target instanceof HTMLButtonElement)) return;
-    const index = buttons.indexOf(event.target);
-    if (index < 0) return;
+    if (!onItem) return;
     let next: number;
     switch (event.key) {
       case "ArrowDown": next = (index + 1) % buttons.length; break;

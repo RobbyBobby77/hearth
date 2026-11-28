@@ -12,11 +12,14 @@ import type {
   FomodView,
   GameOverview,
   GameView,
+  IniFileView,
   InstallOutcome,
+  SaveGapView,
   ModUpdate,
   ReportPreview,
   ModView,
   PluginView,
+  SaveView,
   Selections,
 } from "./api";
 
@@ -68,14 +71,16 @@ const state: AppState = {
       store: "steam",
       detected: [{ path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition", store: "steam" }],
       profiles: [
-        { id: 1, name: "Default", enabledMods: 0 },
-        { id: 2, name: "Survival playthrough", enabledMods: 0 },
+        { id: 1, name: "Default", enabledMods: 0, separateSettings: false, localSaves: false },
+        { id: 2, name: "Survival playthrough", enabledMods: 0, separateSettings: false, localSaves: false },
       ],
       activeProfile: 1,
       hasScriptExtender: true,
       scriptExtenderName: "SKSE",
       stagingDir: "D:\\Hearth\\mods\\skyrimse",
       steamAppId: 489830,
+      managesInis: true,
+      managesLocalSaves: true,
     },
     {
       id: "fallout4",
@@ -92,6 +97,8 @@ const state: AppState = {
       scriptExtenderName: "F4SE",
       stagingDir: null,
       steamAppId: 377160,
+      managesInis: true,
+      managesLocalSaves: true,
     },
     {
       id: "cyberpunk2077",
@@ -108,6 +115,8 @@ const state: AppState = {
       scriptExtenderName: null,
       stagingDir: null,
       steamAppId: 1091500,
+      managesInis: false,
+      managesLocalSaves: false,
     },
     {
       id: "kingdomcomedeliverance2",
@@ -124,6 +133,8 @@ const state: AppState = {
       scriptExtenderName: null,
       stagingDir: null,
       steamAppId: 1771300,
+      managesInis: false,
+      managesLocalSaves: false,
     },
     {
       id: "oblivionremastered",
@@ -140,6 +151,8 @@ const state: AppState = {
       scriptExtenderName: "OBSE64",
       stagingDir: null,
       steamAppId: 2623190,
+      managesInis: true,
+      managesLocalSaves: false,
     },
     {
       id: "falloutnv",
@@ -156,6 +169,8 @@ const state: AppState = {
       scriptExtenderName: "NVSE",
       stagingDir: null,
       steamAppId: 22380,
+      managesInis: true,
+      managesLocalSaves: true,
     },
   ],
 };
@@ -171,7 +186,7 @@ if (previewGame) {
       managed: true,
       path: found?.path ?? "D:\\Games\\Example",
       store: found?.store ?? "steam",
-      profiles: [{ id: 1, name: "Default", enabledMods: 0 }],
+      profiles: [{ id: 1, name: "Default", enabledMods: 0, separateSettings: false, localSaves: false }],
       activeProfile: 1,
       stagingDir: `D:\\Hearth\\mods\\${chosen.id}`,
     });
@@ -182,7 +197,7 @@ if (previewGame) {
 if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
   const fallout = state.games.find((game) => game.id === "fallout4")!;
   Object.assign(fallout, {
-    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default", enabledMods: 0 }],
+    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default", enabledMods: 0, separateSettings: false, localSaves: false }],
     activeProfile: 3, stagingDir: "D:\\Hearth\\mods\\fallout4",
   });
   state.games.push({
@@ -190,7 +205,7 @@ if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
     family: "generic", support: "full", managed: false, path: null, store: null,
     detected: [{ path: "D:\\XboxGames\\Stardew Valley\\Content", store: "xbox" }],
     profiles: [], activeProfile: null, hasScriptExtender: false, scriptExtenderName: "SMAPI",
-    stagingDir: null, steamAppId: 413150,
+    stagingDir: null, steamAppId: 413150, managesInis: false, managesLocalSaves: false,
   });
 }
 
@@ -532,7 +547,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const g = state.games.find((g) => g.id === args.game)!;
       const store = g.detected.find((install) => install.path === args.path)?.store ?? "manual";
       Object.assign(g, {
-        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default", enabledMods: 0 }],
+        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default", enabledMods: 0, separateSettings: false, localSaves: false }],
         activeProfile: 9, stagingDir: `D:\\Hearth\\mods\\${g.id}`,
       });
       state.activeGame = g.id;
@@ -557,7 +572,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "create_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
-      g.profiles.push({ id, name: args.name as string, enabledMods: 0 });
+      g.profiles.push({ id, name: args.name as string, enabledMods: 0, separateSettings: false, localSaves: false });
       switchPreviewProfile(g, id);
       return structuredClone(state);
     }
@@ -575,7 +590,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (g.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw "A profile with that name already exists.";
       const source = g.profiles.find((p) => p.id === args.profile)!;
       const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
-      g.profiles.push({ id, name, enabledMods: source.enabledMods });
+      g.profiles.push({ ...source, id, name });
       if (g.id === "skyrimse") {
         const enabled = source.id === g.activeProfile
           ? new Set(mods.filter((m) => m.enabled).map((m) => m.id))
@@ -976,7 +991,159 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       };
       return session;
     }
+    case "list_saves":
+      return saveList();
+    case "enable_save_plugins": {
+      const names = (args.names as string[]).map((name) => name.toLowerCase());
+      if (!names.includes("immersive armors.esp")) throw new Error("Those mods aren't installed.");
+      const armors = mods.find((mod) => mod.id === 8);
+      if (armors) armors.enabled = true;
+      return saveList();
+    }
+    case "delete_save": {
+      if (args.confirm !== true) throw new Error("deletion was not confirmed");
+      const removed = saveRows.find((save) => save.path === args.path);
+      if (!removed) throw new Error("that save is outside the saves folder");
+      saveRows = saveRows.filter((save) => save.path !== args.path);
+      return;
+    }
+    case "backup_save": {
+      const save = saveRows.find((row) => row.path === args.path);
+      if (!save) throw new Error("that save is outside the saves folder");
+      return [`D:\\Hearth\\backups\\skyrimse\\saves\\20201124-120000-${save.fileName}`];
+    }
+    case "list_game_inis":
+      return iniListing(String(args.game ?? ""));
+    case "read_game_ini": {
+      const key = iniKey(String(args.game ?? ""), String(args.storage ?? ""));
+      if (!iniListing(String(args.game ?? "")).some((file) => file.storage === args.storage)) {
+        throw new Error(`this game has no settings file named ${args.storage}`);
+      }
+      return iniBodies.get(key) ?? "[General]\n";
+    }
+    case "write_game_ini": {
+      const game = String(args.game ?? "");
+      const storage = String(args.storage ?? "");
+      const text = String(args.text ?? "");
+      if (!iniListing(game).some((file) => file.storage === storage)) {
+        throw new Error(`this game has no settings file named ${storage}`);
+      }
+      validateIni(text);
+      iniBodies.set(iniKey(game, storage), text);
+      return;
+    }
+    case "set_profile_separate_inis":
+    case "set_profile_local_saves": {
+      const game = state.games.find((item) => item.id === state.activeGame);
+      const profile = game?.profiles.find((item) => item.id === game.activeProfile);
+      if (!game || !profile) throw new Error("Choose a game first.");
+      if (cmd === "set_profile_local_saves") {
+        if (args.enabled === true && !game.managesLocalSaves) throw new Error("This game keeps its saves in one folder.");
+        profile.localSaves = args.enabled === true;
+      } else {
+        if (!game.managesInis) throw new Error("This game doesn't have game settings Hearth can edit.");
+        profile.separateSettings = args.enabled === true;
+      }
+      return structuredClone(state);
+    }
     default:
       return;
+  }
+}
+
+const SAVE_THUMB = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+let saveRows: SaveView[] = [
+  {
+    path: "D:\\Documents\\My Games\\Skyrim Special Edition\\Saves\\Quicksave.ess",
+    fileName: "Quicksave.ess",
+    character: "Hearth",
+    level: 12,
+    location: "Whiterun",
+    playTime: "1h 05m 00s",
+    savedAt: 1_577_836_800,
+    thumbnail: SAVE_THUMB,
+    readable: true,
+    note: null,
+    gaps: [],
+    summary: null,
+  },
+  {
+    path: "D:\\Documents\\My Games\\Skyrim Special Edition\\Saves\\Broken.ess",
+    fileName: "Broken.ess",
+    character: null,
+    level: null,
+    location: null,
+    playTime: null,
+    savedAt: 1_577_000_000,
+    thumbnail: null,
+    readable: false,
+    note: "not a recognized save header",
+    gaps: [],
+    summary: null,
+  },
+];
+
+function saveList(): SaveView[] {
+  if (state.activeGame !== "skyrimse") return [];
+  const armorsOn = mods.find((mod) => mod.id === 8)?.enabled ?? false;
+  const gaps: SaveGapView[] = [{ name: "Ghost.esp", kind: "missing", modId: null }];
+  if (!armorsOn) gaps.unshift({ name: "Immersive Armors.esp", kind: "disabled", modId: 8 });
+  const summary = gaps.length === 1
+    ? "This save needs 1 mod you don't have enabled"
+    : `This save needs ${gaps.length} mods you don't have enabled`;
+  return structuredClone(saveRows).map((save) => save.readable ? { ...save, gaps, summary } : save);
+}
+
+const iniFilesByGame: Record<string, IniFileView[]> = {
+  skyrimse: [
+    { storage: "Skyrim.ini", name: "Skyrim.ini" },
+    { storage: "SkyrimPrefs.ini", name: "SkyrimPrefs.ini" },
+    { storage: "SkyrimCustom.ini", name: "SkyrimCustom.ini" },
+  ],
+  fallout4: [
+    { storage: "Fallout4.ini", name: "Fallout4.ini" },
+    { storage: "Fallout4Prefs.ini", name: "Fallout4Prefs.ini" },
+    { storage: "Fallout4Custom.ini", name: "Fallout4Custom.ini" },
+  ],
+  falloutnv: [
+    { storage: "Fallout.ini", name: "Fallout.ini" },
+    { storage: "FalloutPrefs.ini", name: "FalloutPrefs.ini" },
+    { storage: "FalloutCustom.ini", name: "FalloutCustom.ini" },
+  ],
+  oblivionremastered: [
+    { storage: "Saved/Config/Windows/Game.ini", name: "Game.ini" },
+    { storage: "Saved/Config/Windows/Engine.ini", name: "Engine.ini" },
+    { storage: "Saved/Config/Windows/GameUserSettings.ini", name: "GameUserSettings.ini" },
+    { storage: "Saved/Config/Windows/Input.ini", name: "Input.ini" },
+  ],
+};
+
+const iniBodies = new Map<string, string>([
+  ["skyrimse\0Skyrim.ini", "[General]\nsTest=shared\n"],
+  ["skyrimse\0SkyrimPrefs.ini", "[Display]\niSize W=1920\niSize H=1080\n"],
+  ["skyrimse\0SkyrimCustom.ini", "[General]\n"],
+  ["fallout4\0Fallout4.ini", "[General]\nsTest=shared\n"],
+  ["fallout4\0Fallout4Prefs.ini", "[Display]\niSize W=1920\n"],
+  ["fallout4\0Fallout4Custom.ini", "[General]\n"],
+]);
+
+function iniKey(game: string, storage: string) {
+  return `${game}\0${storage}`;
+}
+
+function iniListing(game: string): IniFileView[] {
+  return iniFilesByGame[game] ?? [];
+}
+
+function validateIni(text: string) {
+  const lines = text.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim();
+    if (!line || line.startsWith(";") || line.startsWith("#") || line.startsWith("//")) continue;
+    if (line.startsWith("[") && line.endsWith("]") && line.slice(1, -1).trim()) continue;
+    const eq = line.indexOf("=");
+    if (eq > 0) continue;
+    throw new Error(`line ${index + 1}: expected key=value`);
   }
 }

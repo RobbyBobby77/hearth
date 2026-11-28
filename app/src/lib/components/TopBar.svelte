@@ -18,6 +18,7 @@
     Play,
     Plus,
     RotateCw,
+    Save,
     Settings,
     SlidersHorizontal,
     Square,
@@ -31,6 +32,7 @@
   import ProfilesDialog from "./ProfilesDialog.svelte";
   import GameArt from "./GameArt.svelte";
   import { menuKeyboard } from "./menuKeyboard";
+  import Toggle from "./Toggle.svelte";
 
   let { setup = false }: { setup?: boolean } = $props();
 
@@ -55,6 +57,7 @@
     { id: "browse", label: "Browse Nexus", icon: Compass },
     { id: "plugins", label: "Load order", icon: ListOrdered, show: () => LOAD_ORDER_FAMILIES.includes(app.game?.family ?? "") },
     { id: "downloads", label: "Downloads", icon: Download },
+    { id: "saves", label: "Saves", icon: Save, show: () => app.game?.managesInis === true },
   ];
 
   const managed = $derived(app.state?.games.filter((g) => g.managed) ?? []);
@@ -81,7 +84,7 @@
   // The Nexus page is a native view drawn above everything; hide it while the
   // menu is open so the menu isn't covered.
   $effect(() => {
-    app.topBarMenuOpen = gameMenu || updateMenu;
+    app.topBarMenuOpen = gameMenu || updateMenu || managingProfiles;
   });
 
   function onMenuOutside(e: Event) {
@@ -135,7 +138,7 @@
       document.getElementById("mod-search")?.focus();
       return;
     }
-    if (!/^[1-6]$/.test(event.key)) return;
+    if (!/^[1-7]$/.test(event.key)) return;
     const item = nav[Number(event.key) - 1];
     if (!visibleNav.includes(item)) return;
     event.preventDefault();
@@ -228,8 +231,21 @@
                 role="menuitem" tabindex="-1" aria-expanded={newProfile !== null} aria-controls={newProfile !== null ? "new-profile-form" : undefined} onclick={editProfile}>
                 <Plus size={14} /> New profile
               </button>
+              {#if app.game.managesInis && profile}
+                <div role="separator" class="my-1 h-px bg-line"></div>
+                <div role="presentation" class="flex items-start gap-2 px-2 py-1.5">
+                  <span aria-hidden="true" class="flex-1 text-[12.5px] leading-snug">Use separate game settings for this profile</span>
+                  <Toggle menuItem checked={profile.separateSettings} label="Use separate game settings for this profile" onchange={(value) => app.setSeparateSettings(value)} />
+                </div>
+                {#if app.game.managesLocalSaves}
+                  <div role="presentation" class="flex items-start gap-2 px-2 py-1.5">
+                    <span aria-hidden="true" class="flex-1 text-[12.5px] leading-snug">Keep this profile's saves in their own folder</span>
+                    <Toggle menuItem checked={profile.localSaves} label="Keep this profile's saves in their own folder" onchange={(value) => app.setLocalSaves(value)} />
+                  </div>
+                {/if}
+              {/if}
               <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" tabindex="-1"
-                onclick={() => { closeGameMenu(); managingProfiles = true; }}>
+                onclick={() => { closeGameMenu(true); managingProfiles = true; }}>
                 <SlidersHorizontal size={14} /> Manage profiles…
               </button>
             {/if}
