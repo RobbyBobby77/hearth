@@ -18,6 +18,8 @@ export interface DetectedInstall {
 export interface ProfileView {
   id: number;
   name: string;
+  /** How many mods this profile turns on. */
+  enabledMods: number;
 }
 
 export interface GameOverview {
@@ -86,6 +88,18 @@ export interface ModView {
   sizeBytes: number;
   overwrites: number;
   overwrittenBy: number;
+  categoryId: number | null;
+  categoryName: string;
+  /** Nexus category lookup has not finished. The name is Uncategorized until then. */
+  categoryPending: boolean;
+}
+
+export interface CategoryView {
+  id: number;
+  name: string;
+  kind: "nexus" | "user" | "uncategorized";
+  nexusId: number | null;
+  renamed: boolean;
 }
 
 export interface RemoveModsResult {
@@ -247,6 +261,67 @@ export interface CollectionModView {
   alreadyInstalled: boolean;
 }
 
+export interface DraftModView {
+  id: number;
+  name: string;
+  version: string;
+  author: string | null;
+  enabled: boolean;
+  priority: number;
+  categoryName: string;
+  source: "nexus" | "bundle" | "missing" | string;
+  nexusModId: number | null;
+  nexusFileId: number | null;
+  archiveName: string | null;
+  hasFomod: boolean;
+}
+
+export interface DraftPluginView {
+  name: string;
+  enabled: boolean;
+}
+
+export interface CollectionDraftView {
+  mods: DraftModView[];
+  plugins: DraftPluginView[];
+  pluginsKnown: boolean;
+}
+
+export interface SavedModView {
+  modId: number;
+  optional: boolean;
+  instructions: string;
+}
+
+export interface AuthoredExportView {
+  revision: number;
+  path: string;
+  createdAt: number;
+}
+
+export interface AuthoredCollectionView {
+  id: number;
+  name: string;
+  author: string;
+  summary: string;
+  version: string;
+  revision: number;
+  imagePath: string | null;
+  exports: AuthoredExportView[];
+  mods: SavedModView[];
+}
+
+export interface SaveCollectionInput {
+  collectionId: number | null;
+  name: string;
+  author: string;
+  summary: string;
+  version: string;
+  imagePath: string | null;
+  destination: string;
+  mods: SavedModView[];
+}
+
 export interface CollectionPreview {
   slug: string;
   revision: number;
@@ -341,8 +416,16 @@ export const api = {
   setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),
   createProfile: (name: string) => call<AppState>("create_profile", { name }),
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
+  renameProfile: (profile: number, name: string) => call<AppState>("rename_profile", { profile, name }),
+  duplicateProfile: (profile: number, name: string) => call<AppState>("duplicate_profile", { profile, name }),
+  deleteProfile: (profile: number) => call<AppState>("delete_profile", { profile }),
 
   listMods: () => call<ModView[]>("list_mods"),
+  listCategories: () => call<CategoryView[]>("list_categories"),
+  createCategory: (name: string) => call<CategoryView>("create_category", { name }),
+  renameCategory: (id: number, name: string) => call<CategoryView>("rename_category", { id, name }),
+  setModsCategory: (modIds: number[], categoryId: number) =>
+    call<void>("set_mods_category", { modIds, categoryId }),
   listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
   checkModUpdates: () => call<void>("check_mod_updates"),
   startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
@@ -390,6 +473,11 @@ export const api = {
   installDownload: (id: number) => call<InstallOutcome>("install_download", { id }),
 
   collectionPreview: (input: string) => call<CollectionPreview>("collection_preview", { input }),
+  collectionOpenFile: (path: string) => call<CollectionPreview>("collection_open_file", { path }),
+  collectionDraft: () => call<CollectionDraftView>("collection_draft"),
+  listAuthoredCollections: () => call<AuthoredCollectionView[]>("list_authored_collections"),
+  saveAuthoredCollection: (input: SaveCollectionInput) =>
+    call<AuthoredCollectionView>("save_authored_collection", { input }),
   collectionInstall: (slug: string, revision: number, optional: string[]) =>
     call<CollectionProgress>("collection_install", { slug, revision, optional }),
   collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
@@ -423,52 +511,7 @@ export const api = {
   openUrl: (url: string) => call<void>("open_url", { url }),
 
   launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
-
-  assistantStatus: () => call<AssistantStatus>("assistant_status"),
-  assistantSaveKey: (provider: AssistantProvider, typed: string) => call<AssistantStatus>("assistant_save_key", { provider, typed }),
-  assistantRemoveKey: (provider: AssistantProvider) => call<AssistantStatus>("assistant_remove_key", { provider }),
-  assistantSetModel: (provider: AssistantProvider, model: string) => call<AssistantStatus>("assistant_set_model", { provider, model }),
-  assistantSetProvider: (provider: AssistantProvider, customBase?: string) =>
-    call<AssistantStatus>("assistant_set_provider", { provider, customBase }),
-  assistantModels: (provider: AssistantProvider) => call<AssistantModel[]>("assistant_models", { provider }),
-  assistantLoad: () => call<AssistantChat>("assistant_load"),
-  assistantNewChat: () => call<AssistantChat>("assistant_new_chat"),
-  assistantSend: (text: string) => call<AssistantChat>("assistant_send", { text }),
-  assistantStop: () => call<void>("assistant_stop"),
-  assistantDecide: (toolUseId: string, approve: boolean) =>
-    call<AssistantChat>("assistant_decide", { toolUseId, approve }),
 };
-
-export interface AssistantModel {
-  id: string;
-  blurb: string;
-}
-
-export type AssistantProvider = "anthropic" | "openai" | "openrouter" | "gemini" | "ollama" | "lmstudio" | "custom";
-
-export interface AssistantStatus {
-  provider: AssistantProvider;
-  customBase: string;
-  hasKey: boolean;
-  model: string;
-  models: AssistantModel[];
-}
-
-export interface AssistantItem {
-  kind: string;
-  text: string;
-  name?: string;
-  toolUseId?: string;
-  button?: string;
-  decision?: string;
-  provider?: AssistantProvider;
-  model?: string;
-}
-
-export interface AssistantChat {
-  transcript: AssistantItem[];
-  pending: boolean;
-}
 
 export function errorText(e: unknown): string {
   if (typeof e === "string") return e;

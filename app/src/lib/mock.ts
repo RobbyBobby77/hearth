@@ -4,7 +4,9 @@
 
 import type {
   AppState,
-  AssistantProvider,
+  AuthoredCollectionView,
+  SaveCollectionInput,
+  CategoryView,
   CollectionProgress,
   DownloadView,
   FomodView,
@@ -66,8 +68,8 @@ const state: AppState = {
       store: "steam",
       detected: [{ path: "D:\\SteamLibrary\\steamapps\\common\\Skyrim Special Edition", store: "steam" }],
       profiles: [
-        { id: 1, name: "Default" },
-        { id: 2, name: "Survival playthrough" },
+        { id: 1, name: "Default", enabledMods: 0 },
+        { id: 2, name: "Survival playthrough", enabledMods: 0 },
       ],
       activeProfile: 1,
       hasScriptExtender: true,
@@ -217,7 +219,7 @@ if (previewGame) {
       managed: true,
       path: found?.path ?? "D:\\Games\\Example",
       store: found?.store ?? "steam",
-      profiles: [{ id: 1, name: "Default" }],
+      profiles: [{ id: 1, name: "Default", enabledMods: 0 }],
       activeProfile: 1,
       stagingDir: `D:\\Hearth\\mods\\${chosen.id}`,
     });
@@ -228,7 +230,7 @@ if (previewGame) {
 if ((globalThis as { __HEARTH_VIEW?: string }).__HEARTH_VIEW === "games") {
   const fallout = state.games.find((game) => game.id === "fallout4")!;
   Object.assign(fallout, {
-    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default" }],
+    managed: true, ...fallout.detected[0], profiles: [{ id: 3, name: "Default", enabledMods: 0 }],
     activeProfile: 3, stagingDir: "D:\\Hearth\\mods\\fallout4",
   });
   state.games.push({
@@ -270,6 +272,18 @@ const names: [string, string, string, number, number][] = [
   ["Lux", "Pinkfluf", "1.6", 88, 0],
 ];
 
+let authored: AuthoredCollectionView[] = [];
+
+const categories: CategoryView[] = [
+  { id: 1, name: "Utilities", kind: "nexus", nexusId: 39, renamed: false },
+  { id: 2, name: "User Interface", kind: "nexus", nexusId: 42, renamed: false },
+  { id: 3, name: "Armour", kind: "nexus", nexusId: 29, renamed: false },
+  { id: 4, name: "Visuals", kind: "nexus", nexusId: 78, renamed: false },
+  { id: 5, name: "Bug Fixes", kind: "nexus", nexusId: 54, renamed: false },
+  { id: 6, name: "Gameplay", kind: "nexus", nexusId: 60, renamed: false },
+  { id: 7, name: "Uncategorized", kind: "uncategorized", nexusId: null, renamed: false },
+];
+
 const mods: ModView[] = names.map(([name, author, version, overwrites, overwrittenBy], i) => ({
   id: i + 1,
   name,
@@ -284,6 +298,9 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
   sizeBytes: (2 + ((i * 131) % 700)) * 1_048_576,
   overwrites,
   overwrittenBy,
+  categoryId: categories[i % 6].id,
+  categoryName: categories[i % 6].name,
+  categoryPending: false,
 }));
 
 let modUpdates: ModUpdate[] = [
@@ -563,7 +580,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const g = state.games.find((g) => g.id === args.game)!;
       const store = g.detected.find((install) => install.path === args.path)?.store ?? "manual";
       Object.assign(g, {
-        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default" }],
+        managed: true, path: args.path, store, profiles: [{ id: 9, name: "Default", enabledMods: 0 }],
         activeProfile: 9, stagingDir: `D:\\Hearth\\mods\\${g.id}`,
       });
       state.activeGame = g.id;
@@ -588,12 +605,154 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "create_profile": {
       const g = state.games.find((g) => g.id === state.activeGame)!;
       const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
-      g.profiles.push({ id, name: args.name as string });
+      g.profiles.push({ id, name: args.name as string, enabledMods: 0 });
       switchPreviewProfile(g, id);
+      return structuredClone(state);
+    }
+    case "rename_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      const name = String(args.name).trim();
+      if (!name) throw "Profile name can't be empty.";
+      if (g.profiles.some((p) => p.id !== args.profile && p.name.toLowerCase() === name.toLowerCase())) throw "A profile with that name already exists.";
+      g.profiles.find((p) => p.id === args.profile)!.name = name;
+      return structuredClone(state);
+    }
+    case "duplicate_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      const name = String(args.name).trim();
+      if (g.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw "A profile with that name already exists.";
+      const source = g.profiles.find((p) => p.id === args.profile)!;
+      const id = Math.max(0, ...g.profiles.map((p) => p.id)) + 1;
+      g.profiles.push({ id, name, enabledMods: source.enabledMods });
+      if (g.id === "skyrimse") {
+        const enabled = source.id === g.activeProfile
+          ? new Set(mods.filter((m) => m.enabled).map((m) => m.id))
+          : new Set(previewProfiles.get(source.id)?.enabled ?? []);
+        previewProfiles.set(id, { enabled, snapshot: [] });
+      }
+      return structuredClone(state);
+    }
+    case "delete_profile": {
+      const g = state.games.find((g) => g.id === state.activeGame)!;
+      if (g.profiles.length < 2) throw "A game needs at least one profile. Create another one first.";
+      const index = g.profiles.findIndex((p) => p.id === args.profile);
+      if (g.activeProfile === args.profile) switchPreviewProfile(g, g.profiles[index > 0 ? index - 1 : index + 1].id);
+      g.profiles.splice(index, 1);
+      previewProfiles.delete(args.profile as number);
       return structuredClone(state);
     }
     case "list_mods":
       return state.activeGame === "skyrimse" ? structuredClone(mods) : [];
+    case "collection_draft":
+      return {
+        pluginsKnown: true,
+        plugins: [
+          { name: "Skyrim.esm", enabled: true },
+          { name: "Update.esm", enabled: true },
+          { name: "SkyUI_SE.esp", enabled: true },
+          { name: "Immersive Armors.esp", enabled: false },
+        ],
+        mods: mods.map((mod, index) => ({
+          id: mod.id,
+          name: mod.name,
+          version: mod.version ?? "",
+          author: mod.author,
+          enabled: mod.enabled,
+          priority: mod.priority,
+          categoryName: mod.categoryName,
+          source: index === 0 ? "bundle" : mod.nexus?.fileId ? "nexus" : "missing",
+          nexusModId: index === 0 ? null : mod.nexus?.modId ?? null,
+          nexusFileId: index === 0 ? null : mod.nexus?.fileId ?? null,
+          archiveName: index === 0 ? "SKSE64.7z" : null,
+          hasFomod: mod.name === "Enhanced Lights and FX",
+        })),
+      };
+    case "list_authored_collections":
+      return structuredClone(authored);
+    case "save_authored_collection": {
+      const input = args.input as SaveCollectionInput;
+      const now = Math.floor(Date.now() / 1000);
+      let row = input.collectionId ? authored.find((item) => item.id === input.collectionId) : undefined;
+      if (!row) {
+        row = {
+          id: authored.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+          name: input.name,
+          author: input.author,
+          summary: input.summary,
+          version: input.version,
+          revision: 0,
+          imagePath: input.imagePath,
+          exports: [],
+          mods: [],
+        };
+        authored.push(row);
+      }
+      row.name = input.name;
+      row.author = input.author;
+      row.summary = input.summary;
+      row.version = input.version;
+      row.revision += 1;
+      row.imagePath = input.imagePath ?? row.imagePath;
+      row.mods = input.mods;
+      row.exports.push({ revision: row.revision, path: `collections/authored/${row.id}/r${row.revision}.zip`, createdAt: now });
+      return structuredClone(row);
+    }
+    case "collection_open_file":
+      return {
+        slug: "local-preview",
+        revision: 1,
+        name: "Riverhold",
+        author: "Curator",
+        summary: "A collection opened from a saved file.",
+        image: null,
+        gameId: "skyrimse",
+        gameName: "Skyrim Special Edition",
+        adult: false,
+        totalBytes: 0,
+        canAutoDownload: false,
+        mods: [
+          { key: "lighting", name: "Enhanced Lights and FX", version: "1.3", author: "anamorfus", optional: false, source: "bundle", sizeBytes: null, phase: 0, instructions: "Dark preset.", alreadyInstalled: false },
+          { key: "snow", name: "Optional Snow", version: "1.1", author: null, optional: true, source: "nexus", sizeBytes: 80, phase: 666, instructions: null, alreadyInstalled: false },
+        ],
+      };
+    case "list_categories":
+      return state.activeGame ? structuredClone(categories) : [];
+    case "create_category": {
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("Category name can't be empty.");
+      if (categories.some((category) => category.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`There's already a category named ${name}.`);
+      }
+      const created: CategoryView = { id: Math.max(...categories.map((category) => category.id)) + 1, name, kind: "user", nexusId: null, renamed: false };
+      categories.push(created);
+      return created;
+    }
+    case "rename_category": {
+      const category = categories.find((item) => item.id === args.id);
+      if (!category) throw new Error("That category is gone.");
+      const name = String(args.name ?? "").trim();
+      if (!name) throw new Error("Category name can't be empty.");
+      if (categories.some((item) => item.id !== category.id && item.name.toLowerCase() === name.toLowerCase())) {
+        throw new Error(`There's already a category named ${name}.`);
+      }
+      category.name = name;
+      if (category.kind !== "user") category.renamed = true;
+      for (const mod of mods) if (mod.categoryId === category.id) mod.categoryName = name;
+      return structuredClone(category);
+    }
+    case "set_mods_category": {
+      const category = categories.find((item) => item.id === args.categoryId);
+      if (!category) throw new Error("That category is gone.");
+      for (const id of args.modIds as number[]) {
+        const mod = mods.find((item) => item.id === id);
+        if (mod) {
+          mod.categoryId = category.id;
+          mod.categoryName = category.name;
+          mod.categoryPending = false;
+        }
+      }
+      return;
+    }
     case "list_mod_updates":
       return structuredClone(modUpdates);
     case "check_mod_updates":
@@ -865,100 +1024,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       };
       return session;
     }
-    case "assistant_status":
-      return assistantStatus();
-    case "assistant_set_provider": {
-      const provider = args.provider as AssistantProvider;
-      if (provider !== assistantProvider || (args.customBase && args.customBase !== assistantBase)) {
-        assistantTranscript = [];
-        assistantPending = false;
-      }
-      assistantProvider = provider;
-      if (typeof args.customBase === "string") assistantBase = args.customBase;
-      return assistantStatus();
-    }
-    case "assistant_save_key": {
-      const typed = String(args.typed ?? "").trim();
-      if (!typed || /\s/.test(typed) || typed.includes("://")) throw new Error("Enter an API key.");
-      assistantKeys.add(assistantProvider);
-      return assistantStatus();
-    }
-    case "assistant_remove_key":
-      assistantKeys.delete(assistantProvider);
-      return assistantStatus();
-    case "assistant_set_model":
-      assistantModelIds[assistantProvider] = String(args.model ?? "");
-      return assistantStatus();
-    case "assistant_models":
-      return assistantProvider === "anthropic" ? assistantModels : [{ id: "example-chat-model", blurb: "" }];
-    case "assistant_load":
-      return { transcript: assistantTranscript, pending: assistantPending };
-    case "assistant_new_chat":
-      assistantTranscript = [];
-      assistantPending = false;
-      return { transcript: [], pending: false };
-    case "assistant_send": {
-      const text = String(args.text ?? "");
-      assistantTranscript = [
-        ...assistantTranscript,
-        { kind: "user", text },
-        { kind: "thinking", text: "Checking which mods touch the main menu." },
-        { kind: "tool", text: "Looked at your mods", name: "list_mods" },
-        {
-          kind: "text",
-          text: "SkyUI is the one to look at first.\n\n1. Open [[mod:3|SkyUI]] and check it is enabled.\n2. Read [[issue:missing-master|3|SkyUI.esp|SkyUI is missing a master]] if it is listed under health.",
-        },
-        {
-          kind: "confirm",
-          text: "Install Better Armor 1.2 from Nexus Mods?",
-          name: "install_nexus_file",
-          toolUseId: "tool_install",
-          button: "Install",
-          decision: "pending",
-        },
-      ];
-      assistantPending = true;
-      return { transcript: assistantTranscript, pending: true };
-    }
-    case "assistant_decide": {
-      const approve = Boolean(args.approve);
-      assistantTranscript = assistantTranscript.map((item) =>
-        item.kind === "confirm" && item.toolUseId === args.toolUseId
-          ? { ...item, decision: approve ? "approved" : "declined" }
-          : item,
-      );
-      assistantPending = assistantTranscript.some((item) => item.kind === "confirm" && item.decision === "pending");
-      if (!assistantPending) {
-        assistantTranscript = [
-          ...assistantTranscript,
-          { kind: "text", text: approve ? "Download started. Hearth will show the installer if this mod has one." : "Left that mod alone." },
-        ];
-      }
-      return { transcript: assistantTranscript, pending: assistantPending };
-    }
     default:
       return;
   }
-}
-
-const assistantModels = [
-  { id: "claude-opus-5-5", blurb: "most capable" },
-  { id: "claude-sonnet-5-5", blurb: "faster, cheaper" },
-  { id: "claude-haiku-5-5", blurb: "fastest, cheapest" },
-];
-const assistantKeys = new Set<AssistantProvider>();
-const assistantModelIds: Partial<Record<AssistantProvider, string>> = { anthropic: "claude-opus-5-5" };
-let assistantProvider: AssistantProvider = "anthropic";
-let assistantBase = "";
-let assistantPending = false;
-let assistantTranscript: { kind: string; text: string; name?: string; toolUseId?: string; button?: string; decision?: string }[] = [];
-
-function assistantStatus() {
-  return {
-    provider: assistantProvider,
-    customBase: assistantBase,
-    hasKey: assistantKeys.has(assistantProvider),
-    model: assistantModelIds[assistantProvider] ?? "",
-    models: assistantProvider === "anthropic" ? assistantModels : [],
-  };
 }

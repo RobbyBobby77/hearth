@@ -215,6 +215,49 @@ check(selectedFiles.every((file) => read(file) === null) && read(otherFile) === 
 check(fs.existsSync(path.join(archives, "Wrapped Mod.zip")) && fs.existsSync(path.join(archives, "Lighting FOMOD.zip")),
   "bulk removal leaves the source archives in place");
 
+// 7d. Profiles: copy, rename, switch, and delete the profile in use.
+const profileNames = () => hearth(() => window.__hearth.game.profiles.map((p) => p.name));
+const modCount = await hearth(() => window.__hearth.mods.length);
+const firstProfile = await hearth(() => window.__hearth.game.profiles.find((p) => p.id === window.__hearth.game.activeProfile).name);
+const openProfiles = async () => {
+  await page.getByTitle("Switch game or profile").click();
+  await page.getByRole("menuitem", { name: "Manage profiles…" }).click();
+  await page.getByRole("dialog", { name: /^Profiles/ }).waitFor();
+  // The confirmation replaces the dialog's heading, so keep a name-free handle.
+  return page.locator("dialog[open]");
+};
+let profilesDialog = await openProfiles();
+check(await profilesDialog.getByRole("button", { name: `Delete ${firstProfile}` }).isDisabled(), "the only profile can't be deleted");
+await profilesDialog.getByRole("button", { name: `Copy ${firstProfile}` }).click();
+await profilesDialog.getByRole("textbox", { name: `Name for the copy of ${firstProfile}` }).fill("Copy run");
+await profilesDialog.getByRole("button", { name: "Create copy" }).click();
+await page.getByText("Created “Copy run”", { exact: true }).waitFor();
+await profilesDialog.getByRole("button", { name: "Rename Copy run" }).click();
+await profilesDialog.getByRole("textbox", { name: "New name for Copy run" }).fill("Second run");
+await profilesDialog.getByRole("button", { name: "Save" }).click();
+await profilesDialog.getByText("Second run", { exact: true }).waitFor();
+check(JSON.stringify(await profileNames()) === JSON.stringify([firstProfile, "Second run"]), "a copied profile can be renamed");
+await profilesDialog.getByRole("listitem").filter({ hasText: "Second run" }).getByRole("button", { name: "Switch" }).click();
+await page.waitForFunction(() => window.__hearth.game.profiles.find((p) => p.id === window.__hearth.game.activeProfile)?.name === "Second run");
+await settle(600);
+await waitIdle();
+check(read(otherFile) === otherContents, "a copied profile turns on the same mods");
+
+profilesDialog = await openProfiles();
+await profilesDialog.getByRole("button", { name: "Delete Second run" }).click();
+check(await profilesDialog.getByText(`switches to ${firstProfile}`).isVisible(), "deleting the profile in use says which profile comes next");
+await profilesDialog.getByRole("button", { name: "Delete profile" }).click();
+await page.getByText("Deleted “Second run”", { exact: true }).waitFor();
+await settle(600);
+await waitIdle();
+check(JSON.stringify(await profileNames()) === JSON.stringify([firstProfile]), "the deleted profile is gone");
+check(await hearth((name) => window.__hearth.game.profiles.find((p) => p.id === window.__hearth.game.activeProfile)?.name === name, firstProfile),
+  "Hearth switches to the remaining profile");
+check(await hearth(() => window.__hearth.mods.length) === modCount && read(otherFile) === otherContents,
+  "deleting a profile keeps every installed mod and the deployed files");
+await profilesDialog.getByRole("button", { name: "Done" }).click();
+await profilesDialog.waitFor({ state: "hidden" });
+
 // 8. Load order view.
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(800);

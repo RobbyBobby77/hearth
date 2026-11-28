@@ -19,16 +19,16 @@
     Plus,
     RotateCw,
     Settings,
-    Sparkles,
+    SlidersHorizontal,
     Square,
     UserRound,
     X,
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri } from "../api";
-  import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
+  import ProfilesDialog from "./ProfilesDialog.svelte";
   import GameArt from "./GameArt.svelte";
   import { menuKeyboard } from "./menuKeyboard";
 
@@ -41,6 +41,7 @@
   let gameTrigger = $state<HTMLButtonElement>();
   let updateTrigger = $state<HTMLButtonElement>();
   let profileInput = $state<HTMLInputElement>();
+  let managingProfiles = $state(false);
   let newProfileButton = $state<HTMLButtonElement>();
   let navElement = $state<HTMLElement>();
   let navFocus = $state<View | null>(null);
@@ -124,7 +125,7 @@
 
   async function onShortcut(event: KeyboardEvent) {
     if (setup || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-      || document.querySelector("dialog[open]") || assistant.open) return;
+      || document.querySelector("dialog[open]")) return;
     if (event.key.toLowerCase() === "f") {
       event.preventDefault();
       closeGameMenu();
@@ -163,7 +164,7 @@
 
   {#if setup}
     {#if app.view === "browse" || app.view === "settings"}
-      <!-- Connecting Nexus or setting up Ask Hearth before any game is set up: a way back. -->
+      <!-- A way back when connecting Nexus before any game is set up. -->
       <div class="flex items-center">
         <button
           class="btn btn-ghost h-8"
@@ -226,6 +227,10 @@
               <button bind:this={newProfileButton} class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg"
                 role="menuitem" tabindex="-1" aria-expanded={newProfile !== null} aria-controls={newProfile !== null ? "new-profile-form" : undefined} onclick={editProfile}>
                 <Plus size={14} /> New profile
+              </button>
+              <button class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-dim hover:bg-hover hover:text-fg" role="menuitem" tabindex="-1"
+                onclick={() => { closeGameMenu(); managingProfiles = true; }}>
+                <SlidersHorizontal size={14} /> Manage profiles…
               </button>
             {/if}
           </div>
@@ -337,16 +342,6 @@
         {app.launchingGame ? "Launching…" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
       </button>
 
-      <button
-        class="grid h-8 w-8 place-items-center rounded-lg transition-colors {assistant.open ? 'bg-hover text-ember' : 'text-dim hover:bg-hover hover:text-fg'}"
-        onclick={() => assistant.toggle()}
-        title="Ask Hearth"
-        aria-label="Ask Hearth"
-        aria-pressed={assistant.open}
-      >
-        <Sparkles size={16} />
-      </button>
-
       {#if !app.state?.nexus && app.state?.nexusOauth}
         <button class="btn btn-primary h-8 px-3 text-[12.5px]" onclick={() => app.loginWithNexus()}>Log in with Nexus Mods</button>
         <button class="btn btn-outline h-8 px-3 text-[12.5px]" onclick={() => app.connectNexus()}>Use an API key instead</button>
@@ -393,3 +388,5 @@
     </div>
   {/if}
 </header>
+
+<ProfilesDialog open={managingProfiles} onclose={() => (managingProfiles = false)} />

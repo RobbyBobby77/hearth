@@ -1,5 +1,6 @@
 //! Parse Nexus Mods collection manifests and build a deterministic install plan.
 
+mod author;
 mod manifest;
 mod order;
 mod reference;
@@ -10,6 +11,10 @@ use hearth_core::ModId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use author::{
+    Draft, DraftMod, DraftPlugin, DraftSource, manifest_from_draft, valid_bundle_file_name,
+    write_collection_zip,
+};
 pub use manifest::*;
 pub use order::{PlanWarning, order_mods, order_mods_with_warnings};
 pub use reference::ModKey;
@@ -31,6 +36,8 @@ pub enum CollectionError {
     OptionalPhaseOverflow { index: u32 },
     #[error("collection has no entry for key {key:?}")]
     UnknownModKey { key: ModKey },
+    #[error("{message}")]
+    Authoring { message: String },
 }
 
 pub fn parse_manifest(collection_json: &[u8]) -> Result<Manifest, CollectionError> {
@@ -292,7 +299,7 @@ fn planned_mod(
     })
 }
 
-fn bundle_path(name: &str, expression: &str) -> Result<String, CollectionError> {
+pub(crate) fn bundle_path(name: &str, expression: &str) -> Result<String, CollectionError> {
     let path = expression.replace('\\', "/");
     if path
         .split('/')

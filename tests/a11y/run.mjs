@@ -88,10 +88,6 @@ try {
   await page.getByRole("button", { name: "Remove…" }).click();
   await page.getByRole("dialog", { name: /Remove \d+ mods\?/ }).waitFor();
   await audit("mods-remove");
-  await openView("mods");
-  await page.getByRole("button", { name: "Ask Hearth" }).click();
-  await page.getByRole("dialog", { name: "Ask Hearth" }).waitFor();
-  await audit("assistant");
   console.log(`Serious or critical element findings: ${failures}`);
   if (failures) process.exitCode = 1;
   if (!process.argv.includes("--audit-only")) {
@@ -140,6 +136,8 @@ try {
     await focusIs(game);
     await press("Enter");
     await press("End");
+    await focusIs(gameMenu.getByRole("menuitem", { name: "Manage profiles…" }));
+    await press("ArrowUp");
     await focusIs(gameMenu.getByRole("menuitem", { name: "New profile" }));
     await press("Enter");
     await focusIs(page.getByRole("textbox", { name: "Profile name" }));
@@ -150,10 +148,10 @@ try {
     const rows = page.locator("[data-reorder-row]");
     const id = await rows.first().getAttribute("id");
     const first = page.locator(`#${id}`);
+    const select = first.getByRole("checkbox", { name: /^Select / });
     const toggle = first.getByRole("switch");
     await first.focus();
     await press("Tab");
-    const select = first.getByRole("checkbox");
     await focusIs(select);
     await press("Space");
     assert.equal(await select.isChecked(), true);
@@ -163,6 +161,18 @@ try {
     assert.equal(await selectAll.isChecked(), true);
     await press("Escape");
     assert.equal(await select.isChecked(), false);
+    await press("Space");
+    const categorize = page.getByRole("button", { name: "Set category…" });
+    await categorize.focus();
+    await press("Enter");
+    const setCategory = page.getByRole("dialog", { name: "Set category" });
+    await focusIs(setCategory.getByRole("combobox", { name: "Category" }));
+    await press("Escape");
+    await setCategory.waitFor({ state: "hidden" });
+    await focusIs(categorize);
+    await press("Escape");
+    await focusIs(selectAll);
+    await select.focus();
     await focusIs(select);
     await press("Tab");
     await focusIs(toggle);
@@ -219,21 +229,6 @@ try {
     await press("Escape");
     await optionsMenu.waitFor({ state: "hidden" });
     await focusIs(options);
-
-    const ask = page.getByRole("button", { name: "Ask Hearth" });
-    await ask.focus();
-    await press("Enter");
-    const askPanel = page.getByRole("dialog", { name: "Ask Hearth" });
-    const askFirst = askPanel.getByRole("button", { name: "New chat" });
-    const askLast = askPanel.getByRole("button", { name: "Paste & save" });
-    await focusIs(askFirst);
-    await press("Shift+Tab");
-    await focusIs(askLast);
-    await press("Tab");
-    await focusIs(askFirst);
-    await press("Escape");
-    await askPanel.waitFor({ state: "hidden" });
-    await focusIs(ask);
   }
 } finally {
   await browser?.close();

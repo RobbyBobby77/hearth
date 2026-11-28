@@ -2,8 +2,6 @@
   import { ArrowDownToLine, Bug, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { api, isTauri, type GameView } from "../lib/api";
-  import AssistantSetup from "../lib/components/AssistantSetup.svelte";
-  import { assistant } from "../lib/assistant.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { updates } from "../lib/updates.svelte";
@@ -17,7 +15,6 @@
   }
 
   onMount(() => {
-    void assistant.refresh();
   });
 
   let apiKey = $state("");
@@ -156,12 +153,6 @@
           <span class="text-[12.5px] text-ok">Active</span>
         {/if}
       </div>
-    </section>
-
-    <!-- Ask Hearth -->
-    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
-      <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
-      <div class="mt-3"><AssistantSetup /></div>
     </section>
 
     <!-- Games -->

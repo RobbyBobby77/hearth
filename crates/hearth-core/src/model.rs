@@ -45,6 +45,9 @@ pub struct ModRecord {
     pub target: DeployTarget,
     /// Unix seconds.
     pub installed_at: i64,
+    /// Assigned category. `None` means a Nexus mod is still waiting for the
+    /// gentle category backfill. Local mods are given Uncategorized on insert.
+    pub category_id: Option<crate::categories::CategoryId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

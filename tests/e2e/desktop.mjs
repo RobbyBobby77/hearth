@@ -8,12 +8,15 @@ export const debuggerUrl = `http://127.0.0.1:${cdpPort}`;
 export function sandboxDesktopEnv(fixture) {
   return {
     ...process.env,
-    HEARTH_E2E_FIXTURE: fixture,
     HEARTH_DATA_DIR: path.join(fixture, "hearth-data"),
+    HEARTH_E2E_FIXTURE: fixture,
+    HEARTH_SKIP_INSTALL_DISCOVERY: "1",
+    APPDATA: path.join(fixture, "appdata"),
     LOCALAPPDATA: path.join(fixture, "localappdata"),
     WEBVIEW2_USER_DATA_FOLDER: path.join(fixture, "webview"),
     HEARTH_NEXUS_API_BASE: `${mockNexusUrl}/v1`,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
+    // Match the runner's loopback-only browser network for app relaunches.
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort} --proxy-server=${mockNexusUrl}`,
   };
 }
 

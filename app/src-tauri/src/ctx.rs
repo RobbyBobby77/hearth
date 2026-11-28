@@ -41,7 +41,7 @@ pub struct ActiveGame {
 pub struct AppCtx {
     pub app: AppHandle,
     pub paths: AppPaths,
-    store: Mutex<Store>,
+    pub(crate) store: Mutex<Store>,
     pub games: Vec<GameDef>,
     pub detected: Mutex<Vec<DetectedInstall>>,
     pub installs: Mutex<HashMap<String, crate::install::InstallSession>>,

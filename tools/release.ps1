@@ -149,6 +149,9 @@ try {
   git -C $Source push -q origin "v$Version" 2>$null
   Write-Host "`nPublished: https://github.com/$Repo/releases/tag/v$Version" -ForegroundColor Green
   Write-Host "Installed copies will offer this update at their next start, or within a few hours."
+  # Build folders pile up quickly (several GB per checkout); drop the stale ones.
+  Write-Host "`n== Cleaning up old build folders"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "clean-build-cache.ps1")
 } finally {
   Pop-Location
 }

@@ -31,6 +31,8 @@ families decide install rules, plugin handling and health checks.
    cancellable where it matters.
 6. **Errors are typed** (`thiserror`), never panics on user data.
 
+Ask Hearth development continues on the `agents` branch.
+
 ## Layout
 
 ```
@@ -45,7 +47,6 @@ crates/
   hearth-bg3       package metadata and modsettings.lsx
   hearth-collections collection.json parsing + install planning    (GPT)
   hearth-health    plain-language install/setup health checks       (GPT)
-  hearth-assistant Anthropic Messages client and tool loop          (Grok)
   hearth-redarchive RED archive file tables and Cyberpunk load order
 app/
   (root)           Svelte 5 + Vite + Tailwind 4 UI                  (lead)
@@ -238,12 +239,57 @@ link matched to the plan by mod/file id) → extract archive → `parse_manifest
 `bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
 order and plugin order/rules. Reference: `vortex/src/renderer/src/extensions/collections/`.
 
+### Authoring (prior art)
+
+Vortex's collections extension (the in-tree `extensions/collections` installer,
+and the creator that ships as `Nexus-Mods/extension-collections`) writes one
+`collection.json` at the archive root plus a top-level `bundled/` directory.
+`collectionInstall.ts` requires that manifest and treats `bundled/` as files
+that ship with the collection rather than as another mod. A collection archive
+is a zip or 7z that 7-Zip can read. The manifest Hearth already parses is the
+same document: `info` (name, author, description, `domainName`), `mods` (Nexus
+`modId`/`fileId` or `source.type: "bundle"` with `fileExpression`, `optional`,
+FOMOD `choices`, install notes), `modRules` (`before`/`after` on a logical file
+name, Nexus repo id, md5, or file expression), and `plugins` (`name` plus
+`enabled`) in load order.
+
+Hearth's creator follows that layout. It exports a deflate zip (not an upload)
+with `collection.json` and `bundled/<fileExpression>` for mods that have no
+Nexus file id. The picture stays beside the local revision history, not inside
+the archive, so Vortex does not deploy it as a collection file. Saving again
+bumps a local revision and keeps each zip. Uploading still needs Nexus's
+Collections upload API and an approved application, so Hearth stops at "Save
+collection file" and points at the website upload.
+
+The author field starts blank and revisions retain only the author the user
+chooses to enter. The manifest omits absent optional fields. Order rules use
+exact Nexus file IDs and shared source and rule tags for bundled files. Bundle
+names are unique on case-insensitive filesystems. Rules span optional entries
+to the preceding required mod so skipping optional mods preserves the order.
+The manifest records plugin sequence and enabled flags. Hearth runs LOOT and
+then applies the enabled flags when importing. The synthetic export was
+checked against Vortex's generated validator and reference matcher. A live
+Vortex import and deployment, including plugin sequence, remains unverified.
+
 ## App (`app/src-tauri`)
 
 Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands
 are thin; events: `progress`, `download`, `mods-changed`, `nxm`. Single-instance
 plugin forwards `nxm://` argv to the running app. Deploy runs automatically
 (debounced) after enable/disable/reorder.
+
+### Mod categories
+
+`ensure_categories` backfills local mods to Uncategorized and leaves Nexus
+mods with no category pending. The app caches the Nexus category list per game
+for 24 hours and matches by Nexus ID, preserving user renames and rows that
+disappear from the remote list. The backfill in `categories.rs` starts after
+two seconds, runs every 15 minutes and also runs when the user connects Nexus.
+It reserves 20 requests against the tighter known quota and budgets one
+request when both quotas are unknown. It rotates past record-level failures
+and updates only rows that are still pending, so an assignment made during a
+lookup survives. Install resolves the cached category before taking the store
+lock for insertion because the mutex is non-reentrant.
 
 ### Embedded Nexus Mods browser
 
@@ -941,44 +987,6 @@ inside each `~mods` folder and does not open the paks.
   revokes the refresh token when the revocation endpoint is available, then
   clears the local entry.
 
-## Ask Hearth
-
-Ask Hearth triages mod problems inside the app. It offers Claude, OpenAI,
-OpenRouter, Gemini, Ollama, LM Studio, and custom OpenAI-compatible servers.
-The rest of Hearth works without assistant setup.
-
-- **Provider and model.** Settings and the setup card explain where each
-  provider sends messages. Model IDs are saved per provider. Users can fetch
-  the provider's model list or enter an ID. Claude is the default, with
-  `claude-opus-5-5` as the default model.
-- **Credentials.** Windows Credential Manager service `Hearth Mod Manager`,
-  account `<provider>-api-key`. The existing `anthropic-api-key` remains valid.
-  `HEARTH_KEYRING_SERVICE` overrides the service for tests. Ollama and
-  LM Studio use loopback without keys. A custom endpoint may have a key.
-  Changing the custom URL clears its saved key. Keys stay out of SQLite,
-  logs, and reports.
-- **Protocol.** `crates/hearth-assistant` owns the typed conversation, tool
-  schemas, argument validation, and confirmation gate. Adapters normalize SSE
-  into text, reasoning, tool calls, finish reasons, usage, and errors. The
-  Claude adapter uses adaptive summarized thinking, medium effort, an
-  ephemeral cache, and server-side fallbacks. All other presets use Chat
-  Completions. Both adapters use direct HTTP requests with redirects disabled.
-  Debug builds accept loopback overrides `HEARTH_ANTHROPIC_API_BASE` and
-  `HEARTH_CHAT_COMPLETIONS_API_BASE` for tests.
-- **Tools.** `app/src-tauri/src/assistant.rs` runs read-only tools immediately.
-  Installing a Nexus file, enabling or disabling a mod, moving priority,
-  sorting with LOOT, and applying a health fix pause for a confirmation card.
-  Nothing deletes files. The game folder changes only through the normal deploy.
-- **Chat.** One JSON file per game under the app data folder. New chat
-  deletes the file. Switching providers starts a fresh conversation and
-  invalidates old chats. Each answer records the selected provider and model.
-  Pending confirmations are scoped to the active game and profile revision.
-  Provider signatures needed for tool-result replay travel with their blocks.
-- **UI.** A side panel over the current page. Focus stays inside it until
-  Escape or Close, and that open state hides the embedded Nexus browser the
-  same way other modals do. A mentioned mod or health issue is a chip that
-  jumps to that row.
-
 ## Testing
 
 ### CI
@@ -1033,23 +1041,20 @@ that console session, so the app does not attach. Leave the suites manual.
   REFramework checks; Elden Ring Mod Engine 2 load order, Seamless Co-op,
   and the online-ban warning; Hogwarts Legacy `~mods` prefixes, LogicMods,
   UE4SS `Mods.txt`, and pak conflicts; Cyberpunk placement, archive load
-  order and framework checks; Basic game discovery and install rules;
-  collections on premium and free accounts, including a
-  force-stop and restart with the same data directory; Ask Hearth against a
-  fake Messages and Chat Completions server (`tests/e2e/mock-anthropic.mjs`) that
-  replays a read-only tool call, a confirmation, a decline, and an approve;
-  OAuth login against the same fake Nexus server (`e2e-oauth`), which only
-  runs when `HEARTH_NEXUS_CLIENT_ID` is set to the test id `hearth-e2e-client`.
-  Vite stays running across desktop restarts. Test-only switches
-  (`HEARTH_DATA_DIR`, `HEARTH_NEXUS_API_BASE`, `HEARTH_ANTHROPIC_API_BASE`,
-  `HEARTH_CHAT_COMPLETIONS_API_BASE`) redirect data and API calls.
-  In debug builds, `HEARTH_E2E_FIXTURE` skips store discovery and stores
-  fake credentials inside the fixture across app restarts. Dev builds
-  expose UI state as `window.__hearth` and `window.__assistant` for
-  the driver. The runner reserves four consecutive ports for WebView2, mock
-  Nexus, Vite, and mock Anthropic. It starts from a hash of the checkout path
-  and tries nearby blocks if needed. Set `HEARTH_E2E_PORT_BASE` to choose a
-  specific block, or `HEARTH_E2E_DIR` to override the sandbox under
+  order and framework checks; collections on premium and free accounts, including a
+  force-stop and restart with the same data directory; collection authoring;
+  basic game support; and OAuth login against the same fake Nexus server
+  (`e2e-oauth`), which sets `HEARTH_NEXUS_CLIENT_ID` to the test id
+  `hearth-e2e-client`.
+  Vite stays running across desktop restarts. The runner redirects app data
+  with `HEARTH_DATA_DIR`, skips game discovery with
+  `HEARTH_SKIP_INSTALL_DISCOVERY`, points `HEARTH_NEXUS_API_BASE` at the mock,
+  and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Dev builds
+  expose UI state as `window.__hearth` for the driver. The runner reserves
+  three consecutive ports for WebView2, mock Nexus and Vite. It starts from
+  a hash of the checkout path and tries nearby blocks if needed. Set
+  `HEARTH_E2E_PORT_BASE` to choose a specific block, or `HEARTH_E2E_DIR` to
+  override the sandbox under
   `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Tauri embeds the Vite URL
   in the binary, so the default Cargo target is per checkout. `CARGO_TARGET_DIR`
   overrides it and `-Exe` selects the app binary. Use distinct build targets and

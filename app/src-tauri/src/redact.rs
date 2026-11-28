@@ -21,7 +21,6 @@ pub struct Identity {
 impl Identity {
     pub fn with_credentials() -> Self {
         let mut identity = Self::from_env();
-        identity.secrets.extend(crate::assistant::saved_keys());
         identity.secrets.extend(crate::nexus::saved_key());
         identity.secrets.extend(crate::nexus::saved_oauth_secrets());
         identity

@@ -1,7 +1,8 @@
 //! Hearth desktop app: wires the subsystem crates to the UI.
 
-mod assistant;
 mod baldurs_gate_3;
+mod authoring;
+mod categories;
 mod browser;
 mod collections;
 mod ctx;
@@ -53,9 +54,6 @@ fn nxm_args(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
-#[cfg(debug_assertions)]
-mod test_sandbox;
-
 pub fn run() {
     // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
     let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {
@@ -95,10 +93,10 @@ pub fn run() {
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
-        .manage(assistant::AssistantGate::default())
         .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
+            install::repair_staging_names(&store);
             let collections = collections::Collections::load(paths.root.join("collections.json"));
             let downloads =
                 downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);
@@ -121,10 +119,6 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let defs = c.games.clone();
                 if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
-                    #[cfg(debug_assertions)]
-                    if test_sandbox::root().is_some() {
-                        return Vec::new();
-                    }
                     hearth_games::detect_installs(&defs)
                 })
                 .await
@@ -135,6 +129,7 @@ pub fn run() {
                 let nexus = c.app.state::<nexus::NexusState>();
                 nexus.refresh_saved_user(&c).await;
                 tauri::async_runtime::spawn(mod_updates::background(c.clone()));
+                categories::spawn(c.clone());
                 if deploy::refresh_conflicts(c.clone()).await.is_ok() {
                     c.emit("mods-changed", ());
                 }
@@ -153,9 +148,19 @@ pub fn run() {
             games::set_active_game,
             games::create_profile,
             games::switch_profile,
+            games::rename_profile,
+            games::duplicate_profile,
+            games::delete_profile,
             games::launch_game,
             games::open_url,
             mods::list_mods,
+            categories::list_categories,
+            categories::create_category,
+            categories::rename_category,
+            categories::set_mods_category,
+            authoring::collection_draft,
+            authoring::list_authored_collections,
+            authoring::save_authored_collection,
             mods::set_mod_enabled,
             mods::set_mods_enabled,
             mods::disable_all_mods,
@@ -202,6 +207,7 @@ pub fn run() {
             browser::browser_go,
             collections::collection_sessions,
             collections::collection_preview,
+            collections::collection_open_file,
             collections::collection_install,
             collections::collection_resume,
             collections::collection_open_next,
@@ -209,17 +215,6 @@ pub fn run() {
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,
-            assistant::assistant_status,
-            assistant::assistant_save_key,
-            assistant::assistant_remove_key,
-            assistant::assistant_set_model,
-            assistant::assistant_set_provider,
-            assistant::assistant_models,
-            assistant::assistant_load,
-            assistant::assistant_new_chat,
-            assistant::assistant_send,
-            assistant::assistant_stop,
-            assistant::assistant_decide,
             report::report_preview,
             report::report_save,
         ])

@@ -4,11 +4,11 @@
 #
 #   powershell -File tests/e2e/run.ps1                 # all suites
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
-#   powershell -File tests/e2e/run.ps1 e2e-assistant -Exe path\to\hearth-app.exe
+#   powershell -File tests/e2e/run.ps1 e2e-cyberpunk -Exe path\to\hearth-app.exe
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-assistant", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-monster-hunter-wilds", "e2e-elden-ring", "e2e-hogwarts-legacy", "e2e-basic", "e2e-oauth"),
+  [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-monster-hunter-wilds", "e2e-elden-ring", "e2e-hogwarts-legacy", "e2e-basic", "e2e-oauth"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -33,7 +33,7 @@ function Reserve-PortBlock([int]$Base) {
   $reservations = @()
   $reserved = $false
   try {
-    foreach ($port in $Base..($Base + 3)) {
+    foreach ($port in $Base..($Base + 2)) {
       # Keep other harnesses off these ports while Cargo builds and between suites.
       $created = $false
       $reservations += [Threading.Mutex]::new($false, "Hearth-E2E-Port-$port", [ref]$created)
@@ -49,12 +49,12 @@ function Reserve-PortBlock([int]$Base) {
 function Select-PortBlock([uint32]$CheckoutHash) {
   if ($env:HEARTH_E2E_PORT_BASE) {
     $base = 0
-    if (-not [int]::TryParse($env:HEARTH_E2E_PORT_BASE, [ref]$base) -or $base -lt 1 -or $base -gt 65532) {
-      throw "HEARTH_E2E_PORT_BASE must be an integer from 1 to 65532."
+    if (-not [int]::TryParse($env:HEARTH_E2E_PORT_BASE, [ref]$base) -or $base -lt 1 -or $base -gt 65533) {
+      throw "HEARTH_E2E_PORT_BASE must be an integer from 1 to 65533."
     }
     $block = Reserve-PortBlock $base
     if ($block) { return $block }
-    throw "Hearth e2e cannot use ports $base-$($base + 3). Choose a different HEARTH_E2E_PORT_BASE."
+    throw "Hearth e2e cannot use ports $base-$($base + 2). Choose a different HEARTH_E2E_PORT_BASE."
   }
 
   $slot = $CheckoutHash % 400
@@ -63,7 +63,7 @@ function Select-PortBlock([uint32]$CheckoutHash) {
     $block = Reserve-PortBlock $base
     if ($block) { return $block }
   }
-  throw "Hearth e2e found no free port block after 10 attempts starting at $($slot * 10 + 20000). Set HEARTH_E2E_PORT_BASE to four free consecutive ports."
+  throw "Hearth e2e found no free port block after 10 attempts starting at $($slot * 10 + 20000). Set HEARTH_E2E_PORT_BASE to three free consecutive ports."
 }
 
 function Build-App {
@@ -106,26 +106,23 @@ function Reset-Sandbox {
   python -I "$Here\make_fixture.py" $Fixture | Out-Null
 }
 
-function Start-App([string]$AnthropicBase, [switch]$OAuth) {
+function Start-App([switch]$OAuth) {
+  # The mock is an HTTP server with no proxy forwarding. WebView2 bypasses
+  # proxies for loopback, so Vite and the fixture servers are still reachable.
+  $webviewArgs = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT --proxy-server=$MockUrl"
   $sandbox = @{
-    HEARTH_E2E_FIXTURE = $Fixture
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
+    HEARTH_E2E_FIXTURE = $Fixture
+    HEARTH_SKIP_INSTALL_DISCOVERY = "1"
+    APPDATA = Join-Path $Fixture "appdata"
     LOCALAPPDATA = Join-Path $Fixture "localappdata"
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT"
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $webviewArgs
     HEARTH_NEXUS_API_BASE = "$MockUrl/v1"
-    HEARTH_ANTHROPIC_API_BASE = $null
-    HEARTH_CHAT_COMPLETIONS_API_BASE = $null
     # Other suites must not inherit a client id from the parent shell.
     HEARTH_NEXUS_CLIENT_ID = $null
     HEARTH_NEXUS_OAUTH_ISSUER = $null
     HEARTH_NEXUS_OAUTH_NO_BROWSER = $null
-  }
-  # Only the assistant suite talks to the fake Claude server. Leaving the
-  # variable unset everywhere else keeps the other suites off that port.
-  if ($AnthropicBase) {
-    $sandbox["HEARTH_ANTHROPIC_API_BASE"] = $AnthropicBase
-    $sandbox["HEARTH_CHAT_COMPLETIONS_API_BASE"] = "$AnthropicBase/v1"
   }
   # Only the OAuth suite turns on browser login. The id is a test value, not a
   # client id issued to another app.
@@ -183,7 +180,7 @@ try { $hash = $sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($Repo.ToLowerIn
 finally { $sha256.Dispose() }
 $checkoutKey = [BitConverter]::ToString($hash, 0, 8).Replace("-", "").ToLowerInvariant()
 $block = Select-PortBlock ([BitConverter]::ToUInt32($hash, 0))
-$ports = @("HEARTH_E2E_CDP_PORT", "HEARTH_E2E_MOCK_PORT", "HEARTH_E2E_VITE_PORT", "HEARTH_E2E_ANTHROPIC_PORT")
+$ports = @("HEARTH_E2E_CDP_PORT", "HEARTH_E2E_MOCK_PORT", "HEARTH_E2E_VITE_PORT")
 $previousEnv = @{}
 $vite = $null
 $failed = 0
@@ -194,11 +191,9 @@ try {
     $previousEnv[$key] = [Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key, [string]($Base + $index))
   }
-  $previousEnv["HEARTH_KEYRING_SERVICE"] = $env:HEARTH_KEYRING_SERVICE
   $ViteUrl = "http://localhost:$env:HEARTH_E2E_VITE_PORT"
   $MockUrl = "http://127.0.0.1:$env:HEARTH_E2E_MOCK_PORT"
-  $AnthropicUrl = "http://127.0.0.1:$env:HEARTH_E2E_ANTHROPIC_PORT"
-  Write-Host "Hearth e2e ports $Base-$($Base + 3)"
+  Write-Host "Hearth e2e ports $Base-$($Base + 2)"
 
   $BuildRoot = Join-Path $env:LOCALAPPDATA "hearth-build"
   $Root = if ($env:HEARTH_E2E_DIR) { $env:HEARTH_E2E_DIR } else { Join-Path $BuildRoot "e2e-sandbox-$Base" }
@@ -217,7 +212,7 @@ try {
   $previousEnv["Path"] = $env:Path
   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
   Build-App
-  foreach ($port in $Base..($Base + 3)) {
+  foreach ($port in $Base..($Base + 2)) {
     if (-not (Test-PortFree $port)) { throw "Hearth e2e port $port became unavailable during the build." }
   }
 
@@ -229,23 +224,17 @@ try {
     $name = $suite -replace '\.mjs$', ''
     Write-Host "===== $name" -ForegroundColor Cyan
     Reset-Sandbox
-    $env:HEARTH_KEYRING_SERVICE = "Hearth E2E $name $([guid]::NewGuid())"
     $mock = $null
-    $anthropic = $null
     $app = $null
     $clipboardLock = $null
     $clipboardOwned = $false
     try {
       $mock = Start-Process node -ArgumentList "`"$Here\mock-nexus.mjs`"", "`"$Fixture\nexusfiles`"" -WindowStyle Hidden -PassThru
-      if ($name -eq "e2e-assistant") {
-        $anthropic = Start-Process node -ArgumentList "`"$Here\mock-anthropic.mjs`"" -WindowStyle Hidden -PassThru
-        $app = Start-App $AnthropicUrl
-      }
-      elseif ($name -eq "e2e-oauth") { $app = Start-App -OAuth }
+      if ($name -eq "e2e-oauth") { $app = Start-App -OAuth }
       else { $app = Start-App }
       Wait-Debugger
-      if ($name -in @("e2e-collections", "e2e-assistant")) {
-        # These suites temporarily replace the Windows clipboard.
+      if ($name -eq "e2e-collections") {
+        # This suite temporarily replaces the Windows clipboard.
         $clipboardLock = [Threading.Mutex]::new($false, "Hearth-E2E-Clipboard")
         try {
           if (-not $clipboardLock.WaitOne([TimeSpan]::FromMinutes(5))) { throw "Timed out waiting for the e2e clipboard." }
@@ -271,7 +260,6 @@ try {
       }
       Stop-Tree $app
       Stop-Tree $mock
-      Stop-Tree $anthropic
     }
   }
 } finally {

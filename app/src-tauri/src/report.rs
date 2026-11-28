@@ -57,7 +57,7 @@ struct BuiltReport {
 }
 
 fn report_setting(key: &str) -> bool {
-    matches!(key, "active_game" | "assistant.model")
+    key == "active_game"
 }
 
 fn build_report(facts: &ReportFacts, identity: &Identity) -> BuiltReport {

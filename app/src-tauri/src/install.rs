@@ -38,6 +38,8 @@ pub struct InstallMeta {
     pub replacement: Option<Replacement>,
     pub(crate) collection: Option<CollectionMembership>,
     pub(crate) fomod_choices: Option<FomodChoices>,
+    /// Nexus category id, mapped onto a cached category row at install time.
+    pub nexus_category_id: Option<u64>,
 }
 
 impl InstallMeta {
@@ -112,10 +114,48 @@ fn folder_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .take(80)
         .collect();
-    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
-    let cleaned: String = cleaned.chars().take(80).collect();
-    if cleaned.is_empty() { "mod".into() } else { cleaned }
+    // Trim after shortening: Windows drops a trailing space or dot from a folder
+    // name, and a cut can leave one, so the record wouldn't match the folder.
+    let cleaned = cleaned.trim().trim_end_matches(['.', ' ']);
+    if cleaned.is_empty() {
+        return "mod".into();
+    }
+    let stem = cleaned.split('.').next().unwrap_or(cleaned).trim_end().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved { format!("_{cleaned}") } else { cleaned.to_owned() }
+}
+
+/// Before 0.2.13 a long mod name could be cut so that it ended in a space or a
+/// dot. Windows drops those when it creates the folder, so the saved path no
+/// longer matched it: health checks saw no files and removal refused. Point
+/// such records at the folder that actually exists.
+pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
+    let Ok(installs) = store.installs() else { return };
+    for install in installs {
+        let Ok(mods) = store.mods_for_game(&install.game) else { continue };
+        for mut m in mods {
+            let Some(name) = m.staging_dir.file_name().and_then(|n| n.to_str()) else { continue };
+            let fixed = name.trim_end_matches([' ', '.']);
+            if fixed.len() == name.len() || fixed.is_empty() {
+                continue;
+            }
+            let Some(parent) = m.staging_dir.parent() else { continue };
+            let repaired = parent.join(fixed);
+            if !repaired.is_dir() {
+                continue;
+            }
+            m.staging_dir = repaired;
+            match store.update_mod(&m) {
+                Ok(()) => tracing::info!(mod_id = m.id, "repaired a mod folder path that ended in a space or dot"),
+                Err(error) => tracing::warn!(%error, mod_id = m.id, "couldn't repair a mod folder path"),
+            }
+        }
+    }
 }
 
 fn unique_dir(root: &Path, name: &str) -> PathBuf {
@@ -261,6 +301,15 @@ fn fomod_view(session: &str, meta: &InstallMeta, cfg: &ModuleConfig, base: &Path
     }
 }
 
+/// A cached Nexus category row, when the list has already been fetched.
+/// Leaving this empty keeps the mod pending for the gentle backfill.
+fn nexus_category_row(ctx: &Ctx, game: &GameId, nexus_id: Option<u64>) -> Option<hearth_core::CategoryId> {
+    let nexus_id = nexus_id.filter(|id| *id > 0)?;
+    ctx.store().categories(game).ok()?.into_iter().find_map(|category| {
+        (category.kind == hearth_core::CategoryKind::Nexus && category.nexus_id == Some(nexus_id)).then_some(category.id)
+    })
+}
+
 /// Stages a resolved plan and records the mod in the active profile.
 async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
     if plan.files.is_empty() {
@@ -286,6 +335,9 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
     if let Some(collection) = meta.collection.as_mut() {
         collection.tested_version = collection.tested_version.take().or_else(|| meta.version.clone());
     }
+    // The store mutex is not reentrant. Resolve the category before insert;
+    // doing it inside that call deadlocks when a Nexus category id is set.
+    let category_id = nexus_category_row(ctx, &active.def.id, meta.nexus_category_id);
     let (record, row) = ctx.store().insert_mod_for_profiles(
         &NewMod {
             game: active.def.id.clone(),
@@ -296,11 +348,13 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
             staging_dir: dir,
             target,
             installed_at: now,
+            category_id,
         },
         active.profile,
         meta.fomod_choices.as_ref(),
         meta.collection.as_ref(),
     )?;
+    let categories = ctx.store().categories(&active.def.id)?;
     lock(&ctx.stats).insert(record.id, stats);
     if let Some(id) = meta.download {
         crate::downloads::mark_installed(ctx, id);
@@ -310,7 +364,7 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
     tauri::async_runtime::spawn(async move {
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
-    Ok(crate::mods::view(&record, &row, stats, Default::default()))
+    Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
 }
 
 fn rewrite_placeholders(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
@@ -428,7 +482,8 @@ async fn replace(
     ctx.toast("ok", format!("Updated {}", new.name), new.version.clone());
     let _ = replacement.finished.send(());
     let conflicts = lock(&ctx.conflicts).get(&new.id).copied().unwrap_or_default();
-    Ok(crate::mods::view(&new, &row, stats, conflicts))
+    let categories = ctx.store().categories(&active.def.id)?;
+    Ok(crate::mods::view(&new, &row, stats, conflicts, &categories))
 }
 
 fn cleanup(work_dir: PathBuf) {
@@ -717,4 +772,69 @@ pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
         cleanup(s.work_dir);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod folder_name_tests {
+    use super::*;
+    use hearth_core::store::{GameInstall, Store};
+    use hearth_core::{DeployTarget, GameStore};
+
+    #[test]
+    fn a_cut_never_leaves_a_trailing_space_or_dot() {
+        // The real name that hit this: the 80th character was a space.
+        let long = "Hidden Melee Weapons Pack (Fire and Psycho axes - Broken Bottle - Screwdriver - Long Sword)";
+        let name = folder_name(long);
+        assert!(name.chars().count() <= 80);
+        assert!(!name.ends_with(' ') && !name.ends_with('.'), "{name:?}");
+        assert!(name.starts_with("Hidden Melee Weapons Pack"));
+        let dotted = format!("{}.{}", "a".repeat(79), "rest");
+        assert!(!folder_name(&dotted).ends_with('.'));
+    }
+
+    #[test]
+    fn reserved_windows_names_get_a_prefix() {
+        assert_eq!(folder_name("CON"), "_CON");
+        assert_eq!(folder_name("nul.txt"), "_nul.txt");
+        assert_eq!(folder_name("COM1"), "_COM1");
+        assert_eq!(folder_name("Console Tweaks"), "Console Tweaks");
+        assert_eq!(folder_name("COMET"), "COMET");
+        assert_eq!(folder_name("  ...  "), "mod");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_repair_points_old_records_at_the_real_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let real = root.join("Weapons Pack -");
+        std::fs::create_dir_all(&real).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        let game = GameId::new("cyberpunk2077");
+        store.upsert_install(&GameInstall {
+            game: game.clone(),
+            path: temp.path().join("game"),
+            store: GameStore::Steam,
+            staging_dir: None,
+            active_profile: None,
+        }).unwrap();
+        let add = |dir: std::path::PathBuf| store.insert_mod(&NewMod {
+            game: game.clone(),
+            name: "Weapons Pack".into(),
+            version: None,
+            author: None,
+            source: None,
+            staging_dir: dir,
+            target: DeployTarget::ModDir,
+            installed_at: 1,
+            category_id: None,
+        }).unwrap().id;
+        let broken = add(root.join("Weapons Pack - "));
+        let fine = add(root.join("Other"));
+
+        repair_staging_names(&store);
+
+        assert_eq!(store.mod_by_id(broken).unwrap().unwrap().staging_dir, real);
+        assert_eq!(store.mod_by_id(fine).unwrap().unwrap().staging_dir, root.join("Other"));
+    }
 }

@@ -168,10 +168,26 @@ const server = http.createServer((req, res) => {
         : [];
       return json(res, 200, { files: ids.map((fid) => fileInfo(m[1], fid)), file_updates });
     }
+    if ((m = p.match(/^\/v1\/games\/([^/]+)\.json$/))) {
+      return json(res, 200, {
+        id: 1704, name: "Skyrim Special Edition", domain_name: m[1],
+        categories: [
+          { category_id: 8, name: "Armour", parent_category: false },
+          { category_id: 13, name: "Gameplay", parent_category: false },
+          { category_id: 39, name: "Visuals", parent_category: false },
+          { category_id: 54, name: "Weapons", parent_category: false },
+        ],
+      });
+    }
     if ((m = p.match(/^\/v1\/games\/[^/]+\/mods\/(\d+)\.json$/))) {
       const mod = ALL_MODS[m[1]];
       if (!mod) return json(res, 404, { message: "Mod not found" });
-      return json(res, 200, { mod_id: Number(m[1]), name: mod.name, version: mod.version, author: mod.author, domain_name: DOMAIN, contains_adult_content: false, available: true });
+      const categoryFor = { 1234: 8, 2222: 39, 3333: 13, 4444: 54, 5555: 54 };
+      return json(res, 200, {
+        mod_id: Number(m[1]), name: mod.name, version: mod.version, author: mod.author,
+        domain_name: DOMAIN, contains_adult_content: false, available: true,
+        category_id: categoryFor[m[1]] ?? 13,
+      });
     }
     if (p.startsWith("/files/")) {
       const name = decodeURIComponent(p.slice(7));

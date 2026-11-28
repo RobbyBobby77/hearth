@@ -77,6 +77,10 @@ pub struct DetectedInstall {
 
 /// Find installs of `defs`. Never fails: unreadable stores are logged and skipped.
 pub fn detect_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("HEARTH_SKIP_INSTALL_DISCOVERY").is_some() {
+        return Vec::new();
+    }
     with_quiet_io(|| detect_installs_inner(defs))
 }
 

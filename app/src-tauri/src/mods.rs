@@ -4,7 +4,10 @@ use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, blocking, lock};
 use crate::dto::{ModView, NexusLinkView, RemoveModFailure, RemoveModsResult};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::Store;
-use hearth_core::{GameId, ModId, ModRecord, ModSource, ProfileId, ProfileMod};
+use hearth_core::{
+    Category, CategoryKind, GameId, ModId, ModRecord, ModSource, ProfileId, ProfileMod,
+    UNCATEGORIZED_NAME,
+};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -40,7 +43,14 @@ fn ensure_profile_rows(ctx: &AppCtx, profile: ProfileId, mods: &[ModRecord]) -> 
     Ok(rows)
 }
 
-pub fn view(m: &ModRecord, row: &ProfileMod, stats: ModStats, conflicts: ConflictStats) -> ModView {
+pub fn view(
+    m: &ModRecord,
+    row: &ProfileMod,
+    stats: ModStats,
+    conflicts: ConflictStats,
+    categories: &[Category],
+) -> ModView {
+    let (category_id, category_name, category_pending) = category_fields(m, categories);
     ModView {
         id: m.id,
         name: m.name.clone(),
@@ -62,7 +72,27 @@ pub fn view(m: &ModRecord, row: &ProfileMod, stats: ModStats, conflicts: Conflic
         size_bytes: stats.bytes,
         overwrites: conflicts.overwrites,
         overwritten_by: conflicts.overwritten_by,
+        category_id,
+        category_name,
+        category_pending,
     }
+}
+
+fn category_fields(m: &ModRecord, categories: &[Category]) -> (Option<i64>, String, bool) {
+    if let Some(id) = m.category_id {
+        let name = categories
+            .iter()
+            .find(|category| category.id == id)
+            .map(|category| category.name.clone())
+            .unwrap_or_else(|| UNCATEGORIZED_NAME.to_string());
+        return (Some(id), name, false);
+    }
+    let fallback = categories.iter().find(|category| category.kind == CategoryKind::Uncategorized);
+    (
+        fallback.map(|category| category.id),
+        fallback.map(|category| category.name.clone()).unwrap_or_else(|| UNCATEGORIZED_NAME.to_string()),
+        true,
+    )
 }
 
 #[tauri::command]
@@ -89,6 +119,7 @@ pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
         lock(&ctx.stats).extend(measured);
     }
 
+    let categories = ctx.store().categories(&active.def.id)?;
     let by_id: HashMap<ModId, &ModRecord> = mods.iter().map(|m| (m.id, m)).collect();
     let stats = lock(&ctx.stats);
     let conflicts = lock(&ctx.conflicts);
@@ -101,6 +132,7 @@ pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
                 row,
                 stats.get(&m.id).copied().unwrap_or_default(),
                 conflicts.get(&m.id).copied().unwrap_or_default(),
+                &categories,
             ))
         })
         .collect();
@@ -131,7 +163,7 @@ pub async fn set_mods_enabled(ctx: State<'_, Ctx>, mod_ids: Vec<ModId>, enabled:
 
 /// Which mods were on before "Disable all", per profile, so "Restore" turns
 /// exactly those back on (not mods the user had deliberately left off).
-fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
+pub(crate) fn disabled_snapshot_key(profile: hearth_core::ProfileId) -> String {
     format!("disabled_snapshot:{profile}")
 }
 
@@ -233,16 +265,19 @@ fn mods_to_remove(store: &Store, game: &GameId, ids: Vec<ModId>, result: &mut Re
 
 fn delete_staging_dir(dir: &Path, root: &Path) -> CmdResult<()> {
     // Installations use a dedicated child of the staging root for each mod.
-    let Some(name) = dir.file_name().filter(|_| dir.parent() == Some(root)) else {
+    if dir.file_name().is_none() || dir.parent() != Some(root) {
         return Err(CmdError::user("The mod folder is outside Hearth's staging folders."));
-    };
+    }
     match dir.symlink_metadata() {
         Ok(meta) => {
-            let expected = root.canonicalize()?.join(name);
-            if !meta.is_dir() || dir.canonicalize()? != expected {
+            // Compare where the folder really is: Windows drops a trailing space
+            // or dot from a folder name, so an older record can differ from the
+            // folder on disk by exactly that.
+            let real = dir.canonicalize()?;
+            if !meta.is_dir() || real.parent() != Some(root.canonicalize()?.as_path()) {
                 return Err(CmdError::user("The mod folder is no longer a Hearth staging folder."));
             }
-            std::fs::remove_dir_all(dir)?;
+            std::fs::remove_dir_all(&real)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -352,6 +387,7 @@ mod tests {
                 staging_dir: "mods/example".into(),
                 target: DeployTarget::ModDir,
                 installed_at: 1,
+                category_id: None,
             }).unwrap().id
         };
         let first = install(game.clone());
@@ -365,6 +401,20 @@ mod tests {
         assert_eq!(result.failures[0].reason, "Mod not found.");
         assert_eq!(result.failures[1].mod_id, foreign);
         assert_eq!(result.failures[1].reason, "That mod belongs to another game.");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn staging_cleanup_finds_a_folder_recorded_with_a_trailing_space() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("staging");
+        let real = root.join("Weapons Pack -");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("mod.archive"), "x").unwrap();
+        // The record kept the space that Windows dropped when creating the folder.
+        delete_staging_dir(&root.join("Weapons Pack - "), &root).unwrap();
+        assert!(!real.exists());
+        assert!(root.exists());
     }
 
     #[test]

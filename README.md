@@ -19,7 +19,6 @@
 - **Mod Elden Ring.** Hearth installs Mod Engine 2 mods under `Game/modengine2/mod`, writes `config_eldenring.toml` (the first mod wins), keeps Seamless Co-op in the Game folder, and warns that official online play with modified files can ban the account.
 - **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
 - **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
-- **Ask Hearth about mod problems.** Use Claude, OpenAI, OpenRouter, Google Gemini, Ollama, LM Studio, or a custom OpenAI-compatible server. Review and approve each proposed change in chat.
 
 ## Supported games
 
