@@ -750,6 +750,25 @@ mod tests {
     }
 
     #[test]
+    fn coral_island_matches_the_steam_layout() {
+        let game = find_game(&GameId::new("coralisland")).unwrap();
+        assert_eq!(game.name, "Coral Island");
+        assert_eq!(game.nexus_domain, "coralisland");
+        assert_eq!(game.family, GameFamily::Generic);
+        assert_eq!(game.support, GameSupport::Basic);
+        assert_eq!(game.store_ids.steam, [1_158_160]);
+        assert!(game.store_ids.gog.is_empty());
+        assert!(game.store_ids.epic.is_empty());
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "ProjectCoral.exe");
+        assert_eq!(
+            game.required_files,
+            ["ProjectCoral/Binaries/Win64/ProjectCoral-Win64-Shipping.exe"]
+        );
+        assert_eq!(game.mod_dir, "ProjectCoral/Content/Paks/mods");
+    }
+
+    #[test]
     fn monster_hunter_wilds_matches_the_retail_layout() {
         let game = find_game(&GameId::new("monsterhunterwilds")).unwrap();
         assert_eq!(game.name, "Monster Hunter Wilds");
