@@ -97,6 +97,7 @@ pub fn run() {
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
             install::repair_staging_names(&store);
+            install::repair_active_game(&store);
             let collections = collections::Collections::load(paths.root.join("collections.json"));
             let downloads =
                 downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);

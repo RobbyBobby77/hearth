@@ -158,6 +158,28 @@ pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
     }
 }
 
+/// A game Hearth no longer ships (Coral Island left in 0.2.15) can still be the
+/// saved active game. Every command would then fail with "Unknown game", so
+/// switch to a managed game Hearth still knows, or to none.
+pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
+    let Ok(Some(active)) = store.get_setting::<hearth_core::GameId>("active_game") else { return };
+    if hearth_games::find_game(&active).is_some() {
+        return;
+    }
+    let next = store
+        .installs()
+        .ok()
+        .and_then(|installs| installs.into_iter().map(|i| i.game).find(|id| hearth_games::find_game(id).is_some()));
+    let result = match &next {
+        Some(id) => store.set_setting("active_game", id),
+        None => store.delete_setting("active_game"),
+    };
+    match result {
+        Ok(()) => tracing::info!(from = %active, to = ?next.as_ref().map(|id| id.to_string()), "active game is no longer supported"),
+        Err(error) => tracing::warn!(%error, "couldn't move off an unsupported active game"),
+    }
+}
+
 fn unique_dir(root: &Path, name: &str) -> PathBuf {
     let base = folder_name(name);
     let mut candidate = root.join(&base);
@@ -779,6 +801,31 @@ mod folder_name_tests {
     use super::*;
     use hearth_core::store::{GameInstall, Store};
     use hearth_core::{DeployTarget, GameStore};
+
+    #[test]
+    fn an_unsupported_active_game_moves_to_a_supported_one() {
+        let store = Store::open_in_memory().unwrap();
+        let install = |id: &str| GameInstall {
+            game: hearth_core::GameId::new(id),
+            path: std::path::PathBuf::from(id),
+            store: GameStore::Steam,
+            staging_dir: None,
+            active_profile: None,
+        };
+        store.upsert_install(&install("coralisland")).unwrap();
+        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), None);
+
+        store.upsert_install(&install("skyrimse")).unwrap();
+        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+
+        // A supported active game is left alone.
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+    }
 
     #[test]
     fn a_cut_never_leaves_a_trailing_space_or_dot() {
