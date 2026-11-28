@@ -363,7 +363,12 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
 /// Settings stored per profile. Load orders are copied when a profile is
 /// duplicated; everything listed here is deleted with the profile.
 fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool) -> Vec<String> {
-    let mut keys = vec![crate::cyberpunk::setting_key(profile), crate::kingdom_come::setting_key(profile)];
+    let mut keys = vec![
+        crate::cyberpunk::setting_key(profile),
+        crate::kingdom_come::setting_key(profile),
+        crate::elden_ring::setting_key(profile),
+        crate::hogwarts::setting_key(profile),
+    ];
     if include_snapshot {
         keys.push(crate::mods::disabled_snapshot_key(profile));
     }

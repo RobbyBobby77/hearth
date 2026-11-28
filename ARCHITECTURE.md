@@ -12,8 +12,10 @@ Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
 (family `baldurs_gate3`), **Stardew Valley** and **The Witcher 3**
 (family `generic`), **The Sims 4** (family `sims4`),
 **Cyberpunk 2077** (family `red_engine`), **The Elder Scrolls IV:
-Oblivion Remastered** (family `oblivion_remastered`), and **Kingdom Come:
-Deliverance II** (family `kingdom_come`).
+Oblivion Remastered** (family `oblivion_remastered`), **Kingdom Come:
+Deliverance II** (family `kingdom_come`), **Monster Hunter Wilds**
+(family `re_engine`), **Elden Ring** (family `elden_ring`), and **Hogwarts Legacy**
+(family `hogwarts_legacy`).
 Games are definitions in `hearth-games`; engine
 families decide install rules, plugin handling and health checks.
 
@@ -732,6 +734,259 @@ later in `mod_order.txt` wins). It tells the player to add
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
+### Monster Hunter Wilds (`re_engine`)
+
+Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The
+retail game is `MonsterHunterWilds.exe` at the install root. Hearth detects
+Steam app `2246340` and the Steam benchmark `3424520`, which uses the same
+executable. A manually selected folder is accepted when it contains
+`MonsterHunterWilds.exe`. Steam artwork uses `2246340`.
+
+REFramework (`dinput8.dll` in the game folder) loads scripts from
+`reframework/autorun`, plugins from `reframework/plugins`, and loose files
+from `natives/` (the Steam segment in Loose File Loader is `natives/STM`).
+Paks with any filename can be listed from `pak_mods/`. A file whose name is
+already `re_chunk_000.pak.sub_000.pak.patch_<digits>.pak` is the form the
+engine loads beside Capcom's chunks. Sources: the
+[REFramework Nexus page](https://www.nexusmods.com/monsterhunterwilds/mods/93)
+(mods/93, praydog; Vortex's `REF_PAGE_NO`),
+[REFramework](https://github.com/praydog/REFramework),
+[PR 1548](https://github.com/praydog/REFramework/pull/1548) (`pak_mods/`),
+and [issue 1782](https://github.com/praydog/REFramework/issues/1782)
+(2026-06-25: some builds list `pak_mods` paks and do not apply them).
+Issue 1704 notes that too many paks in that folder can crash. Patch numbers
+move with title updates (008, 009, 010, 016 have all been current). Hearth
+does not renumber paks and does not delete official `re_chunk` files.
+
+Vortex's Wilds extension (ChemBoy1 1.0.3, 2026-11-23,
+[`game-monsterhunterwilds/index.js`](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js))
+disagrees with those paths. Installers, in order: Fluffy (`modmanager.exe`)
+and REFramework (`dinput8.dll`) copy the directory that contains the marker
+into the game folder; loose `.lua` whose listing has no `reframework` or
+`autorun` entry is copied to `reframework/autorun`; root graphics dlls
+(`nvngx_dlss.dll`, `dstoragecore.dll`, `dstorage.dll`,
+`amd_fidelityfx_dx12.dll`, `amd_ags_x64.dll`) and `.exe` files go to the
+game root; `.prt` presets go to `Games/MonsterHunterWilds/Presets`. The pak
+installer is commented out. With `reZip` true, every other archive is
+re-zipped into Fluffy's `Games/MonsterHunterWilds/Mods`, and Vortex tells
+the player to enable it in Fluffy. Fluffy's Nexus page in that extension is
+site/mods/818. The extension itself is site/mods/1149. Hearth does not run
+Fluffy, does not write Fluffy's Mods or Presets folders, and does not
+download REFramework or Fluffy.
+
+Hearth deploys to the game folder REFramework reads, all as game-root paths:
+
+- `dinput8.dll` at the game root, including when the zip wraps it in a folder.
+- a `reframework/` tree, kept from that folder down, including runtime
+  resources under `data/`.
+- a `natives/` tree, including Fluffy's `modinfo.ini` layout. Package
+  metadata, readmes, previews, and presets outside the payload are skipped.
+- any other `.pak` to `pak_mods/<filename>`, so it cannot overwrite
+  `re_chunk_000.pak`. A patch-shaped name stays at the game root under the
+  name the mod shipped.
+- the graphics dlls above, at the game root.
+
+Loose `.lua` that is not already under `reframework/` uses Vortex's shared
+directory rule and then `reframework/autorun`. Two files that would land on
+the same path are a manual folder pick, as are `modmanager.exe`, a lone
+unknown dll, a pak beside a config file, and an archive that is only
+`modinfo.ini` or a `.prt`. FOMOD (`ModuleConfig.xml`) still opens the FOMOD
+installer. Wilds, Elden Ring, and Hogwarts classify the wizard's selected
+destination paths through the same routing used for simple archives.
+There is no Wilds load-order file. Pak order is the
+engine's patch number, and inventing one would collide with a title update.
+
+Health warns when a mod (or the game folder) has `natives/`,
+`reframework/autorun`, `reframework/plugins`, or `pak_mods/*.pak` and
+`dinput8.dll` is absent, and links REFramework at mods/93. Another enabled
+mod that ships `dinput8.dll` clears the per-mod warning. Loose `natives/`
+files get an info that they depend on Loose File Loader, which has shown a
+black screen (REFramework issues
+[1545](https://github.com/praydog/REFramework/issues/1545) and
+[1272](https://github.com/praydog/REFramework/issues/1272)); Hearth does not
+parse `re2_fw_config.txt`. Pak mods get an info about the `pak_mods` hook
+and issue 1782. A mod that ships a patch-shaped pak warns that the number
+has to match the current title update. Paks are not opened; an unreadable
+pak does not fail the check. Official chunk files are not flagged.
+[PakNatives](https://www.nexusmods.com/monsterhunterwilds/mods/2061)
+(mods/2061) is the community tool that builds a patch pak from `natives/`
+at launch and tells the player to turn Loose File Loader off. Its config
+is `pakNativesConfig.ini`. Hearth does not write that file.
+
+Mod Organizer 2's `basic_games` plugin has no merged Wilds support. Pull
+request [212](https://github.com/ModOrganizer2/modorganizer-basic_games/pull/212)
+(March 2026) described `.pak`, `natives/`, and `reframework/` installs plus
+renaming paks to safe patch names at launch; the author closed it by
+deleting the branch. A later personal plugin is
+[Nexus site/mods/1783](https://www.nexusmods.com/site/mods/1783). The Nexus
+Mods App repository was archived on 20 February 2026 and has no Wilds
+support (Monster Hunter World is still an open request,
+[NexusMods.App issue 47](https://github.com/Nexus-Mods/NexusMods.App/issues/47)).
+
+### Elden Ring (`elden_ring`)
+
+Elden Ring's mod files are not a plugin list. Mod Engine 2
+([soulsmods/ModEngine2](https://github.com/soulsmods/ModEngine2), archived
+19 July 2024) reads `Game/modengine2/config_eldenring.toml`. It pushes
+`extension.mod_loader.mods` into `hooked_file_roots` in array order, and
+`find_override_file` returns the first root that contains the file, so the
+first enabled entry wins
+([archive_file_overrides.cpp](https://github.com/soulsmods/ModEngine2/blob/main/src/modengine/ext/mod_loader/archive_file_overrides.cpp)).
+`loose_params` stays false. The config shipped with Mod Engine 2 says that
+loader is not supported, and Hearth does not shell out to Smithbox to merge
+`regulation.bin`.
+
+The community Vortex extension
+[Senjay-id/eldenring-vortex-extension](https://github.com/Senjay-id/eldenring-vortex-extension)
+(tree `47631fca`, `src/common.ts`; its package.json declares GPLv3) is the layout reference. It is not a file
+in the official Nexus-Mods/Vortex repository. Steam app id is `1245620`.
+There is no separate Epic, GOG, or Xbox id for the PC retail game. The
+extension's content folders are `action`, `asset`, `chr`, `cutscene`,
+`event`, `expression`, `facegen`, `font`, `map`, `material`, `menu`,
+`movie`, `msg`, `mtd`, `other`, `param`, `parts`, `sce_sys`, `script`,
+`sfx`, `shader`, `sound`, and `sd`, plus the loose files `regulation.bin`,
+`eboot.bin`, `eboot.elf`, `sce_discmap.plt`, and `sce_discmap_patch.plt`.
+Hearth disagrees with that extension where the two installers would break
+each other:
+
+- Seamless Co-op (Nexus
+  [mods/510](https://www.nexusmods.com/eldenring/mods/510), author Yui) stays
+  extracted in `Game/`. The current release includes `ersc_launcher.exe`,
+  `SeamlessCoop/ersc_settings.ini`, and `SeamlessCoop/ersc.dll`.
+  Vortex can land Seamless at the install root
+  instead of `Game/`. Hearth does not move those files into Mod Engine 2's
+  `mod/` folder and does not copy `ersc.dll` away from `SeamlessCoop`. When
+  both are installed, the generated config adds `../SeamlessCoop/ersc.dll`
+  to `external_dlls` once and keeps every other DLL the player already listed.
+- Mod Engine 2 itself is installed to `Game/modengine2/`. A single wrapper
+  folder that directly contains `modengine2_launcher.exe` or
+  `launchmod_eldenring.bat` is stripped. The config file shipped in that zip
+  is skipped so it cannot replace the file Hearth writes. The official release's
+  `modengine2/bin` and `modengine2/crashpad` subdirectories stay beside the
+  launcher. Hearth does not download Mod Engine 2.
+  The missing-loader fix opens
+  [the GitHub releases page](https://github.com/soulsmods/ModEngine2/releases).
+  Mod Engine 2 is not a Nexus mod id.
+- `regulation.bin` and `parts/` (any content folder, case-insensitive) go to
+  `Game/modengine2/mod/<mod id>/`. The content-folder name is canonicalized
+  (`Parts` becomes `parts`) and `regulation.bin` is lowercased. The rest of
+  the author's path is preserved. Hearth never deploys over
+  `Game/regulation.bin` and never deploys or replaces
+  `start_protected_game.exe`. An archive that contains
+  `start_protected_game.exe` is left for the player to sort out.
+- A DLL that is not Seamless and not `dinput8.dll` is placed beside the Mod
+  Engine 2 launcher and listed in `external_dlls`, unless it is under a
+  `mods/` folder. Vortex sends DLL-only mods to `game/mods`. Elden Mod Loader
+  (Nexus [mods/117](https://www.nexusmods.com/eldenring/mods/117)) is a
+  different loader: `Game/dinput8.dll` loads DLLs from `Game/mods/`. It does
+  not merge `regulation.bin`. An archive that contains both `dinput8.dll` and
+  the Mod Engine 2 launcher is not installed automatically. When both are
+  already on disk, health warns that Elden Mod Loader is not used while Mod
+  Engine 2 launches.
+- Game DLLs that ship with the retail install (`amd_ags_x64.dll`,
+  `bink2w64.dll`, `eossdk-win64-shipping.dll`, `oo2core_6_win64.dll`,
+  `steam_api64.dll`) are not replaced. Inside a Mod Engine 2 package they
+  stay next to the launcher and are not added to `external_dlls`.
+
+Launching prefers `Game/modengine2/modengine2_launcher.exe` with
+`-t er -c config_eldenring.toml --game-path <Game/eldenring.exe>` when that
+launcher exists and the config or the mod folder has a file. Next in order
+is a Seamless Co-op launcher with its matching DLL, including the legacy
+`launch_elden_ring_seamlesscoop.exe` and `elden_ring_seamless_coop.dll` pair.
+A recognized modded install without a usable launcher starts
+`Game/eldenring.exe` directly. A vanilla install starts `start_protected_game.exe`.
+Hearth does not rename either launcher, does not write `steam_appid.txt`,
+and does not use a `steam://` URL. Engine DLLs that sit beside the Mod
+Engine 2 launcher are not treated as installed mods.
+
+Profile priority is higher-wins, so Hearth writes mod folders
+`mod/<id>` with the highest priority first. That is the opposite of Kingdom
+Come's last-line-wins file. A dragged order is stored at
+`elden_ring.mod_order.<profile>`. Mods that are not in that list yet are
+inserted at the front. The engine default `path = "mod"` is not a mod id.
+Disabling or bulk-removing a mod removes its asset and external DLL entries.
+A Mod Engine 2 install that contains only the launcher does not rewrite an
+existing config. The deployment manifest backs up the original TOML and
+purge restores it byte for byte.
+
+Health uses a prominent error, not a warning, when modified files are
+installed: official online play with Easy Anti-Cheat, starting
+`start_protected_game.exe`, or copying a Seamless save back to a vanilla
+`.sl2` can ban the account. Seamless's own launcher stays off the official
+servers; Hearth still says that launching the protected game with those
+files installed can ban you. The fix links Nexus
+[mods/90](https://www.nexusmods.com/eldenring/mods/90), TechieW's
+"Anti-cheat toggler and offline launcher". That mod does not make official
+online play with mods safe. The same code is reported for the setup and for
+each mod that deploys the files, so it stays visible. A config file alone,
+or Mod Engine 2's own DLLs with an empty mod folder, does not raise it.
+Asset and external DLL mods warn when `modengine2_launcher.exe` is missing.
+A Seamless launcher with a missing DLL warns and links mods/510. File conflicts name
+the mod records (`Cleavers overrides 1 file from Merchant`) and tell the
+player to drag the loser above the winner. Hearth compares paths inside
+each mod folder. It does not open `regulation.bin`.
+
+Mod Organizer 2's `basic_games` plugin does not list Elden Ring. The Nexus
+Mods App repository was archived on 20 February 2026 and has no Elden Ring
+support.
+
+### Hogwarts Legacy (`hogwarts_legacy`)
+
+The retail executable Vortex requires is `HogwartsLegacy.exe` at the install
+root (Steam app 990080, Epic catalog item
+`fa4240e57a3c46b39f169041b7811293`). Hearth does not invent a GOG product id
+or an Xbox package id. The engine is Unreal 4.27.2. Prior art is the official
+Vortex extension
+[Nexus-Mods/game-hogwartslegacy](https://github.com/Nexus-Mods/game-hogwartslegacy):
+`src/common.ts`, `src/index.ts`, `src/modtypes/hogwarts-PAK-modtype.ts`, and
+`src/installers/hogwarts-installer-bp-lua.ts`. The extension's
+Nexus page is site/mods/520. The developer article is Nexus
+[articles/132](https://www.nexusmods.com/hogwartslegacy/articles/132).
+Mod Organizer 2's `basic_games` does not ship a Hogwarts plugin. The Nexus
+Mods App repository was archived on 20 February 2026; Hearth does not claim
+Hogwarts support there.
+
+Asset archives deploy under `Phoenix/Content/Paks/~mods/<id>/`. Unreal does
+not read a Hearth order file. Vortex makes the later mod win by prefixing the
+folder (`AAA-`, `AAB-`, …, index 25 is `ABA`). Hearth keeps the stable folder
+in the install plan, decides file conflicts there, then rewrites that one
+path segment at deploy. A dragged order is stored at
+`hogwarts_legacy.mod_order.<profile>`, low priority first, and mods that are
+not listed yet are appended so a new install wins. Disabling or bulk-removing
+a pak compacts the remaining prefixes in the same deploy. LogicMods files
+keep their filenames and do not appear in pak load order.
+
+A `.lua` file, a logic marker (`ue4sslogicmod.info`, `.ue4sslogicmod`,
+`.logicmod`), or a `LogicMods` path sends every pak in that archive to
+`Phoenix/Content/Paks/LogicMods/<basename>`. That matches Vortex's blueprint
+installer. Lua whose path contains `scripts` goes to
+`Phoenix/Binaries/Win64/Mods/<folder>/`. An archive that already contains a
+`ue4ss/` segment keeps `Phoenix/Binaries/Win64/ue4ss/<rest>`. Hearth does not
+relocate the 2023 `Win64/Mods` layout into `ue4ss/`, or the reverse. The live
+injector `dwmapi.dll` always lands in `Phoenix/Binaries/Win64`. RE-UE4SS is
+Nexus [mods/942](https://www.nexusmods.com/hogwartslegacy/mods/942) (Narknon).
+Hearth does not download it. Asset paks in `~mods` do not warn about a
+missing injector. LogicMods and lua mods do.
+
+`Mods.txt` is written at `Phoenix/Binaries/Win64/Mods/Mods.txt` only while an
+enabled mod contributes a lua folder, and also beside `ue4ss/Mods` when a lua
+mod landed there. Built-in lines such as `CheatManagerEnablerMod` stay.
+`Shared` is not added as a user mod. `Keybinds` stays last. The header says
+the file does not decide which pak wins. A non-framework `mods.txt` is not
+deployed over that file. When the lua mods are gone, Hearth stops generating
+the file so the framework's own copy can return. Purge restores any original
+player-owned `Mods.txt` byte for byte. `enabled.txt` is skipped.
+
+A `.bk2` under a `Movies` folder deploys to `Phoenix/Content/Movies/<rest>`.
+A loose `.bk2` is a manual install: Vortex searches the game's movie tree,
+and analyze() has no game root. `HogwartsLegacy.exe`,
+`EOSSDK-Win64-Shipping.dll`, `steam_api64.dll`, unknown executables, and
+unknown root DLLs are manual installs.
+
+Health names the later mod (`Robes overrides 1 file from Lanterns`) and tells
+the player to drag the loser below the winner. It compares relative paths
+inside each `~mods` folder and does not open the paks.
+
 ## Profile INI files and saves
 
 Bethesda games (and Oblivion Remastered) can keep a copy of their INI files
@@ -879,7 +1134,10 @@ that console session, so the app does not attach. Leave the suites manual.
   and checks results on disk and on screen. Suites: Bethesda installs, deploy,
   load order, health and purge; Oblivion Remastered mixed archives, plugin
   lists and Steam and Xbox deployment; Kingdom Come install, mod order and
-  purge; Cyberpunk placement, archive load
+  purge; Monster Hunter Wilds natives, scripts, pak deployment and
+  REFramework checks; Elden Ring Mod Engine 2 load order, Seamless Co-op,
+  and the online-ban warning; Hogwarts Legacy `~mods` prefixes, LogicMods,
+  UE4SS `Mods.txt`, and pak conflicts; Cyberpunk placement, archive load
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; collection authoring;
   basic game support; profile INI switching, copying and deletion plus

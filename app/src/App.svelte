@@ -39,7 +39,8 @@
           const files = e.payload.paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)
             || (app.game?.family === "baldurs_gate3" && /\.pak$/i.test(p))
             || (app.game?.family === "sims4" && /\.(package|ts4script)$/i.test(p))
-            || (app.game?.family === "oblivion_remastered" && /\.(esp|esm|bsa|pak|ucas|utoc)$/i.test(p)));
+            || (app.game?.family === "oblivion_remastered" && /\.(esp|esm|bsa|pak|ucas|utoc)$/i.test(p))
+            || (app.game?.family === "re_engine" && /\.(pak|lua)$/i.test(p)));
           if (app.game && files.length) {
             app.view = "mods";
             app.installFiles(files);
@@ -48,6 +49,7 @@
               ? "Drop a .pak file or a .zip, .7z or .rar archive."
               : app.game?.family === "sims4" ? "Drop a .package or .ts4script file, or a .zip, .7z or .rar archive."
               : app.game?.family === "oblivion_remastered" ? "Drop a plugin, Unreal container, or .zip, .7z or .rar archive."
+              : app.game?.family === "re_engine" ? "Drop a .pak or .lua file, or a .zip, .7z or .rar archive."
               : "Drop a .zip, .7z or .rar archive.");
           }
         }
