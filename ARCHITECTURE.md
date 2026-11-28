@@ -808,7 +808,7 @@ loader is not supported, and Hearth does not shell out to Smithbox to merge
 
 The community Vortex extension
 [Senjay-id/eldenring-vortex-extension](https://github.com/Senjay-id/eldenring-vortex-extension)
-(tree `47631fca`, `src/common.ts`) is the layout reference. It is not a file
+(tree `47631fca`, `src/common.ts`; its package.json declares GPLv3) is the layout reference. It is not a file
 in the official Nexus-Mods/Vortex repository. Steam app id is `1245620`.
 There is no separate Epic, GOG, or Xbox id for the PC retail game. The
 extension's content folders are `action`, `asset`, `chr`, `cutscene`,

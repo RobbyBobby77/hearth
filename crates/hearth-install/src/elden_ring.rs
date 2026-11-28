@@ -15,12 +15,13 @@
 //! `../SeamlessCoop/ersc.dll` and the Seamless files are left in place.
 //!
 //! Sources:
-//! - Mod Engine 2 config and archive lookup:
+//! - Mod Engine 2 (MIT) config and archive lookup:
 //!   <https://github.com/soulsmods/ModEngine2/blob/main/installer/dist/config_eldenring.toml>
 //!   <https://github.com/soulsmods/ModEngine2/blob/main/src/modengine/ext/mod_loader/archive_file_overrides.cpp>
 //! - Seamless Co-op (Yui, Nexus mods/510): extract into `Game` and launch
 //!   `ersc_launcher.exe`. <https://www.nexusmods.com/eldenring/mods/510>
-//! - Vortex extension (Senjay, not the archived Mod Engine 2 installer):
+//! - Vortex extension (Senjay, not the archived Mod Engine 2 installer;
+//!   package.json declares GPLv3):
 //!   <https://github.com/Senjay-id/eldenring-vortex-extension>
 //!
 //! Hearth does not download Mod Engine 2 or Seamless Co-op, does not replace

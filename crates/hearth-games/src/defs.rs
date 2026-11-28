@@ -519,6 +519,7 @@ fn kingdom_come_2() -> GameDef {
 fn monster_hunter_wilds() -> GameDef {
     // Steam app 2246340 and the Steam benchmark 3424520. Both ship
     // MonsterHunterWilds.exe. Vortex leaves Epic, GOG, and Xbox ids null.
+    // ChemBoy1's Vortex extension (GPL-3.0):
     // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js
     // https://steamdb.info/app/2246340/
     // https://steamdb.info/app/3424520/config/
@@ -546,6 +547,7 @@ fn elden_ring() -> GameDef {
     // PC retail is Steam app 1245620 only. The install root is the ELDEN RING
     // folder; the game executable is Game/eldenring.exe. Nightreign and the
     // Japanese depot are different products.
+    // Senjay's Vortex extension (package.json declares GPLv3):
     // https://github.com/Senjay-id/eldenring-vortex-extension/blob/47631fca/src/common.ts
     // https://steamdb.info/app/1245620/
     GameDef {
@@ -572,6 +574,7 @@ fn hogwarts_legacy() -> GameDef {
     // Steam app 990080. The executable Vortex requires is HogwartsLegacy.exe
     // at the install root. Epic's catalog item is the AppName below. Vortex
     // does not ship a GOG product id or an Xbox package id.
+    // Nexus Mods' Vortex extension (GPL-3.0):
     // https://github.com/Nexus-Mods/game-hogwartslegacy/blob/main/src/common.ts
     GameDef {
         id: GameId::new("hogwartslegacy"),
