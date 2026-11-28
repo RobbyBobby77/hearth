@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/assets/logo.svg" alt="" width="76" height="76"></p>
 <h1 align="center">Hearth</h1>
-<p align="center">A fast, friendly Windows mod manager for Nexus Mods games.</p>
+<p align="center">A friendly Windows mod manager that works with Nexus Mods and Vortex collections.</p>
 <p align="center"><a href="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml/badge.svg"></a></p>
 <p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a></p>
 
@@ -74,4 +74,4 @@ npx.cmd tauri build
   [the mock UI preview instructions](tools/ui-preview/README.md).
 
 Hearth is free software under the [GNU GPL v3](LICENSE.md).
-Hearth is independent and is not affiliated with Nexus Mods.
+Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.

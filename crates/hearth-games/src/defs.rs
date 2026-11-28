@@ -1,6 +1,6 @@
 //! Builtin game definitions.
 //!
-//! Store ids and folder names are taken from the Vortex reference clone:
+//! Store ids and folder names are taken from [Vortex (GPL-3.0)](https://github.com/Nexus-Mods/Vortex):
 //! `extensions/games/game-skyrimse`, `game-fallout4`, `game-skyrimvr`,
 //! `game-fallout4vr`, `game-falloutnv`, and the gamebryo `appDataPath` /
 //! `mygamesPath` tables (including the GOG, Epic, and Xbox overlays).
@@ -462,6 +462,7 @@ fn witcher_3() -> GameDef {
 }
 
 fn sims_4() -> GameDef {
+    // Mod Organizer 2 basic games metadata (MIT).
     // https://github.com/ModOrganizer2/modorganizer-basic_games/blob/master/games/game_sims4.py
     // https://store-content.ak.epicgames.com/api/en-US/content/products/the-sims-4
     GameDef {
@@ -492,7 +493,8 @@ fn kingdom_come_2() -> GameDef {
     // KingdomCome.exe. The Game Pass package is DeepSilver.77536C3FE941 and
     // starts through gamelaunchhelper.exe; that build reads mods from
     // Documents\kingdomcome_mods, which Hearth does not deploy to.
-    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-kingdomcomedeliverance2/index.js
+    // ChemBoy1's Vortex extension (GPL-3.0):
+    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-kingdomcomedeliverance2/index.js
     // https://www.gogdb.org/product/1248083010
     GameDef {
         id: GameId::new("kingdomcomedeliverance2"),
@@ -598,7 +600,8 @@ fn hogwarts_legacy() -> GameDef {
 }
 
 fn cyberpunk_2077() -> GameDef {
-    // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
+    // E1337Kat and contributors' Vortex extension (GPL-3.0):
+    // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/50ffd727fb713a12ebc446fe93c80ab410663324/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
     GameDef {
         id: GameId::new("cyberpunk2077"),

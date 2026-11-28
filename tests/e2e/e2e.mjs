@@ -1,6 +1,7 @@
 // End-to-end test of the running Hearth dev app against the fake game fixture.
 // Drives the real UI state (window.__hearth, dev builds only) over CDP and
 // checks results on disk. Usage: node e2e.mjs <fixture dir> <screenshot dir>
+import axe from "axe-core";
 import { connectDesktop, sandboxDesktopEnv } from "./desktop.mjs";
 import { mockNexusUrl as mock } from "./ports.mjs";
 import { execFile, execFileSync } from "node:child_process";
@@ -375,6 +376,19 @@ check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed
 const leftovers = fs.readdirSync(data).sort();
 check(JSON.stringify(leftovers) === JSON.stringify(["Dawnguard.esm", "Dragonborn.esm", "HearthFires.esm", "Skyrim.esm", "Update.esm", "textures"].sort()), `Data folder back to original contents (${leftovers})`);
 await shot("07-settings");
+
+const about = page.getByRole("region", { name: "About & credits" });
+check(await about.getByText(/^Hearth \d+\.\d+\.\d+/).isVisible(), "About shows the running Hearth version");
+check((await about.getByRole("link", { name: "Download the source code from the releases page" }).getAttribute("href"))
+  === "https://github.com/RobbyBobby77/hearth-releases/releases", "About links to the release source downloads");
+await about.getByText("Third-party credits", { exact: true }).click();
+check(await about.getByRole("link", { name: "Vortex (Nexus Mods)", exact: true }).isVisible(), "third-party credits expand");
+const aboutA11y = await page.evaluate(async (source) => {
+  (0, eval)(source);
+  return (await window.axe.run('[aria-labelledby="s-about"]', { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } }))
+    .violations.map(({ id, nodes }) => `${id} (${nodes.map(({ target }) => target.join(" ")).join(", ")})`);
+}, axe.source);
+check(aboutA11y.length === 0, `About & credits passes axe${aboutA11y.length ? `: ${aboutA11y.join(", ")}` : ""}`);
 
 // 11. Problem report: a redacted zip in the sandbox.
 check(await page.getByRole("button", { name: "Report a problem" }).isVisible(), "settings offers Report a problem");

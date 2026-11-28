@@ -67,6 +67,7 @@ def git_checkout(cache, repo, revision):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cache", type=Path)
+    parser.add_argument("--refresh-catalog", action="store_true", help="download fresh public catalog metadata")
     args = parser.parse_args()
     cache = args.cache.resolve()
     if cache == REPO or REPO in cache.parents:
@@ -75,7 +76,7 @@ def main():
     os.environ["GIT_TERMINAL_PROMPT"] = "0"
     for filename, url in CATALOGS.items():
         target = cache / filename
-        if not target.exists():
+        if args.refresh_catalog or not target.exists():
             pending = target.with_suffix(".tmp")
             network(["curl", "--fail", "--silent", "--show-error", "--location", "-o", str(pending), url])
             pending.replace(target)
