@@ -158,9 +158,8 @@ pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
     }
 }
 
-/// A game Hearth no longer ships (Coral Island left in 0.2.15) can still be the
-/// saved active game. Every command would then fail with "Unknown game", so
-/// switch to a managed game Hearth still knows, or to none.
+/// A game Hearth no longer ships can still be the saved active game.
+/// Switch to a managed game Hearth still knows, or clear the selection.
 pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
     let Ok(Some(active)) = store.get_setting::<hearth_core::GameId>("active_game") else { return };
     if hearth_games::find_game(&active).is_some() {
@@ -812,19 +811,29 @@ mod folder_name_tests {
             staging_dir: None,
             active_profile: None,
         };
-        store.upsert_install(&install("coralisland")).unwrap();
-        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        let unknown = hearth_core::GameId::new("unregistered-game");
+        let coral_island = hearth_core::GameId::new("coralisland");
+        store.upsert_install(&install(unknown.as_str())).unwrap();
+        store.set_setting("active_game", &unknown).unwrap();
         repair_active_game(&store);
         assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), None);
 
-        store.upsert_install(&install("skyrimse")).unwrap();
-        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        store.upsert_install(&install(coral_island.as_str())).unwrap();
+        store.set_setting("active_game", &unknown).unwrap();
         repair_active_game(&store);
-        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+        assert_eq!(
+            store.get_setting::<hearth_core::GameId>("active_game").unwrap(),
+            Some(coral_island.clone())
+        );
 
-        // A supported active game is left alone.
+        // The other managed game sorts first, so a fallback would change the selection.
+        store.upsert_install(&install("baldursgate3")).unwrap();
+        store.set_setting("active_game", &coral_island).unwrap();
         repair_active_game(&store);
-        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+        assert_eq!(
+            store.get_setting::<hearth_core::GameId>("active_game").unwrap(),
+            Some(coral_island)
+        );
     }
 
     #[test]
