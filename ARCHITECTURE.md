@@ -651,7 +651,16 @@ helper. Saves under `Saved Games\kingdomcome2` are out of scope.
 `mod_dir` stays `Mods` so the games list can show it, but every install plan
 uses `DeployTarget::GameRoot` with paths already prefixed by `Mods/`. A
 `ModDir` plan would nest a second `Mods` folder. `user.cfg` is the game-root
-file next to `system.cfg`, in the same plan.
+file next to `system.cfg`, in the same plan. FOMOD selections go through the
+same recognizer (`kingdom_come::plan_fomod`). Vortex's KCD2 mod path is
+`<game>/Mods`, so a destination is usually `<folder>/...`; a leading `Mods/`
+is accepted too. Manifests Hearth generates for FOMOD output are written to a
+scratch folder, not over the archive's files. A selection with loose
+binaries is refused (`UnsupportedFomodLayout`).
+
+Game Pass discovery needs the package identity from `appxmanifest.xml` (at
+the package root or in `Content`). Every Game Pass title ships
+`gamelaunchhelper.exe`, so without a manifest that file proves nothing.
 
 What the other tools do:
 

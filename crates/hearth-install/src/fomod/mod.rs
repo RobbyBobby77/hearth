@@ -25,6 +25,7 @@ pub fn resolve_for_game(
         GameFamily::EldenRing => crate::elden_ring::plan_files(&plan.files),
         GameFamily::HogwartsLegacy => crate::hogwarts::plan_files(&plan.files),
         GameFamily::ReEngine => crate::monster_hunter::plan_files(&plan.files, ""),
+        GameFamily::KingdomCome => crate::kingdom_come::plan_fomod(&plan.files, &base.join(".hearth-kcd")),
         _ => return Ok(plan),
     }?;
     routed.ok_or(crate::InstallError::UnsupportedFomodLayout)
