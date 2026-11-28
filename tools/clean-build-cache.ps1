@@ -8,7 +8,8 @@
 #
 # Never touched: your installed Hearth and its data (%APPDATA%\Hearth and the
 # app's WebView folder), the project folder, git worktrees, the release and
-# merge checkouts, and Cargo's shared download cache.
+# merge checkouts, test builds kept for hand testing (linux-test), and
+# Cargo's shared download cache.
 param(
   [double]$Days = 2,
   [switch]$WhatIf
@@ -35,7 +36,7 @@ function Get-LastUsed([IO.DirectoryInfo]$Dir) {
 
 $candidates = @()
 if (Test-Path -LiteralPath $build) {
-  $protected = "merge-worktree", "release-worktree", "hearth-releases-repo"
+  $protected = "merge-worktree", "release-worktree", "hearth-releases-repo", "linux-test"
   $candidates += Get-ChildItem -LiteralPath $build -Directory | Where-Object { $protected -notcontains $_.Name }
   # The release checkout keeps its own build folder; it only speeds up the next release.
   $releaseTarget = Join-Path $build "release-worktree\target"
@@ -46,22 +47,23 @@ $candidates += Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter "
 $candidates += Get-ChildItem -LiteralPath $env:TEMP -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -like "hearth-*" -or $_.Name -like "Hearth-*-updater-*" }
 
-$drive = (Get-Item -LiteralPath $env:LOCALAPPDATA).PSDrive
-$before = $drive.Free
 $removed = 0
+$freedBytes = 0
 foreach ($dir in $candidates) {
   $last = Get-LastUsed $dir
   if ($last -gt $cutoff) { continue }
   $label = "{0}  (last used {1:yyyy-MM-dd HH:mm})" -f $dir.FullName, $last
   if ($WhatIf) { Write-Host "would remove $label"; $removed++; continue }
+  # Measured before removal: the drive's free space also moves with builds running elsewhere.
+  $size = (Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
   cmd /c "rd /s /q `"$($dir.FullName)`"" 2>$null
   if (Test-Path -LiteralPath $dir.FullName) { Write-Host "skipped (in use) $label" -ForegroundColor Yellow }
-  else { Write-Host "removed $label"; $removed++ }
+  else { Write-Host "removed $label"; $removed++; $freedBytes += $size }
 }
 
 if ($WhatIf) {
   Write-Host "`n$removed folder(s) would be removed."
 } else {
-  $freed = ((Get-PSDrive $drive.Name).Free - $before) / 1GB
+  $freed = $freedBytes / 1GB
   Write-Host ("`nRemoved {0} folder(s), freed about {1:N1} GB." -f $removed, $freed) -ForegroundColor Green
 }
