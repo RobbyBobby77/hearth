@@ -266,11 +266,6 @@ pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult
             Some(p) => p.id,
             None => store.create_profile(&id, "Default")?.id,
         };
-        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id)
-            || existing.as_ref().is_some_and(|install| install.path != path)
-        {
-            crate::assistant::expire_approvals(&store)?;
-        }
         store.upsert_install(&GameInstall {
             game: id.clone(),
             path,
@@ -303,9 +298,6 @@ pub async fn unmanage_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppSt
     {
         let store = ctx.store();
         let selected = store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id);
-        if selected {
-            crate::assistant::expire_approvals(&store)?;
-        }
         store.remove_install(&id)?;
         if selected {
             match store.installs()?.first() {
@@ -326,7 +318,6 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
     {
         let store = ctx.store();
         if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id) {
-            crate::assistant::expire_approvals(&store)?;
             store.set_setting("active_game", &id)?;
         }
     }
@@ -363,7 +354,6 @@ pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateVi
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile.id);
-        crate::assistant::expire_approvals(&store)?;
         store.upsert_install(&install)?;
     }
     build_state(&ctx)
@@ -449,7 +439,6 @@ pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppS
             install.active_profile = Some(next.id);
             store.upsert_install(&install)?;
         }
-        crate::assistant::expire_approvals(&store)?;
         store.delete_profile(profile, &profile_setting_keys(profile, true))?;
     }
     lock(&ctx.conflicts).clear();
@@ -470,9 +459,6 @@ pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateVi
         }
         let mut install = active.install.clone();
         install.active_profile = Some(profile);
-        if active.profile != profile {
-            crate::assistant::expire_approvals(&store)?;
-        }
         store.upsert_install(&install)?;
     }
     lock(&ctx.conflicts).clear();

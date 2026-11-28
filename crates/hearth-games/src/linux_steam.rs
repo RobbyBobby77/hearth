@@ -6,7 +6,13 @@ use crate::{GameDef, GameError};
 pub(crate) fn supports(def: &GameDef) -> bool {
     matches!(
         def.id.as_str(),
-        "skyrimse" | "fallout4" | "cyberpunk2077" | "baldursgate3"
+        "skyrimse"
+            | "fallout4"
+            | "cyberpunk2077"
+            | "baldursgate3"
+            | "monsterhunterwilds"
+            | "eldenring"
+            | "hogwartslegacy"
     )
 }
 
@@ -193,14 +199,19 @@ mod tests {
                 Some("Larian Studios/Baldur's Gate 3"),
                 None,
             ),
+            ("monsterhunterwilds", 2246340, None, None),
+            ("monsterhunterwilds", 3424520, None, None),
+            ("eldenring", 1245620, None, None),
+            ("hogwartslegacy", 990080, None, None),
         ] {
             let def = find_game(&GameId::new(game)).unwrap();
             assert!(supports(&def));
-            let install = steamapps.join("common").join(game);
+            let name = format!("{game}-{id}");
+            let install = steamapps.join("common").join(&name);
             fs::create_dir_all(&install).unwrap();
             fs::write(
                 steamapps.join(format!("appmanifest_{id}.acf")),
-                format!(r#""AppState" {{ "appid" "{id}" "installdir" "{game}" }}"#),
+                format!(r#""AppState" {{ "appid" "{id}" "installdir" "{name}" }}"#),
             )
             .unwrap();
             assert_eq!(steam_app_id(&def, &install), Ok(id));

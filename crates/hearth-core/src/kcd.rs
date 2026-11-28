@@ -60,7 +60,8 @@ pub fn sanitize_mod_id(raw: &str) -> String {
 
 /// `<modid>` when it sanitizes, otherwise `<name>`. `None` when neither does.
 pub fn parse_manifest(text: &str) -> Option<ModInfo> {
-    let text = text.trim_start_matches('\u{feff}');
+    let text = strip_comments(text.trim_start_matches('\u{feff}'));
+    let text = text.as_str();
     let modid = element(text, "modid").and_then(|value| {
         let id = sanitize_mod_id(&value);
         (!id.is_empty()).then_some(id)
@@ -74,6 +75,22 @@ pub fn parse_manifest(text: &str) -> Option<ModInfo> {
     let version = element(text, "version").map(|value| unescape(&value)).unwrap_or_default();
     let display = if name.trim().is_empty() { id.clone() } else { name.trim().to_string() };
     Some(ModInfo { id, name: display, version })
+}
+
+/// Drop `<!-- ... -->` so a commented-out `<modid>` is not read as the real one.
+/// An unclosed comment hides the rest of the file, as it does for an XML parser.
+fn strip_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        match rest[start + 4..].find("-->") {
+            Some(end) => rest = &rest[start + 4 + end + 3..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn read_manifest(path: &Path) -> Option<ModInfo> {
@@ -353,12 +370,44 @@ fn element(xml: &str, tag: &str) -> Option<String> {
     None
 }
 
+/// Decode the five named XML entities and `&#NN;` / `&#xHH;`, in one pass so
+/// `&amp;lt;` stays `&lt;`. Anything unrecognised is kept as written.
 fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let decoded = rest.find(';').filter(|&end| end <= 10).and_then(|end| {
+            let ch = match &rest[1..end] {
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "amp" => '&',
+                num => {
+                    let code = match num.strip_prefix("#x").or_else(|| num.strip_prefix("#X")) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                        None => num.strip_prefix('#')?.parse().ok()?,
+                    };
+                    char::from_u32(code)?
+                }
+            };
+            Some((ch, end))
+        });
+        match decoded {
+            Some((ch, end)) => {
+                out.push(ch);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn escape(text: &str) -> String {
@@ -380,6 +429,35 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_ignores_comments_and_sanitizes_ids() {
+        let xml = "\u{feff}<kcd_mod><info><!-- <modid>wrong</modid> --><modid>_mod__2</modid><name>A &#38; B</name></info></kcd_mod>";
+        let info = parse_manifest(xml).unwrap();
+        // Ids are sanitized (see `sanitize_mod_id`), and the commented id is ignored.
+        assert_eq!(info.id, "mod_2");
+        assert_eq!(info.name, "A & B");
+        assert_eq!(unescape("&#x17D;&amp;lt; &bogus; & &#xZZ;"), "Ž&lt; &bogus; & &#xZZ;");
+        // A path-like id can never escape `Mods/`.
+        assert_eq!(parse_manifest("<kcd_mod><info><modid>../bad</modid><name>Fallback</name></info></kcd_mod>").unwrap().id, "bad");
+        // An unclosed comment hides everything after it.
+        assert!(parse_manifest("<kcd_mod><info><!-- <modid>gone</modid></info></kcd_mod>").is_none());
+    }
+
+    #[test]
+    fn reads_utf16_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.manifest");
+        let xml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><kcd_mod><info><modid>mod2</modid><name>Žlutý</name></info></kcd_mod>";
+        let bytes: Vec<_> = [0xfeff].into_iter().chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(read_manifest(&path).unwrap().name, "Žlutý");
+    }
+
+    #[test]
+    fn order_sanitizes_ids_and_handles_windows_bom_and_crlf() {
+        assert_eq!(parse_order("\u{feff}_one__two\r\n#disabled\r\n../bad\r\nnext\r\n"), ["one_two", "bad", "next"]);
+    }
 
     #[test]
     fn parses_the_official_shape_and_prefers_modid() {

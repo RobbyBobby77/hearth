@@ -50,8 +50,31 @@ struct Root {
     prefix: String,
 }
 
+/// Route the files a FOMOD selected. Vortex roots KCD2 mods at `<game>/Mods`,
+/// so destinations are usually `<folder>/...`; some authors write
+/// `Mods/<folder>/...` instead. Both end up as `Mods/<modid>/...`, and a
+/// `user.cfg` goes to the game root. Generated manifests are written under
+/// `scratch`, never over the archive's own files.
+pub(crate) fn plan_fomod(files: &[PlannedFile], scratch: &Path) -> Result<Option<InstallPlan>, InstallError> {
+    let files = files
+        .iter()
+        .map(|file| {
+            let dst = file.dst.replace('\\', "/");
+            let dst = match dst.get(..5) {
+                Some(head) if head.eq_ignore_ascii_case("mods/") => dst[5..].to_string(),
+                _ => dst,
+            };
+            PlannedFile { src: file.src.clone(), dst }
+        })
+        .collect();
+    recognize_files(files, scratch)
+}
+
 fn recognize(root: &Path) -> Result<Option<InstallPlan>, InstallError> {
-    let files = paths::files(root)?;
+    recognize_files(paths::files(root)?, root)
+}
+
+fn recognize_files(files: Vec<PlannedFile>, root: &Path) -> Result<Option<InstallPlan>, InstallError> {
     if files.is_empty() {
         return Ok(None);
     }

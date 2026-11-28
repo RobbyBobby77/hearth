@@ -218,6 +218,20 @@ async fn run_locked_with(
             {
                 location.input.generated.push(file);
             }
+            if family == GameFamily::EldenRing && !location.external
+                && let Some(file) = crate::elden_ring::order_file(
+                    &ctx2, &active_game, &modlist_dir, &excluded, previous.as_ref(),
+                )?
+            {
+                location.input.generated.push(file);
+            }
+            let pak_prefixes = if family == GameFamily::HogwartsLegacy && !location.external {
+                let order = crate::hogwarts::deploy_order(&ctx2, &active_game, &modlist_dir, &excluded)?;
+                location.input.generated.extend(order.generated);
+                Some(order.prefixes)
+            } else {
+                None
+            };
             if matches!(family, GameFamily::BaldursGate3 | GameFamily::Sims4)
                 && location.input.mods.is_empty() && previous.is_none()
                 && !hearth_deploy::has_state(&location.backups)
@@ -227,7 +241,10 @@ async fn run_locked_with(
             if location.external {
                 std::fs::create_dir_all(&location.input.game_root)?;
             }
-            let plan = plan(&location.input, family)?;
+            let mut plan = plan(&location.input, family)?;
+            if let Some(prefixes) = pak_prefixes {
+                plan.prefix_pak_folders(&prefixes);
+            }
             let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;
             if let Some(dir) = location.manifest.parent() {
                 std::fs::create_dir_all(dir)?;
@@ -296,7 +313,7 @@ async fn run_locked_with(
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
-    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered) {
+    if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
     if check_setup {
@@ -337,7 +354,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     })
     .await?;
     lock(&ctx.conflicts).clear();
-    if family == GameFamily::OblivionRemastered {
+    if matches!(family, GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
     if preserved > 0 {
@@ -348,19 +365,6 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
         );
     }
     Ok(())
-}
-
-/// Which mods overlap on a file. Does not write the game folder.
-pub fn planned_conflicts(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<hearth_core::ConflictWinner>> {
-    let locations = locations(ctx, active, None, &HashSet::new())?;
-    let mut out = Vec::new();
-    for mut location in locations {
-        if location.external && !location.input.game_root.is_dir() {
-            location.input.game_root = active.install.path.clone();
-        }
-        out.extend(plan(&location.input, active.def.family)?.conflicts().iter().cloned());
-    }
-    Ok(out)
 }
 
 /// Computes conflict counts without touching the game folder (used at startup).

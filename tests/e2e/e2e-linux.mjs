@@ -111,7 +111,12 @@ try {
   };
   await waitFor("Steam discovery", () => evaluate(() => window.__hearth?.state?.games
     .find(game => game.id === "skyrimse")?.detected.length === 1));
-  check(await evaluate(() => window.__hearth.state.games.length === 4), "Linux shows the four supported games");
+  const games = await evaluate(() => window.__hearth.state.games.map(game => game.id).sort());
+  assert.deepEqual(games, [
+    "baldursgate3", "cyberpunk2077", "eldenring", "fallout4", "hogwartslegacy",
+    "monsterhunterwilds", "skyrimse",
+  ]);
+  check(true, "Linux shows the seven supported Steam games");
   const game = join(fixture, "Steam/steamapps/common/Skyrim Special Edition");
   check(await evaluate(path => window.__hearth.manageGame("skyrimse", path), game), "manage Steam Skyrim with a Proton prefix");
   await evaluate(() => window.__hearth.playGame());
@@ -159,6 +164,15 @@ try {
   assert.deepEqual(await readdir(join(data, "Textures")), ["Sky"]);
   assert.deepEqual((await readdir(data)).sort(), ["Skyrim.esm", "Textures"]);
   check(true, "purge removes both mods and their shared directory");
+
+  await waitFor("Elden Ring Steam discovery", () => evaluate(() => window.__hearth.state.games
+    .find(game => game.id === "eldenring")?.detected[0]?.store === "steam"));
+  const elden = join(fixture, "Steam/steamapps/common/ELDEN RING");
+  check(await evaluate(path => window.__hearth.manageGame("eldenring", path), elden), "manage Steam Elden Ring with a case-mixed executable path");
+  await waitFor("Play button to be available", () => evaluate(() => !window.__hearth.launchingGame));
+  await evaluate(() => window.__hearth.playGame());
+  await waitFor("Elden Ring Steam link", async () => (await readFile(join(fixture, "opened-uri"), "utf8")).trim() === "steam://rungameid/1245620");
+  check(true, "Elden Ring launches through Steam with Mod Engine 2 installed");
 
   const registered = await evaluate(async () => {
     const { api } = await import("/src/lib/api.ts");

@@ -20,14 +20,12 @@
     RotateCw,
     Settings,
     SlidersHorizontal,
-    Sparkles,
     Square,
     UserRound,
     X,
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri } from "../api";
-  import { assistant } from "../assistant.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import ProfilesDialog from "./ProfilesDialog.svelte";
@@ -49,7 +47,7 @@
   let navFocus = $state<View | null>(null);
 
   // Games whose load order Hearth manages (plugins for Bethesda and Oblivion Remastered, mods for BG3, archives for Cyberpunk, mod ids for Kingdom Come).
-  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"];
+  const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come", "elden_ring", "hogwarts_legacy"];
   const nav: { id: View; label: string; icon: typeof Layers; show?: () => boolean }[] = [
     { id: "games", label: "Games", icon: Gamepad2 },
     { id: "mods", label: "Mods", icon: Layers },
@@ -127,7 +125,7 @@
 
   async function onShortcut(event: KeyboardEvent) {
     if (setup || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-      || document.querySelector("dialog[open]") || assistant.open) return;
+      || document.querySelector("dialog[open]")) return;
     if (event.key.toLowerCase() === "f") {
       event.preventDefault();
       closeGameMenu();
@@ -166,7 +164,7 @@
 
   {#if setup}
     {#if app.view === "browse" || app.view === "settings"}
-      <!-- Connecting Nexus or setting up Ask Hearth before any game is set up: a way back. -->
+      <!-- A way back when connecting Nexus before any game is set up. -->
       <div class="flex items-center">
         <button
           class="btn btn-ghost h-8"
@@ -339,23 +337,15 @@
         disabled={!app.game || app.switchingGame || app.launchingGame !== null}
         onclick={() => app.playGame()}
         title={app.state?.linux
-          ? app.game?.scriptExtenderName
+          ? app.game?.family === "elden_ring"
+            ? "Uses your Steam launch settings. Configure Steam to use Mod Engine 2 or Seamless Co-op under Proton before playing with those mods."
+            : app.game?.scriptExtenderName
             ? `Starts through Steam. Configure Steam launch options to use ${app.game.scriptExtenderName} under Proton.`
             : "Deploys any changes, then starts the game through Steam"
           : app.game?.hasScriptExtender ? `Launches through ${app.game.scriptExtenderName}` : "Deploys any changes, then starts the game"}
       >
         <Play size={14} fill="currentColor" />
         {app.launchingGame ? "Launching…" : app.state?.linux ? "Play through Steam" : app.game?.hasScriptExtender ? `Play with ${app.game.scriptExtenderName}` : "Play"}
-      </button>
-
-      <button
-        class="grid h-8 w-8 place-items-center rounded-lg transition-colors {assistant.open ? 'bg-hover text-ember' : 'text-dim hover:bg-hover hover:text-fg'}"
-        onclick={() => assistant.toggle()}
-        title="Ask Hearth"
-        aria-label="Ask Hearth"
-        aria-pressed={assistant.open}
-      >
-        <Sparkles size={16} />
       </button>
 
       {#if !app.state?.nexus && app.state?.nexusOauth}

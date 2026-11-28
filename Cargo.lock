@@ -1905,11 +1905,10 @@ dependencies = [
 
 [[package]]
 name = "hearth-app"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "arboard",
  "dirs",
- "hearth-assistant",
  "hearth-bg3",
  "hearth-collections",
  "hearth-core",
@@ -1950,22 +1949,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "hearth-assistant"
-version = "0.2.13"
-dependencies = [
- "futures-util",
- "httpdate",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "wiremock",
-]
-
-[[package]]
 name = "hearth-bg3"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "flate2",
  "lz4_flex",
@@ -1980,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-collections"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "globset",
  "hearth-core",
@@ -1994,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "dirs",
  "json5",
@@ -2007,7 +1992,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-deploy"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "fs4",
  "hearth-core",
@@ -2024,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-download"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "hearth-core",
  "md-5",
@@ -2038,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-games"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "dirs",
  "hearth-core",
@@ -2053,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-health"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "esplugin",
  "globset",
@@ -2068,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-install"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "hearth-core",
  "hearth-games",
@@ -2085,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-nexus"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "dirs",
  "futures-util",
@@ -2108,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-plugins"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "esplugin",
  "hearth-core",
@@ -2123,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-redarchive"
-version = "0.2.13"
+version = "0.2.15"
 dependencies = [
  "thiserror 2.0.21",
 ]

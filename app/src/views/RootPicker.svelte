@@ -44,6 +44,12 @@
           Pick the folder containing the .package or .ts4script files you want in The Sims 4 Mods folder.
         {:else if app.game?.family === "kingdom_come"}
           Pick the folder that contains mod.manifest, or the Data folder that contains the .pak files. A user.cfg at the archive root installs into the game folder.
+        {:else if app.game?.family === "re_engine"}
+          Pick the folder that contains natives, reframework, or the .pak files. dinput8.dll installs into the game folder. Fluffy presets and modinfo.ini are not installed.
+        {:else if app.game?.family === "elden_ring"}
+          Pick the folder that contains regulation.bin or a parts folder, the Mod Engine 2 launcher, or Seamless Co-op's ersc_launcher.exe. Hearth keeps Seamless Co-op in the Game folder and does not replace the game's own regulation.bin.
+        {:else if app.game?.family === "hogwarts_legacy"}
+          Pick the folder that contains .pak, .ucas, or .utoc files, a Mods/Scripts lua tree, LogicMods, or dwmapi.dll. Asset paks go to Phoenix/Content/Paks/~mods. Blueprint logic mods with a UE4SS marker go to LogicMods. Do not replace HogwartsLegacy.exe.
         {:else}
           Hearth couldn't tell how <b class="text-fg">{r.name}</b> is laid out. Pick the folder whose contents belong in the game's mod folder.
         {/if}

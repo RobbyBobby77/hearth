@@ -158,6 +158,28 @@ pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
     }
 }
 
+/// A game Hearth no longer ships (Coral Island left in 0.2.15) can still be the
+/// saved active game. Every command would then fail with "Unknown game", so
+/// switch to a managed game Hearth still knows, or to none.
+pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
+    let Ok(Some(active)) = store.get_setting::<hearth_core::GameId>("active_game") else { return };
+    if hearth_games::find_game(&active).is_some() {
+        return;
+    }
+    let next = store
+        .installs()
+        .ok()
+        .and_then(|installs| installs.into_iter().map(|i| i.game).find(|id| hearth_games::find_game(id).is_some()));
+    let result = match &next {
+        Some(id) => store.set_setting("active_game", id),
+        None => store.delete_setting("active_game"),
+    };
+    match result {
+        Ok(()) => tracing::info!(from = %active, to = ?next.as_ref().map(|id| id.to_string()), "active game is no longer supported"),
+        Err(error) => tracing::warn!(%error, "couldn't move off an unsupported active game"),
+    }
+}
+
 fn unique_dir(root: &Path, name: &str) -> PathBuf {
     let base = folder_name(name);
     let mut candidate = root.join(&base);
@@ -311,10 +333,11 @@ fn nexus_category_row(ctx: &Ctx, game: &GameId, nexus_id: Option<u64>) -> Option
 }
 
 /// Stages a resolved plan and records the mod in the active profile.
-async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
+async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
     if plan.files.is_empty() {
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
     }
+    rewrite_placeholders(active, &mut plan, &meta.name);
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
@@ -366,9 +389,48 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, mut meta: I
     Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
 }
 
+fn rewrite_placeholders(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    rewrite_elden_placeholder(active, plan, name);
+    rewrite_hogwarts_placeholder(active, plan, name);
+}
+
+fn rewrite_hogwarts_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    if active.def.family != GameFamily::HogwartsLegacy {
+        return;
+    }
+    let id = hearth_core::hogwarts::sanitize_mod_id(name);
+    let id = if id.is_empty() { "mod".to_string() } else { id };
+    const PAK: &str = "Phoenix/Content/Paks/~mods/__hearth_mod__/";
+    const LUA: &str = "Phoenix/Binaries/Win64/Mods/__hearth_mod__/";
+    for file in &mut plan.files {
+        let dst = file.dst.replace('\\', "/");
+        if let Some(rest) = dst.strip_prefix(PAK) {
+            file.dst = format!("Phoenix/Content/Paks/~mods/{id}/{rest}");
+        } else if let Some(rest) = dst.strip_prefix(LUA) {
+            file.dst = format!("Phoenix/Binaries/Win64/Mods/{id}/{rest}");
+        }
+    }
+}
+
+fn rewrite_elden_placeholder(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
+    if active.def.family != GameFamily::EldenRing {
+        return;
+    }
+    let id = hearth_core::elden::sanitize_mod_id(name);
+    let id = if id.is_empty() { "mod".to_string() } else { id };
+    const PREFIX: &str = "Game/modengine2/mod/__hearth_mod__/";
+    for file in &mut plan.files {
+        let dst = file.dst.replace('\\', "/");
+        if let Some(rest) = dst.strip_prefix(PREFIX) {
+            file.dst = format!("Game/modengine2/mod/{id}/{rest}");
+        }
+    }
+}
+
 async fn replace(
-    ctx: &Ctx, active: &ActiveGame, plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
+    ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, meta: InstallMeta, replacement: Replacement,
 ) -> CmdResult<ModView> {
+    rewrite_placeholders(active, &mut plan, &meta.name);
     let _guard = ctx.deploy_lock.lock().await;
     let current = ctx.active()?;
     let expected = &replacement.original;
@@ -737,10 +799,35 @@ pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
 #[cfg(test)]
 mod folder_name_tests {
     use super::*;
-    #[cfg(windows)]
     use hearth_core::store::{GameInstall, Store};
     #[cfg(windows)]
-    use hearth_core::{DeployTarget, GameStore};
+    use hearth_core::DeployTarget;
+    use hearth_core::GameStore;
+
+    #[test]
+    fn an_unsupported_active_game_moves_to_a_supported_one() {
+        let store = Store::open_in_memory().unwrap();
+        let install = |id: &str| GameInstall {
+            game: hearth_core::GameId::new(id),
+            path: std::path::PathBuf::from(id),
+            store: GameStore::Steam,
+            staging_dir: None,
+            active_profile: None,
+        };
+        store.upsert_install(&install("coralisland")).unwrap();
+        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), None);
+
+        store.upsert_install(&install("skyrimse")).unwrap();
+        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+
+        // A supported active game is left alone.
+        repair_active_game(&store);
+        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+    }
 
     #[test]
     fn a_cut_never_leaves_a_trailing_space_or_dot() {

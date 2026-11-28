@@ -24,7 +24,8 @@ const groups = [
 
 const markdown = `# Vortex game import
 
-Scanned ${report.length} bundled Vortex extensions at \`${revision}\`.
+Scanned ${report.length} bundled Vortex extensions at \`${revision}\`
+under [GPL-3.0](https://github.com/Nexus-Mods/Vortex/blob/${revision}/LICENSE.md).
 Imported ${imported.length} as Basic. Hearth already supports ${supported.length} of
 the extensions' games. The remaining ${pending.length} extensions need the work
 listed below. The discovery and setup group includes facts that need manual

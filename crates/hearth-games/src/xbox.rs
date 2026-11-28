@@ -137,8 +137,12 @@ fn xbox_roots() -> Vec<PathBuf> {
 }
 
 fn consider_package(dir: &Path, defs: &[GameDef], out: &mut Vec<DetectedInstall>) {
-    let manifest = dir.join("appxmanifest.xml");
-    if manifest.is_file() {
+    // `XboxGames\<Name>\Content\appxmanifest.xml` is the usual layout; a
+    // package root can also hold the manifest itself.
+    let manifest = [dir.join("appxmanifest.xml"), dir.join("Content").join("appxmanifest.xml")]
+        .into_iter()
+        .find(|path| path.is_file());
+    if let Some(manifest) = manifest {
         if let Some(name) = read_identity(&manifest)
             && let Some(def) = find_xbox_def(defs, &name)
         {
@@ -154,11 +158,15 @@ fn consider_package(dir: &Path, defs: &[GameDef], out: &mut Vec<DetectedInstall>
         return;
     }
 
+    // No manifest: only a game-specific executable counts. Every Game Pass
+    // title ships the shared gamelaunchhelper.exe.
     for def in defs {
         if def.store_ids.xbox.is_empty() {
             continue;
         }
-        if let Some(install) = xbox_install(dir, def) {
+        if let Some(install) = xbox_install(dir, def)
+            && !crate::launch::is_shared_xbox_launcher(&crate::launch::game_executable(def, &install))
+        {
             push_install(out, &def.id, install, GameStore::Xbox);
         }
     }
@@ -304,6 +312,24 @@ mod tests {
     use super::*;
     use crate::builtin_games;
     use hearth_core::GameId;
+
+    #[test]
+    fn kingdom_come_xbox_requires_the_package_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["Other Game", "Kingdom Come"] {
+            let content = temp.path().join(name).join("Content");
+            std::fs::create_dir_all(&content).unwrap();
+            std::fs::write(content.join("gamelaunchhelper.exe"), []).unwrap();
+        }
+        std::fs::write(
+            temp.path().join("Kingdom Come/Content/appxmanifest.xml"),
+            r#"<Package><Identity Name="DeepSilver.77536C3FE941" /></Package>"#,
+        ).unwrap();
+        let def = crate::find_game(&GameId::new("kingdomcomedeliverance2")).unwrap();
+        let found = scan_xbox_roots(&[temp.path().to_path_buf()], &[def]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, temp.path().join("Kingdom Come/Content"));
+    }
 
     fn utf16(text: &str) -> Vec<u8> {
         text.encode_utf16()

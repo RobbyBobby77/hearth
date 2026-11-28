@@ -436,7 +436,6 @@ fn select_game(ctx: &Ctx, game: &GameId) -> CmdResult<ActiveGame> {
         if store.get_setting::<GameId>("active_game")?.as_ref() == Some(game) {
             false
         } else {
-            crate::assistant::expire_approvals(&store)?;
             store.set_setting("active_game", game)?;
             true
         }

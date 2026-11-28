@@ -22,7 +22,6 @@
   import Toggle from "../lib/components/Toggle.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
   import { nudge, Reorder } from "../lib/reorder.svelte";
-  import { assistant } from "../lib/assistant.svelte";
   import { app, formatBytes, timeAgo } from "../lib/state.svelte";
 
   type Filter = "all" | "enabled" | "disabled" | "conflicts" | "updates";
@@ -195,6 +194,7 @@
         ...(app.game?.family === "baldurs_gate3" ? ["pak"] : []),
         ...(app.game?.family === "sims4" ? ["package", "ts4script"] : []),
         ...(app.game?.family === "oblivion_remastered" ? ["esp", "esm", "bsa", "pak", "ucas", "utoc"] : []),
+        ...(app.game?.family === "re_engine" ? ["pak", "lua"] : []),
       ] }],
     });
     if (picked) await app.installFiles(Array.isArray(picked) ? picked : [picked]);
@@ -441,6 +441,7 @@
           Drop {app.game?.family === "baldurs_gate3" ? "a .pak file or an archive" :
             app.game?.family === "sims4" ? "a .package or .ts4script file or an archive" :
             app.game?.family === "oblivion_remastered" ? "a plugin, Unreal container, or archive" :
+            app.game?.family === "re_engine" ? "a .pak file, a .lua script, or an archive" :
             "a .zip, .7z or .rar archive"} anywhere on this window, or click <b class="text-fg">Mod Manager Download</b> on a Nexus Mods page.
         </p>
         <button class="btn btn-outline mt-5" onclick={pickFiles}>Choose archives…</button>
@@ -515,7 +516,7 @@
                 onclick={(event) => onRowClick(event, mod)}
                 onkeydown={(e) => onRowKey(e, mod, group.mods)}
                 class="focus-inset group relative grid grid-cols-[24px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
-                  {isSelected ? 'bg-hover' : ''} {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
+                  {isSelected ? 'bg-hover' : ''} {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''}"
               >
                 {#if draggingInGroup && reorder.over === i}
                   <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>

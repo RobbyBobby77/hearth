@@ -1,6 +1,6 @@
 //! Builtin game definitions.
 //!
-//! Store ids and folder names are taken from the Vortex reference clone:
+//! Store ids and folder names are taken from [Vortex (GPL-3.0)](https://github.com/Nexus-Mods/Vortex):
 //! `extensions/games/game-skyrimse`, `game-fallout4`, `game-skyrimvr`,
 //! `game-fallout4vr`, `game-falloutnv`, and the gamebryo `appDataPath` /
 //! `mygamesPath` tables (including the GOG, Epic, and Xbox overlays).
@@ -89,6 +89,9 @@ pub fn builtin_games() -> Vec<GameDef> {
         sims_4(),
         cyberpunk_2077(),
         kingdom_come_2(),
+        monster_hunter_wilds(),
+        elden_ring(),
+        hogwarts_legacy(),
     ];
     games.extend(crate::imported::games());
     games.extend(crate::community_imported::games());
@@ -460,6 +463,7 @@ fn witcher_3() -> GameDef {
 }
 
 fn sims_4() -> GameDef {
+    // Mod Organizer 2 basic games metadata (MIT).
     // https://github.com/ModOrganizer2/modorganizer-basic_games/blob/master/games/game_sims4.py
     // https://store-content.ak.epicgames.com/api/en-US/content/products/the-sims-4
     GameDef {
@@ -490,7 +494,8 @@ fn kingdom_come_2() -> GameDef {
     // KingdomCome.exe. The Game Pass package is DeepSilver.77536C3FE941 and
     // starts through gamelaunchhelper.exe; that build reads mods from
     // Documents\kingdomcome_mods, which Hearth does not deploy to.
-    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-kingdomcomedeliverance2/index.js
+    // ChemBoy1's Vortex extension (GPL-3.0):
+    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-kingdomcomedeliverance2/index.js
     // https://www.gogdb.org/product/1248083010
     GameDef {
         id: GameId::new("kingdomcomedeliverance2"),
@@ -514,8 +519,90 @@ fn kingdom_come_2() -> GameDef {
     }
 }
 
+fn monster_hunter_wilds() -> GameDef {
+    // Steam app 2246340 and the Steam benchmark 3424520. Both ship
+    // MonsterHunterWilds.exe. Vortex leaves Epic, GOG, and Xbox ids null.
+    // ChemBoy1's Vortex extension (GPL-3.0):
+    // https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/main/game-monsterhunterwilds/index.js
+    // https://steamdb.info/app/2246340/
+    // https://steamdb.info/app/3424520/config/
+    GameDef {
+        id: GameId::new("monsterhunterwilds"),
+        name: "Monster Hunter Wilds".into(),
+        nexus_domain: "monsterhunterwilds".into(),
+        family: GameFamily::ReEngine,
+        support: GameSupport::Full,
+        store_ids: StoreIds {
+            steam: vec![2_246_340, 3_424_520],
+            ..StoreIds::default()
+        },
+        executable: "MonsterHunterWilds.exe".into(),
+        required_files: vec![],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn elden_ring() -> GameDef {
+    // PC retail is Steam app 1245620 only. The install root is the ELDEN RING
+    // folder; the game executable is Game/eldenring.exe. Nightreign and the
+    // Japanese depot are different products.
+    // Senjay's Vortex extension (package.json declares GPLv3):
+    // https://github.com/Senjay-id/eldenring-vortex-extension/blob/47631fca/src/common.ts
+    // https://steamdb.info/app/1245620/
+    GameDef {
+        id: GameId::new("eldenring"),
+        name: "Elden Ring".into(),
+        nexus_domain: "eldenring".into(),
+        family: GameFamily::EldenRing,
+        support: GameSupport::Full,
+        store_ids: StoreIds {
+            steam: vec![1_245_620],
+            ..StoreIds::default()
+        },
+        executable: "Game/eldenring.exe".into(),
+        required_files: vec![],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn hogwarts_legacy() -> GameDef {
+    // Steam app 990080. The executable Vortex requires is HogwartsLegacy.exe
+    // at the install root. Epic's catalog item is the AppName below. Vortex
+    // does not ship a GOG product id or an Xbox package id.
+    // Nexus Mods' Vortex extension (GPL-3.0):
+    // https://github.com/Nexus-Mods/game-hogwartslegacy/blob/main/src/common.ts
+    GameDef {
+        id: GameId::new("hogwartslegacy"),
+        name: "Hogwarts Legacy".into(),
+        nexus_domain: "hogwartslegacy".into(),
+        family: GameFamily::HogwartsLegacy,
+        support: GameSupport::Full,
+        store_ids: StoreIds {
+            steam: vec![990_080],
+            epic: vec!["fa4240e57a3c46b39f169041b7811293".into()],
+            ..StoreIds::default()
+        },
+        executable: "HogwartsLegacy.exe".into(),
+        required_files: vec![],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn cyberpunk_2077() -> GameDef {
-    // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/main/src/index.metadata.ts
+    // E1337Kat and contributors' Vortex extension (GPL-3.0):
+    // https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/50ffd727fb713a12ebc446fe93c80ab410663324/src/index.metadata.ts
     // Epic uses the launcher manifest's AppName, "Ginger".
     GameDef {
         id: GameId::new("cyberpunk2077"),
@@ -661,6 +748,56 @@ mod tests {
             serde_json::to_string(&game.family).unwrap(),
             "\"red_engine\""
         );
+    }
+
+    #[test]
+    fn monster_hunter_wilds_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("monsterhunterwilds")).unwrap();
+        assert_eq!(game.name, "Monster Hunter Wilds");
+        assert_eq!(game.nexus_domain, "monsterhunterwilds");
+        assert_eq!(game.family, GameFamily::ReEngine);
+        assert_eq!(game.store_ids.steam, [2_246_340, 3_424_520]);
+        assert!(game.store_ids.gog.is_empty());
+        assert!(game.store_ids.epic.is_empty());
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "MonsterHunterWilds.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"re_engine\"");
+    }
+
+    #[test]
+    fn elden_ring_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("eldenring")).unwrap();
+        assert_eq!(game.name, "Elden Ring");
+        assert_eq!(game.nexus_domain, "eldenring");
+        assert_eq!(game.family, GameFamily::EldenRing);
+        assert_eq!(game.store_ids.steam, [1_245_620]);
+        assert!(game.store_ids.gog.is_empty());
+        assert!(game.store_ids.epic.is_empty());
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "Game/eldenring.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"elden_ring\"");
+    }
+
+    #[test]
+    fn hogwarts_legacy_matches_the_retail_layout() {
+        let game = find_game(&GameId::new("hogwartslegacy")).unwrap();
+        assert_eq!(game.name, "Hogwarts Legacy");
+        assert_eq!(game.nexus_domain, "hogwartslegacy");
+        assert_eq!(game.family, GameFamily::HogwartsLegacy);
+        assert_eq!(game.store_ids.steam, [990_080]);
+        assert!(game.store_ids.gog.is_empty());
+        assert_eq!(game.store_ids.epic, ["fa4240e57a3c46b39f169041b7811293"]);
+        assert!(game.store_ids.xbox.is_empty());
+        assert_eq!(game.executable, "HogwartsLegacy.exe");
+        assert!(game.mod_dir.is_empty());
+        assert!(game.script_extender.is_none());
+        assert!(game.local_app_data_dir.is_none());
+        assert!(game.my_games_dir.is_none());
+        assert_eq!(serde_json::to_string(&game.family).unwrap(), "\"hogwarts_legacy\"");
     }
 
     #[test]

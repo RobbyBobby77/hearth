@@ -1,7 +1,8 @@
 # Linux port design
 
-The first Linux release targets the Steam versions of Skyrim Special Edition,
-Fallout 4, Cyberpunk 2077, and Baldur's Gate 3 under Proton. Use an x86-64
+The Linux port targets the Steam versions of Skyrim Special Edition,
+Fallout 4, Cyberpunk 2077, Baldur's Gate 3, Monster Hunter Wilds, Elden Ring,
+and Hogwarts Legacy under Proton. Use an x86-64
 AppImage on desktop Linux or Steam Deck in Desktop Mode. Keep Windows
 discovery, launch, paths, and release tooling on their existing code paths.
 
@@ -37,12 +38,12 @@ These references were studied for behavior. No source was copied.
 
 | Area | Windows assumption and Linux plan |
 | --- | --- |
-| Discovery | `hearth-games` scans Steam registry, GOG, Epic, Xbox, and Bethesda registry. Keep the Windows modules on Windows (and fixture scanners in tests). Discover Linux Steam roots and reuse the VDF and ACF parsers. Gate the app catalog to the four supported games on Linux. |
+| Discovery | `hearth-games` scans Steam registry, GOG, Epic, Xbox, and Bethesda registry. Keep the Windows modules on Windows (and fixture scanners in tests). Discover Linux Steam roots and reuse the VDF and ACF parsers. Gate the Linux catalog to the seven games listed above. |
 | Game data | Store layouts are relative Windows folder names. The app resolves Local AppData for plugins and BG3, Documents for Bethesda health and INIs, and external folders for deploy and staging. Resolve these through one install-aware Proton path module. Preserve the missing-prefix message, and leave Proton to initialize its directories. |
 | Plugin libraries | libloadorder and libloot have their own path assumptions, including `Data`, game executable names, and INI discovery. Supply explicit local paths and exercise the bundled libraries against fake Proton trees. Preserve the formats expected by the Windows game under Proton, including Windows-1252 and existing line endings. |
 | Paths | `winutil` suppresses offline drive dialogs and handles drive letters and `\\?\` canonical paths. Linux uses normal canonical paths, symlinks for Steam roots, and case-sensitive install identity. Reuse folded game-relative paths for game asset lookup. Keep drive-qualified and traversal paths rejected in archives on both platforms. |
 | Deploy | The transaction already indexes destination names by folded component and records physical paths, including overwritten vanilla files. It uses Windows file indexes and reparse checks on Windows and device/inode and symlink checks on Unix. Extract and test the resolver, including new shared directories, ambiguity, incremental redeploy and purge. Cross-filesystem copies already exist. Linux can default staging to Hearth's writable data dir rather than the filesystem root. |
-| Launch and health | Windows spawns an executable or opens a store URI. Linux asks Steam to launch the app through its configured Proton runtime. Keep `.exe` names for install verification and extender health, and don't use a spawned Steam client PID as the game PID. Win32 version probing remains Windows-only and needs separate validation for PE file versions under Proton. |
+| Launch and health | Windows spawns an executable or opens a store URI. Linux asks Steam to launch the app through its configured Proton runtime. Steam launch options control script extenders, Mod Engine 2 and Seamless Co-op. Keep `.exe` names for install verification and extender health, and don't use a spawned Steam client PID as the game PID. Win32 version probing remains Windows-only and needs separate validation for PE file versions under Proton. |
 | System integration | Replace the registry NXM handler and Windows Credential Manager with desktop registration and Secret Service on Linux. Test registration with isolated XDG directories. Verify the opener, clipboard, updater, and WebKitGTK child views there. Use the system browser and registered NXM handler when the embedded flow cannot run safely. |
 | Build and tests | Gate `windows-registry`, `windows-sys`, and `winreg` to Windows. Check Linux WebKitGTK, GTK and AppIndicator development dependencies and run clippy on all targets. Windows PowerShell suites use WebView2 CDP, so run the core UI flow with a Linux-native test driver, isolated XDG data, and fake Steam/Proton. |
 | Packaging | Add a Linux Tauri config for the AppImage target and signed updater artifacts. Document the Linux entry in the update manifest and build on a supported Ubuntu baseline. Keep `tools/release.ps1` as the Windows release path. |

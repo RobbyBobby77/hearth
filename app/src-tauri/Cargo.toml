@@ -25,7 +25,6 @@ hearth-plugins = { path = "../../crates/hearth-plugins" }
 hearth-redarchive = { path = "../../crates/hearth-redarchive" }
 hearth-collections = { path = "../../crates/hearth-collections" }
 hearth-health = { path = "../../crates/hearth-health" }
-hearth-assistant = { path = "../../crates/hearth-assistant" }
 
 # `unstable` enables child webviews (embedded Nexus Mods browser).
 tauri = { version = "2", features = ["unstable", "protocol-asset"] }

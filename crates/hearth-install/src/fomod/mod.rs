@@ -15,12 +15,20 @@ pub fn resolve_for_game(
     env: &FomodEnv,
     game: &hearth_core::GameDef,
 ) -> Result<crate::InstallPlan, crate::InstallError> {
+    use hearth_core::GameFamily;
+
     let plan = resolve(cfg, base, selections, env)?;
-    if game.family == hearth_core::GameFamily::OblivionRemastered {
-        crate::oblivion_remastered::route_fomod(plan)
-    } else {
-        Ok(plan)
-    }
+    // These installers interpret the selected destinations as a game layout.
+    // Their mod directories are the game root, so raw FOMOD paths bypass that routing.
+    let routed = match game.family {
+        GameFamily::OblivionRemastered => return crate::oblivion_remastered::route_fomod(plan),
+        GameFamily::EldenRing => crate::elden_ring::plan_files(&plan.files),
+        GameFamily::HogwartsLegacy => crate::hogwarts::plan_files(&plan.files),
+        GameFamily::ReEngine => crate::monster_hunter::plan_files(&plan.files, ""),
+        GameFamily::KingdomCome => crate::kingdom_come::plan_fomod(&plan.files, &base.join(".hearth-kcd")),
+        _ => return Ok(plan),
+    }?;
+    routed.ok_or(crate::InstallError::UnsupportedFomodLayout)
 }
 
 use serde::{Deserialize, Serialize};

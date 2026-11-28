@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { CircleAlert, Info, ShieldCheck, Sparkles, TriangleAlert, Wrench } from "@lucide/svelte";
-  import { assistant } from "../lib/assistant.svelte";
+  import { CircleAlert, Info, ShieldCheck, TriangleAlert, Wrench } from "@lucide/svelte";
   import type { IssueView } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
@@ -49,7 +48,7 @@
       <h3 class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{g.label}</h3>
       <ul class="mb-5 flex flex-col gap-2 last:mb-0">
         {#each g.items as i (i.id)}
-          <li id="issue-{i.id}" class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
+          <li class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
             <div class="mt-0.5 shrink-0">
               {#if i.severity === "error"}<CircleAlert size={16} class="text-bad" />
               {:else if i.severity === "warning"}<TriangleAlert size={16} class="text-warn" />
@@ -65,19 +64,11 @@
                 </div>
               {/if}
             </div>
-            <div class="flex shrink-0 flex-col items-end gap-1.5 self-center">
-              {#if i.fixLabel}
-                <button class="btn btn-outline h-8 text-[12.5px]" disabled={fixing !== null} onclick={() => fix(i)}>
-                  <Wrench size={13} /> {fixing === i.id ? "Fixing…" : i.fixLabel}
-                </button>
-              {/if}
-              <button
-                class="btn btn-ghost h-7 text-[12px]"
-                onclick={() => assistant.askAbout(`Hearth's health check says: "${i.title}". ${i.detail} What should I do?`)}
-              >
-                <Sparkles size={12} /> Ask Hearth about this
+            {#if i.fixLabel}
+              <button class="btn btn-outline h-8 shrink-0 self-center text-[12.5px]" disabled={fixing !== null} onclick={() => fix(i)}>
+                <Wrench size={13} /> {fixing === i.id ? "Fixing…" : i.fixLabel}
               </button>
-            </div>
+            {/if}
           </li>
         {/each}
       </ul>

@@ -93,8 +93,6 @@ class App {
   authoringSavePath: string | null = null;
   /** A page menu is open over the native browser view. */
   menuOpen = $state(false);
-  /** Ask Hearth's side panel is open (also hides the native browser view). */
-  assistantOpen = $state(false);
   topBarMenuOpen = $state(false);
   /** Problem-report preview. While set, the native browser view must hide. */
   report = $state<ReportPreview | null>(null);
@@ -104,7 +102,7 @@ class App {
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
-    this.report !== null || this.assistantOpen || this.oauthPending || this.reauthPrompt,
+    this.report !== null || this.oauthPending || this.reauthPrompt,
   );
 
   game: GameView | null = $derived(
@@ -231,7 +229,7 @@ class App {
   }
 
   async refreshPlugins() {
-    if (!this.game || !["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come"].includes(this.game.family)) {
+    if (!this.game || !["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come", "elden_ring", "hogwarts_legacy"].includes(this.game.family)) {
       this.plugins = [];
       return;
     }

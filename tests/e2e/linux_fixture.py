@@ -27,6 +27,18 @@ local = user / "AppData/Local/Skyrim Special Edition"
 local.mkdir(parents=True)
 (local / "plugins.txt").write_bytes(b"")
 (user / "Documents/My Games/Skyrim Special Edition").mkdir(parents=True)
+
+elden = steamapps / "common/ELDEN RING/game"
+mod_engine = elden / "ModEngine2"
+mod_engine.mkdir(parents=True)
+(elden / "EldenRing.exe").write_bytes(b"MZ fake executable")
+(mod_engine / "modengine2_launcher.exe").write_bytes(b"MZ fake launcher")
+(mod_engine / "config_eldenring.toml").write_text("[modengine]\nexternal_dlls = []\n")
+(steamapps / "appmanifest_1245620.acf").write_text(
+    '"AppState" { "appid" "1245620" "installdir" "ELDEN RING" }'
+)
+(steamapps / "compatdata/1245620/pfx/drive_c/users/steamuser").mkdir(parents=True)
+
 write_zip(root / "Low.zip", {
     "dAtA/Low.esp": plugin(["Skyrim.esm"]),
     "dAtA/textures/sky/cloud.dds": "low",

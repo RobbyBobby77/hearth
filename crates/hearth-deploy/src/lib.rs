@@ -10,7 +10,7 @@ use hearth_core::{ConflictWinner, DeployTarget, ModId, ProgressSink};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -111,6 +111,31 @@ impl DeployPlan {
         match file.target {
             DeployTarget::ModDir => self.mod_dir.join(&file.rel_path),
             DeployTarget::GameRoot => file.rel_path.clone(),
+        }
+    }
+
+    /// Rewrite Hogwarts `~mods/<id>/` to `~mods/<prefix>-<id>/` after conflicts
+    /// are decided. LogicMods and every other path stay put. The install plan
+    /// keeps a stable folder so two mods do not collide before the prefix.
+    pub fn prefix_pak_folders(&mut self, prefixes: &HashMap<String, String>) {
+        const MARKER: &str = "phoenix/content/paks/~mods/";
+        for file in &mut self.winners {
+            if file.target != DeployTarget::GameRoot {
+                continue;
+            }
+            let rel = file.rel_path.to_string_lossy().replace('\\', "/");
+            let lower = rel.to_ascii_lowercase();
+            let Some(rest) = lower.strip_prefix(MARKER).map(|_| &rel[MARKER.len()..]) else {
+                continue;
+            };
+            let Some((folder, inside)) = rest.split_once('/') else { continue };
+            if inside.is_empty() {
+                continue;
+            }
+            let Some(prefix) = prefixes.get(&folder.to_ascii_lowercase()) else { continue };
+            file.rel_path = PathBuf::from(format!(
+                "Phoenix/Content/Paks/~mods/{prefix}-{folder}/{inside}"
+            ));
         }
     }
 }

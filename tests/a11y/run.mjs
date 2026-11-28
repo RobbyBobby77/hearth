@@ -88,10 +88,6 @@ try {
   await page.getByRole("button", { name: "Remove…" }).click();
   await page.getByRole("dialog", { name: /Remove \d+ mods\?/ }).waitFor();
   await audit("mods-remove");
-  await openView("mods");
-  await page.getByRole("button", { name: "Ask Hearth" }).click();
-  await page.getByRole("dialog", { name: "Ask Hearth" }).waitFor();
-  await audit("assistant");
   console.log(`Serious or critical element findings: ${failures}`);
   if (failures) process.exitCode = 1;
   if (!process.argv.includes("--audit-only")) {
@@ -233,21 +229,6 @@ try {
     await press("Escape");
     await optionsMenu.waitFor({ state: "hidden" });
     await focusIs(options);
-
-    const ask = page.getByRole("button", { name: "Ask Hearth" });
-    await ask.focus();
-    await press("Enter");
-    const askPanel = page.getByRole("dialog", { name: "Ask Hearth" });
-    const askFirst = askPanel.getByRole("button", { name: "New chat" });
-    const askLast = askPanel.getByRole("button", { name: "Paste & save" });
-    await focusIs(askFirst);
-    await press("Shift+Tab");
-    await focusIs(askLast);
-    await press("Tab");
-    await focusIs(askFirst);
-    await press("Escape");
-    await askPanel.waitFor({ state: "hidden" });
-    await focusIs(ask);
   }
 } finally {
   await browser?.close();

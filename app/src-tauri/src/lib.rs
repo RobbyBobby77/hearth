@@ -1,6 +1,5 @@
 //! Hearth desktop app: wires the subsystem crates to the UI.
 
-mod assistant;
 mod baldurs_gate_3;
 mod authoring;
 mod categories;
@@ -10,10 +9,12 @@ mod ctx;
 mod cyberpunk;
 mod deploy;
 mod downloads;
+mod elden_ring;
 mod dto;
 mod error;
 mod games;
 mod health;
+mod hogwarts;
 mod install;
 mod kingdom_come;
 mod mod_updates;
@@ -97,11 +98,11 @@ pub fn run() {
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
         .manage(health::Health::default())
-        .manage(assistant::AssistantGate::default())
         .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
             let store = Store::open(&paths.database())?;
             install::repair_staging_names(&store);
+            install::repair_active_game(&store);
             let collections = collections::Collections::load(paths.root.join("collections.json"));
             let downloads =
                 downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);
@@ -220,17 +221,6 @@ pub fn run() {
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,
-            assistant::assistant_status,
-            assistant::assistant_save_key,
-            assistant::assistant_remove_key,
-            assistant::assistant_set_model,
-            assistant::assistant_set_provider,
-            assistant::assistant_models,
-            assistant::assistant_load,
-            assistant::assistant_new_chat,
-            assistant::assistant_send,
-            assistant::assistant_stop,
-            assistant::assistant_decide,
             report::report_preview,
             report::report_save,
         ])

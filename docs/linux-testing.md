@@ -12,7 +12,8 @@
    with updates will come later. If your machine lacks FUSE support, use
    `APPIMAGE_EXTRACT_AND_RUN=1 ./Hearth*.AppImage`.
 2. Install the Steam versions of Skyrim Special Edition, Fallout 4,
-   Cyberpunk 2077, and Baldur's Gate 3. If Steam offers a native build, select
+   Cyberpunk 2077, Baldur's Gate 3, Monster Hunter Wilds, Elden Ring, and
+   Hogwarts Legacy. If Steam offers a native build, select
    Proton under the game's Compatibility settings for this test.
 3. Use **Rescan** in Hearth. Try Steam's default library and a secondary
    library. On Deck, include a microSD library if available. If using Flatpak
@@ -20,7 +21,7 @@
 4. Add a game that has never run. Hearth should say “Start the game once
    through Steam so Proton can set it up.” Launch the game through Steam, let
    it reach the title screen, quit, and add it again.
-5. Check that Hearth lists the four supported games. Use **Play through Steam**
+5. Check that Hearth lists the seven supported games. Use **Play through Steam**
    with each one and verify that Steam uses the configured compatibility tool.
 
 ## Install, deploy, and purge
@@ -34,6 +35,9 @@ filesystem, distro, desktop environment, and Proton version you used.
 | Fallout 4 | Install a BA2 with a plugin and an obvious loose-file mod. Check activation and LOOT sorting, and confirm that the game reads the intended overrides. Check `AppData/Local/Fallout4` and `Documents/My Games/Fallout4` in its prefix. |
 | Cyberpunk 2077 | Install a legacy archive and a mod that uses a framework such as CET. Verify physical placement under the existing game directories, check archive load order, then launch and check the result. Verify any DLL overrides required by the framework separately. |
 | Baldur's Gate 3 | Install a PAK and check the mod in game. Verify the PAK under `AppData/Local/Larian Studios/Baldur's Gate 3/Mods` and the Public profile's `modsettings.lsx` under `PlayerProfiles`. Check that a pre-existing load-order entry survives. |
+| Monster Hunter Wilds | Deploy a loose-file mod into `natives` and verify REFramework detection. Confirm that deployment reuses an existing differently cased directory. |
+| Elden Ring | Deploy a Mod Engine 2 asset mod and check the generated TOML under `Game/modengine2`. Configure Steam to use the intended mod launcher under Proton before playing with mods. Verify modded play offline or through Seamless Co-op's separate matchmaking. |
+| Hogwarts Legacy | Deploy an asset pak under `Phoenix/Content/Paks/~mods`. For UE4SS mods, verify loader detection and preservation of entries in the existing `mods.txt`. |
 
 For a loose-file test, use two archives with paths differing by case, such as
 `Data/Textures/Sky/Cloud.dds` and `data/textures/sky/CLOUD.DDS`. Deploy and
@@ -101,14 +105,15 @@ trees, app data, credential fixture, and loopback page.
 
 ## Deployment and release limits
 
-- Linux supports Steam installs of the four listed games with their standard
+- Linux supports Steam installs of the seven listed games with their standard
   Proton prefixes. Custom prefix overrides, other stores and launchers, and
   Steam Deck Gaming Mode are outside this port.
 - Hearth uses the plugin list name required by libloadorder and LOOT. It can
   adopt a single differently cased `plugins.txt` by renaming it to
   `Plugins.txt` inside the prefix. It reports an error if it finds multiple
   lists that differ only by case.
-- SKSE and F4SE require a user-configured Steam launch path. Windows PE
+- SKSE, F4SE, Mod Engine 2, and Seamless Co-op require a user-configured
+  Steam launch path. Windows PE
   version checks, real game sessions, and Steam Deck behavior need manual
   verification. AppImage self-updates require signed release artifacts.
 
