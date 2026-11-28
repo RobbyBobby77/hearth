@@ -48,6 +48,15 @@ const existingCommunityCredits = [
   { author: "ChemBoy1", name: "Kingdom Come: Deliverance II", license: "GPL-3.0",
     nexusPage: "https://www.nexusmods.com/site/mods/1146",
     source: "https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-kingdomcomedeliverance2/index.js" },
+  { author: "ChemBoy1", name: "Monster Hunter Wilds", license: "GPL-3.0",
+    nexusPage: "https://www.nexusmods.com/site/mods/1149",
+    source: "https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-monsterhunterwilds" },
+  { author: "Senjay", name: "Elden Ring", license: "GPL-3.0",
+    nexusPage: "https://www.nexusmods.com/site/mods/370",
+    source: "https://github.com/Senjay-id/eldenring-vortex-extension/tree/47631fca282607fc6c7eaa834d2dbae36e985179" },
+  { author: "Nexus Mods", name: "Hogwarts Legacy", license: "GPL-3.0",
+    nexusPage: "https://www.nexusmods.com/site/mods/520",
+    source: "https://github.com/Nexus-Mods/game-hogwartslegacy" },
 ];
 const slug = (value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const git = (root, ...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();

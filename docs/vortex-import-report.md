@@ -125,6 +125,9 @@ supplies historical source links. Only current game entries are counted.
 
 - [Cyberpunk 2077 extension](https://www.nexusmods.com/site/mods/196) (E1337Kat and contributors) — [game metadata source](https://github.com/E1337Kat/cyberpunk2077_ext_redux/blob/50ffd727fb713a12ebc446fe93c80ab410663324/src/index.metadata.ts), GPL-3.0.
 - [Kingdom Come: Deliverance II extension](https://www.nexusmods.com/site/mods/1146) (ChemBoy1) — [game metadata source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/blob/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-kingdomcomedeliverance2/index.js), GPL-3.0.
+- [Monster Hunter Wilds extension](https://www.nexusmods.com/site/mods/1149) (ChemBoy1) — [game metadata source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-monsterhunterwilds), GPL-3.0.
+- [Elden Ring extension](https://www.nexusmods.com/site/mods/370) (Senjay) — [game metadata source](https://github.com/Senjay-id/eldenring-vortex-extension/tree/47631fca282607fc6c7eaa834d2dbae36e985179), GPL-3.0.
+- [Hogwarts Legacy extension](https://www.nexusmods.com/site/mods/520) (Nexus Mods) — [game metadata source](https://github.com/Nexus-Mods/game-hogwartslegacy), GPL-3.0.
 
 ### Independent sourcing
 
