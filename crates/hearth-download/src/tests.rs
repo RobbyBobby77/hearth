@@ -572,3 +572,30 @@ async fn same_named_jobs_never_remove_each_others_partials() {
     assert_eq!(std::fs::read(dir.path().join("shared.zip")).unwrap(), BODY);
     assert!(partials(dir.path()).is_empty());
 }
+
+#[tokio::test]
+async fn same_named_downloads_with_different_bytes_keep_their_own_files() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 1, BODY.len() as u64);
+    let done = |info: &crate::DownloadInfo| matches!(info.state, DownloadState::Completed | DownloadState::Failed);
+
+    let first = mgr.enqueue(DownloadRequest::new(vec![server.url("/small/shared.zip")], dir.path()));
+    let first = wait_info(&mgr, first, done).await;
+    let second = mgr.enqueue(DownloadRequest::new(vec![server.url("/second/shared.zip")], dir.path()));
+    let second = wait_info(&mgr, second, done).await;
+    assert_eq!(first.state, DownloadState::Completed, "{first:?}");
+    assert_eq!(second.state, DownloadState::Completed, "{second:?}");
+    assert_eq!(first.filename.as_deref(), Some("shared.zip"));
+    assert_eq!(second.filename.as_deref(), Some("shared (2).zip"));
+    assert_eq!(std::fs::read(dir.path().join("shared.zip")).unwrap(), b"ok");
+    assert_eq!(std::fs::read(dir.path().join("shared (2).zip")).unwrap(), BODY);
+
+    // The same bytes again reuse the matching file instead of adding a copy.
+    let again = mgr.enqueue(DownloadRequest::new(vec![server.url("/third/shared.zip")], dir.path()));
+    let again = wait_info(&mgr, again, done).await;
+    assert_eq!(again.state, DownloadState::Completed, "{again:?}");
+    assert_eq!(again.filename.as_deref(), Some("shared (2).zip"));
+    assert_eq!(again.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}

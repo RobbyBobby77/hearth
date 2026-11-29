@@ -346,6 +346,10 @@ async fn worker(
                     item.info.bytes_downloaded = bytes;
                     item.info.md5 = Some(md5.clone());
                     item.info.error = None;
+                    // Publishing may have numbered the name to avoid a clash.
+                    if let Some(name) = path.file_name() {
+                        item.info.filename = Some(name.to_string_lossy().into_owned());
+                    }
                 });
                 inner.emit(DownloadEvent::Completed {
                     id,
@@ -887,21 +891,67 @@ async fn seal(
     seal_hashed(hasher, bytes, part_path, final_path).await
 }
 
+/// Publishes the finished partial without ever replacing another file. Two
+/// jobs can share a file name while holding different bytes, and each
+/// history record must keep pointing at its own archive. A same-named file
+/// with identical bytes is reused; otherwise the name gets a " (n)" suffix.
 async fn seal_hashed(hasher: Md5, bytes: u64, part_path: &Path, final_path: &Path) -> Step {
     let md5 = hex_encode(&hasher.finalize());
-    if final_path.exists()
-        && let Err(err) = tokio::fs::remove_file(final_path).await
-    {
-        return Step::Fatal(DownloadError::io(final_path, err).to_string());
+    for attempt in 1..=MAX_NAME_ATTEMPTS {
+        let candidate = numbered(final_path, attempt);
+        if let Ok(meta) = tokio::fs::symlink_metadata(&candidate).await {
+            if meta.is_file()
+                && meta.len() == bytes
+                && let Ok((existing, _)) = hash_file(&candidate, bytes).await
+                && hex_encode(&existing.finalize()) == md5
+            {
+                if let Err(err) = tokio::fs::remove_file(part_path).await
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Step::Fatal(DownloadError::io(part_path, err).to_string());
+                }
+                return Step::Completed { path: candidate, md5, bytes };
+            }
+            continue;
+        }
+        let part = part_path.to_path_buf();
+        let target = candidate.clone();
+        let persisted = tokio::task::spawn_blocking(move || {
+            tempfile::TempPath::try_from_path(part)?
+                .persist_noclobber(&target)
+                .map_err(|err| {
+                    // Keep the partial on failure; the job still owns it.
+                    let _ = err.path.keep();
+                    err.error
+                })
+        })
+        .await
+        .unwrap_or_else(|join| Err(std::io::Error::other(join)));
+        match persisted {
+            Ok(()) => return Step::Completed { path: candidate, md5, bytes },
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Step::Fatal(DownloadError::io(part_path, err).to_string()),
+        }
     }
-    if let Err(err) = tokio::fs::rename(part_path, final_path).await {
-        return Step::Fatal(DownloadError::io(part_path, err).to_string());
+    Step::Fatal(format!(
+        "Couldn't find a free file name for {} after {MAX_NAME_ATTEMPTS} tries.",
+        final_path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    ))
+}
+
+const MAX_NAME_ATTEMPTS: u32 = 1000;
+
+/// `name.ext` for the first attempt, then `name (2).ext`, `name (3).ext`...
+fn numbered(path: &Path, attempt: u32) -> PathBuf {
+    if attempt == 1 {
+        return path.to_path_buf();
     }
-    Step::Completed {
-        path: final_path.to_path_buf(),
-        md5,
-        bytes,
-    }
+    let stem = path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let name = match path.extension() {
+        Some(ext) => format!("{stem} ({attempt}).{}", ext.to_string_lossy()),
+        None => format!("{stem} ({attempt})"),
+    };
+    path.with_file_name(name)
 }
 
 fn stored_filename(inner: &Inner, id: DownloadId) -> Option<String> {

@@ -27,6 +27,28 @@ pub(crate) fn cleanup(paths: &AppPaths) {
             }
         }
     }
+    // Each download job writes a uniquely named partial that only that job
+    // knows. Nothing resumes them after a restart, so any left over belong to
+    // a session that exited mid-transfer.
+    for game in children(&paths.root.join("downloads")) {
+        for entry in children(&game.path()) {
+            let name = entry.file_name();
+            if name.to_str().is_some_and(download_partial_name)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                remove(&entry.path(), false);
+            }
+        }
+    }
+}
+
+/// `.hearth-<16 random alphanumerics>.part`, as written by hearth-download.
+fn download_partial_name(name: &str) -> bool {
+    name.strip_prefix(".hearth-")
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(|random| {
+            random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
 }
 
 fn clean_collection(cache: &Path) {
@@ -122,8 +144,19 @@ mod tests {
         let partial_pointer = cache.join(".hearth-current-ABC123");
         fs::write(&partial_pointer, b"partial").unwrap();
 
+        let downloads = paths.root.join("downloads").join("skyrimse");
+        fs::create_dir_all(&downloads).unwrap();
+        let abandoned = downloads.join(".hearth-AbC123dEf456GhI7.part");
+        let archive = downloads.join("mod.zip");
+        let lookalike = downloads.join(".hearth-short.part");
+        for path in [&abandoned, &archive, &lookalike] {
+            fs::write(path, b"test").unwrap();
+        }
+
         cleanup(&paths);
 
+        assert!(!abandoned.exists());
+        assert!(archive.exists() && lookalike.exists());
         for path in [&saved, &legacy, &installed, &game] {
             assert_eq!(fs::read(path.join("payload")).unwrap(), b"test");
         }
