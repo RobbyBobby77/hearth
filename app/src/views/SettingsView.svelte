@@ -8,6 +8,20 @@
   import { app, initials } from "../lib/state.svelte";
   import credits from "../lib/credits.generated.json";
   import { loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
+  import { desktop, type TitleBarChoice, type TitleBarMode } from "../lib/desktop.svelte";
+
+  const titleBarLabels: Record<TitleBarMode, string> = {
+    hearth: "Hearth's title bar",
+    system: "Your desktop's title bar",
+    none: "No window buttons",
+  };
+  const titleBarHints: Record<TitleBarMode, string> = {
+    hearth: "Hearth draws the window buttons and you drag it by the top bar.",
+    system: "Uses the title bar your desktop draws, so it matches your other windows.",
+    none: "For tiling window managers, which place windows themselves.",
+  };
+  const titleBarChoices: TitleBarChoice[] = ["auto", "hearth", "system", "none"];
+  const autoLabels: Record<TitleBarMode, string> = { hearth: "Hearth's", system: "your desktop's", none: "no buttons" };
 
   const sourceUrl = "https://github.com/RobbyBobby77/hearth-releases/releases";
 
@@ -78,8 +92,8 @@
       <div class="flex items-center">
         <h2 id="s-look" class="flex-1 font-display text-[15px] font-semibold">Appearance</h2>
         <label class="flex cursor-pointer items-center gap-2 text-[12.5px] text-dim">
-          <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : "ember")} />
-          {app.state?.linux ? "Match system light/dark" : "Match Windows light/dark"}
+          <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" title={app.state?.linux ? "Follows your desktop's light or dark mode and its accent colour" : undefined} checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : "ember")} />
+          {app.state?.linux ? "Match my desktop" : "Match Windows light/dark"}
         </label>
       </div>
       <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
@@ -112,6 +126,30 @@
           </button>
         {/each}
       </div>
+
+      {#if desktop.linux}
+        <!-- Window chrome on Linux: tiling managers and KDE want different things. -->
+        <div class="mt-5 border-t border-line-soft pt-4">
+          <h3 id="s-titlebar" class="text-[13px] font-medium">Title bar</h3>
+          <div class="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-labelledby="s-titlebar">
+            {#each titleBarChoices as c (c)}
+              {@const on = desktop.titleBarChoice === c}
+              <button
+                role="radio"
+                aria-checked={on}
+                class="rounded-lg border px-3 py-1.5 text-[12.5px] transition-colors {on ? 'border-ember bg-ember-lo text-fg' : 'border-line text-dim hover:border-mute/50 hover:text-fg'}"
+                onclick={() => desktop.setTitleBar(c)}
+              >
+                {c === "auto" ? `Automatic (${autoLabels[desktop.autoTitleBar]})` : titleBarLabels[c]}
+              </button>
+            {/each}
+          </div>
+          <p class="mt-2 text-[12px] text-mute">
+            {titleBarHints[desktop.titleBar]}
+            {#if desktop.titleBarChoice === "auto" && desktop.appearance.tiling}Hearth found a tiling window manager.{/if}
+          </p>
+        </div>
+      {/if}
     </section>
 
     <!-- Nexus account -->

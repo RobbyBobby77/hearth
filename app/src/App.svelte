@@ -7,6 +7,7 @@
   import ReportDialog from "./lib/components/ReportDialog.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
+  import { desktop } from "./lib/desktop.svelte";
   import { app } from "./lib/state.svelte";
   import { updates } from "./lib/updates.svelte";
   import BrowseView from "./views/BrowseView.svelte";
@@ -16,6 +17,7 @@
   import GamesView from "./views/GamesView.svelte";
   import HealthPanel from "./views/HealthPanel.svelte";
   import ModsView from "./views/ModsView.svelte";
+  import NoGame from "./views/NoGame.svelte";
   import PluginsView from "./views/PluginsView.svelte";
   import RootPicker from "./views/RootPicker.svelte";
   import SettingsView from "./views/SettingsView.svelte";
@@ -24,7 +26,10 @@
   let dropping = $state(false);
 
   onMount(() => {
-    app.init().then(() => updates.start());
+    app.init().then(() => {
+      void desktop.init(!!app.state?.linux);
+      updates.start();
+    });
     if (!isTauri) return;
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
@@ -58,7 +63,9 @@
 
   // First run: no game set up yet. Only the welcome (and the Nexus connect
   // flow it can open) is shown, under a minimal top bar.
-  const setup = $derived((app.state?.games.filter((g) => g.managed).length ?? 0) === 0);
+  // "Skip for now" on the welcome screen opens the full app without a game.
+  const noGame = $derived((app.state?.games.filter((g) => g.managed).length ?? 0) === 0);
+  const setup = $derived(noGame && !app.welcomeSkipped);
   const busy = $derived(Object.values(app.progress)[0]);
 </script>
 
@@ -73,6 +80,7 @@
     <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
       {#if app.view === "browse"}<BrowseView />
       {:else if app.view === "games"}<GamesView />
+      {:else if noGame && (app.view === "mods" || app.view === "collections" || app.view === "plugins")}<NoGame />
       {:else if app.view === "mods"}<ModsView />
       {:else if app.view === "collections"}<CollectionsView />
       {:else if app.view === "plugins"}<PluginsView />

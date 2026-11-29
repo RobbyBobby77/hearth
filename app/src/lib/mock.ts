@@ -564,6 +564,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "detect_games":
     case "register_nxm":
       return structuredClone(state);
+    case "desktop_appearance":
+      return { tiling: false, nativeTitleBar: false, colorScheme: null, accent: null };
     case "games_overview":
       return state.games.filter((game) => game.managed).map((game): GameOverview => {
         const installed = game.id === "skyrimse" ? mods : [];

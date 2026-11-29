@@ -1,6 +1,8 @@
 <script lang="ts">
   // The single bar at the top of the window: game switcher, navigation, Play,
   // account and settings, and the window buttons. Empty space drags the window.
+  // Under a tiling window manager or the desktop's own title bar (Linux) there
+  // are no window buttons and nothing drags; see desktop.svelte.ts.
   // `setup` is the first-run variant: just the brand and window buttons.
 
   import {
@@ -26,6 +28,7 @@
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri } from "../api";
+  import { desktop } from "../desktop.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
   import ProfilesDialog from "./ProfilesDialog.svelte";
@@ -33,6 +36,10 @@
   import { menuKeyboard } from "./menuKeyboard";
 
   let { setup = false }: { setup?: boolean } = $props();
+
+  // Only Hearth's own title bar moves the window and has window buttons.
+  const ownTitleBar = $derived(desktop.titleBar === "hearth");
+  const drag = $derived(ownTitleBar ? true : undefined);
 
   let gameMenu = $state(false);
   let updateMenu = $state(false);
@@ -149,9 +156,9 @@
 
 <svelte:window onclick={onMenuOutside} onfocusin={onMenuOutside} onkeydown={onShortcut} />
 
-<header class="relative z-20 flex h-12 shrink-0 items-stretch border-b border-line-soft bg-panel" data-tauri-drag-region>
+<header class="relative z-20 flex h-12 shrink-0 items-stretch border-b border-line-soft bg-panel" data-tauri-drag-region={drag}>
   <!-- Brand -->
-  <div class="pointer-events-none flex items-center gap-2 pr-2 pl-3.5" data-tauri-drag-region>
+  <div class="pointer-events-none flex items-center gap-2 pr-2 pl-3.5" data-tauri-drag-region={drag}>
     <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
       <path
         d="M12 2c1 3.5 5 5.6 5 10.2A5 5 0 0 1 12 17a5 5 0 0 1-5-4.8c0-2 1-3.4 2.2-4.6.3 1.5 1 2.4 2 2.9C10.8 7.6 11.2 4.6 12 2Z"
@@ -289,7 +296,7 @@
     </nav>
   {/if}
 
-  <div class="flex-1" data-tauri-drag-region></div>
+  <div class="flex-1" data-tauri-drag-region={drag}></div>
 
   {#if !setup}
     <div class="flex items-center gap-1.5 pr-2">
@@ -380,7 +387,7 @@
     </div>
   {/if}
 
-  {#if isTauri}
+  {#if isTauri && ownTitleBar}
     <div class="flex border-l border-line-soft">
       <button class="grid w-11 place-items-center text-dim hover:bg-hover hover:text-fg" aria-label="Minimize" onclick={async () => (await win()).minimize()}>
         <Minus size={15} />

@@ -13,6 +13,17 @@ game's Proton prefix, preserves the case of existing game paths, and registers
 Steam launch options. Elden Ring's Mod Engine 2 and Seamless Co-op launchers
 require a separate Steam-side setup under Proton.
 
+On Linux the window follows the desktop (`app/src-tauri/src/desktop.rs`,
+`app/src/lib/desktop.svelte.ts`). Under a tiling window manager (Hyprland,
+Sway, i3, niri and others, found from their sockets or `XDG_CURRENT_DESKTOP`)
+Hearth shows no window buttons and its top bar doesn't drag the window. On KDE
+it uses KWin's title bar; elsewhere it keeps its own. Settings → Appearance →
+Title bar overrides this. The **Match my desktop** theme, the Linux default,
+reads `color-scheme` and `accent-color` from the XDG settings portal (KDE,
+GNOME, and the GTK portal on wlroots and Hyprland desktops), follows
+`SettingChanged` live, and adjusts the accent until it has 4.5:1 contrast on
+Hearth's cards.
+
 See the [Linux port design](docs/linux-port.md) and
 [Linux testing guide](docs/linux-testing.md) for the WebKitGTK suite and the
 unsigned Ubuntu 22.04 test AppImage.

@@ -1945,6 +1945,7 @@ dependencies = [
  "walkdir",
  "windows-registry",
  "wiremock",
+ "zbus 5.19.0",
  "zip 7.3.0",
 ]
 

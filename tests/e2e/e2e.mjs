@@ -55,6 +55,18 @@ await settle(300);
 check((await text("main")).includes(hidden), "\"My game isn't here\" lists the supported games");
 await shot("01b-welcome-other-games");
 
+// 0b. "Skip for now" opens the full app with no game; Games adds one later.
+await page.getByRole("button", { name: "Skip for now" }).click();
+await settle(300);
+const mainNav = page.getByRole("navigation", { name: "Main" });
+check(await mainNav.isVisible(), "Skip for now opens the full app");
+check(await hearth(() => window.__hearth.view === "games"), "skipping the welcome lands on Games");
+await mainNav.getByRole("button", { name: /^Mods\b/ }).click();
+check(await page.getByRole("heading", { name: "No game set up yet" }).isVisible(), "Mods with no game points to Games");
+await shot("01c-skipped-no-game");
+await page.getByRole("button", { name: "Choose a game", exact: true }).click();
+check(await hearth(() => window.__hearth.view === "games"), "Choose a game opens Games");
+
 // 1. Manage the fake game.
 await hearth((p) => window.__hearth.manageGame("skyrimse", p), game);
 await settle();

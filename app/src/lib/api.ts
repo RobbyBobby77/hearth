@@ -69,6 +69,14 @@ export interface AppState {
   linux: boolean;
 }
 
+/** How the desktop Hearth runs on looks and arranges windows (Linux only; elsewhere all off). */
+export interface DesktopAppearance {
+  tiling: boolean;
+  nativeTitleBar: boolean;
+  colorScheme: "dark" | "light" | null;
+  accent: string | null;
+}
+
 export interface NexusLink {
   domain: string;
   modId: number;
@@ -409,6 +417,7 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 
 export const api = {
   appState: () => call<AppState>("app_state"),
+  desktopAppearance: () => call<DesktopAppearance>("desktop_appearance"),
   detectGames: () => call<AppState>("detect_games"),
   gamesOverview: () => call<GameOverview[]>("games_overview"),
   openGameFolder: (game: string, mods: boolean) => call<void>("open_game_folder", { game, mods }),

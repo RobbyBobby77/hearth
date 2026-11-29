@@ -8,6 +8,7 @@ mod collections;
 mod ctx;
 mod cyberpunk;
 mod deploy;
+mod desktop;
 mod downloads;
 mod elden_ring;
 mod dto;
@@ -115,6 +116,7 @@ pub fn run() {
             ));
             app.state::<nexus::NexusState>().load_saved_client();
             nexus::spawn_oauth_refresh(ctx.clone());
+            desktop::watch(app.handle().clone());
 
             // A cold start from an nxm:// link: deliver once the UI is listening.
             let links = nxm_args(&std::env::args().collect::<Vec<_>>());
@@ -146,6 +148,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             games::app_state,
+            desktop::desktop_appearance,
             games::detect_games,
             games::games_overview,
             games::open_game_folder,

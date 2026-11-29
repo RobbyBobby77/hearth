@@ -76,6 +76,21 @@ through this test.
    are available, use a signed release AppImage to verify the update to
    the next signed version.
 
+## Window and theme
+
+1. On a tiling window manager such as Hyprland, Sway, i3 or niri, Hearth's top
+   bar should have no minimize, maximize or close buttons, and dragging it
+   shouldn't float or move the window. Close Hearth with your usual keybind.
+2. On KDE, Hearth should use KWin's title bar. On GNOME and other floating
+   desktops, it keeps its own buttons. Try each choice under **Settings →
+   Appearance → Title bar** and check that the window follows straight away.
+3. With **Match my desktop** on (the default on Linux), switch the desktop
+   between light and dark, and on KDE or GNOME 47+ change the accent colour.
+   Hearth should follow without a restart. Check that accent-coloured text
+   and buttons stay readable.
+4. On the first-run screen, **Skip for now** should open the full app.
+   **Mods** should then offer **Choose a game** instead of an empty list.
+
 ## Automated tests
 
 Use Rust stable, CMake, GTK/WebKitGTK 4.1 development libraries, D-Bus
