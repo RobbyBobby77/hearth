@@ -1,3 +1,5 @@
+// Modified by Hearth: handle dummy properties through the generic skip path.
+
 #[cfg(feature = "compress")]
 use crate::encoder_options::EncoderOptions;
 use crate::{NtTime, bitset::BitSet, block::*};
@@ -35,7 +37,6 @@ pub(crate) const K_WIN_ATTRIBUTES: u8 = 0x15;
 pub(crate) const K_COMMENT: u8 = 0x16;
 pub(crate) const K_ENCODED_HEADER: u8 = 0x17;
 pub(crate) const K_START_POS: u8 = 0x18;
-pub(crate) const K_DUMMY: u8 = 0x19;
 
 /// Represents a parsed 7z archive structure.
 ///

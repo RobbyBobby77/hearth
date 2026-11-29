@@ -192,6 +192,18 @@ pub(crate) fn apply(source: &Path) {
 		}
 "#,
     );
+    replace(
+        &mut text,
+        "\tuint32_t stored_crc32;",
+        "\tuint32_t stored_crc32;\n\tint has_stored_crc32;",
+    );
+    replace(
+        &mut text,
+        "\tif(file_flags & CRC32) {\n\t\trar5->file.stored_crc32 = crc;",
+        "\trar5->file.has_stored_crc32 = (file_flags & CRC32) != 0;\n\tif(rar5->file.has_stored_crc32) {\n\t\trar5->file.stored_crc32 = crc;",
+    );
+    assert_eq!(text.matches("rar5->file.stored_crc32 > 0").count(), 2);
+    text = text.replace("rar5->file.stored_crc32 > 0", "rar5->file.has_stored_crc32");
     fs::write(rar5, text).unwrap();
 }
 

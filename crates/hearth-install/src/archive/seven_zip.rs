@@ -163,10 +163,14 @@ fn command(program: &Path, cwd: &Path) -> Command {
                 if libc::getppid() != parent {
                     return Err(io::Error::from_raw_os_error(libc::ECHILD));
                 }
-                let limit = libc::rlimit {
-                    rlim_cur: PROCESS_MEMORY_LIMIT as libc::rlim_t,
-                    rlim_max: PROCESS_MEMORY_LIMIT as libc::rlim_t,
+                let mut inherited = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
                 };
+                if libc::getrlimit(libc::RLIMIT_AS, &mut inherited) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let limit = capped_address_space(inherited);
                 if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -175,6 +179,15 @@ fn command(program: &Path, cwd: &Path) -> Command {
         }
     }
     command
+}
+
+#[cfg(target_os = "linux")]
+fn capped_address_space(inherited: libc::rlimit) -> libc::rlimit {
+    let ceiling = PROCESS_MEMORY_LIMIT as libc::rlim_t;
+    libc::rlimit {
+        rlim_cur: inherited.rlim_cur.min(ceiling),
+        rlim_max: inherited.rlim_max.min(ceiling),
+    }
 }
 
 fn check_running(cancel: ExtractCancel<'_>, deadline: Instant) -> Result<(), InstallError> {
@@ -569,6 +582,25 @@ mod tests {
                 "cancel" => assert!(matches!(result, Err(InstallError::Cancelled))),
                 _ => unreachable!(),
             }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn address_space_limit_never_raises_either_inherited_limit() {
+        for (soft, hard, expected_soft, expected_hard) in [
+            (libc::RLIM_INFINITY, libc::RLIM_INFINITY, 2 << 30, 2 << 30),
+            (1 << 30, libc::RLIM_INFINITY, 1 << 30, 2 << 30),
+            (1 << 29, 1 << 30, 1 << 29, 1 << 30),
+        ] {
+            let limited = capped_address_space(libc::rlimit {
+                rlim_cur: soft,
+                rlim_max: hard,
+            });
+            assert_eq!(
+                (limited.rlim_cur, limited.rlim_max),
+                (expected_soft, expected_hard)
+            );
         }
     }
 

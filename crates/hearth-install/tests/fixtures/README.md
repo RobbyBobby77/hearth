@@ -35,3 +35,4 @@ Each has a single method-0 member, `stored.txt`, containing the ASCII bytes
 | `rar5-stored.rar` | The file header declares the payload length and its CRC-32. |
 | `rar5-stored-unknown-size.rar` | The file header sets the unknown-size flag and uses zero for the unused unpacked-size field. It still declares the packed size and payload CRC. |
 | `rar5-stored-bad-crc.rar` | The file header declares the payload length but flips the low bit of the payload CRC. The header CRC is valid. |
+| `rar5-stored-zero-crc.rar` | Derived from `rar5-stored.rar` with the CRC-present flag intact. Its declared CRC is zero, its unchanged payload has a nonzero CRC, and its header CRC was recomputed. |

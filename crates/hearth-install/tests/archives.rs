@@ -71,11 +71,22 @@ fn archive_entry_limits_cover_zip_7z_and_rar() {
     }
 }
 
+fn seven_zip_with_header(data: &[u8], header: &[u8]) -> Vec<u8> {
+    let mut start = Vec::new();
+    start.extend((data.len() as u64).to_le_bytes());
+    start.extend((header.len() as u64).to_le_bytes());
+    start.extend(crc32fast::hash(header).to_le_bytes());
+    let mut archive = b"7z\xbc\xaf\x27\x1c\x00\x04".to_vec();
+    archive.extend(crc32fast::hash(&start).to_le_bytes());
+    archive.extend(start);
+    archive.extend(data);
+    archive.extend(header);
+    archive
+}
+
 #[test]
 fn seven_zip_rejects_the_file_count_before_parsing_file_properties() {
-    // Valid signature and CRCs, followed by Header, FilesInfo and NumFiles.
-    // Both forms omit the file properties so a parser without the early
-    // count check fails on malformed metadata instead of the entry limit.
+    // Both header forms have valid framing but leave file properties malformed.
     let plain = [0x01, 0x05, 2, 0xff];
     let mut encoded = vec![0x17, 0x06, 0, 1, 0x09, 4, 0];
     encoded.extend([0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, 4, 0, 0]);
@@ -83,17 +94,8 @@ fn seven_zip_rejects_the_file_count_before_parsing_file_properties() {
         (&[][..], plain.as_slice()),
         (plain.as_slice(), encoded.as_slice()),
     ] {
-        let mut start = Vec::new();
-        start.extend((data.len() as u64).to_le_bytes());
-        start.extend((header.len() as u64).to_le_bytes());
-        start.extend(crc32fast::hash(header).to_le_bytes());
-        let mut archive = b"7z\xbc\xaf\x27\x1c\x00\x04".to_vec();
-        archive.extend(crc32fast::hash(&start).to_le_bytes());
-        archive.extend(start);
-        archive.extend(data);
-        archive.extend(header);
         assert_limit(
-            &archive,
+            &seven_zip_with_header(data, header),
             ExtractLimits {
                 expanded_bytes: 10,
                 entries: 1,
@@ -102,6 +104,72 @@ fn seven_zip_rejects_the_file_count_before_parsing_file_properties() {
             |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
         );
     }
+}
+
+#[test]
+fn seven_zip_charges_stream_tables_against_one_metadata_budget() {
+    use sevenz_rust2::{Archive, Error, Password};
+
+    // Each pack table fits in 1 KiB by itself. Together the pack and folder
+    // allocations exceed the budget, before FilesInfo or decoder setup.
+    let mut tables = vec![0x06, 0, 100, 0x09];
+    tables.extend([0; 100]);
+    tables.extend([
+        0, 0x07, 0x0b, 3, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0x0c, 0, 0, 0, 0, 0,
+    ]);
+    for prefix in [&[0x01, 0x04][..], &[0x17][..]] {
+        let header = [prefix, &tables].concat();
+        let error = Archive::read_with_limits(
+            &mut Cursor::new(seven_zip_with_header(&[], &header)),
+            &Password::empty(),
+            1,
+            0,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::MaxMemLimited { max_kb: 1, .. }),
+            "{error:?}"
+        );
+    }
+
+    // A Copy-encoded header: its descriptor and its decoded pack table
+    // would each fit if the budget were reset between the two parses.
+    let mut plain = vec![0x01, 0x04, 0x06, 0, 80, 0x09];
+    plain.extend([0; 80]);
+    plain.extend([0, 0, 0]);
+    let mut encoded = vec![0x17, 0x06, 0, 80, 0x09, plain.len() as u8];
+    encoded.extend([0; 79]);
+    encoded.extend([0, 0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, plain.len() as u8, 0, 0]);
+    let error = Archive::read_with_limits(
+        &mut Cursor::new(seven_zip_with_header(&plain, &encoded)),
+        &Password::empty(),
+        1,
+        0,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, Error::MaxMemLimited { max_kb: 1, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn seven_zip_rejects_substream_sizes_missing_from_the_remaining_header() {
+    use sevenz_rust2::{Archive, Error, Password};
+
+    let header = [
+        0x01, 0x04, 0x06, 0, 1, 0x09, 1, 0, // PackInfo
+        0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, 1, 0, // UnpackInfo with one Copy folder
+        0x08, 0x0d, 8, 0x09, 0, 0, // Eight sub-streams need seven explicit sizes
+    ];
+    let error = Archive::read_with_limits(
+        &mut Cursor::new(seven_zip_with_header(&[0], &header)),
+        &Password::empty(),
+        1,
+        10,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Other(message) if message.contains("available input")));
 }
 
 #[test]
@@ -678,15 +746,20 @@ fn rar5_checks_stored_members_and_never_falls_back_on_a_bad_checksum() {
             b"hearth stored RAR5\n"
         );
     }
-    assert_limit(
-        include_bytes!("fixtures/rar5-stored-bad-crc.rar"),
-        ExtractLimits {
-            expanded_bytes: 4096,
-            entries: 16,
-            root_file: None,
-        },
-        |error| matches!(error, InstallError::Rar(message) if message.to_ascii_lowercase().contains("checksum")),
-    );
+    for fixture in [
+        include_bytes!("fixtures/rar5-stored-bad-crc.rar").as_slice(),
+        include_bytes!("fixtures/rar5-stored-zero-crc.rar").as_slice(),
+    ] {
+        assert_limit(
+            fixture,
+            ExtractLimits {
+                expanded_bytes: 4096,
+                entries: 16,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::Rar(message) if message.to_ascii_lowercase().contains("checksum")),
+        );
+    }
 }
 
 #[test]
