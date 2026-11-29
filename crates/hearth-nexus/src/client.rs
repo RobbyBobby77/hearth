@@ -38,6 +38,9 @@ pub struct NexusClient {
     api_url: reqwest::Url,
     limits: Arc<tokio::sync::Mutex<RateLimits>>,
     auth: Auth,
+    /// Set by [`NexusClient::end_session`] and shared by every copy of this
+    /// client, so a background task holding a copy stops too.
+    ended: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -55,18 +58,13 @@ struct OAuthSession {
     tokens: tokio::sync::Mutex<Option<OAuthTokens>>,
     refresh_lock: tokio::sync::Mutex<()>,
     dead: AtomicBool,
-    /// The user signed out: nothing may use or store these tokens again.
-    ended: AtomicBool,
     sink: Mutex<Option<TokenSink>>,
     token_http: reqwest::Client,
 }
 
 impl OAuthSession {
-    /// Fails when the user signed out, or when the refresh token was rejected.
+    /// Fails when the refresh token was rejected.
     fn check_live(&self) -> Result<(), NexusError> {
-        if self.ended.load(Ordering::Acquire) {
-            return Err(NexusError::SignedOut);
-        }
         if self.dead.load(Ordering::Acquire) {
             return Err(NexusError::SessionExpired);
         }
@@ -134,6 +132,7 @@ impl NexusClient {
             api_url,
             limits: Arc::new(tokio::sync::Mutex::new(RateLimits::default())),
             auth: Auth::ApiKey(api_key),
+            ended: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -180,10 +179,10 @@ impl NexusClient {
                 tokens: tokio::sync::Mutex::new(Some(tokens)),
                 refresh_lock: tokio::sync::Mutex::new(()),
                 dead: AtomicBool::new(false),
-                ended: AtomicBool::new(false),
                 sink: Mutex::new(None),
                 token_http: oauth::token_client()?,
             })),
+            ended: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -225,6 +224,7 @@ impl NexusClient {
             return Ok(false);
         };
         let session = Arc::clone(session);
+        self.check_signed_in()?;
         session.check_live()?;
         let current = session.tokens.lock().await.clone();
         let Some(current) = current else {
@@ -253,7 +253,7 @@ impl NexusClient {
     }
 
     /// Revoke `tokens`' refresh token at this client's issuer. Works after
-    /// [`Self::end_oauth_session`], which hands the tokens back for this.
+    /// [`Self::end_session`], which hands the tokens back for this.
     pub async fn revoke_oauth_tokens(&self, tokens: &OAuthTokens) -> Result<(), NexusError> {
         let Auth::OAuth(session) = &self.auth else {
             return Ok(());
@@ -268,24 +268,51 @@ impl NexusClient {
         .await
     }
 
-    /// Signs this login out for every copy of the client.
+    /// Signs this login out for every copy of the client, API key or OAuth.
     ///
-    /// Waits for a refresh that is already running, so its new tokens are
-    /// stored before this returns, never after the caller deletes them. From
-    /// then on no request or refresh uses the session; they fail with
-    /// [`NexusError::SignedOut`], not [`NexusError::SessionExpired`], so the
-    /// app doesn't ask the user to log in again. Returns the tokens for
-    /// revocation. `None` for an API-key client.
-    pub async fn end_oauth_session(&self) -> Option<OAuthTokens> {
+    /// Waits for a token refresh that is already running, so its new tokens
+    /// are stored before this returns, never after the caller deletes them.
+    /// From then on no copy starts a request or refresh, and a response that
+    /// arrives afterwards is discarded. Both fail with
+    /// [`NexusError::SignedOut`], not [`NexusError::SessionExpired`], so
+    /// nothing asks the user to log in again or touches the account that
+    /// replaced this one. Returns OAuth tokens for revocation.
+    pub async fn end_session(&self) -> Option<OAuthTokens> {
         let Auth::OAuth(session) = &self.auth else {
+            self.ended.store(true, Ordering::Release);
             return None;
         };
         let _refresh = session.refresh_lock.lock().await;
-        session.ended.store(true, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
         if let Ok(mut sink) = session.sink.lock() {
             *sink = None;
         }
         session.tokens.lock().await.take()
+    }
+
+    /// True once [`Self::end_session`] ran on any copy of this client.
+    pub fn is_signed_out(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
+    /// True when the OAuth refresh token was rejected (not when signed out).
+    pub fn login_expired(&self) -> bool {
+        match &self.auth {
+            Auth::OAuth(session) => !self.is_signed_out() && session.dead.load(Ordering::Acquire),
+            Auth::ApiKey(_) => false,
+        }
+    }
+
+    /// True when both values are copies of the same login.
+    pub fn same_session(&self, other: &NexusClient) -> bool {
+        Arc::ptr_eq(&self.ended, &other.ended)
+    }
+
+    fn check_signed_in(&self) -> Result<(), NexusError> {
+        if self.is_signed_out() {
+            return Err(NexusError::SignedOut);
+        }
+        Ok(())
     }
 
     async fn refresh_oauth_locked(
@@ -293,8 +320,10 @@ impl NexusClient {
         session: &OAuthSession,
         used_access: &str,
     ) -> Result<(), NexusError> {
+        self.check_signed_in()?;
         session.check_live()?;
         let _refresh = session.refresh_lock.lock().await;
+        self.check_signed_in()?;
         session.check_live()?;
         let current = session.tokens.lock().await.clone();
         let Some(current) = current else {
@@ -483,7 +512,8 @@ impl NexusClient {
         download_link_path: &str,
     ) -> Result<Vec<DownloadLink>, NexusError> {
         let url = collection_download_url(&self.api_url, self.api_origin(), download_link_path)?;
-        tracing::debug!(%url, "nexus collection download");
+        // The path can carry a signature, so only the operation is logged.
+        tracing::debug!("nexus collection download lookup");
         let (status, body) = self.send(self.http.get(&url)).await?;
         if let Some(err) = classify(status, &body, false) {
             tracing::debug!(%status, "nexus collection download failed");
@@ -583,6 +613,9 @@ impl NexusClient {
         let stamped = self.stamp_auth(&mut request).await?;
         let retry = request.try_clone();
         let (status, body) = self.execute(request).await?;
+        // Signed out while this was under way: the answer belongs to a login
+        // that no longer exists, so it must not change anything.
+        self.check_signed_in()?;
         if status != StatusCode::UNAUTHORIZED {
             return Ok((status, body));
         }
@@ -599,6 +632,7 @@ impl NexusClient {
         self.refresh_oauth_locked(&session, &used).await?;
         self.stamp_auth(&mut retry).await?;
         let (status, body) = self.execute(retry).await?;
+        self.check_signed_in()?;
         if status == StatusCode::UNAUTHORIZED {
             session.dead.store(true, Ordering::Release);
             *session.tokens.lock().await = None;
@@ -612,6 +646,7 @@ impl NexusClient {
         &self,
         request: &mut reqwest::Request,
     ) -> Result<Option<String>, NexusError> {
+        self.check_signed_in()?;
         let session = match &self.auth {
             Auth::ApiKey(key) => {
                 request

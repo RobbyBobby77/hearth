@@ -158,7 +158,7 @@ async fn signing_out_waits_for_a_running_refresh_and_stops_the_session() {
         tokio::spawn(async move { client.refresh_oauth_if_needed().await })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let ended = client.end_oauth_session().await.expect("tokens to revoke");
+    let ended = client.end_session().await.expect("tokens to revoke");
 
     // The refresh finished (and saved) before sign-out returned, so the
     // caller's credential deletion comes after it, never before.
@@ -186,8 +186,85 @@ async fn signed_out_tokens_can_still_be_revoked() {
         .mount(&issuer)
         .await;
     let client = oauth_client(&api, &issuer, 3600);
-    let tokens = client.end_oauth_session().await.unwrap();
+    let tokens = client.end_session().await.unwrap();
     client.revoke_oauth_tokens(&tokens).await.unwrap();
     let body = String::from_utf8(issuer.received_requests().await.unwrap()[0].body.clone()).unwrap();
     assert!(body.contains("refresh-old"), "{body}");
+}
+
+#[tokio::test]
+async fn signing_out_an_api_key_stops_every_copy() {
+    let api = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/v1/users/validate.json")).respond_with(user()).mount(&api).await;
+    let client = key_client(&api);
+    let background_copy = client.clone();
+    assert!(client.end_session().await.is_none());
+    assert!(background_copy.is_signed_out());
+    assert_eq!(background_copy.validate().await.unwrap_err(), NexusError::SignedOut);
+    assert!(api.received_requests().await.unwrap().is_empty(), "no request after sign-out");
+}
+
+#[tokio::test]
+async fn an_answer_that_arrives_after_sign_out_is_discarded() {
+    let api = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/users/validate.json"))
+        .respond_with(user().set_delay(Duration::from_millis(400)))
+        .mount(&api)
+        .await;
+    let client = key_client(&api);
+    let pending = {
+        let client = client.clone();
+        tokio::spawn(async move { client.validate().await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    client.end_session().await;
+    // The request reached the server, but its answer must not change anything.
+    assert_eq!(pending.await.unwrap().unwrap_err(), NexusError::SignedOut);
+}
+
+#[tokio::test]
+async fn a_late_second_401_from_a_signed_out_login_is_not_an_expiry() {
+    let api = MockServer::start().await;
+    let issuer = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/users/validate.json"))
+        .and(header("authorization", "Bearer access-old"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&api)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/users/validate.json"))
+        .and(header("authorization", "Bearer access-new"))
+        .respond_with(ResponseTemplate::new(401).set_delay(Duration::from_millis(400)))
+        .mount(&api)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "access-new", "refresh_token": "refresh-new",
+            "expires_in": 3600, "token_type": "Bearer"
+        })))
+        .mount(&issuer)
+        .await;
+    let client = oauth_client(&api, &issuer, 3600);
+    let pending = {
+        let client = client.clone();
+        tokio::spawn(async move { client.validate().await })
+    };
+    // Sign out while the retry is waiting for its (failing) answer.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.end_session().await;
+    assert_eq!(pending.await.unwrap().unwrap_err(), NexusError::SignedOut);
+    assert!(!client.login_expired(), "a signed-out login never reads as expired");
+}
+
+#[tokio::test]
+async fn copies_know_they_are_the_same_login() {
+    let api = MockServer::start().await;
+    let one = key_client(&api);
+    let copy = one.clone();
+    let other = key_client(&api);
+    assert!(one.same_session(&copy));
+    assert!(!one.same_session(&other));
 }

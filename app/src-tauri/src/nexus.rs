@@ -12,7 +12,7 @@ use crate::games::{NEXUS_USER_KEY, build_state};
 use hearth_nexus::oauth::{self, LoginInProgress, OAuthTokens};
 use hearth_nexus::{NEXUS_API_BASE, NexusClient, NexusError};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -25,6 +25,13 @@ pub struct NexusState {
     client: Mutex<Option<NexusClient>>,
     login: Mutex<Option<LoginInProgress>>,
     reauth_sent: AtomicBool,
+    /// Held while the account changes (sign-in, sign-out, a new API key, a
+    /// background check updating the cached user), so those changes happen
+    /// one at a time and each sees what the previous one did.
+    account: tokio::sync::Mutex<()>,
+    /// Bumped by sign-out and by each new login. A browser login that started
+    /// under an older value finished too late and must not sign anyone in.
+    generation: AtomicU64,
 }
 
 impl Default for NexusState {
@@ -33,6 +40,8 @@ impl Default for NexusState {
             client: Mutex::new(None),
             login: Mutex::new(None),
             reauth_sent: AtomicBool::new(false),
+            account: tokio::sync::Mutex::new(()),
+            generation: AtomicU64::new(0),
         }
     }
 }
@@ -81,12 +90,18 @@ fn new_oauth_client(tokens: OAuthTokens) -> Result<NexusClient, NexusError> {
         &base,
         &oauth::configured_issuer(),
     )?;
+    Ok(client)
+}
+
+/// Saves refreshed tokens. Only the login that is the current account gets
+/// this: one still being checked, or one being revoked, must never overwrite
+/// the saved login.
+fn attach_token_sink(client: &NexusClient) {
     client.set_token_sink(|updated| {
         if let Err(error) = save_oauth_tokens(&updated) {
             tracing::warn!(error = %error, "couldn't store the refreshed nexus login");
         }
     });
-    Ok(client)
 }
 
 /// The credential store entry name. Tests use their own (debug builds only).
@@ -260,6 +275,7 @@ impl NexusState {
             match serde_json::from_str::<OAuthTokens>(&raw) {
                 Ok(tokens) => match new_oauth_client(tokens) {
                     Ok(client) => {
+                        attach_token_sink(&client);
                         *lock(&self.client) = Some(client);
                         return;
                     }
@@ -282,9 +298,22 @@ impl NexusState {
         *lock(&self.client) = Some(new_client(key));
     }
 
+    /// True while `client` is still the signed-in account.
+    fn is_current(&self, client: &NexusClient) -> bool {
+        lock(&self.client)
+            .as_ref()
+            .is_some_and(|current| current.same_session(client))
+    }
+
     pub async fn refresh_saved_user(&self, ctx: &Ctx) {
         let Ok(client) = self.client() else { return };
-        match client.validate().await {
+        let result = client.validate().await;
+        // Only the account that was asked may update what Hearth shows.
+        let _account = self.account.lock().await;
+        if !self.is_current(&client) {
+            return;
+        }
+        match result {
             Ok(user) => {
                 let _ = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));
                 ctx.emit("state-changed", build_state(ctx).ok());
@@ -293,7 +322,10 @@ impl NexusState {
             Err(NexusError::Unauthorized) => {
                 // Key revoked on the site: forget it so the UI asks again.
                 // OAuth tokens are a separate credential and stay put.
-                *lock(&self.client) = None;
+                if let Some(client) = lock(&self.client).take() {
+                    // Stops copies held by background work, too.
+                    tauri::async_runtime::spawn(async move { client.end_session().await });
+                }
                 let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
                 ctx.toast(
                     "error",
@@ -309,13 +341,22 @@ impl NexusState {
 
     /// Clears an OAuth session whose refresh token was rejected.
     ///
-    /// The personal API key is left alone. Revocation is skipped because the
-    /// grant is already dead. Repeated calls while the prompt is up do nothing.
+    /// Acts only when the current login is the one that expired: an error
+    /// from an older login, or from one the user already signed out of, never
+    /// signs out the account that replaced it. The personal API key is left
+    /// alone. Revocation is skipped because the grant is already dead.
+    /// Repeated calls while the prompt is up do nothing.
     pub fn expire_oauth_session(&self, ctx: &crate::ctx::AppCtx) {
-        if self.reauth_sent.swap(true, Ordering::AcqRel) {
-            return;
+        {
+            let mut current = lock(&self.client);
+            if !current.as_ref().is_some_and(NexusClient::login_expired) {
+                return;
+            }
+            if self.reauth_sent.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            *current = None;
         }
-        *lock(&self.client) = None;
         delete_oauth_tokens();
         let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
         ctx.toast(
@@ -417,11 +458,24 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
         ),
         other => friendly(other),
     })?;
-    if oauth::configured_client_id().is_some() {
-        // The key replaces any OAuth login: end it so it can't be refreshed and saved again.
-        let previous = lock(&nexus.client).take();
-        end_and_revoke_oauth(previous.as_ref()).await;
-        delete_oauth_tokens();
+    let _account = nexus.account.lock().await;
+    // A browser login still finishing would otherwise replace this key.
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
+    if let Some(login) = lock(&nexus.login).take() {
+        login.cancel();
+    }
+    // The key replaces the previous login, OAuth included: end it so nothing
+    // refreshes or saves it again, then remove its saved tokens.
+    let previous = lock(&nexus.client).take();
+    end_and_revoke(previous.as_ref()).await;
+    if let Err(error) = delete_credential(oauth_entry()) {
+        // Startup prefers a saved OAuth login, so keeping it would quietly
+        // undo this change on the next launch.
+        let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
+        ctx.emit("state-changed", build_state(ctx).ok());
+        return Err(CmdError::user(format!(
+            "Hearth couldn't remove your previous Nexus Mods login from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."
+        )));
     }
     keyring()?
         .set_password(&key)
@@ -438,22 +492,26 @@ pub async fn nexus_logout(
     ctx: State<'_, Ctx>,
     nexus: State<'_, NexusState>,
 ) -> CmdResult<AppStateView> {
+    // One account change at a time: a login can't commit halfway through this.
+    let _account = nexus.account.lock().await;
+    // A browser login that finishes after this point must not sign in.
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
     if let Some(login) = lock(&nexus.login).take() {
         login.cancel();
     }
     // Nothing new starts with this client once it's out of the state.
     let client = lock(&nexus.client).take();
+    // End the session before deleting anything, so a refresh that is
+    // finishing right now can't write the tokens back afterwards, and copies
+    // held by background work stop too.
+    end_and_revoke(client.as_ref()).await;
+    // Both entries go, whatever this build supports: an earlier build may
+    // have saved an OAuth login that a later one would restore.
     let mut failures = Vec::new();
-    if oauth::configured_client_id().is_some() {
-        // End the session before deleting anything, so a refresh that is
-        // finishing right now can't write the tokens back afterwards.
-        end_and_revoke_oauth(client.as_ref()).await;
-        if let Err(error) = delete_credential(oauth_entry()) {
+    for entry in [oauth_entry(), keyring()] {
+        if let Err(error) = delete_credential(entry) {
             failures.push(error);
         }
-    }
-    if let Err(error) = delete_credential(keyring()) {
-        failures.push(error);
     }
     ctx.store().delete_setting(NEXUS_USER_KEY)?;
     if failures.is_empty() {
@@ -492,6 +550,8 @@ pub async fn nexus_oauth_login(
     } else {
         oauth::REDIRECT_PORT
     };
+    // Sign-out or another login bumps this; then this one mustn't commit.
+    let generation = nexus.generation.load(Ordering::Acquire);
     let (progress, wait) = oauth::begin(oauth::LoginParams {
         client_id,
         issuer,
@@ -516,7 +576,7 @@ pub async fn nexus_oauth_login(
     let result = wait.await;
     *lock(&nexus.login) = None;
     match result {
-        Ok(tokens) => finish_oauth_login(&ctx, &nexus, tokens).await,
+        Ok(tokens) => finish_oauth_login(&ctx, &nexus, tokens, generation).await,
         Err(NexusError::LoginCancelled) => build_state(&ctx),
         Err(error) => Err(login_error(error)),
     }
@@ -533,7 +593,10 @@ async fn finish_oauth_login(
     ctx: &Ctx,
     nexus: &NexusState,
     tokens: OAuthTokens,
+    generation: u64,
 ) -> CmdResult<AppStateView> {
+    // Nothing is saved until the commit below, so a failure here leaves any
+    // existing login exactly as it was.
     let client = match new_oauth_client(tokens) {
         Ok(client) => client,
         Err(error) => return Err(friendly(error)),
@@ -541,34 +604,48 @@ async fn finish_oauth_login(
     let user = match client.validate().await {
         Ok(user) => user,
         Err(NexusError::SessionExpired) => {
-            delete_oauth_tokens();
             return Err(CmdError::user(
                 "Nexus Mods didn't finish signing you in. Try again.",
             ));
         }
-        Err(error) => {
-            delete_oauth_tokens();
-            return Err(friendly(error));
-        }
+        Err(error) => return Err(friendly(error)),
     };
+    let _account = nexus.account.lock().await;
+    if nexus.generation.load(Ordering::Acquire) != generation {
+        // The user signed out or connected a key while this login finished.
+        tracing::info!("discarding a nexus login that finished after sign-out");
+        end_and_revoke(Some(&client)).await;
+        return build_state(ctx);
+    }
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
+    // This login replaces the previous one, whatever it was.
+    // New tokens aren't saved yet, so a revoke of "what's saved" targets the old login.
+    let previous = lock(&nexus.client).take();
+    end_and_revoke(previous.as_ref()).await;
     if let Some(latest) = client.oauth_tokens().await {
         save_oauth_tokens(&latest)?;
     }
-    if let Ok(entry) = keyring() {
-        let _ = entry.delete_credential();
+    if let Err(error) = delete_credential(keyring()) {
+        tracing::warn!(%error, "couldn't remove the saved nexus api key");
     }
     ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user))?;
+    // Refreshed tokens are saved only for the login that is now current.
+    attach_token_sink(&client);
     *lock(&nexus.client) = Some(client);
     nexus.reauth_sent.store(false, Ordering::Release);
     build_state(ctx)
 }
 
-/// Ends the live OAuth session (or loads the saved one) and revokes it at Nexus.
-async fn end_and_revoke_oauth(live: Option<&NexusClient>) {
+/// Ends a login for every copy of its client, then revokes an OAuth grant at
+/// Nexus: the live one, or the saved one when the live login was an API key.
+async fn end_and_revoke(live: Option<&NexusClient>) {
     let ended = match live {
-        Some(client) => client.end_oauth_session().await,
+        Some(client) => client.end_session().await,
         None => None,
     };
+    if oauth::configured_client_id().is_none() {
+        return;
+    }
     let (client, tokens) = match (live, ended) {
         (Some(client), Some(tokens)) => (client.clone(), tokens),
         // Signed in with an API key, or not loaded: revoke what's saved.

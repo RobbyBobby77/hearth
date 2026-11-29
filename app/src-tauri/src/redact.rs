@@ -93,6 +93,30 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+\S
 static QUERY_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(\b(?:key|expires|user_id)\s*=\s*)[^\s&#"']+"#).unwrap());
 
+/// A web address. Group 1 is the scheme, 2 the host and port; any user
+/// name and password before the host are dropped.
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(https?)://(?:[^\s/@"'<>]*@)?([A-Za-z0-9.-]+(?::\d+)?)([/?#][^\s"'<>]*)?"#).unwrap()
+});
+
+/// Keeps only the scheme and host of every web address. Download links can
+/// carry a signature in the path or the query that works for anyone until it
+/// expires, in any parameter name, so nothing after the host is kept.
+pub fn urls_to_hosts(text: &str) -> String {
+    URL.replace_all(text, |caps: &regex::Captures<'_>| {
+        let rest = caps.get(3).map_or("", |m| m.as_str());
+        // Sentence punctuation after a link ("…mod.7z; retrying") isn't part of it.
+        let trimmed = rest.trim_end_matches(['.', ',', ';', ':', ')', ']']);
+        let tail = &rest[trimmed.len()..];
+        if trimmed.is_empty() || trimmed == "/" {
+            format!("{}://{}{tail}", &caps[1], &caps[2])
+        } else {
+            format!("{}://{}/<redacted>{tail}", &caps[1], &caps[2])
+        }
+    })
+    .into_owned()
+}
+
 static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
@@ -113,6 +137,7 @@ static TOKEN_RUN: LazyLock<Regex> =
 pub fn redact(text: &str, identity: &Identity) -> String {
     let mut out = text.to_string();
     out = erase_secrets(&out, &identity.secrets);
+    out = urls_to_hosts(&out);
     out = EMAIL.replace_all(&out, "<redacted>").into_owned();
     out = API_KEY.replace_all(&out, "$1<redacted>").into_owned();
     out = BEARER.replace_all(&out, "Bearer <redacted>").into_owned();
@@ -338,6 +363,35 @@ fn component_pattern(component: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_addresses_keep_only_their_host() {
+        // Signatures can sit in the query under any name, or in the path.
+        assert_eq!(
+            urls_to_hosts("cdn failed: https://cf-files.nexus-cdn.com/x/mod.7z?md5=abc&expires=1"),
+            "cdn failed: https://cf-files.nexus-cdn.com/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("see https://files.example/sig-9f8e7d/mod.zip; retrying"),
+            "see https://files.example/<redacted>; retrying"
+        );
+        assert_eq!(
+            urls_to_hosts("http://user:pw@127.0.0.1:8080/a?b=c"),
+            "http://127.0.0.1:8080/<redacted>"
+        );
+        assert_eq!(urls_to_hosts("https://www.nexusmods.com/"), "https://www.nexusmods.com");
+        assert_eq!(urls_to_hosts("no links here"), "no links here");
+    }
+
+    #[test]
+    fn reports_never_carry_a_signed_download_link() {
+        let out = redact(
+            "mirror failed: https://cdn.example/files/123/mod.7z?md5=Zq&expires=99",
+            &casey(),
+        );
+        assert!(!out.contains("md5") && !out.contains("mod.7z"), "{out}");
+        assert!(out.contains("cdn.example"), "{out}");
+    }
 
     fn casey() -> Identity {
         Identity {
