@@ -1,20 +1,19 @@
-use super::{ExtractLimits, ExtractReport, ExtractionBudget, cancelled};
+use super::{ExtractCancel, ExtractLimits, ExtractReport, Extraction, cancelled};
 use crate::{InstallError, Reporter, paths};
 use hearth_core::ProgressSink;
-use std::collections::HashSet;
-use std::ffi::OsString;
-use std::fs::{self, File, Metadata};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 const TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const POLL_INTERVAL: Duration = Duration::from_millis(75);
 const MAX_LIST_LINE: u64 = 64 * 1024;
+#[cfg(any(windows, target_os = "linux"))]
+const PROCESS_MEMORY_LIMIT: usize = 2 << 30;
 
 /// The desktop shell provides the absolute path to its packaged fallback.
 pub fn set_rar_fallback_program(program: PathBuf) {
@@ -39,79 +38,95 @@ pub(super) fn extract(
     archive: &Path,
     dest: &Path,
     progress: ProgressSink,
-    cancel: &AtomicBool,
+    cancel: ExtractCancel<'_>,
     limits: ExtractLimits,
     primary_error: InstallError,
-    rar5: bool,
 ) -> Result<ExtractReport, InstallError> {
     cancelled(cancel)?;
     let program =
         program().ok_or_else(|| InstallError::RarFallbackMissing(Box::new(primary_error)))?;
     let archive = fs::canonicalize(archive).map_err(|error| InstallError::io(archive, error))?;
     let temporary = paths::temporary_sibling(dest)?;
-    let staging = temporary
-        .path()
-        .canonicalize()
-        .map_err(|error| InstallError::io(temporary.path(), error))?;
-    // Keep the listing and the process's working directory outside the tree
-    // that will be published. Only the output directory crosses that boundary.
     let scratch = paths::temporary_sibling(dest)?;
     let deadline = Instant::now() + TIMEOUT;
-    let listing = scratch.path().join("listing");
-    let file = File::create_new(&listing).map_err(|error| InstallError::io(&listing, error))?;
     let max_listing = (limits.entries as u64)
         .saturating_mul(512)
         .saturating_add(super::PATH_BYTES_LIMIT as u64);
     let mut list = command(&program, scratch.path());
-    let format = if rar5 { "-tRAR5" } else { "-tRAR" };
-    list.args(["l", format, "-slt", "-ba", "-sccUTF-8", "-bsp0", "--"])
-        .arg(&archive)
-        .stdout(file);
-    monitor(&mut list, cancel, deadline, || {
-        let bytes = fs::metadata(&listing)
-            .map_err(|error| InstallError::io(&listing, error))?
-            .len();
-        if bytes > max_listing {
-            Err(InstallError::ArchiveNameLimit)
-        } else {
-            Ok(())
-        }
+    list.args(["l", "-tRAR", "-slt", "-ba", "-sccUTF-8", "-bsp0", "--"])
+        .arg(&archive);
+    let mut output = Extraction::new(temporary.path(), cancel, limits);
+    let entries = read_console(&mut list, cancel, deadline, |reader| {
+        validate_listing(reader, max_listing, &mut output, deadline)
     })?;
-    let allowed = validate_listing(&listing, limits, cancel, deadline)?;
 
     let mut reporter = Reporter::new(progress, "Extracting RAR with 7-Zip", None);
-    let mut destination = OsString::from("-o");
-    destination.push(&staging);
     let mut extract = command(&program, scratch.path());
-    extract
-        .args(["x", format, "-y", "-sccUTF-8", "-bso0", "-bsp0", "-bse0"])
-        .arg(destination)
-        .arg("--")
-        .arg(&archive);
-    monitor(&mut extract, cancel, deadline, || {
-        scan(
-            temporary.path(),
-            limits,
-            cancel,
-            deadline,
-            Some(&allowed),
-            false,
-        )
-        .map(|_| ())
+    extract.args(["x", "-tRAR", "-so", "-sccUTF-8", "-bso0", "-bsp0", "-bse0"]);
+    #[cfg(windows)]
+    extract.arg("-sns-");
+    extract.arg("--").arg(&archive);
+    read_console(&mut extract, cancel, deadline, |reader| {
+        write_entries(reader, entries, &mut output, &mut reporter)
     })?;
-    let report = scan(
-        temporary.path(),
-        limits,
-        cancel,
-        deadline,
-        Some(&allowed),
-        true,
-    )?;
     cancelled(cancel)?;
+    let report = output.report;
     paths::publish(temporary, dest)?;
-    reporter.advance("RAR archive extracted".into());
     reporter.finish();
     Ok(report)
+}
+
+/// RAR4's normal decoder writes are size-limited, but its VM filter output
+/// can bypass that limit. Read the console's archive-order output through a
+/// pipe and enforce each listed size and CRC before publishing the tree.
+fn write_entries(
+    mut reader: impl Read,
+    entries: Vec<ListedEntry>,
+    output: &mut Extraction<'_>,
+    reporter: &mut Reporter,
+) -> Result<(), InstallError> {
+    for entry in entries {
+        cancelled(output.cancel)?;
+        if entry.directory {
+            output.directory(&entry.name)?;
+        } else {
+            let cancel = output.cancel;
+            output.write_file(&entry.name, |file, path, budget| {
+                let mut member = CheckedMember {
+                    reader: (&mut reader).take(entry.size),
+                    crc: crc32fast::Hasher::new(),
+                };
+                let bytes = super::copy(&mut member, file, path, cancel, budget)?;
+                if bytes != entry.size || Some(member.crc.finalize()) != entry.crc {
+                    return Err(InstallError::RarFallbackFailed);
+                }
+                Ok(bytes)
+            })?;
+        }
+        reporter.advance(entry.name);
+    }
+    // Extra bytes stay in the pipe and are never written to disk.
+    if reader
+        .read(&mut [0])
+        .map_err(|_| InstallError::RarFallbackFailed)?
+        != 0
+    {
+        return Err(InstallError::RarFallbackFailed);
+    }
+    Ok(())
+}
+
+struct CheckedMember<R> {
+    reader: R,
+    crc: crc32fast::Hasher,
+}
+
+impl<R: Read> Read for CheckedMember<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.reader.read(buf)?;
+        self.crc.update(&buf[..read]);
+        Ok(read)
+    }
 }
 
 fn command(program: &Path, cwd: &Path) -> Command {
@@ -124,7 +139,8 @@ fn command(program: &Path, cwd: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
     }
     #[cfg(target_os = "linux")]
     {
@@ -147,6 +163,13 @@ fn command(program: &Path, cwd: &Path) -> Command {
                 if libc::getppid() != parent {
                     return Err(io::Error::from_raw_os_error(libc::ECHILD));
                 }
+                let limit = libc::rlimit {
+                    rlim_cur: PROCESS_MEMORY_LIMIT as libc::rlim_t,
+                    rlim_max: PROCESS_MEMORY_LIMIT as libc::rlim_t,
+                };
+                if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
                 Ok(())
             });
         }
@@ -154,7 +177,7 @@ fn command(program: &Path, cwd: &Path) -> Command {
     command
 }
 
-fn check_running(cancel: &AtomicBool, deadline: Instant) -> Result<(), InstallError> {
+fn check_running(cancel: ExtractCancel<'_>, deadline: Instant) -> Result<(), InstallError> {
     cancelled(cancel)?;
     if Instant::now() >= deadline {
         return Err(InstallError::RarFallbackTimeout);
@@ -162,30 +185,47 @@ fn check_running(cancel: &AtomicBool, deadline: Instant) -> Result<(), InstallEr
     Ok(())
 }
 
-fn monitor(
+fn read_console<T: Send>(
     command: &mut Command,
-    cancel: &AtomicBool,
+    cancel: ExtractCancel<'_>,
     deadline: Instant,
-    mut check_output: impl FnMut() -> Result<(), InstallError>,
-) -> Result<(), InstallError> {
+    read_output: impl FnOnce(ChildStdout) -> Result<T, InstallError> + Send,
+) -> Result<T, InstallError> {
     check_running(cancel, deadline)?;
-    let mut child = Process::start(command).map_err(|_| InstallError::RarFallbackFailed)?;
-    loop {
-        check_running(cancel, deadline)?;
-        let status = child
-            .child
-            .try_wait()
+    std::thread::scope(|scope| {
+        // Drop the process before the scope joins a reader that may be
+        // blocked waiting for the helper's pipe.
+        let mut process = Process::start(command.stdout(Stdio::piped()))
             .map_err(|_| InstallError::RarFallbackFailed)?;
-        check_output()?;
-        if let Some(status) = status {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(InstallError::RarFallbackFailed)
-            };
+        let pipe = process
+            .child
+            .stdout
+            .take()
+            .ok_or(InstallError::RarFallbackFailed)?;
+        let reader = scope.spawn(|| read_output(pipe));
+        while !reader.is_finished() {
+            check_running(cancel, deadline)?;
+            std::thread::sleep(POLL_INTERVAL);
         }
-        std::thread::sleep(POLL_INTERVAL);
-    }
+        let output = reader
+            .join()
+            .map_err(|_| InstallError::RarFallbackFailed)??;
+        loop {
+            check_running(cancel, deadline)?;
+            if let Some(status) = process
+                .child
+                .try_wait()
+                .map_err(|_| InstallError::RarFallbackFailed)?
+            {
+                return if status.success() {
+                    Ok(output)
+                } else {
+                    Err(InstallError::RarFallbackFailed)
+                };
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    })
 }
 
 struct Process {
@@ -202,7 +242,10 @@ impl Process {
             child: command.spawn()?,
         };
         #[cfg(windows)]
-        process.job.assign(&process.child)?;
+        {
+            process.job.assign(&process.child)?;
+            resume_initial_thread(process.child.id())?;
+        }
         Ok(process)
     }
 }
@@ -223,7 +266,7 @@ struct Job(windows_sys::Win32::Foundation::HANDLE);
 impl Job {
     fn new() -> io::Result<Self> {
         use windows_sys::Win32::System::JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         };
@@ -234,7 +277,9 @@ impl Job {
         }
         let job = Self(handle);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limits.ProcessMemoryLimit = PROCESS_MEMORY_LIMIT;
         // SAFETY: The handle and the typed limits structure are valid.
         let status = unsafe {
             SetInformationJobObject(
@@ -269,115 +314,172 @@ impl Drop for Job {
     }
 }
 
-fn budget(limits: ExtractLimits) -> ExtractionBudget {
-    ExtractionBudget {
-        limits,
-        remaining_bytes: limits.expanded_bytes,
-        entries: 0,
-        name_bytes: 0,
-        output_path_bytes: 0,
-        file_remaining: None,
+#[cfg(windows)]
+fn resume_initial_thread(pid: u32) -> io::Result<()> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+
+    // std::process retains the process handle only. A freshly created,
+    // suspended process has exactly one thread, so locate it by owner PID.
+    // SAFETY: The snapshot has no input pointers. OwnedHandle closes it.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
     }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
+    let mut entry = THREADENTRY32 {
+        dwSize: size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: The live snapshot and initialized thread entry are valid.
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &raw mut entry) };
+    while found != 0 {
+        if entry.th32OwnerProcessID == pid {
+            // SAFETY: Open the suspended primary thread by its snapshot ID.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if thread.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread) };
+            if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
+                return Err(io::Error::other(
+                    "could not resume the suspended 7-Zip thread",
+                ));
+            }
+            return Ok(());
+        }
+        entry.dwSize = size_of::<THREADENTRY32>() as u32;
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &raw mut entry) };
+    }
+    Err(io::Error::last_os_error())
+}
+
+#[derive(Default)]
+struct ListedEntry {
+    name: String,
+    size: u64,
+    directory: bool,
+    crc: Option<u32>,
 }
 
 fn validate_listing(
-    path: &Path,
-    limits: ExtractLimits,
-    cancel: &AtomicBool,
+    reader: impl Read,
+    max_listing: u64,
+    output: &mut Extraction<'_>,
     deadline: Instant,
-) -> Result<HashSet<String>, InstallError> {
-    let file = File::open(path).map_err(|error| InstallError::io(path, error))?;
-    let mut reader = BufReader::new(file);
-    let mut budget = budget(limits);
-    let mut allowed = HashSet::new();
+) -> Result<Vec<ListedEntry>, InstallError> {
+    let mut reader = BufReader::new(reader.take(max_listing.saturating_add(1)));
+    let mut entries = Vec::new();
     let mut line = String::new();
-    let mut name: Option<String> = None;
-    let mut size_seen = false;
-    let mut fields = HashSet::new();
+    let mut entry: Option<ListedEntry> = None;
+    let mut fields = 0u32;
     let mut total = 0u64;
+    let mut listing_bytes = 0u64;
     loop {
-        check_running(cancel, deadline)?;
+        check_running(output.cancel, deadline)?;
         line.clear();
         let count = (&mut reader)
             .take(MAX_LIST_LINE)
             .read_line(&mut line)
             .map_err(|_| InstallError::RarFallbackFailed)?;
-        if count == 0 {
-            return Ok(allowed);
-        }
-        if count as u64 == MAX_LIST_LINE {
+        listing_bytes += count as u64;
+        if count as u64 == MAX_LIST_LINE || listing_bytes > max_listing {
             return Err(InstallError::ArchiveNameLimit);
         }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
-            name = None;
-            size_seen = false;
-            fields.clear();
+            if let Some(member) = entry.take() {
+                if fields & REQUIRED_FIELDS != REQUIRED_FIELDS
+                    || (member.directory && member.size != 0)
+                    || (!member.directory && member.crc.is_none())
+                {
+                    return Err(InstallError::RarFallbackFailed);
+                }
+                entries.push(member);
+            }
+            if count == 0 {
+                return Ok(entries);
+            }
+            fields = 0;
             continue;
         }
         let (key, value) = line
             .split_once(" = ")
             .ok_or(InstallError::RarFallbackFailed)?;
-        if key != "Path" {
-            let Some(field) = LIST_FIELDS.iter().position(|field| *field == key) else {
-                return Err(InstallError::RarFallbackFailed);
-            };
-            if !fields.insert(field) {
-                return Err(InstallError::RarFallbackFailed);
-            }
+        if key == "Path" && entry.is_none() {
+            output.budget.entry(value)?;
+            entry = Some(ListedEntry {
+                name: paths::relative_or_empty(value)?,
+                ..Default::default()
+            });
+            continue;
         }
+        let member = entry.as_mut().ok_or(InstallError::RarFallbackFailed)?;
+        let field = LIST_FIELDS
+            .iter()
+            .position(|field| *field == key)
+            .ok_or(InstallError::RarFallbackFailed)?;
+        let bit = 1 << field;
+        if fields & bit != 0 {
+            return Err(InstallError::RarFallbackFailed);
+        }
+        fields |= bit;
         match key {
-            "Path" if name.is_none() => {
-                budget.entry(value)?;
-                let safe = paths::relative_or_empty(value)?;
-                if !safe.is_empty() {
-                    for prefix in safe
-                        .match_indices('/')
-                        .map(|(index, _)| &safe[..index])
-                        .chain(std::iter::once(safe.as_str()))
-                    {
-                        let key = prefix.to_lowercase();
-                        if !allowed.contains(&key) {
-                            budget.output_path(allowed.len() + 1, prefix, &key)?;
-                            allowed.insert(key);
-                        }
-                    }
-                }
-                name = Some(safe);
-            }
-            "Size" if name.is_some() && !size_seen => {
-                size_seen = true;
-                if !value.is_empty() {
-                    let bytes = value
-                        .parse::<u64>()
-                        .map_err(|_| InstallError::RarFallbackFailed)?;
-                    total = total.saturating_add(bytes);
-                    check_bytes(limits, total, name.as_deref().unwrap_or_default(), bytes)?;
+            "Folder" => {
+                member.directory = match value {
+                    "+" => true,
+                    "-" => false,
+                    _ => return Err(InstallError::RarFallbackFailed),
                 }
             }
-            "Path" | "Size" => return Err(InstallError::RarFallbackFailed),
-            _ if name.is_none() => return Err(InstallError::RarFallbackFailed),
+            "Size" => {
+                member.size = value.parse().map_err(|_| InstallError::RarFallbackFailed)?;
+                let limits = output.budget.limits;
+                total = total
+                    .checked_add(member.size)
+                    .filter(|&bytes| bytes <= limits.expanded_bytes)
+                    .ok_or(InstallError::ArchiveExpandedLimit {
+                        limit: limits.expanded_bytes,
+                    })?;
+                if let Some((name, limit)) = limits.root_file
+                    && member.name.eq_ignore_ascii_case(name)
+                    && member.size > limit
+                {
+                    return Err(InstallError::ArchiveFileLimit { name, limit });
+                }
+            }
+            "CRC" if !value.is_empty() => {
+                member.crc = Some(
+                    u32::from_str_radix(value, 16).map_err(|_| InstallError::RarFallbackFailed)?,
+                );
+            }
             "Encrypted" if value == "+" => return Err(InstallError::EncryptedRar),
             "Split Before" | "Split After" if value == "+" => {
                 return Err(InstallError::MultiVolumeRar);
             }
             "Alternate Stream" if value == "+" => {
-                return Err(InstallError::UnsafePath(name.unwrap_or_default().into()));
+                return Err(InstallError::UnsafePath(member.name.clone().into()));
             }
             "Symbolic Link" | "Hard Link" | "Copy Link" | "Reparse Point" if !value.is_empty() => {
-                return Err(InstallError::UnsafePath(name.unwrap_or_default().into()));
+                return Err(InstallError::UnsafePath(member.name.clone().into()));
             }
             "Attributes"
                 if value
                     .split_ascii_whitespace()
                     .any(|part| part.starts_with('l')) =>
             {
-                return Err(InstallError::UnsafePath(name.unwrap_or_default().into()));
+                return Err(InstallError::UnsafePath(member.name.clone().into()));
             }
             _ => {}
         }
     }
 }
+
+const REQUIRED_FIELDS: u32 = 0b11; // Folder and Size are the first two fields.
 
 const LIST_FIELDS: &[&str] = &[
     "Folder",
@@ -407,227 +509,141 @@ const LIST_FIELDS: &[&str] = &[
     "Reparse Point",
 ];
 
-fn check_bytes(
-    limits: ExtractLimits,
-    total: u64,
-    relative: &str,
-    bytes: u64,
-) -> Result<(), InstallError> {
-    if total > limits.expanded_bytes {
-        return Err(InstallError::ArchiveExpandedLimit {
-            limit: limits.expanded_bytes,
-        });
-    }
-    if let Some((name, limit)) = limits.root_file
-        && relative.eq_ignore_ascii_case(name)
-        && bytes > limit
-    {
-        return Err(InstallError::ArchiveFileLimit { name, limit });
-    }
-    Ok(())
-}
-
-fn scan(
-    root: &Path,
-    limits: ExtractLimits,
-    cancel: &AtomicBool,
-    deadline: Instant,
-    allowed: Option<&HashSet<String>>,
-    final_scan: bool,
-) -> Result<ExtractReport, InstallError> {
-    let mut report = ExtractReport::default();
-    let mut budget = budget(limits);
-    let mut pending = vec![root.to_owned()];
-    while let Some(dir) = pending.pop() {
-        let metadata = fs::symlink_metadata(&dir).map_err(|error| InstallError::io(&dir, error))?;
-        if paths::is_link(&metadata) || !metadata.is_dir() {
-            return Err(InstallError::UnsafePath(dir));
-        }
-        for item in fs::read_dir(&dir).map_err(|error| InstallError::io(&dir, error))? {
-            check_running(cancel, deadline)?;
-            let item = item.map_err(|error| InstallError::io(&dir, error))?;
-            let path = item.path();
-            let relative = path
-                .strip_prefix(root)
-                .ok()
-                .and_then(Path::to_str)
-                .ok_or_else(|| InstallError::UnsafePath(path.clone()))?;
-            let safe = paths::relative(relative)?;
-            if allowed.is_some_and(|paths| !paths.contains(&safe.to_lowercase()))
-                || relative.replace('\\', "/") != safe
-            {
-                return Err(InstallError::UnsafePath(path));
-            }
-            budget.entry(&safe)?;
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) if !final_scan && error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(InstallError::io(&path, error)),
-            };
-            if paths::is_link(&metadata) {
-                return Err(InstallError::UnsafePath(path));
-            }
-            if metadata.is_dir() {
-                pending.push(path);
-            } else if metadata.is_file() {
-                if final_scan
-                    && has_hard_links(&path, &metadata)
-                        .map_err(|err| InstallError::io(&path, err))?
-                {
-                    return Err(InstallError::UnsafePath(path));
-                }
-                report.files += 1;
-                report.bytes = report.bytes.saturating_add(metadata.len());
-                check_bytes(limits, report.bytes, &safe, metadata.len())?;
-            } else {
-                return Err(InstallError::UnsafePath(path));
-            }
-        }
-    }
-    Ok(report)
-}
-
-#[cfg(windows)]
-fn has_hard_links(path: &Path, _metadata: &Metadata) -> io::Result<bool> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let file = File::open(path)?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: file owns this live handle and info is writable until the call returns.
-    let status = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
-    if status == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(info.nNumberOfLinks > 1)
-}
-
-#[cfg(unix)]
-fn has_hard_links(_path: &Path, metadata: &Metadata) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    Ok(metadata.nlink() > 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    // The current test executable acts as the fake console program without
-    // requiring a shell, interpreter, or installed 7-Zip.
     #[test]
     fn fake_console() {
         let Some(mode) = std::env::var_os("HEARTH_TEST_CONSOLE_MODE") else {
             return;
         };
-        let root = PathBuf::from(std::env::var_os("HEARTH_TEST_CONSOLE_ROOT").unwrap());
         match mode.to_str().unwrap() {
-            "ok" => fs::write(root.join("safe.txt"), b"safe").unwrap(),
-            "over" => {
-                File::create_new(root.join("over.txt"))
-                    .unwrap()
-                    .set_len(32)
-                    .unwrap();
-                std::thread::sleep(Duration::from_secs(15));
-            }
+            "ok" => std::io::Write::write_all(&mut std::io::stdout(), b"safe").unwrap(),
             "hang" => std::thread::sleep(Duration::from_secs(15)),
-            "link" => {
-                let original = root.parent().unwrap().join("outside.txt");
-                fs::write(&original, b"outside").unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(&original, root.join("link.txt")).unwrap();
-                #[cfg(windows)]
-                fs::hard_link(&original, root.join("link.txt")).unwrap();
-            }
-            mode => panic!("unexpected mode {mode}"),
+            _ => unreachable!(),
         }
     }
 
     #[test]
-    fn monitors_success_oversize_hangs_cancellation_and_links() {
-        let limits = ExtractLimits {
-            entries: 2,
-            expanded_bytes: 8,
-            root_file: None,
-        };
-        for mode in ["ok", "over", "hang", "cancel", "link"] {
+    fn reader_handles_success_timeout_and_session_cancellation() {
+        for mode in ["ok", "timeout", "cancel"] {
             let scratch = tempfile::tempdir().unwrap();
-            let root = scratch.path().join("output");
-            fs::create_dir(&root).unwrap();
             let deadline = Instant::now()
-                + if mode == "hang" {
+                + if mode == "timeout" {
                     Duration::from_millis(450)
                 } else {
                     Duration::from_secs(5)
                 };
-            let cancel = AtomicBool::new(false);
+            let shutdown = AtomicBool::new(false);
+            let session = AtomicBool::new(false);
+            let cancel = ExtractCancel::new(&shutdown, Some(&session));
             let mut program = command(&std::env::current_exe().unwrap(), scratch.path());
-            program.args(["--exact", "archive::seven_zip::tests::fake_console"]);
-            program.env("HEARTH_TEST_CONSOLE_ROOT", &root).env(
+            program.args([
+                "--exact",
+                "archive::seven_zip::tests::fake_console",
+                "--nocapture",
+            ]);
+            program.env(
                 "HEARTH_TEST_CONSOLE_MODE",
-                if mode == "cancel" { "hang" } else { mode },
+                if mode == "ok" { "ok" } else { "hang" },
             );
             let result = std::thread::scope(|scope| {
                 if mode == "cancel" {
                     scope.spawn(|| {
                         std::thread::sleep(Duration::from_millis(250));
-                        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        session.store(true, Ordering::Relaxed);
                     });
                 }
-                monitor(&mut program, &cancel, deadline, || {
-                    scan(&root, limits, &cancel, deadline, None, false).map(|_| ())
+                read_console(&mut program, cancel, deadline, |mut pipe| {
+                    let mut bytes = Vec::new();
+                    pipe.read_to_end(&mut bytes).unwrap();
+                    Ok(bytes)
                 })
-                .and_then(|()| scan(&root, limits, &cancel, deadline, None, true))
             });
             match mode {
-                "ok" => assert_eq!(result.unwrap().bytes, 4),
-                "over" => assert!(matches!(
-                    result,
-                    Err(InstallError::ArchiveExpandedLimit { .. })
-                )),
-                "hang" => assert!(matches!(result, Err(InstallError::RarFallbackTimeout))),
+                "ok" => assert!(result.unwrap().windows(4).any(|bytes| bytes == b"safe")),
+                "timeout" => assert!(matches!(result, Err(InstallError::RarFallbackTimeout))),
                 "cancel" => assert!(matches!(result, Err(InstallError::Cancelled))),
-                "link" => assert!(matches!(result, Err(InstallError::UnsafePath(_)))),
                 _ => unreachable!(),
             }
         }
     }
 
     #[test]
-    fn listing_checks_paths_links_and_declared_limits() {
+    fn listing_requires_sizes_and_rejects_unsafe_entries() {
         let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("list");
         let limits = ExtractLimits {
             entries: 1,
             expanded_bytes: 8,
             root_file: None,
         };
-        let cancel = AtomicBool::new(false);
+        let flag = AtomicBool::new(false);
         let read = |text: &str| {
-            fs::write(&path, text).unwrap();
+            let mut output = Extraction::new(scratch.path(), (&flag).into(), limits);
             validate_listing(
-                &path,
-                limits,
-                &cancel,
+                text.as_bytes(),
+                4096,
+                &mut output,
                 Instant::now() + Duration::from_secs(5),
             )
         };
-        assert!(read("Path = safe.txt\nSize = 8\n\n").is_ok());
+        let valid = "Path = safe.txt\nFolder = -\nSize = 8\nCRC = 00000000\n";
+        assert!(read(valid).is_ok());
         assert!(matches!(
-            read("Path = ../escape.txt\nSize = 1\n\n"),
+            read("Path = ../escape.txt\n"),
             Err(InstallError::UnsafePath(_))
         ));
         assert!(matches!(
-            read("Path = link.txt\nAttributes = A lrwxrwxrwx\n\n"),
+            read("Path = link.txt\nAttributes = A lrwxrwxrwx\n"),
             Err(InstallError::UnsafePath(_))
         ));
         assert!(matches!(
-            read("Path = big.txt\nSize = 9\n\n"),
+            read("Path = stream.txt\nAlternate Stream = +\n"),
+            Err(InstallError::UnsafePath(_))
+        ));
+        for invalid in [
+            valid.replace("Size = 8\n", ""),
+            valid.replace("Size = 8", "Size = "),
+        ] {
+            assert!(matches!(
+                read(&invalid),
+                Err(InstallError::RarFallbackFailed)
+            ));
+        }
+        assert!(matches!(
+            read(&valid.replace("Size = 8", "Size = 9")),
             Err(InstallError::ArchiveExpandedLimit { limit: 8 })
         ));
         assert!(matches!(
-            read("Path = a\nSize = 0\n\nPath = b\nSize = 0\n"),
+            read(&format!("{valid}\n{valid}")),
             Err(InstallError::ArchiveEntryLimit { limit: 1 })
         ));
+    }
+
+    #[test]
+    fn pipe_never_writes_beyond_the_declared_member_size() {
+        let scratch = tempfile::tempdir().unwrap();
+        let flag = AtomicBool::new(false);
+        let mut output = Extraction::new(scratch.path(), (&flag).into(), super::super::MOD_LIMITS);
+        let entries = vec![ListedEntry {
+            name: "safe.txt".into(),
+            size: 4,
+            crc: Some(crc32fast::hash(b"safe")),
+            directory: false,
+        }];
+        let mut reporter = Reporter::new(Arc::new(|_| {}), "test", None);
+        assert!(matches!(
+            write_entries(
+                b"safeoversized".as_slice(),
+                entries,
+                &mut output,
+                &mut reporter
+            ),
+            Err(InstallError::RarFallbackFailed)
+        ));
+        assert_eq!(fs::read(scratch.path().join("safe.txt")).unwrap(), b"safe");
     }
 }

@@ -44,6 +44,32 @@ pub struct ExtractReport {
     pub bytes: u64,
 }
 
+/// Flags that can independently stop an extraction.
+#[derive(Clone, Copy)]
+pub struct ExtractCancel<'a> {
+    shutdown: &'a AtomicBool,
+    session: Option<&'a AtomicBool>,
+}
+
+impl<'a> ExtractCancel<'a> {
+    pub fn new(shutdown: &'a AtomicBool, session: Option<&'a AtomicBool>) -> Self {
+        Self { shutdown, session }
+    }
+
+    pub fn is_cancelled(self) -> bool {
+        self.shutdown.load(Ordering::Relaxed)
+            || self
+                .session
+                .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+}
+
+impl<'a> From<&'a AtomicBool> for ExtractCancel<'a> {
+    fn from(flag: &'a AtomicBool) -> Self {
+        Self::new(flag, None)
+    }
+}
+
 /// Extracts a ZIP, 7z or RAR into a new or empty directory.
 pub fn extract(
     archive: &Path,
@@ -62,7 +88,7 @@ pub fn extract_with_limits(
     cancel: &AtomicBool,
     limits: ExtractLimits,
 ) -> Result<ExtractReport, InstallError> {
-    extract_inner(archive, dest, progress, cancel, false, limits)
+    extract_inner(archive, dest, progress, cancel.into(), false, limits)
 }
 
 /// Extract an archive or stage a standalone mod file accepted by the game.
@@ -71,6 +97,17 @@ pub fn extract_for_game(
     dest: &Path,
     progress: ProgressSink,
     cancel: &AtomicBool,
+    game: &GameDef,
+) -> Result<ExtractReport, InstallError> {
+    extract_for_game_with_cancel(archive, dest, progress, cancel.into(), game)
+}
+
+/// Extract or stage a mod while observing both shutdown and session cancellation.
+pub fn extract_for_game_with_cancel(
+    archive: &Path,
+    dest: &Path,
+    progress: ProgressSink,
+    cancel: ExtractCancel<'_>,
     game: &GameDef,
 ) -> Result<ExtractReport, InstallError> {
     let extension = archive
@@ -98,7 +135,7 @@ fn extract_inner(
     archive: &Path,
     dest: &Path,
     progress: ProgressSink,
-    cancel: &AtomicBool,
+    cancel: ExtractCancel<'_>,
     raw: bool,
     limits: ExtractLimits,
 ) -> Result<ExtractReport, InstallError> {
@@ -123,30 +160,15 @@ fn extract_inner(
     };
     input.rewind().map_err(|e| InstallError::io(archive, e))?;
     let temporary = paths::temporary_sibling(dest)?;
-    let mut output = Extraction {
-        root: temporary.path(),
-        cancel,
-        directories: HashMap::new(),
-        files: HashMap::new(),
-        report: ExtractReport::default(),
-        budget: ExtractionBudget {
-            limits,
-            remaining_bytes: limits.expanded_bytes,
-            entries: 0,
-            name_bytes: 0,
-            output_path_bytes: 0,
-            file_remaining: None,
-        },
-    };
+    let mut output = Extraction::new(temporary.path(), cancel, limits);
     let reporter = match format {
         Format::Zip => zip::extract(input, &mut output, progress)?,
         Format::SevenZip => extract_7z(input, &mut output, progress)?,
         Format::Rar => match rar::extract(input, &mut output, progress.clone()) {
             Ok(reporter) => reporter,
-            Err(error @ (InstallError::Rar(_) | InstallError::SolidRar4)) => {
+            Err(error @ InstallError::SolidRar4) => {
                 drop(temporary);
-                let rar5 = header.starts_with(b"Rar!\x1A\x07\x01\x00");
-                return seven_zip::extract(archive, dest, progress, cancel, limits, error, rar5);
+                return seven_zip::extract(archive, dest, progress, cancel, limits, error);
             }
             Err(error) => return Err(error),
         },
@@ -177,7 +199,7 @@ enum Format {
 
 struct Extraction<'a> {
     root: &'a Path,
-    cancel: &'a AtomicBool,
+    cancel: ExtractCancel<'a>,
     directories: HashMap<String, String>,
     files: HashMap<String, String>,
     report: ExtractReport,
@@ -241,7 +263,25 @@ impl ExtractionBudget {
     }
 }
 
-impl Extraction<'_> {
+impl<'a> Extraction<'a> {
+    fn new(root: &'a Path, cancel: ExtractCancel<'a>, limits: ExtractLimits) -> Self {
+        Self {
+            root,
+            cancel,
+            directories: HashMap::new(),
+            files: HashMap::new(),
+            report: ExtractReport::default(),
+            budget: ExtractionBudget {
+                limits,
+                remaining_bytes: limits.expanded_bytes,
+                entries: 0,
+                name_bytes: 0,
+                output_path_bytes: 0,
+                file_remaining: None,
+            },
+        }
+    }
+
     fn directory(&mut self, name: &str) -> Result<(), InstallError> {
         let relative = paths::relative_or_empty(name)?;
         self.directory_path(&relative)?;
@@ -349,7 +389,7 @@ fn copy(
     reader: &mut dyn Read,
     output: &mut dyn Write,
     path: &Path,
-    cancel: &AtomicBool,
+    cancel: ExtractCancel<'_>,
     budget: &mut ExtractionBudget,
 ) -> Result<u64, InstallError> {
     let mut buffer = [0; 64 * 1024];
@@ -377,8 +417,8 @@ fn copy(
     }
 }
 
-fn cancelled(cancel: &AtomicBool) -> Result<(), InstallError> {
-    if cancel.load(Ordering::Relaxed) {
+fn cancelled(cancel: ExtractCancel<'_>) -> Result<(), InstallError> {
+    if cancel.is_cancelled() {
         return Err(InstallError::Cancelled);
     }
     Ok(())
@@ -389,14 +429,13 @@ fn extract_7z(
     output: &mut Extraction<'_>,
     progress: ProgressSink,
 ) -> Result<Reporter, InstallError> {
-    // The reader parses encoded headers internally and exposes the file count
-    // only after allocating its metadata. Limit header and codec buffers to
-    // 128 MiB while retaining room for common LZMA2 dictionaries.
-    let mut archive = ArchiveReader::new_with_memory_limit(input, Password::empty(), 128 * 1024)
-        .map_err(seven_zip_error)?;
-    output
-        .budget
-        .check_entry_count(archive.archive().files.len())?;
+    let mut archive = ArchiveReader::new_with_limits(
+        input,
+        Password::empty(),
+        128 * 1024,
+        output.budget.limits.entries,
+    )
+    .map_err(seven_zip_error)?;
     let mut reporter = Reporter::new(
         progress,
         "Extracting 7z",
@@ -468,6 +507,9 @@ fn extract_7z(
 fn seven_zip_error(error: sevenz_rust2::Error) -> InstallError {
     match error {
         sevenz_rust2::Error::MaxMemLimited { .. } => InstallError::ArchiveMemoryLimit,
+        sevenz_rust2::Error::EntryLimitExceeded { max, .. } => {
+            InstallError::ArchiveEntryLimit { limit: max }
+        }
         other => other.into(),
     }
 }

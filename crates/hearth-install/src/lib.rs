@@ -16,8 +16,8 @@ mod simple;
 mod sims4;
 
 pub use archive::{
-    ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits,
-    set_rar_fallback_program,
+    ExtractCancel, ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits,
+    extract_for_game_with_cancel, set_rar_fallback_program,
 };
 pub use simple::{analyze, plan_from_root, try_plan_from_root};
 

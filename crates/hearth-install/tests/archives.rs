@@ -72,6 +72,39 @@ fn archive_entry_limits_cover_zip_7z_and_rar() {
 }
 
 #[test]
+fn seven_zip_rejects_the_file_count_before_parsing_file_properties() {
+    // Valid signature and CRCs, followed by Header, FilesInfo and NumFiles.
+    // Both forms omit the file properties so a parser without the early
+    // count check fails on malformed metadata instead of the entry limit.
+    let plain = [0x01, 0x05, 2, 0xff];
+    let mut encoded = vec![0x17, 0x06, 0, 1, 0x09, 4, 0];
+    encoded.extend([0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, 4, 0, 0]);
+    for (data, header) in [
+        (&[][..], plain.as_slice()),
+        (plain.as_slice(), encoded.as_slice()),
+    ] {
+        let mut start = Vec::new();
+        start.extend((data.len() as u64).to_le_bytes());
+        start.extend((header.len() as u64).to_le_bytes());
+        start.extend(crc32fast::hash(header).to_le_bytes());
+        let mut archive = b"7z\xbc\xaf\x27\x1c\x00\x04".to_vec();
+        archive.extend(crc32fast::hash(&start).to_le_bytes());
+        archive.extend(start);
+        archive.extend(data);
+        archive.extend(header);
+        assert_limit(
+            &archive,
+            ExtractLimits {
+                expanded_bytes: 10,
+                entries: 1,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
+        );
+    }
+}
+
+#[test]
 fn archive_expanded_byte_limits_cover_zip_7z_and_rar() {
     for bytes in [
         // The second file replaces the first on case-insensitive paths.
@@ -626,6 +659,37 @@ fn rar_streams_unknown_sizes_and_enforces_the_decoded_limit() {
 }
 
 #[test]
+fn rar5_checks_stored_members_and_never_falls_back_on_a_bad_checksum() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("stored.rar");
+    for (index, fixture) in [
+        include_bytes!("fixtures/rar5-stored.rar").as_slice(),
+        include_bytes!("fixtures/rar5-stored-unknown-size.rar").as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = temp.path().join(index.to_string());
+        fs::write(&archive, fixture).unwrap();
+        let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!((report.files, report.bytes), (1, 19));
+        assert_eq!(
+            fs::read(output.join("stored.txt")).unwrap(),
+            b"hearth stored RAR5\n"
+        );
+    }
+    assert_limit(
+        include_bytes!("fixtures/rar5-stored-bad-crc.rar"),
+        ExtractLimits {
+            expanded_bytes: 4096,
+            entries: 16,
+            root_file: None,
+        },
+        |error| matches!(error, InstallError::Rar(message) if message.to_ascii_lowercase().contains("checksum")),
+    );
+}
+
+#[test]
 fn rar_rejects_encryption_and_multi_volume_archives_clearly() {
     let limits = ExtractLimits {
         expanded_bytes: 4096,
@@ -680,6 +744,34 @@ fn cancellation_from_progress_discards_temporary_directory() {
         Err(InstallError::Cancelled)
     ));
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn either_install_cancellation_flag_discards_extracted_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    let archive = scratch.path().join("mod.zip");
+    let output = scratch.path().join("output");
+    let game = hearth_games::find_game(&hearth_core::GameId::new("skyrimse")).unwrap();
+    fs::write(&archive, zip(&[("one.txt", b"one"), ("two.txt", b"two")])).unwrap();
+    for cancel_session in [false, true] {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let session = Arc::new(AtomicBool::new(false));
+        let flag = if cancel_session {
+            session.clone()
+        } else {
+            shutdown.clone()
+        };
+        let progress: ProgressSink = Arc::new(move |_| flag.store(true, Ordering::Relaxed));
+        let result = hearth_install::extract_for_game_with_cancel(
+            &archive,
+            &output,
+            progress,
+            hearth_install::ExtractCancel::new(&shutdown, Some(&session)),
+            &game,
+        );
+        assert!(matches!(result, Err(InstallError::Cancelled)));
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
 }
 
 #[test]

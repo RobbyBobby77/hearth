@@ -112,18 +112,47 @@ pub(crate) fn apply(source: &Path) {
     );
     replace(
         &mut text,
+        "\tif(!rar5->skip_mode && (rar5->cstate.last_write_ptr > rar5->file.unpacked_size)) {",
+        r#"	const int stored = rar5->file.service > 0 || rar5->cstate.method == 0;
+	if(!stored && !rar5->skip_mode &&
+	    rar5->cstate.last_write_ptr > rar5->file.unpacked_size) {"#,
+    );
+    replace(
+        &mut text,
+        "\t\t\t*offset = rar5->cstate.last_write_ptr;",
+        r#"			*offset = stored ? rar5->cstate.last_unstore_ptr
+			    : rar5->cstate.last_write_ptr;"#,
+    );
+    replace(
+        &mut text,
         "\tret = do_unpack(a, rar5, buff, size, offset);\n\tif(ret != ARCHIVE_OK) {",
         r#"	ret = do_unpack(a, rar5, buff, size, offset);
+	if (stored) {
+		if (ret != ARCHIVE_OK && ret != ARCHIVE_EOF)
+			return ret;
+		if (!rar5->file.unknown_size &&
+		    (rar5->cstate.last_unstore_ptr > rar5->file.unpacked_size ||
+		    (rar5->file.bytes_remaining == 0 &&
+		    rar5->cstate.last_unstore_ptr != rar5->file.unpacked_size))) {
+			archive_set_error(&a->archive, ARCHIVE_ERRNO_FILE_FORMAT,
+			    "Stored RAR5 entry has inconsistent sizes");
+			return ARCHIVE_FATAL;
+		}
+		if (rar5->file.bytes_remaining == 0) {
+			int checksum = verify_global_checksums(a);
+			rar5->file.eof = 1;
+			return checksum == ARCHIVE_OK ? ret : checksum;
+		}
+		return ret;
+	}
 	if (rar5->file.unknown_size) {
-		/* A stored entry ends at the end of its packed data. A compressed
-		 * entry also needs its final block and all filter output flushed. */
+		/* Compressed data ends after the final block and filter output. */
 		if ((ret == ARCHIVE_OK || ret == ARCHIVE_EOF) &&
 		    rar5->file.bytes_remaining == 0 &&
-		    (rar5->file.service || rar5->cstate.method == 0 ||
-		    (rar5->cstate.block_parsing_finished &&
+		    rar5->cstate.block_parsing_finished &&
 		    bf_is_last_block(&rar5->last_block_hdr) &&
 		    cdeque_size(&rar5->cstate.filters) == 0 &&
-		    rar5->cstate.last_write_ptr == rar5->cstate.write_ptr))) {
+		    rar5->cstate.last_write_ptr == rar5->cstate.write_ptr) {
 			int checksum = verify_global_checksums(a);
 			rar5->file.eof = 1;
 			return checksum == ARCHIVE_OK ? ret : checksum;

@@ -24,3 +24,14 @@ replaced by the unknown-size sentinel and its header CRC updated.
 `rar4-solid.rar` is the unchanged
 [`solid_simple_rar300.rar` fixture from rars v0.13.1](https://github.com/bitplane/rars/blob/v0.13.1/crates/rars/tests/fixtures/rar15_40/rar300/solid_simple_rar300.rar).
 It contains two short text files. Its license is in `LICENSE.rars`.
+
+
+The following RAR5 fixtures were generated for Hearth from synthetic data.
+Each has a single method-0 member, `stored.txt`, containing the ASCII bytes
+`hearth stored RAR5\n`. The headers use CRC-32 over their length and contents.
+
+| Hearth fixture | Construction |
+| --- | --- |
+| `rar5-stored.rar` | The file header declares the payload length and its CRC-32. |
+| `rar5-stored-unknown-size.rar` | The file header sets the unknown-size flag and uses zero for the unused unpacked-size field. It still declares the packed size and payload CRC. |
+| `rar5-stored-bad-crc.rar` | The file header declares the payload length but flips the low bit of the payload CRC. The header CRC is valid. |

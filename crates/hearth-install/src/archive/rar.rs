@@ -1,4 +1,4 @@
-use super::{Extraction, cancelled};
+use super::{ExtractCancel, Extraction, cancelled};
 use crate::{InstallError, Reporter};
 use hearth_core::ProgressSink;
 use hearth_libarchive_sys as sys;
@@ -6,7 +6,6 @@ use std::ffi::{CStr, c_void};
 use std::fs::File;
 use std::io::{self, Read};
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn extract(
     input: File,
@@ -50,13 +49,13 @@ struct Archive<'a> {
 
 struct Input<'a> {
     file: File,
-    cancel: &'a AtomicBool,
+    cancel: ExtractCancel<'a>,
     buffer: [u8; 64 * 1024],
     error: Option<io::Error>,
 }
 
 impl<'a> Archive<'a> {
-    fn open(file: File, cancel: &'a AtomicBool) -> Result<Self, InstallError> {
+    fn open(file: File, cancel: ExtractCancel<'a>) -> Result<Self, InstallError> {
         // SAFETY: libarchive returns an owned handle or null.
         let raw = NonNull::new(unsafe { sys::archive_read_new() })
             .ok_or(InstallError::ArchiveMemoryLimit)?;
@@ -131,7 +130,7 @@ impl<'a> Archive<'a> {
     fn error(&mut self) -> InstallError {
         // SAFETY: Borrow only these fields. Libarchive may still hold a
         // pointer into the separate input buffer until the next callback.
-        if unsafe { (*self.input.as_ptr()).cancel }.load(Ordering::Relaxed) {
+        if unsafe { (*self.input.as_ptr()).cancel }.is_cancelled() {
             return InstallError::Cancelled;
         }
         if let Some(error) = unsafe { (*self.input.as_ptr()).error.take() } {
@@ -192,7 +191,7 @@ unsafe extern "C" fn read_input(
     // SAFETY: open2 registered this boxed input. Libarchive calls it
     // synchronously and borrows its buffer until the next callback.
     let input = unsafe { &mut *context.cast::<Input<'_>>() };
-    if input.cancel.load(Ordering::Relaxed) {
+    if input.cancel.is_cancelled() {
         return -1;
     }
     loop {
@@ -206,6 +205,48 @@ unsafe extern "C" fn read_input(
                 input.error = Some(error);
                 return -1;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    unsafe extern "C" {
+        fn archive_read_data_block(
+            archive: *mut sys::Archive,
+            data: *mut *const c_void,
+            size: *mut usize,
+            offset: *mut i64,
+        ) -> std::ffi::c_int;
+    }
+
+    #[test]
+    fn rar5_stored_reports_the_unpacked_offset_at_eof() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("stored.rar");
+        for bytes in [
+            include_bytes!("../../tests/fixtures/rar5-stored.rar").as_slice(),
+            include_bytes!("../../tests/fixtures/rar5-stored-unknown-size.rar").as_slice(),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let flag = AtomicBool::new(false);
+            let mut archive = Archive::open(File::open(&path).unwrap(), (&flag).into()).unwrap();
+            assert_eq!(archive.next().unwrap().unwrap().name, "stored.txt");
+            let mut data = ptr::null();
+            let mut size = 0;
+            let mut offset = -1;
+            // SAFETY: The archive and out parameters are live for both calls.
+            let status = unsafe {
+                archive_read_data_block(archive.raw.as_ptr(), &mut data, &mut size, &mut offset)
+            };
+            assert_eq!((status, size, offset), (sys::OK, 19, 0));
+            let status = unsafe {
+                archive_read_data_block(archive.raw.as_ptr(), &mut data, &mut size, &mut offset)
+            };
+            assert_eq!((status, size, offset), (sys::EOF, 0, 19));
         }
     }
 }

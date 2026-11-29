@@ -30,6 +30,7 @@ use hearth_core::{GameDef, GameFamily, GameId, ModId, ModRecord, ModSource};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, State};
@@ -103,6 +104,8 @@ struct Session {
     active: Option<ActiveGame>,
     #[serde(skip)]
     notify: Arc<Notify>,
+    #[serde(skip)]
+    cancel: Arc<AtomicBool>,
     /// Total site clicks needed in the current phase (for "N of M").
     #[serde(skip)]
     guide_total: usize,
@@ -504,6 +507,7 @@ pub async fn collection_install(
         paused: false,
         active: Some(active.clone()),
         notify: Arc::new(Notify::new()),
+        cancel: Arc::default(),
         guide_total: 0,
     };
     let p = progress(&session);
@@ -538,7 +542,7 @@ fn unattended(m: &PlannedMod) -> Unattended {
 /// Starts everything in the current phase that can start on its own.
 async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
     let premium = crate::nexus::is_premium(ctx);
-    let Some((prepared, pending)) = with_running(ctx, id, |s| {
+    let Some((prepared, pending, cancel)) = with_running(ctx, id, |s| {
         let phase = s.phases.get(s.phase_pos).copied().unwrap_or(0);
         let pending: Vec<(String, PlannedMod)> = s
             .items
@@ -546,7 +550,7 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
             .filter(|i| i.phase == phase && i.state == CollectionItemState::Pending)
             .map(|i| (i.key.clone(), i.planned.clone()))
             .collect();
-        (s.prepared.clone(), pending)
+        (s.prepared.clone(), pending, s.cancel.clone())
     }) else {
         return;
     };
@@ -630,12 +634,13 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                             return;
                         }
                         let meta = bundle_meta(&m, archive.clone(), &prepared);
-                        let res = crate::install::install_for(
+                        let res = crate::install::install_for_with_cancel(
                             ctx.clone(),
                             active.clone(),
                             archive,
                             meta,
                             unattended(&m),
+                            Some(cancel.clone()),
                         )
                         .await;
                         finish_install(ctx, &tag, res);
@@ -1056,18 +1061,20 @@ pub async fn download_finished(ctx: &Ctx, tag: &CollectionTag, download: u64) {
             .find(|i| i.key == tag.key && i.state == CollectionItemState::Downloading)?;
         item.state = CollectionItemState::Installing;
         let membership = s.prepared.membership(Some(item.planned.version.clone()));
-        Some((active, item.planned.clone(), membership))
+        Some((active, item.planned.clone(), membership, s.cancel.clone()))
     })
     .flatten();
-    let Some((active, planned, membership)) = install else {
+    let Some((active, planned, membership, cancel)) = install else {
         return;
     };
     // Both newly downloaded and reused archives go through the same install transaction.
     let res = match crate::downloads::archive_for_install(ctx, &active, download) {
         Ok((archive, mut meta)) => {
             meta.collection = Some(membership);
-            crate::install::install_for(ctx.clone(), active, archive, meta, unattended(&planned))
-                .await
+            crate::install::install_for_with_cancel(
+                ctx.clone(), active, archive, meta, unattended(&planned), Some(cancel),
+            )
+            .await
         }
         Err(error) => Err(error),
     };
@@ -1197,6 +1204,7 @@ pub async fn collection_cancel(ctx: State<'_, Ctx>, session: String) -> CmdResul
         }
         let running = s.running();
         s.paused = false;
+        s.cancel.store(true, Ordering::Relaxed);
         s.stage = CollectionStage::Cancelled;
         let downloads: Vec<_> = s
             .items
