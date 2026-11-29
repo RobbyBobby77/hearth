@@ -88,7 +88,18 @@ pub fn extract_with_limits(
     cancel: &AtomicBool,
     limits: ExtractLimits,
 ) -> Result<ExtractReport, InstallError> {
-    extract_inner(archive, dest, progress, cancel.into(), false, limits)
+    extract_with_limits_and_cancel(archive, dest, progress, cancel.into(), limits)
+}
+
+/// Extracts within the caller's archive limits and observes both cancellation flags.
+pub fn extract_with_limits_and_cancel(
+    archive: &Path,
+    dest: &Path,
+    progress: ProgressSink,
+    cancel: ExtractCancel<'_>,
+    limits: ExtractLimits,
+) -> Result<ExtractReport, InstallError> {
+    extract_inner(archive, dest, progress, cancel, false, limits)
 }
 
 /// Extract an archive or stage a standalone mod file accepted by the game.

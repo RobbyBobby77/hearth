@@ -4,11 +4,13 @@ use crate::ctx::{Ctx, blocking};
 use crate::error::{CmdError, CmdResult};
 use hearth_collections::Manifest;
 use hearth_core::ProgressSink;
-use hearth_install::{ExtractLimits, InstallError};
+use hearth_install::{ExtractCancel, ExtractLimits, InstallError};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 use tauri::Manager;
 use tokio::io::AsyncWriteExt;
 
@@ -116,19 +118,23 @@ pub(super) async fn restore_archive(
     slug: &str,
     revision: u64,
     link: Option<String>,
+    session_cancel: Option<Arc<AtomicBool>>,
 ) -> CmdResult<Manifest> {
+    let cancel = ExtractCancel::new(&ctx.extraction_cancelled, session_cancel.as_deref());
+    check_cancel(cancel)?;
     let dir = cache_dir(extracted)?;
     let archive = current_generation(dir)?
         .as_deref()
         .unwrap_or(dir)
         .join("collection.archive");
     if archive.is_file() {
-        match cache_local_archive(ctx, &archive, extracted, true).await {
+        match cache_local_archive(ctx, &archive, extracted, true, session_cancel.clone()).await {
             Ok(manifest) => return Ok(manifest),
             Err(
                 error @ (CmdError::CollectionManifestTooLarge
                 | CmdError::Install(
-                    InstallError::ArchiveExpandedLimit { .. }
+                    InstallError::Cancelled
+                    | InstallError::ArchiveExpandedLimit { .. }
                     | InstallError::ArchiveEntryLimit { .. }
                     | InstallError::ArchiveNameLimit
                     | InstallError::ArchiveMemoryLimit,
@@ -137,22 +143,29 @@ pub(super) async fn restore_archive(
             Err(e) => tracing::warn!(error = %e, "couldn't extract the cached collection archive"),
         }
     }
+    check_cancel(cancel)?;
     let client = ctx.app.state::<crate::nexus::NexusState>().client()?;
     let link = match link {
         Some(link) => Some(link),
         None => {
-            client
-                .collection_revision(slug, Some(revision), true)
-                .await
-                .map_err(|error| crate::nexus::map_nexus(ctx, error))?
-                .download_link
+            cancellable_request(cancel, async {
+                client
+                    .collection_revision(slug, Some(revision), true)
+                    .await
+                    .map_err(|error| crate::nexus::map_nexus(ctx, error))
+            })
+            .await?
+            .download_link
         }
     }
     .ok_or_else(|| CmdError::user("Nexus Mods didn't provide a download for this collection."))?;
-    let links = client
-        .collection_download_links(&link)
-        .await
-        .map_err(|error| crate::nexus::map_nexus(ctx, error))?;
+    let links = cancellable_request(cancel, async {
+        client
+            .collection_download_links(&link)
+            .await
+            .map_err(|error| crate::nexus::map_nexus(ctx, error))
+    })
+    .await?;
     let url = links
         .first()
         .ok_or_else(|| CmdError::user("No download servers for this collection."))?;
@@ -160,28 +173,48 @@ pub(super) async fn restore_archive(
         .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| CmdError::user(e.to_string()))?;
-    let response = download_response(&http, &url.uri).await?;
+    let response = cancellable_request(cancel, download_response(&http, &url.uri)).await?;
     let cache = dir.to_owned();
     let work = blocking({
         let cache = cache.clone();
         move || new_generation(&cache)
     })
     .await?;
-    let temporary = download_archive(response, work.path(), DOWNLOAD_LIMIT).await?;
+    let temporary = download_archive(response, work.path(), DOWNLOAD_LIMIT, cancel).await?;
     let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
+        let cancel = ExtractCancel::new(&state.extraction_cancelled, session_cancel.as_deref());
+        check_cancel(cancel)?;
         temporary
             .persist(work.path().join("collection.archive"))
             .map_err(|e| e.error)?;
-        publish_generation(
-            work,
-            &cache,
-            sink,
-            &state.extraction_cancelled,
-            COLLECTION_LIMITS,
-        )
+        publish_generation(work, &cache, sink, cancel, COLLECTION_LIMITS)
     })
     .await
+}
+
+fn check_cancel(cancel: ExtractCancel<'_>) -> CmdResult<()> {
+    if cancel.is_cancelled() {
+        return Err(InstallError::Cancelled.into());
+    }
+    Ok(())
+}
+
+async fn cancellable_request<T>(
+    cancel: ExtractCancel<'_>,
+    request: impl Future<Output = CmdResult<T>>,
+) -> CmdResult<T> {
+    // Blocking extraction uses the same flags. Poll them while a request is
+    // idle so cancellation also interrupts a server that stops sending data.
+    tokio::select! {
+        biased;
+        () = async {
+            while !cancel.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(75)).await;
+            }
+        } => Err(InstallError::Cancelled.into()),
+        result = request => result,
+    }
 }
 
 async fn download_response(http: &reqwest::Client, uri: &str) -> CmdResult<reqwest::Response> {
@@ -229,7 +262,9 @@ async fn download_archive(
     mut response: reqwest::Response,
     dir: &Path,
     limit: u64,
+    cancel: ExtractCancel<'_>,
 ) -> CmdResult<tempfile::TempPath> {
+    check_cancel(cancel)?;
     if let Some(size) = response.content_length() {
         check_download_size(size, limit)?;
     }
@@ -242,16 +277,21 @@ async fn download_archive(
     let mut file = tokio::fs::File::from_std(file);
     let host = response.url().host_str().map(str::to_owned);
     let mut bytes = 0u64;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| download_error(error, host.as_deref()))?
+    while let Some(chunk) = cancellable_request(cancel, async {
+        response
+            .chunk()
+            .await
+            .map_err(|error| download_error(error, host.as_deref()))
+    })
+    .await?
     {
+        check_cancel(cancel)?;
         bytes = bytes.saturating_add(chunk.len() as u64);
         check_download_size(bytes, limit)?;
         file.write_all(&chunk).await?;
     }
     file.flush().await?;
+    check_cancel(cancel)?;
     Ok(temporary)
 }
 
@@ -260,14 +300,16 @@ pub(super) async fn cache_local_archive(
     archive: &Path,
     extracted: &Path,
     already_cached: bool,
+    session_cancel: Option<Arc<AtomicBool>>,
 ) -> CmdResult<Manifest> {
     let (archive, cache) = (archive.to_owned(), cache_dir(extracted)?.to_owned());
     let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
+        let cancel = ExtractCancel::new(&state.extraction_cancelled, session_cancel.as_deref());
+        check_cancel(cancel)?;
         check_archive_size(fs::metadata(&archive)?.len())?;
         let work = new_generation(&cache)?;
         let staged = work.path().join("collection.archive");
-        let cancel = &state.extraction_cancelled;
         if !already_cached || fs::hard_link(&archive, &staged).is_err() {
             copy_archive(&archive, &staged, cancel)?;
         }
@@ -276,15 +318,13 @@ pub(super) async fn cache_local_archive(
     .await
 }
 
-fn copy_archive(source: &Path, destination: &Path, cancel: &AtomicBool) -> CmdResult<()> {
+fn copy_archive(source: &Path, destination: &Path, cancel: ExtractCancel<'_>) -> CmdResult<()> {
     let mut source = File::open(source)?.take(LOCAL_ARCHIVE_LIMIT + 1);
     let mut destination = File::create_new(destination)?;
     let mut buffer = [0; 64 * 1024];
     let mut bytes = 0;
     loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(InstallError::Cancelled.into());
-        }
+        check_cancel(cancel)?;
         let count = source.read(&mut buffer)?;
         if count == 0 {
             return Ok(());
@@ -316,11 +356,11 @@ fn publish_generation(
     work: tempfile::TempDir,
     cache: &Path,
     sink: ProgressSink,
-    cancel: &AtomicBool,
+    cancel: ExtractCancel<'_>,
     limits: ExtractLimits,
 ) -> CmdResult<Manifest> {
     let tree = work.path().join("x");
-    hearth_install::extract_with_limits(
+    hearth_install::extract_with_limits_and_cancel(
         &work.path().join("collection.archive"),
         &tree,
         sink,
@@ -331,10 +371,8 @@ fn publish_generation(
         InstallError::ArchiveFileLimit { .. } => CmdError::CollectionManifestTooLarge,
         other => other.into(),
     })?;
+    check_cancel(cancel)?;
     let manifest = parse_manifest(&tree)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(InstallError::Cancelled.into());
-    }
     let generation = work
         .path()
         .file_name()
@@ -345,6 +383,7 @@ fn publish_generation(
         .tempfile_in(cache)?;
     pointer.write_all(generation.as_bytes())?;
     pointer.as_file().sync_all()?;
+    check_cancel(cancel)?;
     pointer
         .into_temp_path()
         .persist(cache.join("current"))
@@ -385,7 +424,7 @@ mod tests {
             b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef".as_slice(),
             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n",
         ] {
-            let error = download_archive(response(http, "/").await.unwrap(), dir.path(), 5)
+            let error = download_archive(response(http, "/").await.unwrap(), dir.path(), 5, (&AtomicBool::new(false)).into())
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -402,7 +441,9 @@ mod tests {
         let response = response(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", "/")
             .await
             .unwrap();
-        let temporary = download_archive(response, dir.path(), 5).await.unwrap();
+        let temporary = download_archive(response, dir.path(), 5, (&AtomicBool::new(false)).into())
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(&temporary).unwrap(), b"hello");
         drop(temporary);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -417,11 +458,57 @@ mod tests {
         )
         .await
         .unwrap();
-        let error = download_archive(response, dir.path(), 5).await.unwrap_err();
+        let error = download_archive(response, dir.path(), 5, (&AtomicBool::new(false)).into())
+            .await
+            .unwrap_err();
         let message = error.to_string();
         assert!(message.starts_with("Couldn't download the collection from 127.0.0.1:"));
         assert!(!message.contains("sig"));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_cancel_interrupts_a_stalled_container_download() {
+        use std::sync::atomic::Ordering;
+
+        let dir = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await;
+        });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = download_response(&http, &format!("http://{addr}/"))
+            .await
+            .unwrap();
+        let shutdown = AtomicBool::new(false);
+        let session = AtomicBool::new(false);
+        let cancel = ExtractCancel::new(&shutdown, Some(&session));
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(download_archive(response, dir.path(), 5, cancel), async {
+                while fs::read_dir(dir.path()).unwrap().next().is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                session.store(true, Ordering::Relaxed);
+            },)
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert!(matches!(
+            result,
+            Err(CmdError::Install(InstallError::Cancelled))
+        ));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]
@@ -451,7 +538,7 @@ mod tests {
             work,
             dir.path(),
             hearth_core::noop_sink(),
-            &AtomicBool::new(false),
+            (&AtomicBool::new(false)).into(),
             ExtractLimits {
                 expanded_bytes: 5,
                 entries: 10,
@@ -490,7 +577,7 @@ mod tests {
                 staged_collection(cache, manifest, bundle),
                 cache,
                 hearth_core::noop_sink(),
-                &AtomicBool::new(false),
+                (&AtomicBool::new(false)).into(),
                 COLLECTION_LIMITS,
             )
         };
@@ -525,6 +612,42 @@ mod tests {
         assert_eq!(fs::read(old.join("x/bundled.txt")).unwrap(), b"first");
         assert_eq!(fs::read(new.join("x/bundled.txt")).unwrap(), b"second");
         assert!(new.join("collection.archive").is_file());
+    }
+
+    #[test]
+    fn cancelling_container_extraction_keeps_the_current_cache() {
+        use std::sync::atomic::Ordering;
+
+        let cache = tempfile::tempdir().unwrap();
+        let manifest = br#"{"info":{"name":"First"},"mods":[]}"#;
+        let shutdown = AtomicBool::new(false);
+        let session = Arc::new(AtomicBool::new(false));
+        let cancel = ExtractCancel::new(&shutdown, Some(&session));
+        publish_generation(
+            staged_collection(cache.path(), manifest, b"old"),
+            cache.path(),
+            hearth_core::noop_sink(),
+            cancel,
+            COLLECTION_LIMITS,
+        )
+        .unwrap();
+        let old = current_generation(cache.path()).unwrap().unwrap();
+
+        let session_for_progress = session.clone();
+        let result = publish_generation(
+            staged_collection(cache.path(), manifest, b"new"),
+            cache.path(),
+            Arc::new(move |_| session_for_progress.store(true, Ordering::Relaxed)),
+            cancel,
+            COLLECTION_LIMITS,
+        );
+        assert!(matches!(
+            result,
+            Err(CmdError::Install(InstallError::Cancelled))
+        ));
+        assert_eq!(current_generation(cache.path()).unwrap().unwrap(), old);
+        assert_eq!(fs::read(old.join("x/bundled.txt")).unwrap(), b"old");
+        assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 2);
     }
 
     #[tokio::test]

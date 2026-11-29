@@ -281,7 +281,7 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
     let manifest = match read_manifest(&extracted).await {
         Ok(manifest) => manifest,
         Err(error @ CmdError::CollectionManifestTooLarge) => return Err(error),
-        Err(_) => restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone()).await?,
+        Err(_) => restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone(), None).await?,
     };
 
     let prepared = Arc::new(Prepared {
@@ -387,7 +387,7 @@ pub async fn collection_open_file(ctx: State<'_, Ctx>, path: String) -> CmdResul
     }
     let slug = format!("local-{}", uuid::Uuid::new_v4().simple());
     let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
-    let manifest = cache_local_archive(&ctx, &archive, &extracted, false).await?;
+    let manifest = cache_local_archive(&ctx, &archive, &extracted, false, None).await?;
     let domain = manifest.info.domain_name.trim().to_ascii_lowercase();
     let game = if domain.is_empty() {
         ctx.active()?.def
@@ -809,8 +809,8 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
     let prepared = lock(&cols.sessions)
         .get(&session)
         .filter(|s| s.paused)
-        .map(|s| s.prepared.clone());
-    let Some(p) = prepared else { return Ok(()) };
+        .map(|s| (s.prepared.clone(), s.cancel.clone()));
+    let Some((p, session_cancel)) = prepared else { return Ok(()) };
     let c = ctx.clone();
     let game = p.game.id.clone();
     let mods = blocking(move || staged_mods(&c, &game)).await?;
@@ -828,20 +828,36 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
         return Ok(());
     };
     if find_manifest(&p.extracted).is_none() || needs_archive {
-        restore_archive(&ctx, &p.extracted, &p.slug, p.revision, None).await?;
-    }
-    let active = select_game(&ctx, &p.game.id)?;
-    let resume = with_session(&ctx, &session, |s| {
-        if !s.paused {
-            return None;
+        match restore_archive(
+            &ctx,
+            &p.extracted,
+            &p.slug,
+            p.revision,
+            None,
+            Some(session_cancel.clone()),
+        )
+        .await
+        {
+            Ok(_) => {}
+            Err(CmdError::Install(hearth_install::InstallError::Cancelled)) => return Ok(()),
+            Err(error) => return Err(error),
         }
+    }
+    let cancel = hearth_install::ExtractCancel::new(&ctx.extraction_cancelled, Some(&session_cancel));
+    let resume = with_session(&ctx, &session, |s| -> CmdResult<_> {
+        // Serialize game selection with the user's cancellation of this session.
+        if !s.paused || cancel.is_cancelled() {
+            return Ok(None);
+        }
+        let active = select_game(&ctx, &p.game.id)?;
         s.paused = false;
         s.active = Some(active.clone());
-        Some((s.phase_pos, s.stage == CollectionStage::Ordering))
+        Ok(Some((active, (s.phase_pos, s.stage == CollectionStage::Ordering))))
     })
+    .transpose()?
     .flatten();
-    if resume.is_some() {
-        tauri::async_runtime::spawn(drive(ctx.clone(), session, active, resume));
+    if let Some((active, resume)) = resume {
+        tauri::async_runtime::spawn(drive(ctx.clone(), session, active, Some(resume)));
     }
     Ok(())
 }
