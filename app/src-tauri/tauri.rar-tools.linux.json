@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "rar-tools/linux/": "rar-tools/"
+    }
+  }
+}

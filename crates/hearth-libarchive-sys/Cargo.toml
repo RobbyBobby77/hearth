@@ -1,0 +1,11 @@
+[package]
+name = "hearth-libarchive-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+links = "hearth_archive"
+
+[build-dependencies]
+cc = "1"
+sha2 = "0.10"

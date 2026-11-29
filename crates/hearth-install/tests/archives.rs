@@ -573,6 +573,99 @@ fn rar_rejects_archive_links_without_publishing() {
 }
 
 #[test]
+fn rar_reads_unicode_names_from_both_formats() {
+    for (bytes, filename, contents) in [
+        (
+            include_bytes!("fixtures/rar4-unicode.rar").as_slice(),
+            "表だよ/漢字長いファイル名long-filename-in-漢字.txt",
+            b"kanji".as_slice(),
+        ),
+        (
+            include_bytes!("fixtures/rar5-unicode.rar").as_slice(),
+            "\u{1f44b}\u{1f30e}.txt",
+            b"Hello, world!".as_slice(),
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive.rar");
+        let output = temp.path().join("output");
+        fs::write(&archive, bytes).unwrap();
+        extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(fs::read(output.join(filename)).unwrap(), contents);
+    }
+}
+
+#[test]
+fn rar_streams_unknown_sizes_and_enforces_the_decoded_limit() {
+    for (bytes, total) in [
+        (
+            include_bytes!("fixtures/rar4-unknown-size.rar").as_slice(),
+            17,
+        ),
+        (
+            include_bytes!("fixtures/rar5-unknown-size.rar").as_slice(),
+            1200,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive.rar");
+        let output = temp.path().join("output");
+        fs::write(&archive, bytes).unwrap();
+        let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(report.bytes, total);
+        assert_limit(
+            bytes,
+            ExtractLimits {
+                expanded_bytes: 5,
+                entries: 10,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveExpandedLimit { limit: 5 }),
+        );
+    }
+}
+
+#[test]
+fn rar_rejects_encryption_and_multi_volume_archives_clearly() {
+    let limits = ExtractLimits {
+        expanded_bytes: 4096,
+        entries: 16,
+        root_file: None,
+    };
+    for bytes in [
+        include_bytes!("fixtures/rar4-encrypted.rar").as_slice(),
+        include_bytes!("fixtures/rar5-encrypted-names.rar").as_slice(),
+    ] {
+        assert_limit(bytes, limits, |error| {
+            matches!(error, InstallError::EncryptedRar)
+        });
+    }
+    assert_limit(
+        include_bytes!("fixtures/rar5-multi-volume.rar"),
+        limits,
+        |error| matches!(error, InstallError::MultiVolumeRar),
+    );
+}
+
+#[test]
+fn rar4_solid_uses_the_pinned_console_when_present() {
+    let Some(program) = std::env::var_os("HEARTH_7ZIP").map(std::path::PathBuf::from) else {
+        eprintln!("skipped: set HEARTH_7ZIP to the pinned console program");
+        return;
+    };
+    assert!(program.is_absolute() && program.is_file());
+    hearth_install::set_rar_fallback_program(program);
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("-solid.rar");
+    let output = temp.path().join("output");
+    fs::write(&archive, include_bytes!("fixtures/rar4-solid.rar")).unwrap();
+    let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+    assert_eq!((report.files, report.bytes), (2, 95));
+    assert_eq!(fs::metadata(output.join("one.txt")).unwrap().len(), 48);
+    assert_eq!(fs::metadata(output.join("two.txt")).unwrap().len(), 47);
+}
+
+#[test]
 fn cancellation_from_progress_discards_temporary_directory() {
     let temp = tempfile::tempdir().unwrap();
     let archive = temp.path().join("archive");

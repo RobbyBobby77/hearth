@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "rar-tools/windows/": "rar-tools/"
+    }
+  }
+}

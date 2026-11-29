@@ -96,6 +96,10 @@ pub fn run() {
         .manage(health::Health::default())
         .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
+            let tool = if cfg!(windows) { "7z.exe" } else { "7zz" };
+            if let Ok(resources) = app.path().resource_dir() {
+                hearth_install::set_rar_fallback_program(resources.join("rar-tools").join(tool));
+            }
             temp_work::cleanup(&paths);
             let store = Store::open(&paths.database())?;
             install::repair_staging_names(&store);

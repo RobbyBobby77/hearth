@@ -161,6 +161,40 @@ pub mod fomod {
 }
 pub fn apply_plan(plan: &InstallPlan, staging_dir: &Path, progress: ProgressSink) -> Result<(), InstallError>;
 ```
+RAR extraction uses the RAR4 and RAR5 readers from a static build of
+[libarchive 3.8.11](https://github.com/libarchive/libarchive/releases/tag/v3.8.11).
+Hearth removed the linked UnRAR library because its additional restriction
+on producing RAR archives is incompatible with Hearth's GPL-3.0-or-later
+distribution of the linked program. The source tarball is verified against
+SHA-256 `900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b`.
+The local Rust binding is GPL-3.0-or-later. CMake builds libarchive's read
+core and RAR codecs without system compression packages. The linked
+libarchive code is BSD-2-Clause, its internal PPMd is public domain, and
+its internal BLAKE2 is used under CC0-1.0. The pinned source tarball also
+retains BSD-3-Clause and 0BSD code excluded from Hearth's build, along with
+the original file notices and upstream build tooling. The tooling includes
+permissively licensed macros and GPL-2.0-or-later and GPL-3.0-or-later scripts
+with exceptions. The historical advertising clause in the unused `shar.1`
+manual falls under the [University of California's 1999 rescission](https://cgit.freebsd.org/doc/tree/website/content/en/copyright/license.adoc).
+
+Hearth delegates unsupported RARs, including legacy solid RAR4, to the
+separate [7-Zip 26.06 console program](https://github.com/ip7z/7zip/releases/tag/26.06).
+The installers include the official console files and 7-Zip's license with
+the unRAR restriction notice. Windows downloads the x64 MSI and stages
+`7z.exe` and `7z.dll`. Linux stages `7zz` from the official x86-64 archive.
+Builds verify the release hashes before staging. The AppImage packager sets
+the bundled executable's ELF library search path. The console receives
+arguments directly, and Hearth checks its listing, watches disk usage and
+entry counts, then validates the staged tree before publishing it.
+Encrypted, split-volume, and unsafe entries remain errors.
+
+The provenance review of `rars` found an Apache-2.0 license, public-domain
+PPMd, and a later clean-room rule. Its companion specifications previously
+referenced 7-Zip's restricted RAR decoder, and the available history did not
+establish independence for the decoder. Hearth uses only the repository's
+small Apache-2.0 solid-RAR fixture as test data.
+[Research history](https://github.com/bitplane/rar-research/commit/c8a280d28a466e13d05812a2415ab0359950c823)
+
 Data-root heuristics for Bethesda: the folder containing `*.esp|esm|esl|bsa|ba2`
 or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
 means "root is parent". Script extender / ENB / `*.dll` loaders target

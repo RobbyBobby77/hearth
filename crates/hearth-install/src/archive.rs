@@ -9,8 +9,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod rar;
+mod seven_zip;
 mod zip;
 
+pub use seven_zip::set_rar_fallback_program;
 #[derive(Debug, Clone, Copy)]
 pub struct ExtractLimits {
     pub expanded_bytes: u64,
@@ -139,7 +141,15 @@ fn extract_inner(
     let reporter = match format {
         Format::Zip => zip::extract(input, &mut output, progress)?,
         Format::SevenZip => extract_7z(input, &mut output, progress)?,
-        Format::Rar => rar::extract(archive, &mut output, progress)?,
+        Format::Rar => match rar::extract(input, &mut output, progress.clone()) {
+            Ok(reporter) => reporter,
+            Err(error @ (InstallError::Rar(_) | InstallError::SolidRar4)) => {
+                drop(temporary);
+                let rar5 = header.starts_with(b"Rar!\x1A\x07\x01\x00");
+                return seven_zip::extract(archive, dest, progress, cancel, limits, error, rar5);
+            }
+            Err(error) => return Err(error),
+        },
         Format::Raw => {
             let name = archive
                 .file_name()

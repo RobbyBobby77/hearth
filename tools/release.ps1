@@ -58,8 +58,11 @@ if (-not $DryRun) {
   if ($LASTEXITCODE -eq 0) { Fail "v$Version is already published. Raise the version in Cargo.toml and commit first." }
 }
 
+$previousSevenZip = $env:HEARTH_7ZIP
 Push-Location $Root
 try {
+  Step "Preparing the pinned 7-Zip resource"
+  $env:HEARTH_7ZIP = & (Join-Path $Root "tools\fetch-7zip.ps1")
   Push-Location $App; npm ci --no-audit --no-fund --loglevel=error; $npm = $LASTEXITCODE; Pop-Location
   if ($npm) { Fail "npm ci failed" }
 
@@ -84,7 +87,7 @@ try {
     "--remap-path-prefix=$Root=/hearth"
   )
   $env:CARGO_ENCODED_RUSTFLAGS = $remaps -join [char]0x1f
-  Push-Location $App; npx tauri build; $built = $LASTEXITCODE; Pop-Location
+  Push-Location $App; npx tauri build --config src-tauri/tauri.rar-tools.windows.json; $built = $LASTEXITCODE; Pop-Location
   Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
   if ($built) { Fail "Build failed" }
 
@@ -134,6 +137,7 @@ try {
   if ($LASTEXITCODE) { Fail "Couldn't create the source archive" }
   $notesPath = Join-Path $out "notes.md"
   $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
+  $body += "`n`nThe installer includes 7-Zip 26.06 as a separate program. [7-Zip source and license](https://github.com/ip7z/7zip/releases/tag/26.06)."
   [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
   if ($DryRun) {
@@ -153,5 +157,6 @@ try {
   Write-Host "`n== Cleaning up old build folders"
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "clean-build-cache.ps1")
 } finally {
+  $env:HEARTH_7ZIP = $previousSevenZip
   Pop-Location
 }

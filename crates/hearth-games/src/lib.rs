@@ -85,7 +85,7 @@ pub fn detect_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
 }
 
 fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
-    let mut found = Vec::new();
+    let mut found: Vec<DetectedInstall> = Vec::new();
     #[cfg(windows)]
     {
         if let Some(root) = registry::steam_install_dir() {

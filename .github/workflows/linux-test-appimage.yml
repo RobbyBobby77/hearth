@@ -26,7 +26,7 @@ jobs:
       - name: Install AppImage build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
+          sudo apt-get install -y build-essential cmake curl xz-utils file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
@@ -49,8 +49,9 @@ jobs:
       - name: Build unsigned AppImage
         working-directory: app
         run: |
+          bash ../tools/fetch-7zip.sh
           npm ci
-          npx --no-install tauri build --bundles appimage --config src-tauri/tauri.appimage-test.json -- --locked
+          npx --no-install tauri build --bundles appimage --config src-tauri/tauri.appimage-test.json --config src-tauri/tauri.rar-tools.linux.json -- --locked
           sha256sum "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage
 
       - name: Upload test AppImage
