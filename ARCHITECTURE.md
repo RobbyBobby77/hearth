@@ -993,8 +993,23 @@ inside each `~mods` folder and does not open the paks.
 - **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
   configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
-  revokes the refresh token when the revocation endpoint is available, then
-  clears the local entry.
+  first ends the session for every copy of the client, waiting for a refresh
+  already in flight so it can't store tokens afterwards. It then revokes the
+  refresh token when the revocation endpoint is available, and deletes both
+  entries. If a deletion fails, the user is told, not shown a clean sign-out.
+  In-flight requests then fail with `SignedOut`, which never prompts a new
+  login.
+- **Where credentials go**: the API client checks every request against the
+  origin it was built with before attaching the `apikey` header or the
+  `Authorization: Bearer` token. Neither is a client default header, and
+  redirects are followed only within that origin. A collection's absolute
+  download link is accepted only on the API origin. Downloads from the CDN use
+  `hearth-download`'s client, which carries no credentials. A failed mirror is
+  logged and saved by host only, because a signed CDN URL works for anyone
+  until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
+  OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
+  so in a release build nothing in the environment can redirect a saved
+  login.
 
 ## Testing
 

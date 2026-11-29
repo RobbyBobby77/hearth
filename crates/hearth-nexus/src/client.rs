@@ -25,17 +25,25 @@ pub const NEXUS_API_BASE: &str = "https://api.nexusmods.com/v1";
 /// It never identifies itself as Vortex. A 401 on an OAuth client refreshes
 /// the access token once and retries the request. Rate-limit headers on REST
 /// and GraphQL responses update [`NexusClient::rate_limits`].
+///
+/// Credentials only ever go to the API origin the client was built with: each
+/// request is checked before its key or token is attached, and redirects are
+/// followed only within that origin. Downloads from Nexus's CDN use a separate
+/// client that carries no credentials.
 #[derive(Clone)]
 pub struct NexusClient {
     http: reqwest::Client,
     base: String,
+    /// `base` parsed, for the same-origin check on every request.
+    api_url: reqwest::Url,
     limits: Arc<tokio::sync::Mutex<RateLimits>>,
     auth: Auth,
 }
 
 #[derive(Clone)]
 enum Auth {
-    ApiKey,
+    /// The personal API key, marked sensitive so it never shows in debug output.
+    ApiKey(HeaderValue),
     OAuth(Arc<OAuthSession>),
 }
 
@@ -47,8 +55,23 @@ struct OAuthSession {
     tokens: tokio::sync::Mutex<Option<OAuthTokens>>,
     refresh_lock: tokio::sync::Mutex<()>,
     dead: AtomicBool,
+    /// The user signed out: nothing may use or store these tokens again.
+    ended: AtomicBool,
     sink: Mutex<Option<TokenSink>>,
     token_http: reqwest::Client,
+}
+
+impl OAuthSession {
+    /// Fails when the user signed out, or when the refresh token was rejected.
+    fn check_live(&self) -> Result<(), NexusError> {
+        if self.ended.load(Ordering::Acquire) {
+            return Err(NexusError::SignedOut);
+        }
+        if self.dead.load(Ordering::Acquire) {
+            return Err(NexusError::SessionExpired);
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for NexusClient {
@@ -88,11 +111,14 @@ impl NexusClient {
     ) -> Result<Self, NexusError> {
         let app_name = header_safe(app_name, "Hearth");
         let app_version = header_safe(app_version, "0.0.0");
-        let api_key = HeaderValue::from_str(api_key.trim()).map_err(|_| {
+        let mut api_key = HeaderValue::from_str(api_key.trim()).map_err(|_| {
             NexusError::Invalid("api key contains characters that cannot go in a header".into())
         })?;
+        api_key.set_sensitive(true);
+        let api_url = parse_base(base_url)?;
+        // The key is attached per request after the origin check, never as a
+        // default header that could follow a redirect to another host.
         let mut headers = HeaderMap::new();
-        headers.insert(HeaderName::from_static("apikey"), api_key);
         headers.insert(
             HeaderName::from_static("application-name"),
             HeaderValue::from_str(&app_name).expect("sanitized header"),
@@ -105,8 +131,9 @@ impl NexusClient {
         Ok(Self {
             http,
             base: base_url.trim_end_matches('/').to_owned(),
+            api_url,
             limits: Arc::new(tokio::sync::Mutex::new(RateLimits::default())),
-            auth: Auth::ApiKey,
+            auth: Auth::ApiKey(api_key),
         })
     }
 
@@ -140,10 +167,12 @@ impl NexusClient {
             HeaderName::from_static("application-version"),
             HeaderValue::from_str(&app_version).expect("sanitized header"),
         );
+        let api_url = parse_base(base_url)?;
         let http = build_http(&app_version, headers)?;
         Ok(Self {
             http,
             base: base_url.trim_end_matches('/').to_owned(),
+            api_url,
             limits: Arc::new(tokio::sync::Mutex::new(RateLimits::default())),
             auth: Auth::OAuth(Arc::new(OAuthSession {
                 client_id: client_id.to_owned(),
@@ -151,6 +180,7 @@ impl NexusClient {
                 tokens: tokio::sync::Mutex::new(Some(tokens)),
                 refresh_lock: tokio::sync::Mutex::new(()),
                 dead: AtomicBool::new(false),
+                ended: AtomicBool::new(false),
                 sink: Mutex::new(None),
                 token_http: oauth::token_client()?,
             })),
@@ -195,9 +225,7 @@ impl NexusClient {
             return Ok(false);
         };
         let session = Arc::clone(session);
-        if session.dead.load(Ordering::Acquire) {
-            return Err(NexusError::SessionExpired);
-        }
+        session.check_live()?;
         let current = session.tokens.lock().await.clone();
         let Some(current) = current else {
             return Err(NexusError::SessionExpired);
@@ -217,23 +245,47 @@ impl NexusClient {
         let Auth::OAuth(session) = &self.auth else {
             return Ok(());
         };
-        let refresh = session
-            .tokens
-            .lock()
-            .await
-            .as_ref()
-            .map(|tokens| tokens.refresh_token.clone());
-        let Some(refresh) = refresh else {
+        let tokens = session.tokens.lock().await.clone();
+        let Some(tokens) = tokens else {
+            return Ok(());
+        };
+        self.revoke_oauth_tokens(&tokens).await
+    }
+
+    /// Revoke `tokens`' refresh token at this client's issuer. Works after
+    /// [`Self::end_oauth_session`], which hands the tokens back for this.
+    pub async fn revoke_oauth_tokens(&self, tokens: &OAuthTokens) -> Result<(), NexusError> {
+        let Auth::OAuth(session) = &self.auth else {
             return Ok(());
         };
         oauth::revoke_token(
             &session.token_http,
             &session.issuer,
             &session.client_id,
-            &refresh,
+            &tokens.refresh_token,
             "refresh_token",
         )
         .await
+    }
+
+    /// Signs this login out for every copy of the client.
+    ///
+    /// Waits for a refresh that is already running, so its new tokens are
+    /// stored before this returns, never after the caller deletes them. From
+    /// then on no request or refresh uses the session; they fail with
+    /// [`NexusError::SignedOut`], not [`NexusError::SessionExpired`], so the
+    /// app doesn't ask the user to log in again. Returns the tokens for
+    /// revocation. `None` for an API-key client.
+    pub async fn end_oauth_session(&self) -> Option<OAuthTokens> {
+        let Auth::OAuth(session) = &self.auth else {
+            return None;
+        };
+        let _refresh = session.refresh_lock.lock().await;
+        session.ended.store(true, Ordering::Release);
+        if let Ok(mut sink) = session.sink.lock() {
+            *sink = None;
+        }
+        session.tokens.lock().await.take()
     }
 
     async fn refresh_oauth_locked(
@@ -241,13 +293,9 @@ impl NexusClient {
         session: &OAuthSession,
         used_access: &str,
     ) -> Result<(), NexusError> {
-        if session.dead.load(Ordering::Acquire) {
-            return Err(NexusError::SessionExpired);
-        }
+        session.check_live()?;
         let _refresh = session.refresh_lock.lock().await;
-        if session.dead.load(Ordering::Acquire) {
-            return Err(NexusError::SessionExpired);
-        }
+        session.check_live()?;
         let current = session.tokens.lock().await.clone();
         let Some(current) = current else {
             session.dead.store(true, Ordering::Release);
@@ -427,14 +475,14 @@ impl NexusClient {
     /// `GET`s the API origin (`https://api.nexusmods.com`) plus
     /// `download_link_path`, with the same auth headers as v1. The body is
     /// `{ "download_links": [...] }` or `{ "download_link": { ... } }`. An
-    /// absolute `http(s)` URL is used as given. Collection archives are
+    /// absolute URL is used only when it is on the API origin. Collection archives are
     /// available to free accounts. The mod files inside still need per-file
     /// `nxm://` links.
     pub async fn collection_download_links(
         &self,
         download_link_path: &str,
     ) -> Result<Vec<DownloadLink>, NexusError> {
-        let url = collection_download_url(self.api_origin(), download_link_path)?;
+        let url = collection_download_url(&self.api_url, self.api_origin(), download_link_path)?;
         tracing::debug!(%url, "nexus collection download");
         let (status, body) = self.send(self.http.get(&url)).await?;
         if let Some(err) = classify(status, &body, false) {
@@ -524,7 +572,14 @@ impl NexusClient {
     ) -> Result<(StatusCode, String), NexusError> {
         let mut request = request
             .build()
-            .map_err(|err| NexusError::Network(err.to_string()))?;
+            .map_err(|err| NexusError::Network(err.without_url().to_string()))?;
+        // The key or token goes only to the API this client was built for.
+        if request.url().origin() != self.api_url.origin() {
+            return Err(NexusError::Invalid(format!(
+                "refused to send your Nexus Mods login to {}",
+                request.url().host_str().unwrap_or("another site")
+            )));
+        }
         let stamped = self.stamp_auth(&mut request).await?;
         let retry = request.try_clone();
         let (status, body) = self.execute(request).await?;
@@ -557,26 +612,30 @@ impl NexusClient {
         &self,
         request: &mut reqwest::Request,
     ) -> Result<Option<String>, NexusError> {
-        let Auth::OAuth(session) = &self.auth else {
-            return Ok(None);
+        let session = match &self.auth {
+            Auth::ApiKey(key) => {
+                request
+                    .headers_mut()
+                    .insert(HeaderName::from_static("apikey"), key.clone());
+                return Ok(None);
+            }
+            Auth::OAuth(session) => session,
         };
-        if session.dead.load(Ordering::Acquire) {
-            return Err(NexusError::SessionExpired);
-        }
+        session.check_live()?;
         let tokens = session.tokens.lock().await;
         let Some(tokens) = tokens.as_ref() else {
             return Err(NexusError::SessionExpired);
         };
-        let value =
+        let mut value =
             HeaderValue::from_str(&format!("Bearer {}", tokens.access_token)).map_err(|_| {
                 NexusError::Invalid(
                     "access token contains characters that cannot go in a header".into(),
                 )
             })?;
+        value.set_sensitive(true);
         request
             .headers_mut()
             .insert(reqwest::header::AUTHORIZATION, value);
-        request.headers_mut().remove("apikey");
         Ok(Some(tokens.access_token.clone()))
     }
 
@@ -585,13 +644,13 @@ impl NexusClient {
             .http
             .execute(request)
             .await
-            .map_err(|err| NexusError::Network(err.to_string()))?;
+            .map_err(|err| NexusError::Network(err.without_url().to_string()))?;
         self.observe_limits(response.headers()).await;
         let status = response.status();
         let body = response
             .text()
             .await
-            .map_err(|err| NexusError::Network(err.to_string()))?;
+            .map_err(|err| NexusError::Network(err.without_url().to_string()))?;
         Ok((status, body))
     }
 
@@ -686,7 +745,10 @@ fn require_token<'a>(value: &'a str, what: &str) -> Result<&'a str, NexusError> 
     Ok(value)
 }
 
-fn collection_download_url(origin: &str, path: &str) -> Result<String, NexusError> {
+/// The signed-in request for a revision's download links. A relative path is
+/// resolved against the API. An absolute URL is accepted only on the API's own
+/// origin, because this request carries the user's key or token.
+fn collection_download_url(api: &reqwest::Url, origin: &str, path: &str) -> Result<String, NexusError> {
     let path = path.trim();
     if path.is_empty() {
         return Err(NexusError::Invalid(
@@ -694,11 +756,12 @@ fn collection_download_url(origin: &str, path: &str) -> Result<String, NexusErro
         ));
     }
     if let Ok(url) = reqwest::Url::parse(path) {
-        return match url.scheme() {
-            "http" | "https" => Ok(url.to_string()),
-            _ => Err(NexusError::Invalid(
-                "collection download link must be an http(s) url or a path starting with /".into(),
-            )),
+        return if url.origin() == api.origin() {
+            Ok(url.to_string())
+        } else {
+            Err(NexusError::Invalid(
+                "collection download link points outside the Nexus Mods API".into(),
+            ))
         };
     }
     if path.starts_with('/') && !path.starts_with("//") {
@@ -741,9 +804,40 @@ fn build_http(app_version: &str, headers: HeaderMap) -> Result<reqwest::Client, 
         .default_headers(headers)
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        .redirect(same_origin_redirects())
         .build()
-        .map_err(|err| NexusError::Network(err.to_string()))
+        .map_err(|err| NexusError::Network(err.without_url().to_string()))
+}
+
+/// Follows up to five redirects, and only within the original origin. A
+/// redirect to another host comes back as the 3xx response itself, so the
+/// key or token attached to the request never leaves the Nexus API.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if attempt.previous().len() > 5 {
+            attempt.error("too many redirects")
+        } else if same_origin {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// The API root as a URL, for the same-origin check on every request.
+fn parse_base(base_url: &str) -> Result<reqwest::Url, NexusError> {
+    let url = reqwest::Url::parse(base_url.trim_end_matches('/'))
+        .map_err(|_| NexusError::Invalid("the Nexus Mods API address is not a valid url".into()))?;
+    match url.scheme() {
+        "https" | "http" => Ok(url),
+        _ => Err(NexusError::Invalid(
+            "the Nexus Mods API address must be an http(s) url".into(),
+        )),
+    }
 }
 
 fn header_safe(value: &str, fallback: &str) -> String {

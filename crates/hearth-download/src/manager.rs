@@ -543,8 +543,11 @@ async fn drive(
             Step::Cancelled => return Outcome::Cancelled,
             Step::Fatal(error) => return Outcome::Failed(error),
             Step::MirrorFailed(error) => {
-                tracing::warn!(%id, %url, %error, "mirror failed");
-                errors.push(format!("{url}: {error}"));
+                // Signed download URLs work for anyone until they expire, so
+                // logs and saved errors only name the mirror's host.
+                let host = mirror_host(url);
+                tracing::warn!(%id, %host, %error, "mirror failed");
+                errors.push(format!("{host}: {error}"));
             }
         }
     }
@@ -554,6 +557,15 @@ async fn drive(
         errors.join("; ")
     };
     Outcome::Failed(error)
+}
+
+/// The host of a mirror URL, safe to log. Never the path or query, which can
+/// carry a download signature.
+fn mirror_host(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "download mirror".to_owned())
 }
 
 struct ContentRange {
@@ -590,7 +602,7 @@ async fn send(inner: &Inner, url: &str, existing: u64) -> Result<reqwest::Respon
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
-    request.send().await.map_err(|err| err.to_string())
+    request.send().await.map_err(|err| err.without_url().to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -779,7 +791,7 @@ async fn consume_response(
             Wake::Chunk(Err(err)) => {
                 let _ = file.flush().await;
                 inner.update(id, |item| item.info.bytes_downloaded = bytes);
-                return Step::MirrorFailed(err.to_string());
+                return Step::MirrorFailed(err.without_url().to_string());
             }
         }
     }
