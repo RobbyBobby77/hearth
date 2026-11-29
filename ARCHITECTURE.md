@@ -1011,7 +1011,7 @@ formatted, and CI does not reformat it. Add that step once `cargo fmt --all
 -- --check` is clean.
 
 There is no `rust-toolchain.toml`. The workspace MSRV in `Cargo.toml` is
-1.89. CI installs stable Rust, which is newer, and Node 22 for the npm
+1.93. CI installs stable Rust, which is newer, and Node 22 for the npm
 lockfile. Cargo and npm are cached. The workflow has `permissions: contents:
 read` and cancels a superseded run on the same ref. It has no secrets. The
 updater signing key is never used in CI. Publishing stays a manual

@@ -19,6 +19,8 @@ pub enum CmdError {
     BaldursGate3(#[from] hearth_bg3::Error),
     #[error(transparent)]
     Collections(#[from] hearth_collections::CollectionError),
+    #[error("This collection's collection.json is larger than the 32 MiB limit.")]
+    CollectionManifestTooLarge,
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("background task failed: {0}")]

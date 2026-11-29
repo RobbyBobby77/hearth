@@ -1,4 +1,4 @@
-use super::{Extraction, cancelled};
+use super::{Extraction, ExtractionBudget, cancelled};
 use crate::{InstallError, Reporter};
 use hearth_core::ProgressSink;
 use std::fs::File;
@@ -29,6 +29,7 @@ pub(super) fn extract(
         check(code, When::Read)?;
         let name = entry_name(&header.filename_w)
             .ok_or_else(|| InstallError::UnsafePath(path.to_path_buf()))?;
+        output.budget.entry(&name)?;
         const HOST_WIN32: u32 = 2;
         const HOST_UNIX: u32 = 3;
         if header.redir_type != 0
@@ -42,12 +43,13 @@ pub(super) fn extract(
             archive.process(rar::RAR_SKIP, None)?;
         } else {
             let size = (u64::from(header.unp_size_high) << 32) | u64::from(header.unp_size);
-            output.write_file(&name, |file, destination| {
+            output.write_file(&name, |file, destination, budget| {
                 let mut writer = EntryWriter {
                     file,
                     destination,
                     name: &name,
                     cancel,
+                    budget,
                     remaining: size,
                     error: None,
                 };
@@ -155,6 +157,7 @@ struct EntryWriter<'a> {
     destination: &'a Path,
     name: &'a str,
     cancel: &'a AtomicBool,
+    budget: &'a mut ExtractionBudget,
     remaining: u64,
     error: Option<InstallError>,
 }
@@ -178,6 +181,7 @@ extern "C" fn callback(
                 if length == 0 {
                     return Ok(());
                 }
+                writer.budget.expanded(length)?;
                 if parameter == 0 || length as u64 > writer.remaining {
                     return Err(InstallError::RarEntrySize(writer.name.into()));
                 }

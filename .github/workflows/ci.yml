@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        # No rust-toolchain.toml. Cargo.toml rust-version (MSRV) is 1.89.
+        # No rust-toolchain.toml. See Cargo.toml for the workspace Rust version.
         # Stable is newer than that, matching local development.
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
         with:

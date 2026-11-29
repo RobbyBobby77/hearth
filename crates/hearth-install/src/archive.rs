@@ -11,6 +11,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod rar;
 mod zip;
 
+#[derive(Debug, Clone, Copy)]
+pub struct ExtractLimits {
+    pub expanded_bytes: u64,
+    pub entries: usize,
+}
+
+// Skyrim 202X ships three texture archives of 4.3, 9.2 and 10.8 GB on Nexus
+// (Skyrim SE mod 2347). Allow 128 GiB for a single archive to leave room
+// for large sets of expanded textures and optional variants. Half a million
+// entries also leaves room for packs that ship their assets as loose files.
+const MOD_LIMITS: ExtractLimits = ExtractLimits {
+    expanded_bytes: 128 * (1 << 30),
+    entries: 500_000,
+};
+
+// Allow about 134 bytes per name at the maximum mod entry count. Limit
+// canonical paths separately because implicit directories add more names.
+const PATH_BYTES_LIMIT: usize = 64 << 20;
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtractReport {
     pub warnings: Vec<String>,
@@ -27,7 +46,18 @@ pub fn extract(
     progress: ProgressSink,
     cancel: &AtomicBool,
 ) -> Result<ExtractReport, InstallError> {
-    extract_inner(archive, dest, progress, cancel, false)
+    extract_with_limits(archive, dest, progress, cancel, MOD_LIMITS)
+}
+
+/// Extracts into a new or empty directory using the caller's archive limits.
+pub fn extract_with_limits(
+    archive: &Path,
+    dest: &Path,
+    progress: ProgressSink,
+    cancel: &AtomicBool,
+    limits: ExtractLimits,
+) -> Result<ExtractReport, InstallError> {
+    extract_inner(archive, dest, progress, cancel, false, limits)
 }
 
 /// Extract an archive or stage a standalone mod file accepted by the game.
@@ -47,9 +77,16 @@ pub fn extract_for_game(
         (game.id.as_str(), extension.as_str()),
         ("baldursgate3", "pak")
             | ("thesims4", "package" | "ts4script")
-            | ("oblivionremastered", "esp" | "esm" | "bsa" | "pak" | "ucas" | "utoc")
+            | (
+                "oblivionremastered",
+                "esp" | "esm" | "bsa" | "pak" | "ucas" | "utoc"
+            )
     );
-    extract_inner(archive, dest, progress, cancel, raw)
+    let mut limits = MOD_LIMITS;
+    if raw {
+        limits.expanded_bytes = u64::MAX;
+    }
+    extract_inner(archive, dest, progress, cancel, raw, limits)
 }
 
 fn extract_inner(
@@ -58,6 +95,7 @@ fn extract_inner(
     progress: ProgressSink,
     cancel: &AtomicBool,
     raw: bool,
+    limits: ExtractLimits,
 ) -> Result<ExtractReport, InstallError> {
     cancelled(cancel)?;
     let mut input = File::open(archive).map_err(|e| InstallError::io(archive, e))?;
@@ -86,6 +124,13 @@ fn extract_inner(
         directories: HashMap::new(),
         files: HashMap::new(),
         report: ExtractReport::default(),
+        budget: ExtractionBudget {
+            limits,
+            remaining_bytes: limits.expanded_bytes,
+            entries: 0,
+            name_bytes: 0,
+            output_path_bytes: 0,
+        },
     };
     let reporter = match format {
         Format::Zip => zip::extract(input, &mut output, progress)?,
@@ -122,6 +167,56 @@ struct Extraction<'a> {
     directories: HashMap<String, String>,
     files: HashMap<String, String>,
     report: ExtractReport,
+    budget: ExtractionBudget,
+}
+
+struct ExtractionBudget {
+    limits: ExtractLimits,
+    remaining_bytes: u64,
+    entries: usize,
+    name_bytes: usize,
+    output_path_bytes: usize,
+}
+
+impl ExtractionBudget {
+    fn check_entry_count(&self, count: usize) -> Result<(), InstallError> {
+        if count > self.limits.entries {
+            return Err(InstallError::ArchiveEntryLimit {
+                limit: self.limits.entries,
+            });
+        }
+        Ok(())
+    }
+
+    fn entry(&mut self, name: &str) -> Result<(), InstallError> {
+        self.check_entry_count(self.entries + 1)?;
+        self.entries += 1;
+        self.name_bytes += name.len();
+        if self.name_bytes > PATH_BYTES_LIMIT {
+            return Err(InstallError::ArchiveNameLimit);
+        }
+        Ok(())
+    }
+
+    fn output_path(&mut self, count: usize, path: &str, key: &str) -> Result<(), InstallError> {
+        self.check_entry_count(count)?;
+        // The index keeps both spellings. Include implicit parent paths so
+        // deeply nested names cannot magnify the size of the index.
+        self.output_path_bytes += path.len().max(key.len());
+        if self.output_path_bytes > PATH_BYTES_LIMIT {
+            return Err(InstallError::ArchiveNameLimit);
+        }
+        Ok(())
+    }
+
+    fn expanded(&mut self, count: usize) -> Result<(), InstallError> {
+        self.remaining_bytes = self.remaining_bytes.checked_sub(count as u64).ok_or(
+            InstallError::ArchiveExpandedLimit {
+                limit: self.limits.expanded_bytes,
+            },
+        )?;
+        Ok(())
+    }
 }
 
 impl Extraction<'_> {
@@ -142,6 +237,11 @@ impl Extraction<'_> {
                 if self.files.contains_key(&key) {
                     return Err(InstallError::DuplicateDestination(candidate));
                 }
+                self.budget.output_path(
+                    self.directories.len() + self.files.len() + 1,
+                    &candidate,
+                    &key,
+                )?;
                 let path = self.root.join(&candidate);
                 fs::create_dir(&path).map_err(|e| InstallError::io(&path, e))?;
                 self.directories.insert(key, candidate.clone());
@@ -166,6 +266,11 @@ impl Extraction<'_> {
             ));
             return Ok((existing.clone(), true));
         }
+        self.budget.output_path(
+            self.directories.len() + self.files.len() + 1,
+            &canonical,
+            &key,
+        )?;
         self.files.insert(key, canonical.clone());
         self.report.files += 1;
         Ok((canonical, false))
@@ -174,7 +279,7 @@ impl Extraction<'_> {
     fn write_file(
         &mut self,
         name: &str,
-        write: impl FnOnce(&mut File, &Path) -> Result<u64, InstallError>,
+        write: impl FnOnce(&mut File, &Path, &mut ExtractionBudget) -> Result<u64, InstallError>,
     ) -> Result<(), InstallError> {
         let (canonical, replace) = self.prepare_file(name)?;
         let path = self.root.join(canonical);
@@ -198,16 +303,18 @@ impl Extraction<'_> {
     fn write_new_file(
         &mut self,
         path: &Path,
-        write: impl FnOnce(&mut File, &Path) -> Result<u64, InstallError>,
+        write: impl FnOnce(&mut File, &Path, &mut ExtractionBudget) -> Result<u64, InstallError>,
     ) -> Result<(), InstallError> {
         let mut file = File::create_new(path).map_err(|e| InstallError::io(path, e))?;
-        self.report.bytes += write(&mut file, path)?;
+        self.report.bytes += write(&mut file, path, &mut self.budget)?;
         Ok(())
     }
 
     fn file(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), InstallError> {
         let cancel = self.cancel;
-        self.write_file(name, |output, path| copy(reader, output, path, cancel))
+        self.write_file(name, |output, path, budget| {
+            copy(reader, output, path, cancel, budget)
+        })
     }
 }
 
@@ -216,18 +323,24 @@ fn copy(
     output: &mut dyn Write,
     path: &Path,
     cancel: &AtomicBool,
+    budget: &mut ExtractionBudget,
 ) -> Result<u64, InstallError> {
     let mut buffer = [0; 64 * 1024];
     let mut bytes = 0;
     loop {
         cancelled(cancel)?;
-        let count = match reader.read(&mut buffer) {
+        let read_size = budget
+            .remaining_bytes
+            .saturating_add(1)
+            .min(buffer.len() as u64);
+        let count = match reader.read(&mut buffer[..read_size as usize]) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             result => result.map_err(|e| InstallError::io(path, e))?,
         };
         if count == 0 {
             return Ok(bytes);
         }
+        budget.expanded(count)?;
         output
             .write_all(&buffer[..count])
             .map_err(|e| InstallError::io(path, e))?;
@@ -247,7 +360,13 @@ fn extract_7z(
     output: &mut Extraction<'_>,
     progress: ProgressSink,
 ) -> Result<Reporter, InstallError> {
-    let mut archive = ArchiveReader::new(input, Password::empty())?;
+    // Allow large solid blocks while limiting individual header buffers and
+    // decoder dictionaries/models, including for encoded headers.
+    let mut archive = ArchiveReader::new_with_memory_limit(input, Password::empty(), 512 * 1024)
+        .map_err(seven_zip_error)?;
+    output
+        .budget
+        .check_entry_count(archive.archive().files.len())?;
     let mut reporter = Reporter::new(
         progress,
         "Extracting 7z",
@@ -259,6 +378,7 @@ fn extract_7z(
     for entry in &archive.archive().files {
         cancelled(output.cancel)?;
         let name = entry.name();
+        output.budget.entry(name)?;
         let attributes = entry.windows_attributes();
         let unix_kind = (attributes >> 16) & 0xf000;
         if entry.is_anti_item() || attributes & 0x400 != 0 || unix_kind == 0xa000 {
@@ -282,10 +402,18 @@ fn extract_7z(
         let result = cancelled(cancel).and_then(|()| {
             if let Some(relative) = winners.remove(&std::ptr::from_ref(entry)) {
                 let path = output.root.join(relative);
-                output.write_new_file(&path, |file, path| copy(reader, file, path, cancel))
+                output.write_new_file(&path, |file, path, budget| {
+                    copy(reader, file, path, cancel, budget)
+                })
             } else {
                 // Solid streams and CRC checks still need skipped payloads read.
-                copy(reader, &mut io::sink(), Path::new(name), cancel)?;
+                copy(
+                    reader,
+                    &mut io::sink(),
+                    Path::new(name),
+                    cancel,
+                    &mut output.budget,
+                )?;
                 Ok(())
             }
         });
@@ -300,9 +428,16 @@ fn extract_7z(
     if let Some(error) = failure {
         return Err(error);
     }
-    decoded?;
+    decoded.map_err(seven_zip_error)?;
     if !winners.is_empty() {
         return Err(sevenz_rust2::Error::Other("missing 7z file data".into()).into());
     }
     Ok(reporter)
+}
+
+fn seven_zip_error(error: sevenz_rust2::Error) -> InstallError {
+    match error {
+        sevenz_rust2::Error::MaxMemLimited { .. } => InstallError::ArchiveMemoryLimit,
+        other => other.into(),
+    }
 }

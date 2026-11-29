@@ -11,12 +11,13 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 quick-xml = "0.41"
-sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["bzip2", "deflate", "ppmd", "zstd"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "deflate", "ppmd", "zstd"] }
 tempfile = "3"
 unrar = "0.5.8"
 unrar_sys = "0.5.8"
-zip = { version = "7.2", default-features = false, features = ["bzip2", "deflate-flate2-zlib-rs", "deflate64", "lzma", "ppmd", "xz", "zstd"] }
+# Pin the ZIP reader because the entry iterator is an unstable API.
+zip = { version = "=9.9.0", default-features = false, features = ["bzip2", "deflate-flate2-zlib-rs", "deflate64", "lzma", "ppmd", "xz", "zstd"] }
 
 [dev-dependencies]
 hearth-games = { path = "../hearth-games" }
-sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["compress"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }

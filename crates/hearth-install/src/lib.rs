@@ -15,7 +15,7 @@ mod red_engine;
 mod simple;
 mod sims4;
 
-pub use archive::{ExtractReport, extract, extract_for_game};
+pub use archive::{ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits};
 pub use simple::{analyze, plan_from_root};
 
 use hearth_core::{DeployTarget, Progress, ProgressSink};
@@ -44,6 +44,14 @@ pub enum InstallError {
     Rar(#[from] unrar::error::UnrarError),
     #[error("invalid RAR entry size: {0}")]
     RarEntrySize(PathBuf),
+    #[error("This archive expands to more than the allowed {limit} bytes.")]
+    ArchiveExpandedLimit { limit: u64 },
+    #[error("This archive contains more than the allowed {limit} files and folders.")]
+    ArchiveEntryLimit { limit: usize },
+    #[error("The file and folder names in this archive are too large to process.")]
+    ArchiveNameLimit,
+    #[error("This 7z archive needs more memory to unpack than Hearth allows.")]
+    ArchiveMemoryLimit,
     #[error("unsafe path: {0}")]
     UnsafePath(PathBuf),
     #[error("duplicate destination: {0}")]

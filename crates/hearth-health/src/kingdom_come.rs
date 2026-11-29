@@ -248,7 +248,8 @@ fn pak_paths(path: &Path) -> Option<BTreeMap<String, u64>> {
     let limit = archive.len().min(50_000);
     for index in 0..limit {
         let mut entry = archive.by_index(index).ok()?;
-        let Some(name) = normalize_entry(entry.name()) else { continue };
+        let entry_name = entry.name().ok()?;
+        let Some(name) = normalize_entry(&entry_name) else { continue };
         if is_packed_metadata(&name) {
             continue;
         }

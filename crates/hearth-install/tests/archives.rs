@@ -1,5 +1,5 @@
 use hearth_core::{Progress, ProgressSink, noop_sink};
-use hearth_install::{InstallError, extract};
+use hearth_install::{ExtractLimits, InstallError, extract, extract_with_limits};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
 use std::fs;
 use std::io::{Cursor, Write};
@@ -23,18 +23,119 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn seven_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
-    let mut directory = ArchiveEntry::new_directory("empty");
-    // sevenz-rust2 0.20.2 inverts anti-item flags when writing empty entries.
-    directory.is_anti_item = true;
+    let directory = ArchiveEntry::new_directory("empty");
     writer.push_archive_entry(directory, None::<&[u8]>).unwrap();
     for &(name, bytes) in entries {
-        let mut entry = ArchiveEntry::new_file(name);
-        entry.is_anti_item = bytes.is_empty();
+        let entry = ArchiveEntry::new_file(name);
         writer
             .push_archive_entry(entry, (!bytes.is_empty()).then_some(bytes))
             .unwrap();
     }
     writer.finish().unwrap().into_inner()
+}
+
+fn assert_limit(bytes: &[u8], limits: ExtractLimits, expected: impl FnOnce(&InstallError) -> bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, bytes).unwrap();
+    let error = extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        limits,
+    )
+    .unwrap_err();
+    assert!(expected(&error), "unexpected archive error: {error}");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn archive_entry_limits_cover_zip_7z_and_rar() {
+    for bytes in [
+        zip(&[("a.txt", b"a"), ("b.txt", b"b")]),
+        zip(&[("nested/a.txt", b"a")]),
+        seven_zip(&[("a.txt", b"a")]),
+        include_bytes!("fixtures/compressed.rar").to_vec(),
+    ] {
+        assert_limit(
+            &bytes,
+            ExtractLimits {
+                expanded_bytes: u64::MAX,
+                entries: 1,
+            },
+            |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
+        );
+    }
+}
+
+#[test]
+fn archive_expanded_byte_limits_cover_zip_7z_and_rar() {
+    for bytes in [
+        // The second file replaces the first on case-insensitive paths.
+        zip(&[("entry.txt", b"one"), ("Entry.txt", b"two")]),
+        // The first entry is decoded and discarded so the decoder can continue.
+        seven_zip(&[("entry.txt", b"one"), ("Entry.txt", b"two")]),
+        include_bytes!("fixtures/stored.rar").to_vec(),
+    ] {
+        assert_limit(
+            &bytes,
+            ExtractLimits {
+                expanded_bytes: 5,
+                entries: 10,
+            },
+            |error| matches!(error, InstallError::ArchiveExpandedLimit { limit: 5 }),
+        );
+    }
+}
+
+#[test]
+fn zip_rejects_understated_size_even_when_both_headers_are_under_the_limit() {
+    let mut bytes = zip(&[("note.txt", b"sample text")]);
+    let central = bytes
+        .windows(4)
+        .position(|field| field == b"PK\x01\x02")
+        .unwrap();
+    // Make the tiny fixture claim one expanded byte in both size fields.
+    bytes[22..26].copy_from_slice(&1u32.to_le_bytes());
+    bytes[central + 24..central + 28].copy_from_slice(&1u32.to_le_bytes());
+    assert_limit(
+        &bytes,
+        ExtractLimits {
+            expanded_bytes: 5,
+            entries: 1,
+        },
+        |error| {
+            matches!(
+                error,
+                InstallError::Io { source, .. }
+                    if source.kind() == std::io::ErrorKind::InvalidData
+                        && source.to_string().contains("larger than its declared uncompressed size")
+            )
+        },
+    );
+}
+
+#[test]
+fn zip_accepts_an_archive_at_both_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, zip(&[("note.txt", b"hello")])).unwrap();
+    let report = extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        ExtractLimits {
+            expanded_bytes: 5,
+            entries: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!((report.files, report.bytes), (1, 5));
+    assert_eq!(fs::read(output.join("note.txt")).unwrap(), b"hello");
 }
 
 #[test]

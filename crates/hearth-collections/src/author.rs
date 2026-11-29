@@ -500,7 +500,7 @@ mod tests {
         .into_inner();
         let mut archive = ZipArchive::new(Cursor::new(packed)).unwrap();
         let mut names = (0..archive.len())
-            .map(|index| archive.by_index(index).unwrap().name().to_owned())
+            .map(|index| archive.by_index(index).unwrap().name().unwrap().into_owned())
             .collect::<Vec<_>>();
         names.sort();
         assert_eq!(names, ["bundled/Lighting FOMOD.zip", "collection.json"]);

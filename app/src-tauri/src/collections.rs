@@ -13,7 +13,9 @@ mod persistence;
 #[cfg(test)]
 mod tests;
 
-use self::archive::{bundle_paths, bundled_archive, find_manifest, restore_archive};
+use self::archive::{
+    bundle_paths, bundled_archive, extract_archive, find_manifest, read_manifest, restore_archive,
+};
 use crate::ctx::{ActiveGame, Ctx, blocking, lock};
 use crate::downloads::CollectionTag;
 use crate::dto::{
@@ -276,9 +278,7 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
     if find_manifest(&extracted).is_none() {
         restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone()).await?;
     }
-    let manifest_path = find_manifest(&extracted)
-        .ok_or_else(|| CmdError::user("This collection's archive has no collection.json."))?;
-    let manifest = hearth_collections::parse_manifest(&std::fs::read(&manifest_path)?)?;
+    let manifest = read_manifest(&extracted).await?;
 
     let prepared = Arc::new(Prepared {
         slug: slug.to_string(),
@@ -383,19 +383,8 @@ pub async fn collection_open_file(ctx: State<'_, Ctx>, path: String) -> CmdResul
     }
     let slug = format!("local-{}", uuid::Uuid::new_v4().simple());
     let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
-    let parent = extracted.parent().expect("extracted archive has a parent").to_path_buf();
-    let archive_for_extract = archive.clone();
-    let sink = ctx.progress_sink();
-    blocking(move || {
-        std::fs::create_dir_all(&parent)?;
-        hearth_install::extract(&archive_for_extract, &extracted, sink, &std::sync::atomic::AtomicBool::new(false))?;
-        Ok(())
-    })
-    .await?;
-    let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
-    let manifest_path = find_manifest(&extracted)
-        .ok_or_else(|| CmdError::user("This collection's archive has no collection.json."))?;
-    let manifest = hearth_collections::parse_manifest(&std::fs::read(&manifest_path)?)?;
+    extract_archive(&ctx, &archive, &extracted).await?;
+    let manifest = read_manifest(&extracted).await?;
     let domain = manifest.info.domain_name.trim().to_ascii_lowercase();
     let game = if domain.is_empty() {
         ctx.active()?.def
