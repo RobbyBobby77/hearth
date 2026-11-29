@@ -117,6 +117,13 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
         return Ok(());
     }
 
+    if path == "/chunked.zip" {
+        sock.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+            .await?;
+        sock.write_all(b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n").await?;
+        return Ok(());
+    }
+
     let full = cfg.body.clone();
     let (status, slice_start, honor) = if let Some(header) = &range {
         if cfg.honor_range.load(Ordering::SeqCst) {
@@ -440,4 +447,47 @@ async fn failed_mirrors_are_reported_by_host_without_signed_urls() {
     assert!(!error.contains("signature"), "{error}");
     assert!(!error.contains("/fail") && !error.contains("mod.zip"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn oversized_downloads_fail_and_remove_owned_partials() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 1, 6);
+    for name in ["declared.zip", "chunked.zip"] {
+        let id = mgr.enqueue(DownloadRequest::new(
+            vec![server.url(&format!("/{name}"))],
+            &dir,
+        ));
+        let failed = wait_info(&mgr, id, |info| info.state == DownloadState::Failed).await;
+        assert!(failed.error.unwrap().contains("6-byte size limit"));
+        assert!(!dir.join(name).exists());
+        assert!(!dir.join(format!("{name}.part")).exists());
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn resume_removes_a_partial_already_over_the_limit() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let dir = temp_dir();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 1, BODY.len() as u64);
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/resume.zip")], &dir));
+    wait_info(&mgr, id, |info| info.bytes_downloaded >= 10).await;
+    mgr.pause(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
+    let part = dir.join("resume.zip.part");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&part)
+        .unwrap()
+        .set_len(BODY.len() as u64 + 1)
+        .unwrap();
+    mgr.resume(id);
+    let failed = wait_info(&mgr, id, |info| info.state == DownloadState::Failed).await;
+    assert!(failed.error.unwrap().contains("26-byte size limit"));
+    assert!(!part.exists());
+    assert_eq!(server.hits().len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

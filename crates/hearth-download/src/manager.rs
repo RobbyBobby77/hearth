@@ -13,6 +13,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const EVENT_BUFFER: usize = 256;
+const MAX_DOWNLOAD_BYTES: u64 = 128 << 30;
 
 /// Handle returned by [`DownloadManager::enqueue`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,6 +141,7 @@ struct Item {
 }
 
 struct Inner {
+    max_bytes: u64,
     client: reqwest::Client,
     sem: Arc<Semaphore>,
     next_id: AtomicU64,
@@ -174,10 +176,19 @@ impl std::fmt::Debug for DownloadManager {
 
 impl DownloadManager {
     pub fn new(client: reqwest::Client, max_concurrent: usize) -> Self {
+        Self::with_size_limit(client, max_concurrent, MAX_DOWNLOAD_BYTES)
+    }
+
+    pub(crate) fn with_size_limit(
+        client: reqwest::Client,
+        max_concurrent: usize,
+        max_bytes: u64,
+    ) -> Self {
         let slots = max_concurrent.max(1);
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         Self {
             inner: Arc::new(Inner {
+                max_bytes,
                 client,
                 sem: Arc::new(Semaphore::new(slots)),
                 next_id: AtomicU64::new(1),
@@ -587,6 +598,10 @@ async fn attempt(
     } else {
         0
     };
+    if existing > inner.max_bytes {
+        let path = lock(&inner.items).get(&id).and_then(|item| item.part_path.clone());
+        return size_limit_failure(inner.max_bytes, path.as_deref()).await;
+    }
     let response = match send(inner, url, existing).await {
         Ok(response) => response,
         Err(err) => return Step::MirrorFailed(err),
@@ -681,6 +696,9 @@ async fn consume_response(
     });
 
     let total = total_len(status, &response, existing, restart);
+    if total.is_some_and(|total| total > inner.max_bytes) {
+        return size_limit_failure(inner.max_bytes, (*owns_part).then_some(part_path.as_path())).await;
+    }
     let (mut file, mut hasher, mut bytes) = if restart {
         let file = match open_truncated(&part_path).await {
             Ok(file) => file,
@@ -689,10 +707,13 @@ async fn consume_response(
         *owns_part = true;
         (file, Md5::new(), 0)
     } else {
-        let (hasher, len) = match hash_file(&part_path).await {
+        let (hasher, len) = match hash_file(&part_path, inner.max_bytes).await {
             Ok(pair) => pair,
             Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
         };
+        if len > inner.max_bytes {
+            return size_limit_failure(inner.max_bytes, Some(&part_path)).await;
+        }
         let file = match open_append(&part_path).await {
             Ok(file) => file,
             Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
@@ -755,6 +776,13 @@ async fn consume_response(
                 }
             }
             Wake::Chunk(Ok(Some(chunk))) => {
+                if chunk.len() as u64 > inner.max_bytes - bytes {
+                    // Flush earlier writes before closing so the file can be
+                    // removed even if Tokio has a write in flight on Windows.
+                    let _ = file.flush().await;
+                    drop(file);
+                    return size_limit_failure(inner.max_bytes, Some(&part_path)).await;
+                }
                 if let Err(err) = file.write_all(&chunk).await {
                     return Step::Fatal(DownloadError::io(&part_path, err).to_string());
                 }
@@ -803,11 +831,25 @@ async fn finish_existing(inner: &Inner, id: DownloadId, req: &DownloadRequest) -
     };
     let part_path = req.dest_dir.join(format!("{filename}.part"));
     let final_path = req.dest_dir.join(&filename);
-    let (hasher, bytes) = match hash_file(&part_path).await {
+    let (hasher, bytes) = match hash_file(&part_path, inner.max_bytes).await {
         Ok(pair) => pair,
         Err(err) => return Step::Fatal(DownloadError::io(&part_path, err).to_string()),
     };
+    if bytes > inner.max_bytes {
+        return size_limit_failure(inner.max_bytes, Some(&part_path)).await;
+    }
     seal_hashed(hasher, bytes, &part_path, &final_path).await
+}
+
+async fn size_limit_failure(limit: u64, part_path: Option<&Path>) -> Step {
+    let mut error = format!("Download exceeds the {limit}-byte size limit.");
+    if let Some(path) = part_path
+        && let Err(cleanup) = tokio::fs::remove_file(path).await
+        && cleanup.kind() != std::io::ErrorKind::NotFound
+    {
+        error.push_str(&format!(" Couldn't remove the partial download: {cleanup}"));
+    }
+    Step::Fatal(error)
 }
 
 async fn seal(
@@ -909,8 +951,8 @@ fn header_str(response: &reqwest::Response, name: &str) -> Option<String> {
     }
 }
 
-async fn hash_file(path: &Path) -> std::io::Result<(Md5, u64)> {
-    let mut file = tokio::fs::File::open(path).await?;
+async fn hash_file(path: &Path, limit: u64) -> std::io::Result<(Md5, u64)> {
+    let mut file = tokio::fs::File::open(path).await?.take(limit.saturating_add(1));
     let mut hasher = Md5::new();
     let mut buf = vec![0_u8; 64 * 1024];
     let mut total = 0_u64;
