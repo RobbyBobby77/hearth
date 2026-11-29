@@ -117,10 +117,21 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
         return Ok(());
     }
 
-    if path == "/chunked.zip" {
+    if path == "/chunked.zip" || path.starts_with("/chunked/") {
         sock.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
             .await?;
         sock.write_all(b"4\r\nabcd\r\n4\r\nefgh\r\n0\r\n\r\n").await?;
+        return Ok(());
+    }
+
+    if path.starts_with("/small/") {
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await?;
+        return Ok(());
+    }
+    if path.starts_with("/oversized/") {
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n")
+            .await?;
         return Ok(());
     }
 
@@ -248,6 +259,20 @@ fn temp_dir() -> PathBuf {
     dir
 }
 
+fn partials(dir: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "part"))
+        .collect()
+}
+
+fn only_partial(dir: &std::path::Path) -> PathBuf {
+    let mut paths = partials(dir);
+    assert_eq!(paths.len(), 1);
+    paths.pop().unwrap()
+}
+
 fn manager() -> DownloadManager {
     let client = reqwest::Client::builder().build().unwrap();
     DownloadManager::new(client, 2)
@@ -326,7 +351,7 @@ async fn pause_then_resume_continues_with_range() {
     assert_eq!(running.state, DownloadState::Running);
     mgr.pause(id);
     let paused = wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
-    let part = dir.join("alpha.bin.part");
+    let part = only_partial(&dir);
     let on_disk = std::fs::read(&part).unwrap();
     assert_eq!(on_disk.len() as u64, paused.bytes_downloaded);
     assert_eq!(on_disk, &BODY[..on_disk.len()]);
@@ -386,7 +411,7 @@ async fn cancel_deletes_the_partial_file() {
     let mgr = manager();
     let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/alpha.bin")], &dir));
     wait_info(&mgr, id, |info| info.bytes_downloaded >= 8).await;
-    let part = dir.join("alpha.bin.part");
+    let part = only_partial(&dir);
     assert!(part.exists());
     mgr.cancel(id);
     let info = wait_info(&mgr, id, |info| info.state == DownloadState::Cancelled).await;
@@ -462,7 +487,7 @@ async fn oversized_downloads_fail_and_remove_owned_partials() {
         let failed = wait_info(&mgr, id, |info| info.state == DownloadState::Failed).await;
         assert!(failed.error.unwrap().contains("6-byte size limit"));
         assert!(!dir.join(name).exists());
-        assert!(!dir.join(format!("{name}.part")).exists());
+        assert!(partials(&dir).is_empty());
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -477,7 +502,7 @@ async fn resume_removes_a_partial_already_over_the_limit() {
     wait_info(&mgr, id, |info| info.bytes_downloaded >= 10).await;
     mgr.pause(id);
     wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
-    let part = dir.join("resume.zip.part");
+    let part = only_partial(&dir);
     std::fs::OpenOptions::new()
         .write(true)
         .open(&part)
@@ -490,4 +515,60 @@ async fn resume_removes_a_partial_already_over_the_limit() {
     assert!(!part.exists());
     assert_eq!(server.hits().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+
+#[tokio::test]
+async fn oversized_mirrors_are_skipped_and_the_next_mirror_starts_fresh() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 1, 6);
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![
+            server.url("/oversized/mirror.zip"),
+            server.url("/chunked/mirror.zip"),
+            server.url("/small/mirror.zip"),
+        ],
+        dir.path(),
+    ));
+    let result = wait_info(&mgr, id, |info| matches!(info.state, DownloadState::Completed | DownloadState::Failed)).await;
+    assert_eq!(result.state, DownloadState::Completed, "{result:?}");
+    assert_eq!(std::fs::read(dir.path().join("mirror.zip")).unwrap(), b"ok");
+    assert!(partials(dir.path()).is_empty());
+    let hits = server.hits();
+    assert_eq!(hits.len(), 3);
+    assert!(hits.iter().all(|hit| hit.range.is_none()));
+}
+
+#[tokio::test]
+async fn same_named_jobs_never_remove_each_others_partials() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 3, BODY.len() as u64);
+    let first = mgr.enqueue(DownloadRequest::new(vec![server.url("/first/shared.zip")], dir.path()));
+    wait_info(&mgr, first, |info| info.bytes_downloaded >= 10).await;
+    mgr.pause(first);
+    wait_info(&mgr, first, |info| info.state == DownloadState::Paused).await;
+    let first_part = only_partial(dir.path());
+
+    let second = mgr.enqueue(DownloadRequest::new(vec![server.url("/second/shared.zip")], dir.path()));
+    wait_info(&mgr, second, |info| info.bytes_downloaded >= 10).await;
+    mgr.pause(second);
+    wait_info(&mgr, second, |info| info.state == DownloadState::Paused).await;
+    assert_eq!(partials(dir.path()).len(), 2);
+
+    let rejected = mgr.enqueue(DownloadRequest::new(vec![server.url("/oversized/shared.zip")], dir.path()));
+    wait_info(&mgr, rejected, |info| info.state == DownloadState::Failed).await;
+    mgr.cancel(rejected);
+    wait_info(&mgr, rejected, |info| info.state == DownloadState::Cancelled).await;
+    assert_eq!(partials(dir.path()).len(), 2);
+
+    mgr.cancel(second);
+    wait_info(&mgr, second, |info| info.state == DownloadState::Cancelled).await;
+    assert_eq!(only_partial(dir.path()), first_part);
+    mgr.resume(first);
+    wait_info(&mgr, first, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(std::fs::read(dir.path().join("shared.zip")).unwrap(), BODY);
+    assert!(partials(dir.path()).is_empty());
 }
