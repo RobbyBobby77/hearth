@@ -630,12 +630,26 @@ impl NexusClient {
             return Ok((status, body));
         };
         self.refresh_oauth_locked(&session, &used).await?;
-        self.stamp_auth(&mut retry).await?;
+        let retried = self.stamp_auth(&mut retry).await?;
         let (status, body) = self.execute(retry).await?;
         self.check_signed_in()?;
         if status == StatusCode::UNAUTHORIZED {
+            // Under the refresh lock, so this can't interleave with a refresh
+            // or with sign-out draining one.
+            let _refresh = session.refresh_lock.lock().await;
+            self.check_signed_in()?;
+            let mut tokens = session.tokens.lock().await;
+            let still_current = tokens
+                .as_ref()
+                .zip(retried.as_deref())
+                .is_some_and(|(now, sent)| now.access_token == sent);
+            if !still_current {
+                // Another request refreshed the login meanwhile: this 401 was
+                // for a token that's already been replaced, not an expiry.
+                return Err(NexusError::Unauthorized);
+            }
             session.dead.store(true, Ordering::Release);
-            *session.tokens.lock().await = None;
+            *tokens = None;
             return Err(NexusError::SessionExpired);
         }
         Ok((status, body))

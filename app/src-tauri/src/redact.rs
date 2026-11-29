@@ -93,25 +93,55 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+\S
 static QUERY_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(\b(?:key|expires|user_id)\s*=\s*)[^\s&#"']+"#).unwrap());
 
-/// A web address. Group 1 is the scheme, 2 the host and port; any user
-/// name and password before the host are dropped.
+/// A web address, in any letter case. Group 1 is the scheme, 2 the host
+/// (a name, an IPv4 address or a bracketed IPv6 address), 3 the port and 4
+/// everything after. A user name and password before the host are dropped.
 static URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(https?)://(?:[^\s/@"'<>]*@)?([A-Za-z0-9.-]+(?::\d+)?)([/?#][^\s"'<>]*)?"#).unwrap()
+    Regex::new(
+        r#"(?i)\b(https?)://(?:[^\s/@"'<>]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?([/?#][^\s"'<>]*)?"#,
+    )
+    .unwrap()
 });
+
+/// Where a link ends inside `rest`: before the first closing bracket that
+/// has no opening partner in the link ("(mirror=https://cdn/file),errno=5"),
+/// then without trailing sentence punctuation ("…mod.7z; retrying").
+fn link_end(rest: &str) -> usize {
+    let (mut round, mut square) = (0i32, 0i32);
+    let mut end = rest.len();
+    for (index, ch) in rest.char_indices() {
+        match ch {
+            '(' => round += 1,
+            '[' => square += 1,
+            ')' if round == 0 => {
+                end = index;
+                break;
+            }
+            ']' if square == 0 => {
+                end = index;
+                break;
+            }
+            ')' => round -= 1,
+            ']' => square -= 1,
+            _ => {}
+        }
+    }
+    rest[..end].trim_end_matches(['.', ',', ';', ':']).len()
+}
 
 /// Keeps only the scheme and host of every web address. Download links can
 /// carry a signature in the path or the query that works for anyone until it
 /// expires, in any parameter name, so nothing after the host is kept.
 pub fn urls_to_hosts(text: &str) -> String {
     URL.replace_all(text, |caps: &regex::Captures<'_>| {
-        let rest = caps.get(3).map_or("", |m| m.as_str());
-        // Sentence punctuation after a link ("…mod.7z; retrying") isn't part of it.
-        let trimmed = rest.trim_end_matches(['.', ',', ';', ':', ')', ']']);
-        let tail = &rest[trimmed.len()..];
-        if trimmed.is_empty() || trimmed == "/" {
-            format!("{}://{}{tail}", &caps[1], &caps[2])
+        let scheme = caps[1].to_ascii_lowercase();
+        let host = format!("{}{}", &caps[2], caps.get(3).map_or("", |m| m.as_str()));
+        let rest = caps.get(4).map_or("", |m| m.as_str());
+        let (link, tail) = rest.split_at(link_end(rest));
+        if link.is_empty() || link == "/" {
+            format!("{scheme}://{host}{tail}")
         } else {
-            format!("{}://{}/<redacted>{tail}", &caps[1], &caps[2])
+            format!("{scheme}://{host}/<redacted>{tail}")
         }
     })
     .into_owned()
@@ -135,9 +165,10 @@ static TOKEN_RUN: LazyLock<Regex> =
 /// name with `<pc>`, and emails, API keys, bearer tokens, `key=` / `expires=`
 /// query values, and long token-like strings with `<redacted>`.
 pub fn redact(text: &str, identity: &Identity) -> String {
-    let mut out = text.to_string();
+    // Links first: a placeholder written into a link by a later rule would
+    // end the match early and leave the rest of the link behind.
+    let mut out = urls_to_hosts(text);
     out = erase_secrets(&out, &identity.secrets);
-    out = urls_to_hosts(&out);
     out = EMAIL.replace_all(&out, "<redacted>").into_owned();
     out = API_KEY.replace_all(&out, "$1<redacted>").into_owned();
     out = BEARER.replace_all(&out, "Bearer <redacted>").into_owned();
@@ -380,7 +411,35 @@ mod tests {
             "http://127.0.0.1:8080/<redacted>"
         );
         assert_eq!(urls_to_hosts("https://www.nexusmods.com/"), "https://www.nexusmods.com");
+        assert_eq!(
+            urls_to_hosts("HTTPS://cdn.example/object?sig=abc"),
+            "https://cdn.example/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("https://[2001:db8::1]:8443/object?sig=abc"),
+            "https://[2001:db8::1]:8443/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("(mirror=https://cdn.example/file?sig=1),errno=5"),
+            "(mirror=https://cdn.example/<redacted>),errno=5"
+        );
+        // Brackets that belong to the link stay inside the redaction.
+        assert_eq!(
+            urls_to_hosts("see https://cdn.example/a(b)c?sig=1 now"),
+            "see https://cdn.example/<redacted> now"
+        );
         assert_eq!(urls_to_hosts("no links here"), "no links here");
+    }
+
+    #[test]
+    fn a_known_secret_inside_a_link_cannot_split_it() {
+        // The keyring test secret sits in the path; erasing it first would
+        // have ended the match and left the query behind.
+        let out = redact(
+            "https://cdn.example/Hearth-E2E-keyring-9f3c2a/file?sig=xyz",
+            &casey(),
+        );
+        assert!(!out.contains("sig=xyz"), "{out}");
     }
 
     #[test]
