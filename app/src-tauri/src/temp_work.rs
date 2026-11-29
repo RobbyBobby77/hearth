@@ -28,18 +28,28 @@ pub(crate) fn cleanup(paths: &AppPaths) {
         }
     }
     // Each download job writes a uniquely named partial that only that job
-    // knows. Nothing resumes them after a restart, so any left over belong to
-    // a session that exited mid-transfer.
+    // knows, and nothing resumes them after a restart. Another session on the
+    // same data folder (possible on Linux) may still own a recent one, so
+    // only partials untouched for a week are treated as abandoned.
     for game in children(&paths.root.join("downloads")) {
         for entry in children(&game.path()) {
             let name = entry.file_name();
             if name.to_str().is_some_and(download_partial_name)
-                && entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry.metadata().is_ok_and(|meta| meta.is_file() && untouched_for(&meta, ABANDONED_PARTIAL))
             {
                 remove(&entry.path(), false);
             }
         }
     }
+}
+
+const ABANDONED_PARTIAL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+fn untouched_for(meta: &fs::Metadata, age: std::time::Duration) -> bool {
+    meta.modified()
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|elapsed| elapsed >= age)
 }
 
 /// `.hearth-<16 random alphanumerics>.part`, as written by hearth-download.
@@ -147,16 +157,22 @@ mod tests {
         let downloads = paths.root.join("downloads").join("skyrimse");
         fs::create_dir_all(&downloads).unwrap();
         let abandoned = downloads.join(".hearth-AbC123dEf456GhI7.part");
+        let recent = downloads.join(".hearth-ZyX987wVu654TsR3.part");
         let archive = downloads.join("mod.zip");
         let lookalike = downloads.join(".hearth-short.part");
-        for path in [&abandoned, &archive, &lookalike] {
+        for path in [&abandoned, &recent, &archive, &lookalike] {
             fs::write(path, b"test").unwrap();
+        }
+        let week_ago = std::time::SystemTime::now() - ABANDONED_PARTIAL - std::time::Duration::from_secs(60);
+        for path in [&abandoned, &archive, &lookalike] {
+            fs::File::options().write(true).open(path).unwrap().set_modified(week_ago).unwrap();
         }
 
         cleanup(&paths);
 
         assert!(!abandoned.exists());
-        assert!(archive.exists() && lookalike.exists());
+        // A recent partial may belong to another live session.
+        assert!(recent.exists() && archive.exists() && lookalike.exists());
         for path in [&saved, &legacy, &installed, &game] {
             assert_eq!(fs::read(path.join("payload")).unwrap(), b"test");
         }
