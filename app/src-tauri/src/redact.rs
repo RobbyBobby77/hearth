@@ -93,16 +93,25 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+\S
 static QUERY_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(\b(?:key|expires|user_id)\s*=\s*)[^\s&#"']+"#).unwrap());
 
-/// A web address, in any letter case. Group 1 is the scheme, 2 the host
-/// (a name, an IPv4 address or a bracketed IPv6 address), 3 the port and 4
-/// everything after. User info before the host is dropped. An apostrophe
-/// is valid URL data, so single-quoted log fields are ambiguous.
+/// A web address, in any letter case. Group 1 is the scheme, 2 the whole
+/// authority candidate (user info, host, port) and 3 everything after. The
+/// authority is matched loosely and parsed afterwards, so an unusual host
+/// character can never end the match early and expose what follows. An
+/// apostrophe is valid URL data, so single-quoted log fields are ambiguous.
 static URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?i)\b(https?)://(?:[^\s/?#@"<>]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?([/?#][^\s"<>]*)?"#,
-    )
-    .unwrap()
+    Regex::new(r#"(?i)\b(https?)://([^\s/?#"<>]*)([/?#][^\s"<>]*)?"#).unwrap()
 });
+
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(\[[0-9a-f:.]+\]|[a-z0-9._~%-]+)(:\d*)?$").unwrap()
+});
+
+/// The host and port of an authority, without user info. None when it is
+/// not a plain host, so the caller drops the whole address.
+fn host_of(authority: &str) -> Option<&str> {
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    (!host.is_empty() && HOST.is_match(host)).then_some(host)
+}
 
 /// Preserve sentence punctuation and a closing log delimiter only at the
 /// end of the matched span. An interior bracket can also belong to the URL.
@@ -122,13 +131,24 @@ fn link_end(rest: &str, open_round: bool, open_square: bool) -> usize {
 pub fn urls_to_hosts(text: &str) -> String {
     URL.replace_all(text, |caps: &regex::Captures<'_>| {
         let scheme = caps[1].to_ascii_lowercase();
-        let host = format!("{}{}", &caps[2], caps.get(3).map_or("", |m| m.as_str()));
-        let rest = caps.get(4).map_or("", |m| m.as_str());
-        let before = &text[..caps.get(0).map_or(0, |m| m.start())];
+        // Trim closing punctuation from the whole span, so a bare host
+        // followed by "," or ")" keeps that punctuation as text.
+        let whole = caps.get(0).expect("group 0 always matches");
+        let span = &text[caps.get(2).map_or(whole.end(), |m| m.start())..whole.end()];
+        let before = &text[..whole.start()];
         let unclosed = |open: char, close: char| {
             before.matches(open).count() > before.matches(close).count()
         };
-        let (link, tail) = rest.split_at(link_end(rest, unclosed('(', ')'), unclosed('[', ']')));
+        let mut end = link_end(span, unclosed('(', ')'), unclosed('[', ']'));
+        if before.ends_with('\'') && span[..end].ends_with('\'') && !span[..end].contains(['/', '?', '#']) {
+            end -= 1;
+        }
+        let (kept, tail) = span.split_at(end);
+        let split = kept.find(['/', '?', '#']).unwrap_or(kept.len());
+        let (authority, link) = kept.split_at(split);
+        let Some(host) = host_of(authority) else {
+            return format!("{scheme}://<redacted>{tail}");
+        };
         if link.is_empty() || link == "/" {
             format!("{scheme}://{host}{tail}")
         } else {
@@ -457,6 +477,31 @@ mod tests {
             urls_to_hosts("https://account':secret@example.com/file.zip?sig=value"),
             "https://example.com/<redacted>"
         );
+    }
+
+    #[test]
+    fn unusual_host_characters_never_end_the_match_early() {
+        // Underscores are common in CDN host names.
+        assert_eq!(
+            urls_to_hosts("https://cdn_assets.example/file.zip?sig=private"),
+            "https://cdn_assets.example/<redacted>"
+        );
+        // Anything that isn't a plain host drops the whole address.
+        for text in [
+            "https://cdn!x.example/file.zip?sig=private",
+            "https://cdn'x.example/file.zip?sig=private",
+            "https://cdn*x.example?sig=private",
+            "https://host:port/file.zip?sig=private",
+        ] {
+            let out = urls_to_hosts(text);
+            assert!(!out.contains("private") && !out.contains("file.zip"), "{text} -> {out}");
+            assert!(out.starts_with("https://<redacted>"), "{text} -> {out}");
+        }
+        // Bare hosts keep the punctuation that follows them.
+        assert_eq!(urls_to_hosts("see https://www.nexusmods.com, then"), "see https://www.nexusmods.com, then");
+        assert_eq!(urls_to_hosts("(https://www.nexusmods.com)"), "(https://www.nexusmods.com)");
+        assert_eq!(urls_to_hosts("at 'https://www.nexusmods.com'"), "at 'https://www.nexusmods.com'");
+        assert_eq!(urls_to_hosts("https://example.com:8443"), "https://example.com:8443");
     }
 
     #[test]
