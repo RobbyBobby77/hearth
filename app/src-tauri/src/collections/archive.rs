@@ -5,10 +5,10 @@ use crate::error::{CmdError, CmdResult};
 use hearth_collections::Manifest;
 use hearth_core::ProgressSink;
 use hearth_install::{ExtractLimits, InstallError};
-use std::fs::File;
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tokio::io::AsyncWriteExt;
 
@@ -22,12 +22,57 @@ const MANIFEST_LIMIT: u64 = 32 << 20;
 const COLLECTION_LIMITS: ExtractLimits = ExtractLimits {
     expanded_bytes: 8 << 30,
     entries: 100_000,
+    root_file: Some(("collection.json", MANIFEST_LIMIT)),
 };
+// Local exports can bundle more data than a CDN download. Allow the expanded
+// budget plus space for archive headers when copying them into the cache.
+const LOCAL_ARCHIVE_LIMIT: u64 = COLLECTION_LIMITS.expanded_bytes + (256 << 20);
+pub(crate) const GENERATION_PREFIX: &str = ".hearth-collection-";
+pub(crate) const POINTER_PREFIX: &str = ".hearth-current-";
+
+pub(crate) fn generation_name(name: &str) -> bool {
+    name.strip_prefix(GENERATION_PREFIX).is_some_and(|suffix| {
+        suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
+}
+
+pub(crate) fn current_generation(cache: &Path) -> io::Result<Option<PathBuf>> {
+    let file = match File::open(cache.join("current")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut name = String::new();
+    file.take(128).read_to_string(&mut name)?;
+    if !generation_name(&name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid collection cache pointer",
+        ));
+    }
+    Ok(Some(cache.join(name)))
+}
+
+fn cache_dir(extracted: &Path) -> CmdResult<&Path> {
+    extracted
+        .parent()
+        .ok_or_else(|| CmdError::user("Invalid collection cache path."))
+}
+
+fn cached_tree(extracted: &Path) -> PathBuf {
+    extracted
+        .parent()
+        .and_then(|cache| current_generation(cache).ok().flatten())
+        .map_or_else(|| extracted.to_owned(), |generation| generation.join("x"))
+}
 
 /// Finds `collection.json` at the root of the extracted archive (any case).
-pub(super) fn find_manifest(dir: &Path) -> Option<PathBuf> {
-    std::fs::read_dir(dir)
-        .ok()?
+pub(super) fn find_manifest(extracted: &Path) -> Option<PathBuf> {
+    manifest_path(&cached_tree(extracted)).ok()
+}
+
+fn manifest_path(dir: &Path) -> CmdResult<PathBuf> {
+    fs::read_dir(dir)?
         .flatten()
         .find(|e| {
             e.file_name()
@@ -35,30 +80,28 @@ pub(super) fn find_manifest(dir: &Path) -> Option<PathBuf> {
                 .eq_ignore_ascii_case("collection.json")
         })
         .map(|e| e.path())
-}
-
-fn manifest_path(extracted: &Path) -> CmdResult<PathBuf> {
-    find_manifest(extracted)
         .ok_or_else(|| CmdError::user("This collection's archive has no collection.json."))
 }
 
 pub(super) async fn read_manifest(extracted: &Path) -> CmdResult<Manifest> {
     let extracted = extracted.to_owned();
-    blocking(move || {
-        let mut bytes = Vec::new();
-        File::open(manifest_path(&extracted)?)?
-            .take(MANIFEST_LIMIT + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MANIFEST_LIMIT {
-            return Err(CmdError::CollectionManifestTooLarge);
-        }
-        Ok(hearth_collections::parse_manifest(&bytes)?)
-    })
-    .await
+    blocking(move || parse_manifest(&cached_tree(&extracted))).await
+}
+
+fn parse_manifest(tree: &Path) -> CmdResult<Manifest> {
+    let mut bytes = Vec::new();
+    File::open(manifest_path(tree)?)?
+        .take(MANIFEST_LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MANIFEST_LIMIT {
+        return Err(CmdError::CollectionManifestTooLarge);
+    }
+    Ok(hearth_collections::parse_manifest(&bytes)?)
 }
 
 pub(super) fn bundle_paths(extracted: &Path, path: &str) -> [PathBuf; 2] {
-    [extracted.join(path), extracted.join("bundled").join(path)]
+    let tree = cached_tree(extracted);
+    [tree.join(path), tree.join("bundled").join(path)]
 }
 
 pub(super) fn bundled_archive(extracted: &Path, path: &str) -> Option<PathBuf> {
@@ -73,15 +116,15 @@ pub(super) async fn restore_archive(
     slug: &str,
     revision: u64,
     link: Option<String>,
-) -> CmdResult<()> {
-    let dir = extracted
-        .parent()
-        .ok_or_else(|| CmdError::user("Invalid collection cache path."))?;
-    let archive = dir.join("collection.archive");
+) -> CmdResult<Manifest> {
+    let dir = cache_dir(extracted)?;
+    let archive = current_generation(dir)?
+        .as_deref()
+        .unwrap_or(dir)
+        .join("collection.archive");
     if archive.is_file() {
-        check_download_size(tokio::fs::metadata(&archive).await?.len(), DOWNLOAD_LIMIT)?;
-        match extract_archive(ctx, &archive, extracted).await {
-            Ok(()) => return Ok(()),
+        match cache_local_archive(ctx, &archive, extracted, true).await {
+            Ok(manifest) => return Ok(manifest),
             Err(
                 error @ (CmdError::CollectionManifestTooLarge
                 | CmdError::Install(
@@ -118,12 +161,25 @@ pub(super) async fn restore_archive(
         .build()
         .map_err(|e| CmdError::user(e.to_string()))?;
     let response = download_response(&http, &url.uri).await?;
-    let temporary = download_archive(response, dir, DOWNLOAD_LIMIT).await?;
-    let (extracted, sink) = (extracted.to_owned(), ctx.progress_sink());
+    let cache = dir.to_owned();
+    let work = blocking({
+        let cache = cache.clone();
+        move || new_generation(&cache)
+    })
+    .await?;
+    let temporary = download_archive(response, work.path(), DOWNLOAD_LIMIT).await?;
+    let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
-        let work = unpack_archive(&temporary, &extracted, sink, COLLECTION_LIMITS)?;
-        temporary.persist(archive).map_err(|e| e.error)?;
-        publish_archive(work, &extracted)
+        temporary
+            .persist(work.path().join("collection.archive"))
+            .map_err(|e| e.error)?;
+        publish_generation(
+            work,
+            &cache,
+            sink,
+            &state.extraction_cancelled,
+            COLLECTION_LIMITS,
+        )
     })
     .await
 }
@@ -199,50 +255,109 @@ async fn download_archive(
     Ok(temporary)
 }
 
-pub(super) async fn extract_archive(ctx: &Ctx, archive: &Path, extracted: &Path) -> CmdResult<()> {
-    let (archive, extracted, sink) = (
-        archive.to_owned(),
-        extracted.to_owned(),
-        ctx.progress_sink(),
-    );
+pub(super) async fn cache_local_archive(
+    ctx: &Ctx,
+    archive: &Path,
+    extracted: &Path,
+    already_cached: bool,
+) -> CmdResult<Manifest> {
+    let (archive, cache) = (archive.to_owned(), cache_dir(extracted)?.to_owned());
+    let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
-        let work = unpack_archive(&archive, &extracted, sink, COLLECTION_LIMITS)?;
-        publish_archive(work, &extracted)
+        check_archive_size(fs::metadata(&archive)?.len())?;
+        let work = new_generation(&cache)?;
+        let staged = work.path().join("collection.archive");
+        let cancel = &state.extraction_cancelled;
+        if !already_cached || fs::hard_link(&archive, &staged).is_err() {
+            copy_archive(&archive, &staged, cancel)?;
+        }
+        publish_generation(work, &cache, sink, cancel, COLLECTION_LIMITS)
     })
     .await
 }
 
-fn unpack_archive(
-    archive: &Path,
-    extracted: &Path,
-    sink: ProgressSink,
-    limits: ExtractLimits,
-) -> CmdResult<tempfile::TempDir> {
-    let dir = extracted
-        .parent()
-        .ok_or_else(|| CmdError::user("Invalid collection cache path."))?;
-    std::fs::create_dir_all(dir)?;
-    let work = tempfile::tempdir_in(dir)?;
-    let unpacked = work.path().join("x");
-    hearth_install::extract_with_limits(archive, &unpacked, sink, &AtomicBool::new(false), limits)?;
-    if std::fs::metadata(manifest_path(&unpacked)?)?.len() > MANIFEST_LIMIT {
-        return Err(CmdError::CollectionManifestTooLarge);
+fn copy_archive(source: &Path, destination: &Path, cancel: &AtomicBool) -> CmdResult<()> {
+    let mut source = File::open(source)?.take(LOCAL_ARCHIVE_LIMIT + 1);
+    let mut destination = File::create_new(destination)?;
+    let mut buffer = [0; 64 * 1024];
+    let mut bytes = 0;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(InstallError::Cancelled.into());
+        }
+        let count = source.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(());
+        }
+        bytes += count as u64;
+        check_archive_size(bytes)?;
+        destination.write_all(&buffer[..count])?;
     }
-    Ok(work)
 }
 
-fn publish_archive(work: tempfile::TempDir, extracted: &Path) -> CmdResult<()> {
-    if extracted.is_dir() {
-        std::fs::remove_dir_all(extracted)?;
+fn check_archive_size(bytes: u64) -> CmdResult<()> {
+    if bytes > LOCAL_ARCHIVE_LIMIT {
+        return Err(CmdError::user(
+            "This collection archive is larger than Hearth's local cache limit.",
+        ));
     }
-    std::fs::rename(work.path().join("x"), extracted)?;
     Ok(())
+}
+
+fn new_generation(cache: &Path) -> CmdResult<tempfile::TempDir> {
+    fs::create_dir_all(cache)?;
+    Ok(tempfile::Builder::new()
+        .prefix(GENERATION_PREFIX)
+        .rand_bytes(16)
+        .tempdir_in(cache)?)
+}
+
+fn publish_generation(
+    work: tempfile::TempDir,
+    cache: &Path,
+    sink: ProgressSink,
+    cancel: &AtomicBool,
+    limits: ExtractLimits,
+) -> CmdResult<Manifest> {
+    let tree = work.path().join("x");
+    hearth_install::extract_with_limits(
+        &work.path().join("collection.archive"),
+        &tree,
+        sink,
+        cancel,
+        limits,
+    )
+    .map_err(|error| match error {
+        InstallError::ArchiveFileLimit { .. } => CmdError::CollectionManifestTooLarge,
+        other => other.into(),
+    })?;
+    let manifest = parse_manifest(&tree)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(InstallError::Cancelled.into());
+    }
+    let generation = work
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| CmdError::user("Invalid collection cache folder."))?;
+    let mut pointer = tempfile::Builder::new()
+        .prefix(POINTER_PREFIX)
+        .tempfile_in(cache)?;
+    pointer.write_all(generation.as_bytes())?;
+    pointer.as_file().sync_all()?;
+    pointer
+        .into_temp_path()
+        .persist(cache.join("current"))
+        .map_err(|e| e.error)?;
+    // Existing readers may still hold paths into the previous generation.
+    // Startup reclaims those directories after the old app has exited.
+    let _ = work.keep();
+    Ok(manifest)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
@@ -326,27 +441,21 @@ mod tests {
     #[test]
     fn collection_extraction_limit_cleans_up_without_replacing_existing_cache() {
         let dir = tempfile::tempdir().unwrap();
-        let archive = dir.path().join("collection.archive");
-        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
-        zip.start_file("collection.json", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"{}").unwrap();
-        zip.start_file("bundled.txt", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"contents").unwrap();
-        zip.finish().unwrap();
+        let work = staged_collection(dir.path(), b"{}", b"contents");
 
         let extracted = dir.path().join("x");
         std::fs::create_dir(&extracted).unwrap();
         let existing = extracted.join("collection.json");
         std::fs::write(&existing, b"previous").unwrap();
-        let result = unpack_archive(
-            &archive,
-            &extracted,
+        let result = publish_generation(
+            work,
+            dir.path(),
             hearth_core::noop_sink(),
+            &AtomicBool::new(false),
             ExtractLimits {
                 expanded_bytes: 5,
                 entries: 10,
+                root_file: None,
             },
         );
         assert!(matches!(
@@ -356,7 +465,66 @@ mod tests {
             }))
         ));
         assert_eq!(std::fs::read(existing).unwrap(), b"previous");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    fn staged_collection(cache: &Path, manifest: &[u8], bundle: &[u8]) -> tempfile::TempDir {
+        let work = new_generation(cache).unwrap();
+        let file = File::create(work.path().join("collection.archive")).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        for (name, bytes) in [("Collection.JSON", manifest), ("bundled.txt", bundle)] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        work
+    }
+
+    #[test]
+    fn generation_switch_keeps_the_previous_archive_and_tree_until_success() {
+        let cache = tempfile::tempdir().unwrap();
+        let cache = cache.path();
+        let publish = |manifest: &[u8], bundle: &[u8]| {
+            publish_generation(
+                staged_collection(cache, manifest, bundle),
+                cache,
+                hearth_core::noop_sink(),
+                &AtomicBool::new(false),
+                COLLECTION_LIMITS,
+            )
+        };
+        publish(br#"{"info":{"name":"First"},"mods":[]}"#, b"first").unwrap();
+        let old = current_generation(cache).unwrap().unwrap();
+        let bytes = fs::read(old.join("collection.archive")).unwrap();
+        assert!(matches!(
+            publish(b"invalid JSON", b"broken"),
+            Err(CmdError::Collections(_))
+        ));
+        assert_eq!(current_generation(cache).unwrap().unwrap(), old);
+        assert_eq!(fs::read(old.join("collection.archive")).unwrap(), bytes);
+        assert_eq!(fs::read(old.join("x/bundled.txt")).unwrap(), b"first");
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 2);
+
+        #[cfg(windows)]
+        let _old_file = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut held = fs::OpenOptions::new();
+            held.read(true).share_mode(1); // Deny delete while the file is open.
+            let pointer = held.open(cache.join("current")).unwrap();
+            assert!(publish(br#"{"info":{"name":"Second"},"mods":[]}"#, b"second").is_err());
+            assert_eq!(current_generation(cache).unwrap().unwrap(), old);
+            drop(pointer);
+            held.open(old.join("x/bundled.txt")).unwrap()
+        };
+
+        let manifest = publish(br#"{"info":{"name":"Second"},"mods":[]}"#, b"second").unwrap();
+        assert_eq!(manifest.info.name, "Second");
+        let new = current_generation(cache).unwrap().unwrap();
+        assert_ne!(new, old);
+        assert_eq!(fs::read(old.join("x/bundled.txt")).unwrap(), b"first");
+        assert_eq!(fs::read(new.join("x/bundled.txt")).unwrap(), b"second");
+        assert!(new.join("collection.archive").is_file());
     }
 
     #[tokio::test]

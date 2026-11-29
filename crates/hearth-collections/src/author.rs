@@ -184,18 +184,36 @@ pub fn write_collection_zip<W: Write + Seek>(
     bundles: &[(&str, &[u8])],
     writer: W,
 ) -> Result<W, CollectionError> {
+    write_zip(manifest, bundles, writer, |bytes| Ok(*bytes))
+}
+
+/// Opens each bundled file only when the ZIP writer is ready for its contents.
+pub fn write_collection_zip_from_files<W: Write + Seek>(
+    manifest: &Manifest,
+    bundles: &[(&str, &std::path::Path)],
+    writer: W,
+) -> Result<W, CollectionError> {
+    write_zip(manifest, bundles, writer, |path| std::fs::File::open(path))
+}
+
+fn write_zip<W: Write + Seek, B, R: std::io::Read>(
+    manifest: &Manifest,
+    bundles: &[(&str, B)],
+    writer: W,
+    mut open: impl FnMut(&B) -> std::io::Result<R>,
+) -> Result<W, CollectionError> {
     for (file_name, _) in bundles {
         bundle_path("collection", file_name)?;
     }
-    let json = serde_json::to_vec_pretty(manifest).map_err(|error| authoring(error.to_string()))?;
     let mut zip = zip::ZipWriter::new(writer);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     zip.start_file("collection.json", options).map_err(zip_error)?;
-    zip.write_all(&json).map_err(|error| authoring(error.to_string()))?;
-    for (file_name, bytes) in bundles {
-        zip.start_file(format!("bundled/{file_name}"), options).map_err(zip_error)?;
-        zip.write_all(bytes).map_err(|error| authoring(error.to_string()))?;
+    serde_json::to_writer_pretty(&mut zip, manifest).map_err(|error| authoring(error.to_string()))?;
+    for (file_name, source) in bundles {
+        let mut file = open(source).map_err(|error| authoring(error.to_string()))?;
+        zip.start_file(format!("bundled/{file_name}"), options.large_file(true)).map_err(zip_error)?;
+        std::io::copy(&mut file, &mut zip).map_err(|error| authoring(error.to_string()))?;
     }
     zip.finish().map_err(zip_error)
 }

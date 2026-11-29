@@ -9,7 +9,7 @@ use hearth_games::DetectedInstall;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter};
 
@@ -45,6 +45,7 @@ pub struct AppCtx {
     pub games: Vec<GameDef>,
     pub detected: Mutex<Vec<DetectedInstall>>,
     pub installs: Mutex<HashMap<String, crate::install::InstallSession>>,
+    pub extraction_cancelled: AtomicBool,
     pub deploy_lock: tokio::sync::Mutex<()>,
     pub stats: Mutex<HashMap<ModId, ModStats>>,
     pub conflicts: Mutex<HashMap<ModId, ConflictStats>>,
@@ -67,6 +68,7 @@ impl AppCtx {
             games: hearth_games::builtin_games(),
             detected: Mutex::new(Vec::new()),
             installs: Mutex::new(HashMap::new()),
+            extraction_cancelled: AtomicBool::new(false),
             deploy_lock: tokio::sync::Mutex::new(()),
             stats: Mutex::new(HashMap::new()),
             conflicts: Mutex::new(HashMap::new()),

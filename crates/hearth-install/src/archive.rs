@@ -15,6 +15,8 @@ mod zip;
 pub struct ExtractLimits {
     pub expanded_bytes: u64,
     pub entries: usize,
+    /// Optional limit for one case-insensitive root file.
+    pub root_file: Option<(&'static str, u64)>,
 }
 
 // Skyrim 202X ships three texture archives of 4.3, 9.2 and 10.8 GB on Nexus
@@ -24,6 +26,7 @@ pub struct ExtractLimits {
 const MOD_LIMITS: ExtractLimits = ExtractLimits {
     expanded_bytes: 128 * (1 << 30),
     entries: 500_000,
+    root_file: None,
 };
 
 // Allow about 134 bytes per name at the maximum mod entry count. Limit
@@ -130,6 +133,7 @@ fn extract_inner(
             entries: 0,
             name_bytes: 0,
             output_path_bytes: 0,
+            file_remaining: None,
         },
     };
     let reporter = match format {
@@ -176,6 +180,7 @@ struct ExtractionBudget {
     entries: usize,
     name_bytes: usize,
     output_path_bytes: usize,
+    file_remaining: Option<u64>,
 }
 
 impl ExtractionBudget {
@@ -210,6 +215,13 @@ impl ExtractionBudget {
     }
 
     fn expanded(&mut self, count: usize) -> Result<(), InstallError> {
+        if let Some((remaining, (name, limit))) =
+            self.file_remaining.as_mut().zip(self.limits.root_file)
+        {
+            *remaining = remaining
+                .checked_sub(count as u64)
+                .ok_or(InstallError::ArchiveFileLimit { name, limit })?;
+        }
         self.remaining_bytes = self.remaining_bytes.checked_sub(count as u64).ok_or(
             InstallError::ArchiveExpandedLimit {
                 limit: self.limits.expanded_bytes,
@@ -306,7 +318,12 @@ impl Extraction<'_> {
         write: impl FnOnce(&mut File, &Path, &mut ExtractionBudget) -> Result<u64, InstallError>,
     ) -> Result<(), InstallError> {
         let mut file = File::create_new(path).map_err(|e| InstallError::io(path, e))?;
+        self.budget.file_remaining = self.budget.limits.root_file.and_then(|(name, limit)| {
+            let relative = path.strip_prefix(self.root).ok()?.to_str()?;
+            relative.eq_ignore_ascii_case(name).then_some(limit)
+        });
         self.report.bytes += write(&mut file, path, &mut self.budget)?;
+        self.budget.file_remaining = None;
         Ok(())
     }
 
@@ -330,7 +347,9 @@ fn copy(
     loop {
         cancelled(cancel)?;
         let read_size = budget
-            .remaining_bytes
+            .file_remaining
+            .unwrap_or(u64::MAX)
+            .min(budget.remaining_bytes)
             .saturating_add(1)
             .min(buffer.len() as u64);
         let count = match reader.read(&mut buffer[..read_size as usize]) {
@@ -360,9 +379,10 @@ fn extract_7z(
     output: &mut Extraction<'_>,
     progress: ProgressSink,
 ) -> Result<Reporter, InstallError> {
-    // Allow large solid blocks while limiting individual header buffers and
-    // decoder dictionaries/models, including for encoded headers.
-    let mut archive = ArchiveReader::new_with_memory_limit(input, Password::empty(), 512 * 1024)
+    // The reader parses encoded headers internally and exposes the file count
+    // only after allocating its metadata. Limit header and codec buffers to
+    // 128 MiB while retaining room for common LZMA2 dictionaries.
+    let mut archive = ArchiveReader::new_with_memory_limit(input, Password::empty(), 128 * 1024)
         .map_err(seven_zip_error)?;
     output
         .budget

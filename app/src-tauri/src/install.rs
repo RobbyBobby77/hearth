@@ -17,8 +17,7 @@ use hearth_install::{Analysis, InstallPlan};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use tauri::{Manager, State};
 
 /// What we know about a mod before installing it (from a download, a
@@ -628,9 +627,11 @@ pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: I
     let sink = ctx.progress_sink();
     let def = active.def.clone();
     let (archive2, extracted2) = (archive.clone(), extracted.clone());
+    let state = ctx.clone();
     let analysis = blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let report = hearth_install::extract_for_game(&archive2, &extracted2, sink, &cancel, &def)?;
+        let report = hearth_install::extract_for_game(
+            &archive2, &extracted2, sink, &state.extraction_cancelled, &def,
+        )?;
         for w in &report.warnings {
             tracing::warn!(archive = %archive2.display(), "{w}");
         }
@@ -781,8 +782,10 @@ pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: Strin
         return Err(CmdError::user("The active game changed during the install."));
     }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
-    let plan = hearth_install::plan_from_root(&s.extracted, &root_path, &active.def);
-    let res = finalize(&ctx, &active, plan, s.meta).await;
+    let res = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
+        Ok(plan) => finalize(&ctx, &active, plan, s.meta).await,
+        Err(error) => Err(error.into()),
+    };
     cleanup(s.work_dir);
     res
 }

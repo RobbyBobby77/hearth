@@ -8,13 +8,13 @@
 //! the author's FOMOD choices, deploy, then apply the author's mod order and
 //! load order.
 
-mod archive;
+pub(crate) mod archive;
 mod persistence;
 #[cfg(test)]
 mod tests;
 
 use self::archive::{
-    bundle_paths, bundled_archive, extract_archive, find_manifest, read_manifest, restore_archive,
+    bundle_paths, bundled_archive, cache_local_archive, find_manifest, read_manifest, restore_archive,
 };
 use crate::ctx::{ActiveGame, Ctx, blocking, lock};
 use crate::downloads::CollectionTag;
@@ -48,7 +48,7 @@ struct Prepared {
     image: Option<String>,
     adult: bool,
     manifest: Manifest,
-    /// Extracted collection archive (bundled mods live here).
+    /// Stable cache location. A published generation provides the actual tree.
     extracted: PathBuf,
 }
 
@@ -275,10 +275,11 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
         .join("collections")
         .join(format!("{slug}-{revision}"));
     let extracted = dir.join("x");
-    if find_manifest(&extracted).is_none() {
-        restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone()).await?;
-    }
-    let manifest = read_manifest(&extracted).await?;
+    let manifest = match read_manifest(&extracted).await {
+        Ok(manifest) => manifest,
+        Err(error @ CmdError::CollectionManifestTooLarge) => return Err(error),
+        Err(_) => restore_archive(ctx, &extracted, slug, revision, rev.download_link.clone()).await?,
+    };
 
     let prepared = Arc::new(Prepared {
         slug: slug.to_string(),
@@ -383,8 +384,7 @@ pub async fn collection_open_file(ctx: State<'_, Ctx>, path: String) -> CmdResul
     }
     let slug = format!("local-{}", uuid::Uuid::new_v4().simple());
     let extracted = ctx.paths.temp().join("collections").join(&slug).join("x");
-    extract_archive(&ctx, &archive, &extracted).await?;
-    let manifest = read_manifest(&extracted).await?;
+    let manifest = cache_local_archive(&ctx, &archive, &extracted, false).await?;
     let domain = manifest.info.domain_name.trim().to_ascii_lowercase();
     let game = if domain.is_empty() {
         ctx.active()?.def

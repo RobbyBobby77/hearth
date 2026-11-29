@@ -64,6 +64,7 @@ fn archive_entry_limits_cover_zip_7z_and_rar() {
             ExtractLimits {
                 expanded_bytes: u64::MAX,
                 entries: 1,
+                root_file: None,
             },
             |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
         );
@@ -84,6 +85,7 @@ fn archive_expanded_byte_limits_cover_zip_7z_and_rar() {
             ExtractLimits {
                 expanded_bytes: 5,
                 entries: 10,
+                root_file: None,
             },
             |error| matches!(error, InstallError::ArchiveExpandedLimit { limit: 5 }),
         );
@@ -105,6 +107,7 @@ fn zip_rejects_understated_size_even_when_both_headers_are_under_the_limit() {
         ExtractLimits {
             expanded_bytes: 5,
             entries: 1,
+            root_file: None,
         },
         |error| {
             matches!(
@@ -131,11 +134,151 @@ fn zip_accepts_an_archive_at_both_limits() {
         ExtractLimits {
             expanded_bytes: 5,
             entries: 1,
+            root_file: None,
         },
     )
     .unwrap();
     assert_eq!((report.files, report.bytes), (1, 5));
     assert_eq!(fs::read(output.join("note.txt")).unwrap(), b"hello");
+}
+
+#[test]
+fn root_file_limit_matches_case_and_does_not_apply_to_nested_files() {
+    let limits = ExtractLimits {
+        expanded_bytes: 64,
+        entries: 10,
+        root_file: Some(("collection.json", 3)),
+    };
+    for bytes in [
+        zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"hello"),
+        ]),
+        seven_zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"hello"),
+        ]),
+    ] {
+        assert_limit(&bytes, limits, |error| {
+            matches!(
+                error,
+                InstallError::ArchiveFileLimit {
+                    name: "collection.json",
+                    limit: 3
+                }
+            )
+        });
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(
+        &archive,
+        zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"yes"),
+        ]),
+    )
+    .unwrap();
+    extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        limits,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(output.join("nested/collection.json")).unwrap(),
+        b"allowed"
+    );
+    assert_eq!(fs::read(output.join("Collection.JSON")).unwrap(), b"yes");
+}
+
+#[test]
+fn unflagged_zip_names_use_cp437_even_when_the_bytes_are_valid_utf8() {
+    let temp = tempfile::tempdir().unwrap();
+    let name = "XX.txt";
+    let mut bytes = zip(&[(name, b"legacy")]);
+    let indexes: Vec<_> = bytes
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(offset, part)| (part == name.as_bytes()).then_some(offset))
+        .collect();
+    assert_eq!(indexes.len(), 2);
+    for offset in indexes {
+        bytes[offset..offset + 2].copy_from_slice("é".as_bytes());
+    }
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, bytes).unwrap();
+    extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(output.join("├⌐.txt")).unwrap(), b"legacy");
+}
+
+// Create a regular ZIP around a payload produced by a streaming compressor.
+fn zip_with_payload(method: u16, plaintext: &[u8], compressed: &[u8]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(
+        "note.txt",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(compressed).unwrap();
+    let mut bytes = zip.finish().unwrap().into_inner();
+    let central = bytes
+        .windows(4)
+        .position(|field| field == b"PK\x01\x02")
+        .unwrap();
+    let crc = crc32fast::hash(plaintext).to_le_bytes();
+    let size = (plaintext.len() as u32).to_le_bytes();
+    bytes[8..10].copy_from_slice(&method.to_le_bytes());
+    bytes[14..18].copy_from_slice(&crc);
+    bytes[22..26].copy_from_slice(&size);
+    bytes[central + 10..central + 12].copy_from_slice(&method.to_le_bytes());
+    bytes[central + 16..central + 20].copy_from_slice(&crc);
+    bytes[central + 24..central + 28].copy_from_slice(&size);
+    bytes
+}
+
+#[test]
+fn zip_extracts_with_bounded_xz_lzma_and_zstandard_decoders() {
+    use lzma_rust2::{LzmaOptions, LzmaWriter, XzOptions, XzWriter};
+    let contents = b"bounded ZIP decoder";
+    let mut xz = XzWriter::new(Vec::new(), XzOptions::with_preset(1)).unwrap();
+    xz.write_all(contents).unwrap();
+    let xz = xz.finish().unwrap();
+    let mut lzma = LzmaWriter::new_use_header(
+        Vec::new(),
+        &LzmaOptions::with_preset(1),
+        Some(contents.len() as u64),
+    )
+    .unwrap();
+    lzma.write_all(contents).unwrap();
+    let lzma = lzma.finish().unwrap();
+    let mut zip_lzma = vec![9, 4, 5, 0];
+    zip_lzma.extend_from_slice(&lzma[..5]);
+    zip_lzma.extend_from_slice(&lzma[13..]);
+    let mut large_dictionary = zip_lzma.clone();
+    large_dictionary[5..9].copy_from_slice(&(257u32 << 20).to_le_bytes());
+    assert_limit(
+        &zip_with_payload(14, contents, &large_dictionary),
+        ExtractLimits {
+            expanded_bytes: 1024,
+            entries: 1,
+            root_file: None,
+        },
+        |error| matches!(error, InstallError::ArchiveMemoryLimit),
+    );
+    let zstd = zstd::encode_all(contents.as_slice(), 1).unwrap();
+    for (method, compressed) in [(95, xz), (14, zip_lzma), (93, zstd)] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive");
+        let output = temp.path().join("output");
+        fs::write(&archive, zip_with_payload(method, contents, &compressed)).unwrap();
+        extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(fs::read(output.join("note.txt")).unwrap(), contents);
+    }
 }
 
 #[test]

@@ -16,7 +16,7 @@ mod simple;
 mod sims4;
 
 pub use archive::{ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits};
-pub use simple::{analyze, plan_from_root};
+pub use simple::{analyze, plan_from_root, try_plan_from_root};
 
 use hearth_core::{DeployTarget, Progress, ProgressSink};
 use serde::{Deserialize, Serialize};
@@ -50,8 +50,12 @@ pub enum InstallError {
     ArchiveEntryLimit { limit: usize },
     #[error("The file and folder names in this archive are too large to process.")]
     ArchiveNameLimit,
-    #[error("This 7z archive needs more memory to unpack than Hearth allows.")]
+    #[error("This archive needs more memory to unpack than Hearth allows.")]
     ArchiveMemoryLimit,
+    #[error("The archive's {name} exceeds the {limit} byte limit.")]
+    ArchiveFileLimit { name: &'static str, limit: u64 },
+    #[error("This mod's {name} exceeds the {limit} byte limit.")]
+    MetadataTooLarge { name: &'static str, limit: u64 },
     #[error("unsafe path: {0}")]
     UnsafePath(PathBuf),
     #[error("duplicate destination: {0}")]

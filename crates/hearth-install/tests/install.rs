@@ -45,6 +45,35 @@ fn destinations(plan: &InstallPlan) -> Vec<&str> {
 }
 
 #[test]
+fn installer_reports_oversized_fomod_xml() {
+    let temp = tempfile::tempdir().unwrap();
+    let fomod = temp.path().join("fomod");
+    fs::create_dir(&fomod).unwrap();
+    for (name, limit) in [("ModuleConfig.xml", 8 << 20), ("info.xml", 256 << 10)] {
+        fs::write(fomod.join("ModuleConfig.xml"), "<config><moduleName>Test</moduleName></config>").unwrap();
+        fs::File::create(fomod.join(name)).unwrap().set_len(limit + 1).unwrap();
+        let result = hearth_install::fomod::parse(temp.path());
+        assert!(matches!(
+            result,
+            Err(InstallError::MetadataTooLarge { name: reported, limit: max })
+                if reported == name && max == limit
+        ), "{result:?}");
+    }
+}
+
+#[test]
+fn installer_reports_oversized_kingdom_come_manifest() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Data/mod.pak"]);
+    let limit = 256 << 10;
+    fs::File::create(temp.path().join("mod.manifest")).unwrap().set_len(limit + 1).unwrap();
+    assert!(matches!(
+        analyze(temp.path(), &game(GameFamily::KingdomCome)),
+        Err(InstallError::MetadataTooLarge { name: "mod.manifest", limit: max }) if max == limit
+    ));
+}
+
+#[test]
 fn imported_basic_games_deploy_relative_to_their_mod_folders() {
     for (id, folder, entries, expected) in [
         (
