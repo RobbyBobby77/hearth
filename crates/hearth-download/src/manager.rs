@@ -891,47 +891,31 @@ async fn seal(
     seal_hashed(hasher, bytes, part_path, final_path).await
 }
 
-/// Publishes the finished partial without ever replacing another file. Two
-/// jobs can share a file name while holding different bytes, and each
-/// history record must keep pointing at its own archive. A same-named file
-/// with identical bytes is reused; otherwise the name gets a " (n)" suffix.
+/// Publishes the finished partial without ever replacing another file. Each
+/// record owns its own archive, even when two downloads hold identical bytes,
+/// so removing one download can never delete another's. The name is reserved
+/// by creating it exclusively, which every filesystem supports, and the
+/// partial is then renamed over that empty reservation.
 async fn seal_hashed(hasher: Md5, bytes: u64, part_path: &Path, final_path: &Path) -> Step {
     let md5 = hex_encode(&hasher.finalize());
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let candidate = numbered(final_path, attempt);
-        if let Ok(meta) = tokio::fs::symlink_metadata(&candidate).await {
-            if meta.is_file()
-                && meta.len() == bytes
-                && let Ok((existing, _)) = hash_file(&candidate, bytes).await
-                && hex_encode(&existing.finalize()) == md5
-            {
-                if let Err(err) = tokio::fs::remove_file(part_path).await
-                    && err.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Step::Fatal(DownloadError::io(part_path, err).to_string());
-                }
-                return Step::Completed { path: candidate, md5, bytes };
-            }
-            continue;
-        }
-        let part = part_path.to_path_buf();
-        let target = candidate.clone();
-        let persisted = tokio::task::spawn_blocking(move || {
-            tempfile::TempPath::try_from_path(part)?
-                .persist_noclobber(&target)
-                .map_err(|err| {
-                    // Keep the partial on failure; the job still owns it.
-                    let _ = err.path.keep();
-                    err.error
-                })
-        })
-        .await
-        .unwrap_or_else(|join| Err(std::io::Error::other(join)));
-        match persisted {
-            Ok(()) => return Step::Completed { path: candidate, md5, bytes },
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+            .await
+        {
+            Ok(reservation) => drop(reservation),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Step::Fatal(DownloadError::io(part_path, err).to_string()),
+            Err(err) => return Step::Fatal(DownloadError::io(&candidate, err).to_string()),
         }
+        if let Err(err) = tokio::fs::rename(part_path, &candidate).await {
+            // Release the empty reservation. The job still owns its partial.
+            let _ = tokio::fs::remove_file(&candidate).await;
+            return Step::Fatal(DownloadError::io(part_path, err).to_string());
+        }
+        return Step::Completed { path: candidate, md5, bytes };
     }
     Step::Fatal(format!(
         "Couldn't find a free file name for {} after {MAX_NAME_ATTEMPTS} tries.",

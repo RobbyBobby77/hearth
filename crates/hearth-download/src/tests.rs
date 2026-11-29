@@ -591,11 +591,36 @@ async fn same_named_downloads_with_different_bytes_keep_their_own_files() {
     assert_eq!(std::fs::read(dir.path().join("shared.zip")).unwrap(), b"ok");
     assert_eq!(std::fs::read(dir.path().join("shared (2).zip")).unwrap(), BODY);
 
-    // The same bytes again reuse the matching file instead of adding a copy.
+    // Identical bytes still get their own file, so removing one record's
+    // archive never removes another's.
     let again = mgr.enqueue(DownloadRequest::new(vec![server.url("/third/shared.zip")], dir.path()));
     let again = wait_info(&mgr, again, done).await;
     assert_eq!(again.state, DownloadState::Completed, "{again:?}");
-    assert_eq!(again.filename.as_deref(), Some("shared (2).zip"));
+    assert_eq!(again.filename.as_deref(), Some("shared (3).zip"));
     assert_eq!(again.md5.as_deref(), Some(BODY_MD5));
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    assert_eq!(std::fs::read(dir.path().join("shared (3).zip")).unwrap(), BODY);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
+#[tokio::test]
+async fn simultaneous_same_named_downloads_each_publish_their_own_file() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_size_limit(reqwest::Client::new(), 4, BODY.len() as u64);
+    let done = |info: &crate::DownloadInfo| matches!(info.state, DownloadState::Completed | DownloadState::Failed);
+    let ids: Vec<_> = (0..4)
+        .map(|n| mgr.enqueue(DownloadRequest::new(vec![server.url(&format!("/job{n}/same.zip"))], dir.path())))
+        .collect();
+    let mut names = Vec::new();
+    for id in ids {
+        let info = wait_info(&mgr, id, done).await;
+        assert_eq!(info.state, DownloadState::Completed, "{info:?}");
+        names.push(info.filename.unwrap());
+    }
+    names.sort();
+    assert_eq!(names, ["same (2).zip", "same (3).zip", "same (4).zip", "same.zip"]);
+    for name in &names {
+        assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), BODY);
+    }
+    assert!(partials(dir.path()).is_empty());
 }

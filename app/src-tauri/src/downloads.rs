@@ -430,6 +430,10 @@ impl Downloads {
                         r.state = RecState::Completed;
                         r.received = bytes;
                         r.total = Some(bytes);
+                        // Publishing numbers the name when another file has it.
+                        if let Some(name) = path.file_name() {
+                            r.name = name.to_string_lossy().into_owned();
+                        }
                         r.path = Some(path);
                         r.md5 = Some(md5);
                         r.speed = 0.0;
