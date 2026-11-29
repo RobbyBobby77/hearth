@@ -98,9 +98,13 @@ static QUERY_SECRET: LazyLock<Regex> =
 /// authority is matched loosely and parsed afterwards, so an unusual host
 /// character can never end the match early and expose what follows. An
 /// apostrophe is valid URL data, so single-quoted log fields are ambiguous.
+/// HTTP parsers treat `\` like `/`, so it also ends the authority.
 static URL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(https?)://([^\s/?#"<>]*)([/?#][^\s"<>]*)?"#).unwrap()
+    Regex::new(r#"(?i)\b(https?)://([^\s/\\?#"<>]*)([/\\?#][^\s"<>]*)?"#).unwrap()
 });
+
+/// Sentence punctuation that can follow a bare host in prose.
+const PROSE_END: [char; 8] = ['!', '?', '.', ',', ';', ':', '\'', '*'];
 
 static HOST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(\[[0-9a-f:.]+\]|[a-z0-9._~%-]+)(:\d*)?$").unwrap()
@@ -134,22 +138,30 @@ pub fn urls_to_hosts(text: &str) -> String {
         // Trim closing punctuation from the whole span, so a bare host
         // followed by "," or ")" keeps that punctuation as text.
         let whole = caps.get(0).expect("group 0 always matches");
+        // Nothing follows the scheme, such as an already redacted address.
+        if caps.get(2).is_none_or(|m| m.is_empty()) && caps.get(3).is_none() {
+            return whole.as_str().to_owned();
+        }
         let span = &text[caps.get(2).map_or(whole.end(), |m| m.start())..whole.end()];
         let before = &text[..whole.start()];
         let unclosed = |open: char, close: char| {
             before.matches(open).count() > before.matches(close).count()
         };
         let mut end = link_end(span, unclosed('(', ')'), unclosed('[', ']'));
-        if before.ends_with('\'') && span[..end].ends_with('\'') && !span[..end].contains(['/', '?', '#']) {
-            end -= 1;
+        if !span[..end].contains(['/', '\\', '?', '#']) {
+            // A bare host: trailing prose punctuation is text, not host.
+            end = span[..end].trim_end_matches(PROSE_END).len();
         }
         let (kept, tail) = span.split_at(end);
-        let split = kept.find(['/', '?', '#']).unwrap_or(kept.len());
+        let split = kept.find(['/', '\\', '?', '#']).unwrap_or(kept.len());
         let (authority, link) = kept.split_at(split);
         let Some(host) = host_of(authority) else {
             return format!("{scheme}://<redacted>{tail}");
         };
-        if link.is_empty() || link == "/" {
+        if link == "/" && text[whole.end()..].starts_with("<redacted>") {
+            // Already redacted on an earlier pass.
+            format!("{scheme}://{host}/{tail}")
+        } else if link.is_empty() || link == "/" {
             format!("{scheme}://{host}{tail}")
         } else {
             format!("{scheme}://{host}/<redacted>{tail}")
@@ -502,6 +514,26 @@ mod tests {
         assert_eq!(urls_to_hosts("(https://www.nexusmods.com)"), "(https://www.nexusmods.com)");
         assert_eq!(urls_to_hosts("at 'https://www.nexusmods.com'"), "at 'https://www.nexusmods.com'");
         assert_eq!(urls_to_hosts("https://example.com:8443"), "https://example.com:8443");
+        assert_eq!(urls_to_hosts("See https://example.com!"), "See https://example.com!");
+    }
+
+    #[test]
+    fn backslashes_end_the_host_like_http_parsers() {
+        let out = urls_to_hosts(r"https://cdn.example\file@private-token?sig=x");
+        assert_eq!(out, "https://cdn.example/<redacted>");
+    }
+
+    #[test]
+    fn redaction_is_stable_across_repeat_passes() {
+        for text in [
+            "failed https://cdn_assets.example/file.zip?sig=private, retrying",
+            "bad https://cdn!x.example/file.zip?sig=private now",
+            "(mirror=https://cdn.example/mod).zip?sig=abc)",
+            "See https://example.com!",
+        ] {
+            let once = urls_to_hosts(text);
+            assert_eq!(urls_to_hosts(&once), once, "{text}");
+        }
     }
 
     #[test]
