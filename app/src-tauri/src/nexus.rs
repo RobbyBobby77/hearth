@@ -174,6 +174,27 @@ fn keyring() -> Result<keyring::Entry, CmdError> {
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
+fn save_replacement_key(
+    key: &str,
+    entry: impl Fn() -> Result<keyring::Entry, CmdError>,
+) -> Result<(), CmdError> {
+    let result = entry().and_then(|entry| {
+        entry
+            .set_password(key)
+            .map_err(|error| CmdError::user(format!("Couldn't save the key securely: {error}")))
+    });
+    result.map_err(|error| failed_key_replacement(error, entry()))
+}
+
+fn failed_key_replacement(error: CmdError, entry: Result<keyring::Entry, CmdError>) -> CmdError {
+    match delete_credential(entry) {
+        Ok(()) => error,
+        Err(cleanup) => CmdError::user(format!(
+            "{error}. Hearth also couldn't remove your saved Nexus Mods key from {CREDENTIAL_STORE} ({cleanup}). Remove the \"{KEYRING_SERVICE}\" entries there before reconnecting."
+        )),
+    }
+}
+
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
     credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
@@ -505,8 +526,8 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
     // refreshes or saves it again, then remove its saved tokens.
     let previous = lock(&nexus.client).take();
     end_and_revoke(previous.as_ref()).await;
-    // From here the previous login is gone. Any failure leaves Hearth
-    // cleanly signed out, never showing an account it can't use.
+    // From here the in-memory login is gone. Report any failure to clear
+    // a saved login that startup could still restore.
     if let Err(error) = delete_credential(oauth_entry()) {
         // Startup prefers a saved OAuth login, so keeping it would quietly
         // undo this change on the next launch.
@@ -516,11 +537,7 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
             "Hearth couldn't remove your previous Nexus Mods login from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."
         )));
     }
-    if let Err(error) = keyring().and_then(|entry| {
-        entry
-            .set_password(&key)
-            .map_err(|e| CmdError::user(format!("Couldn't save the key securely: {e}")))
-    }) {
+    if let Err(error) = save_replacement_key(&key, keyring) {
         client.end_session().await;
         show_signed_out(ctx);
         return Err(error);
@@ -528,10 +545,10 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
     // Its own statement: the store guard must not live across an await.
     let saved = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));
     if let Err(error) = saved {
-        let _ = delete_credential(keyring());
+        let error = failed_key_replacement(error.into(), keyring());
         client.end_session().await;
         show_signed_out(ctx);
-        return Err(error.into());
+        return Err(error);
     }
     *lock(&nexus.client) = Some(client);
     nexus.reauth_sent.store(false, Ordering::Release);
@@ -752,5 +769,63 @@ fn login_error(error: NexusError) -> CmdError {
         }
         NexusError::LoginCancelled => CmdError::user("Nexus Mods sign-in was cancelled."),
         other => friendly(other),
+    }
+}
+
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    struct FailingSave(FixtureCredential);
+
+    impl keyring::credential::CredentialApi for FailingSave {
+        fn set_secret(&self, _: &[u8]) -> keyring::Result<()> {
+            Err(keyring::Error::Invalid("test".into(), "save failed".into()))
+        }
+
+        fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+            self.0.get_secret()
+        }
+
+        fn delete_credential(&self) -> keyring::Result<()> {
+            self.0.delete_credential()
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn failed_key_replacement_removes_the_previous_saved_key() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("nexus-key.test-secret");
+        let fixture = || keyring::Entry::new_with_credential(Box::new(FixtureCredential(path.clone())));
+        fixture().set_password("synthetic-old-key").unwrap();
+
+        let error = save_replacement_key("synthetic-replacement", || {
+            Ok(keyring::Entry::new_with_credential(Box::new(FailingSave(
+                FixtureCredential(path.clone()),
+            ))))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("Couldn't save the key securely"));
+        assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn failed_key_replacement_also_reports_failed_cleanup() {
+        let scratch = tempfile::tempdir().unwrap();
+        // A directory at the fixture credential path refuses both file operations.
+        let error = save_replacement_key("synthetic-replacement", || {
+            Ok(keyring::Entry::new_with_credential(Box::new(FixtureCredential(
+                scratch.path().to_owned(),
+            ))))
+        })
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("Couldn't save the key securely"));
+        assert!(message.contains("couldn't remove your saved Nexus Mods key"));
     }
 }

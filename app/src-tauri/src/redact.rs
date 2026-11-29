@@ -103,33 +103,16 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// Where a link ends inside `rest`: before the first closing bracket that
-/// has no opening partner in the link, but only when the text before the link
-/// opened that bracket ("(mirror=https://cdn/file),errno=5"). A file name can
-/// legally contain a lone ")", so without that context the whole span is
-/// treated as link and redacted. Trailing sentence punctuation
-/// ("…mod.7z; retrying") is kept outside.
+/// Preserve sentence punctuation and a closing log delimiter only at the
+/// end of the matched span. An interior bracket can also belong to the URL.
 fn link_end(rest: &str, open_round: bool, open_square: bool) -> usize {
-    let (mut round, mut square) = (0i32, 0i32);
-    let mut end = rest.len();
-    for (index, ch) in rest.char_indices() {
-        match ch {
-            '(' => round += 1,
-            '[' => square += 1,
-            ')' if round == 0 && open_round => {
-                end = index;
-                break;
-            }
-            ']' if square == 0 && open_square => {
-                end = index;
-                break;
-            }
-            ')' => round -= 1,
-            ']' => square -= 1,
-            _ => {}
-        }
+    let mut link = rest.trim_end_matches(['.', ',', ';', ':']);
+    if (open_round && link.ends_with(')') && link.matches(')').count() > link.matches('(').count())
+        || (open_square && link.ends_with(']') && link.matches(']').count() > link.matches('[').count())
+    {
+        link = &link[..link.len() - 1];
     }
-    rest[..end].trim_end_matches(['.', ',', ';', ':']).len()
+    link.len()
 }
 
 /// Keeps only the scheme and host of every web address. Download links can
@@ -428,8 +411,16 @@ mod tests {
         );
         assert_eq!(
             urls_to_hosts("(mirror=https://cdn.example/file?sig=1),errno=5"),
-            "(mirror=https://cdn.example/<redacted>),errno=5"
+            "(mirror=https://cdn.example/<redacted>"
         );
+        for (text, expected) in [
+            ("(mirror=https://cdn.example/mod).zip?sig=abc)", "(mirror=https://cdn.example/<redacted>)"),
+            ("[mirror=https://cdn.example/mod].zip?sig=abc]", "[mirror=https://cdn.example/<redacted>]"),
+            ("(mirror=https://cdn.example/a(b)c?sig=abc), retry", "(mirror=https://cdn.example/<redacted>), retry"),
+            ("(mirror=https://cdn.example/mod).zip?sig=abc retry", "(mirror=https://cdn.example/<redacted> retry"),
+        ] {
+            assert_eq!(urls_to_hosts(text), expected);
+        }
         // A lone ")" with no "(" before the link is part of the file name, so
         // the signed query after it is still redacted.
         assert_eq!(
