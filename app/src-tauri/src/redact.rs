@@ -170,6 +170,39 @@ pub fn urls_to_hosts(text: &str) -> String {
     .into_owned()
 }
 
+/// Version 0.2.15 logged and saved mirror URLs exactly as given, so a file
+/// name could hold raw spaces and the generic URL match would stop at the
+/// first one. These are the two formats it wrote, each with a known field
+/// boundary: `url=<url> error=` in log lines and `<url>: <error>` per mirror
+/// (joined by `; `) in saved download errors.
+static LEGACY_LOG_URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\burl=(https?://[^\r\n]*?) error=").unwrap());
+
+static LEGACY_MIRROR_ERROR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(^|; )(https?://[^\r\n]*?): ").unwrap());
+
+/// The URL with raw spaces encoded, reduced to its host.
+fn legacy_host(url: &str) -> String {
+    urls_to_hosts(&url.replace(' ', "%20"))
+}
+
+fn legacy_url_fields(text: &str) -> String {
+    LEGACY_LOG_URL
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            format!("url={} error=", legacy_host(&caps[1]))
+        })
+        .into_owned()
+}
+
+/// Cleans a saved download error from any version: old mirror errors lose
+/// everything after the host, even when the URL held raw spaces.
+pub fn legacy_mirror_errors(error: &str) -> String {
+    let fields = LEGACY_MIRROR_ERROR.replace_all(error, |caps: &regex::Captures<'_>| {
+        format!("{}{}: ", &caps[1], legacy_host(&caps[2]))
+    });
+    urls_to_hosts(&fields)
+}
+
 static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
@@ -190,7 +223,7 @@ static TOKEN_RUN: LazyLock<Regex> =
 pub fn redact(text: &str, identity: &Identity) -> String {
     // Links first: a placeholder written into a link by a later rule would
     // end the match early and leave the rest of the link behind.
-    let mut out = urls_to_hosts(text);
+    let mut out = urls_to_hosts(&legacy_url_fields(text));
     out = erase_secrets(&out, &identity.secrets);
     out = EMAIL.replace_all(&out, "<redacted>").into_owned();
     out = API_KEY.replace_all(&out, "$1<redacted>").into_owned();
@@ -515,6 +548,25 @@ mod tests {
         assert_eq!(urls_to_hosts("at 'https://www.nexusmods.com'"), "at 'https://www.nexusmods.com'");
         assert_eq!(urls_to_hosts("https://example.com:8443"), "https://example.com:8443");
         assert_eq!(urls_to_hosts("See https://example.com!"), "See https://example.com!");
+    }
+
+    #[test]
+    fn legacy_urls_with_raw_spaces_keep_only_their_host() {
+        let saved = "https://cdn.example/My Mod.zip?sig=private: HTTP 403; \
+                     https://cdn2.example/My Mod v2.zip?sig=other: timed out";
+        let clean = legacy_mirror_errors(saved);
+        assert_eq!(
+            clean,
+            "https://cdn.example/<redacted>: HTTP 403; https://cdn2.example/<redacted>: timed out"
+        );
+        assert_eq!(legacy_mirror_errors(&clean), clean);
+        // New-format errors already name only the host.
+        assert_eq!(legacy_mirror_errors("cdn.example: HTTP 403"), "cdn.example: HTTP 403");
+
+        let log = "WARN mirror failed id=7 url=https://cdn.example/My Mod.zip?sig=private error=HTTP 403";
+        let out = redact(log, &casey());
+        assert!(!out.contains("private") && !out.contains("Mod.zip"), "{out}");
+        assert!(out.contains("url=https://cdn.example/<redacted> error=HTTP 403"), "{out}");
     }
 
     #[test]
