@@ -298,6 +298,12 @@ impl NexusState {
         *lock(&self.client) = Some(new_client(key));
     }
 
+    /// True while some login is live. What Hearth shows as signed in follows
+    /// this, not only the cached user, so a failed cleanup can't show a ghost.
+    pub fn has_client(&self) -> bool {
+        lock(&self.client).is_some()
+    }
+
     /// True while `client` is still the signed-in account.
     fn is_current(&self, client: &NexusClient) -> bool {
         lock(&self.client)
@@ -678,9 +684,14 @@ async fn finish_oauth_login(
         return Err(error);
     }
     if let Err(error) = delete_credential(keyring()) {
-        // Harmless while this build has a client id, because startup prefers
-        // the OAuth login. Logged so a stale key can be explained.
-        tracing::warn!(%error, "couldn't remove the saved nexus api key");
+        // If the OAuth login later expires, startup would fall back to this
+        // old key and quietly reconnect it, maybe as another account.
+        let _ = delete_credential(oauth_entry());
+        end_and_revoke(Some(&client)).await;
+        show_signed_out(ctx);
+        return Err(CmdError::user(format!(
+            "Hearth couldn't remove your previous Nexus Mods API key from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then log in again."
+        )));
     }
     // Its own statement: the store guard must not live across an await.
     let saved = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));

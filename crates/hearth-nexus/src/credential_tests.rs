@@ -284,7 +284,7 @@ impl wiremock::Respond for NextToken {
 
 /// A 401 that is slow the first time (request A's retry) and quick after
 /// (request B), so B refreshes the login while A is still waiting.
-struct SlowFirst(AtomicUsize);
+struct SlowFirst(Arc<AtomicUsize>);
 
 impl wiremock::Respond for SlowFirst {
     fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
@@ -297,13 +297,14 @@ impl wiremock::Respond for SlowFirst {
 async fn a_401_for_a_token_already_replaced_is_not_an_expiry() {
     let api = MockServer::start().await;
     let issuer = MockServer::start().await;
+    let retries = Arc::new(AtomicUsize::new(0));
     Mock::given(method("POST")).and(path("/oauth/token")).respond_with(NextToken(AtomicUsize::new(0))).mount(&issuer).await;
     // The old token fails at once. Request A's retry with access-1 fails
     // slowly, giving request B time to replace access-1 with access-2.
     Mock::given(method("GET")).and(path("/v1/users/validate.json")).and(header("authorization", "Bearer access-old"))
         .respond_with(ResponseTemplate::new(401)).mount(&api).await;
     Mock::given(method("GET")).and(path("/v1/users/validate.json")).and(header("authorization", "Bearer access-1"))
-        .respond_with(SlowFirst(AtomicUsize::new(0))).mount(&api).await;
+        .respond_with(SlowFirst(retries.clone())).mount(&api).await;
     Mock::given(method("GET")).and(path("/v1/users/validate.json")).and(header("authorization", "Bearer access-2"))
         .respond_with(user()).mount(&api).await;
 
@@ -312,15 +313,24 @@ async fn a_401_for_a_token_already_replaced_is_not_an_expiry() {
         let client = client.clone();
         tokio::spawn(async move { client.validate().await })
     };
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Start B only once A's retry has reached the server.
+    for _ in 0..200 {
+        if retries.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(retries.load(Ordering::SeqCst), 1);
     // B starts with access-1, gets a quick 401, refreshes to access-2 and succeeds.
     let b = {
         let client = client.clone();
         tokio::spawn(async move { client.validate().await })
     };
     assert_eq!(b.await.unwrap().unwrap().name, "Tester");
-    // A's late 401 was for access-1, which is no longer the login's token.
-    assert_eq!(a.await.unwrap().unwrap_err(), NexusError::Unauthorized);
+    // A's late 401 was for access-1, which is no longer the login's token:
+    // a retryable failure, never "your key was rejected".
+    let err = a.await.unwrap().unwrap_err();
+    assert!(matches!(err, NexusError::Status { status: 401, .. }), "{err:?}");
     assert!(!client.login_expired(), "the login is fine");
     assert_eq!(client.oauth_tokens().await.unwrap().access_token, "access-2");
 }

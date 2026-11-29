@@ -645,8 +645,13 @@ impl NexusClient {
                 .is_some_and(|(now, sent)| now.access_token == sent);
             if !still_current {
                 // Another request refreshed the login meanwhile: this 401 was
-                // for a token that's already been replaced, not an expiry.
-                return Err(NexusError::Unauthorized);
+                // for a token that's already been replaced. The login is fine
+                // and nothing should be signed out, so report a plain retryable
+                // failure, never Unauthorized (which means "bad API key").
+                return Err(NexusError::Status {
+                    status: 401,
+                    message: "your login was refreshed during this request; try again".into(),
+                });
             }
             session.dead.store(true, Ordering::Release);
             *tokens = None;

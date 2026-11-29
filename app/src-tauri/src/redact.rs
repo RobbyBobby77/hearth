@@ -104,20 +104,23 @@ static URL: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Where a link ends inside `rest`: before the first closing bracket that
-/// has no opening partner in the link ("(mirror=https://cdn/file),errno=5"),
-/// then without trailing sentence punctuation ("…mod.7z; retrying").
-fn link_end(rest: &str) -> usize {
+/// has no opening partner in the link, but only when the text before the link
+/// opened that bracket ("(mirror=https://cdn/file),errno=5"). A file name can
+/// legally contain a lone ")", so without that context the whole span is
+/// treated as link and redacted. Trailing sentence punctuation
+/// ("…mod.7z; retrying") is kept outside.
+fn link_end(rest: &str, open_round: bool, open_square: bool) -> usize {
     let (mut round, mut square) = (0i32, 0i32);
     let mut end = rest.len();
     for (index, ch) in rest.char_indices() {
         match ch {
             '(' => round += 1,
             '[' => square += 1,
-            ')' if round == 0 => {
+            ')' if round == 0 && open_round => {
                 end = index;
                 break;
             }
-            ']' if square == 0 => {
+            ']' if square == 0 && open_square => {
                 end = index;
                 break;
             }
@@ -137,7 +140,11 @@ pub fn urls_to_hosts(text: &str) -> String {
         let scheme = caps[1].to_ascii_lowercase();
         let host = format!("{}{}", &caps[2], caps.get(3).map_or("", |m| m.as_str()));
         let rest = caps.get(4).map_or("", |m| m.as_str());
-        let (link, tail) = rest.split_at(link_end(rest));
+        let before = &text[..caps.get(0).map_or(0, |m| m.start())];
+        let unclosed = |open: char, close: char| {
+            before.matches(open).count() > before.matches(close).count()
+        };
+        let (link, tail) = rest.split_at(link_end(rest, unclosed('(', ')'), unclosed('[', ']')));
         if link.is_empty() || link == "/" {
             format!("{scheme}://{host}{tail}")
         } else {
@@ -422,6 +429,12 @@ mod tests {
         assert_eq!(
             urls_to_hosts("(mirror=https://cdn.example/file?sig=1),errno=5"),
             "(mirror=https://cdn.example/<redacted>),errno=5"
+        );
+        // A lone ")" with no "(" before the link is part of the file name, so
+        // the signed query after it is still redacted.
+        assert_eq!(
+            urls_to_hosts("failed https://cdn.example/mod).7z?sig=1 now"),
+            "failed https://cdn.example/<redacted> now"
         );
         // Brackets that belong to the link stay inside the redaction.
         assert_eq!(
