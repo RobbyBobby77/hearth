@@ -199,6 +199,18 @@ impl Downloads {
         {
             tracing::warn!(%error, "couldn't backfill collection membership");
         }
+        // Older versions saved failed mirrors with their full signed URL.
+        // Keep only the host, and save the cleaned list straight away.
+        let mut cleaned = false;
+        for r in book.items.values_mut() {
+            if let Some(error) = r.error.as_mut() {
+                let clean = crate::redact::urls_to_hosts(error);
+                if clean != *error {
+                    *error = clean;
+                    cleaned = true;
+                }
+            }
+        }
         // Anything unfinished from the last session can't be resumed: Nexus
         // links expire. Mark it so the user can start it again.
         for r in book.items.values_mut() {
@@ -216,12 +228,16 @@ impl Downloads {
                 r.error = Some("The downloaded file is missing.".into());
             }
         }
-        Self {
+        let downloads = Self {
             manager: DownloadManager::new(client, 3),
             book: Mutex::new(book),
             file,
             changed: Default::default(),
+        };
+        if cleaned {
+            downloads.save(&lock(&downloads.book));
         }
+        downloads
     }
 
     fn save(&self, book: &Book) {

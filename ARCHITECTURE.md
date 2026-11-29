@@ -993,8 +993,35 @@ inside each `~mods` folder and does not open the paks.
 - **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
   configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
-  revokes the refresh token when the revocation endpoint is available, then
-  clears the local entry.
+  first ends the session for every copy of the client, waiting for a refresh
+  already in flight so it can't store tokens afterwards. It then revokes the
+  refresh token when the revocation endpoint is available, and deletes both
+  entries. If a deletion fails, the user is told, not shown a clean sign-out.
+  `end_session` applies to API keys too and is shared by every copy of the
+  client, so background scans stop. Requests caught mid-flight, including a
+  delayed retry after a 401, fail with `SignedOut`, which never prompts a new
+  login.
+- **Account changes happen one at a time.** Sign-in commits, sign-out, a new
+  API key and the startup account check all hold `NexusState::account`.
+  Sign-out and a new key bump a generation counter, and a browser login that
+  started under an older generation is revoked instead of committed. A login
+  saves refreshed tokens only once it is the current account. Expiry and the
+  cached user change only when the error or answer came from the current
+  login (`same_session`, `login_expired`). Switching to an API key fails
+  loudly if the old OAuth entry can't be deleted, because startup would
+  prefer it. Problem reports reduce every web address to its host, and old
+  download history is cleaned the same way on load.
+- **Where credentials go**: the API client checks every request against the
+  origin it was built with before attaching the `apikey` header or the
+  `Authorization: Bearer` token. Neither is a client default header, and
+  redirects are followed only within that origin. A collection's absolute
+  download link is accepted only on the API origin. Downloads from the CDN use
+  `hearth-download`'s client, which carries no credentials. A failed mirror is
+  logged and saved by host only, because a signed CDN URL works for anyone
+  until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
+  OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
+  so in a release build nothing in the environment can redirect a saved
+  login.
 
 ## Testing
 

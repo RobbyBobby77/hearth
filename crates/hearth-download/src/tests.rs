@@ -419,3 +419,25 @@ fn content_disposition_parsing_prefers_filename_star() {
         "naïve.zip"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_mirrors_are_reported_by_host_without_signed_urls() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    // Signed CDN links carry their signature in the query; neither the HTTP
+    // failure nor the connection failure may repeat it.
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![
+            server.url("/fail?md5=signature-one&expires=1"),
+            "http://127.0.0.1:9/mod.zip?md5=signature-two&expires=1".to_owned(),
+        ],
+        &dir,
+    ));
+    let done = wait_info(&mgr, id, |info| info.state == DownloadState::Failed).await;
+    let error = done.error.expect("a failure message");
+    assert!(error.contains("127.0.0.1"), "{error}");
+    assert!(!error.contains("signature"), "{error}");
+    assert!(!error.contains("/fail") && !error.contains("mod.zip"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
