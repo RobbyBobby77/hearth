@@ -138,6 +138,9 @@ impl DownloadManager {
 HTTP Range resume, `.part` files renamed on completion, filename from
 `Content-Disposition` when present, falls back across mirror URLs, events
 throttled to ~5/s per download, final MD5 computed for Nexus lookup.
+Each download is capped at 128 GiB, matching the expanded mod archive limit.
+Hearth checks declared lengths, existing partial files and each body write.
+A size-limit failure removes the partial file.
 
 ### hearth-install
 
@@ -177,16 +180,38 @@ permissively licensed macros and GPL-2.0-or-later and GPL-3.0-or-later scripts
 with exceptions. The historical advertising clause in the unused `shar.1`
 manual falls under the [University of California's 1999 rescission](https://cgit.freebsd.org/doc/tree/website/content/en/copyright/license.adoc).
 
-Hearth delegates unsupported RARs, including legacy solid RAR4, to the
-separate [7-Zip 26.06 console program](https://github.com/ip7z/7zip/releases/tag/26.06).
-The installers include the official console files and 7-Zip's license with
-the unRAR restriction notice. Windows downloads the x64 MSI and stages
-`7z.exe` and `7z.dll`. Linux stages `7zz` from the official x86-64 archive.
-Builds verify the release hashes before staging. The AppImage packager sets
-the bundled executable's ELF library search path. The console receives
-arguments directly, and Hearth checks its listing, watches disk usage and
-entry counts, then validates the staged tree before publishing it.
-Encrypted, split-volume, and unsafe entries remain errors.
+The RAR5 reader uses the stored-byte counter for stored members. It verifies
+their checksums at the end of packed data, checks any declared unpacked size
+and reports the actual end offset even when the unpacked size was unknown.
+
+Only libarchive's explicit solid RAR4 error triggers the separate
+[7-Zip 26.06 console program](https://github.com/ip7z/7zip/releases/tag/26.06).
+Read and checksum errors fail immediately. The helper lists members first.
+Every member must declare an unpacked size, and regular files must include a
+CRC. Hearth checks the listed total and entry count before extraction and
+rejects encrypted, split-volume, alternate-stream and unsafe entries.
+The console emits member data in archive order over stdout. Hearth writes
+each member through its own size and CRC checks and discards the staged tree
+on missing or excess data. This enforces a hard output ceiling even for RAR4
+VM filters that can write past the decoder's normal size clamp.
+The helper has a 2 GiB process memory limit. Windows starts it suspended,
+assigns it to a kill-on-close job, then resumes it. Windows also passes
+`-sns-` to disable alternate streams. Linux applies `RLIMIT_AS` before exec.
+
+Windows stages `7z.exe` and `7z.dll` from the official x64 MSI. Linux stages
+`7zz` from the official x86-64 archive. The Windows installer and AppImage
+include upstream `License.txt` and the full LGPL-2.1 text beside the helper.
+The latter is `DOC/copying.txt` from the 7-Zip source archive. Builds verify
+the official binary release hashes before staging. The AppImage packager
+sets the bundled executable's ELF library search path. Windows releases
+attach the official `7z2606-src.tar.xz` after checking its SHA-256
+`a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`.
+
+The 7z reader uses the Apache-2.0 `sevenz-rust2` 0.27.0 source in
+`vendor/sevenz-rust2` (upstream commit `f4f532cc68d720235f2399a70af17e6ff704a682`).
+Hearth adds an entry limit to the reader constructor so it checks `NumFiles`
+before allocating typed file metadata, including for encoded headers.
+The 128 MiB header buffer and decoder memory limits still apply.
 
 The provenance review of `rars` found an Apache-2.0 license, public-domain
 PPMd, and a later clean-room rule. Its companion specifications previously
@@ -1023,7 +1048,10 @@ inside each `~mods` folder and does not open the paks.
   order. Atomic checkpoints under app
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
-  archive when needed. Recent terminal sessions remain available as history.
+  archive when needed. Cancelling a session signals bundled and downloaded mod
+  extraction, including the RAR helper. Hearth checks the signal again before
+  staging and before recording the installed mod. Recent terminal sessions
+  remain available as history.
 - **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
   configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
@@ -1043,8 +1071,11 @@ inside each `~mods` folder and does not open the paks.
   cached user change only when the error or answer came from the current
   login (`same_session`, `login_expired`). Switching to an API key fails
   loudly if the old OAuth entry can't be deleted, because startup would
-  prefer it. Problem reports reduce every web address to its host, and old
-  download history is cleaned the same way on load.
+  prefer it. If writing a replacement API key fails, Hearth removes the
+  previous saved key and reports any cleanup failure. Problem reports reduce
+  every web address to its host. Closing brackets inside a URL span are
+  redacted along with the rest of the path and query. Old download history is
+  cleaned the same way on load.
 - **Where credentials go**: the API client checks every request against the
   origin it was built with before attaching the `apikey` header or the
   `Authorization: Bearer` token. Neither is a client default header, and

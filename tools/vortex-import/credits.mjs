@@ -48,7 +48,7 @@ export function writeCredits(extensions) {
       { name: "libarchive 3.8.11 (RAR readers)", license: "BSD-2-Clause", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/COPYING" },
       { name: "PPMd variant H (libarchive)", license: "Public domain", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/libarchive/archive_ppmd7.c" },
       { name: "BLAKE2 (libarchive)", license: "CC0-1.0", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/libarchive/archive_blake2sp_ref.c" },
-      { name: "7-Zip 26.06 (separate console program)", license: "LGPL-2.1-or-later, BSD-2-Clause, BSD-3-Clause, and the unRAR restriction for RAR code", url: "https://github.com/ip7z/7zip/releases/tag/26.06" },
+      { name: "7-Zip, www.7-zip.org (26.06, separate console program)", license: "LGPL-2.1-or-later, BSD-2-Clause, BSD-3-Clause, and the unRAR restriction for RAR code", url: "https://www.7-zip.org/" },
       { name: "rars repository (solid RAR4 test fixture only)", license: "Apache-2.0", url: "https://github.com/bitplane/rars/blob/v0.13.1/crates/rars/tests/fixtures/rar15_40/rar300/solid_simple_rar300.rar" },
     ] },
     { title: "Selected Rust and npm dependencies", entries: [

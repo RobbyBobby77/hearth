@@ -135,9 +135,18 @@ try {
   $sourceZip = Join-Path $out $sourceName
   git -C $Source archive --format=zip --prefix="hearth-$Version/" -o $sourceZip $commit
   if ($LASTEXITCODE) { Fail "Couldn't create the source archive" }
+  Step "Downloading the pinned 7-Zip source archive"
+  $sevenZipSourceName = "7z2606-src.tar.xz"
+  $sevenZipSource = Join-Path $out $sevenZipSourceName
+  $sevenZipSourceHash = "a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4"
+  curl.exe -fLsS --retry 3 "https://github.com/ip7z/7zip/releases/download/26.06/$sevenZipSourceName" -o $sevenZipSource
+  if ($LASTEXITCODE) { Fail "Couldn't download the official 7-Zip source archive" }
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sevenZipSource).Hash -ne $sevenZipSourceHash) {
+    Fail "The 7-Zip source archive did not match its pinned SHA-256"
+  }
   $notesPath = Join-Path $out "notes.md"
   $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
-  $body += "`n`nThe installer includes 7-Zip 26.06 as a separate program. [7-Zip source and license](https://github.com/ip7z/7zip/releases/tag/26.06)."
+  $body += "`n`nThe installer includes 7-Zip 26.06 as a separate program. The corresponding upstream source is attached as **$sevenZipSourceName**. The installer includes License.txt and the full LGPL-2.1 text."
   [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
   if ($DryRun) {
@@ -147,7 +156,7 @@ try {
   }
 
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
   git -C $Source tag "v$Version" $commit 2>$null
   git -C $Source push -q origin "v$Version" 2>$null

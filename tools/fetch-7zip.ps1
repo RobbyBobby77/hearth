@@ -1,4 +1,4 @@
-# Stage only the console program, its DLL and the upstream license. The MSI is
+# Stage the console program, its DLL and both license files. The MSI is
 # unpacked as an administrative image without installing it.
 $ErrorActionPreference = "Stop"
 $asset = '7z2606-x64.msi'
@@ -23,6 +23,7 @@ try {
     foreach ($file in @('7z.exe', '7z.dll', 'License.txt')) {
         Copy-Item -LiteralPath (Join-Path $console[0].DirectoryName $file) -Destination $output -Force
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'licenses\7zip-LGPL-2.1.txt') -Destination (Join-Path $output 'LGPL-2.1.txt') -Force
     Write-Output (Join-Path $output '7z.exe')
 } finally {
     $resolved = (Resolve-Path -LiteralPath $scratch).Path

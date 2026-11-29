@@ -113,9 +113,9 @@
         "url": "https://github.com/libarchive/libarchive/blob/v3.8.11/libarchive/archive_blake2sp_ref.c"
       },
       {
-        "name": "7-Zip 26.06 (separate console program)",
+        "name": "7-Zip, www.7-zip.org (26.06, separate console program)",
         "license": "LGPL-2.1-or-later, BSD-2-Clause, BSD-3-Clause, and the unRAR restriction for RAR code",
-        "url": "https://github.com/ip7z/7zip/releases/tag/26.06"
+        "url": "https://www.7-zip.org/"
       },
       {
         "name": "rars repository (solid RAR4 test fixture only)",
