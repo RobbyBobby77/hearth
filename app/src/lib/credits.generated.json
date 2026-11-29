@@ -98,6 +98,11 @@
     "title": "Archive tools",
     "entries": [
       {
+        "name": "sevenz-rust2",
+        "license": "Apache-2.0",
+        "url": "https://github.com/hasenbanck/sevenz-rust"
+      },
+      {
         "name": "libarchive 3.8.11 (RAR readers)",
         "license": "BSD-2-Clause",
         "url": "https://github.com/libarchive/libarchive/blob/v3.8.11/COPYING"

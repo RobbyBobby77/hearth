@@ -45,6 +45,7 @@ export function writeCredits(extensions) {
       ...["libloot", "libloadorder", "esplugin"].map(rustCredit),
     ] },
     { title: "Archive tools", entries: [
+      rustCredit("sevenz-rust2"),
       { name: "libarchive 3.8.11 (RAR readers)", license: "BSD-2-Clause", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/COPYING" },
       { name: "PPMd variant H (libarchive)", license: "Public domain", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/libarchive/archive_ppmd7.c" },
       { name: "BLAKE2 (libarchive)", license: "CC0-1.0", url: "https://github.com/libarchive/libarchive/blob/v3.8.11/libarchive/archive_blake2sp_ref.c" },

@@ -1,7 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "rar-tools/linux/": "rar-tools/"
+      "rar-tools/linux/": "rar-tools/",
+      "../../vendor/sevenz-rust2/LICENSE": "licenses/sevenz-rust2.txt"
     }
   }
 }

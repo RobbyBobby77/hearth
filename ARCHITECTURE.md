@@ -135,12 +135,13 @@ impl DownloadManager {
   pub fn list(&self) -> Vec<DownloadInfo>;
 }
 ```
-HTTP Range resume, `.part` files renamed on completion, filename from
+HTTP Range resume with a unique `.part` file per job, renamed on completion, filename from
 `Content-Disposition` when present, falls back across mirror URLs, events
 throttled to ~5/s per download, final MD5 computed for Nexus lookup.
 Each download is capped at 128 GiB, matching the expanded mod archive limit.
 Hearth checks declared lengths, existing partial files and each body write.
-A size-limit failure removes the partial file.
+A mirror that exceeds the limit loses its partial file. The next mirror starts
+with an empty partial.
 
 ### hearth-install
 
@@ -212,8 +213,13 @@ attach the official `7z2606-src.tar.xz` after checking its SHA-256
 The 7z reader uses the Apache-2.0 `sevenz-rust2` 0.27.0 source in
 `vendor/sevenz-rust2` (upstream commit `f4f532cc68d720235f2399a70af17e6ff704a682`).
 Hearth adds an entry limit to the reader constructor so it checks `NumFiles`
-before allocating typed file metadata, including for encoded headers.
-The 128 MiB header buffer and decoder memory limits still apply.
+before allocating typed file metadata. A shared 128 MiB allocation budget
+covers parsed tables, indexes, bitmaps, and names across both header passes.
+The parser checks the available wire bytes before reserving each table.
+The independent 128 MiB header buffer and decoder memory limits still apply.
+The Windows installer and AppImage include the crate's Apache-2.0 license.
+The Linux AppImage test workflow uploads an archive of the built source
+commit alongside the binary.
 
 The provenance review of `rars` found an Apache-2.0 license, public-domain
 PPMd, and a later clean-room rule. Its companion specifications previously
@@ -1051,9 +1057,10 @@ inside each `~mods` folder and does not open the paks.
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
   archive when needed. Cancelling a session signals bundled and downloaded mod
-  extraction, including the RAR helper. Hearth checks the signal again before
-  staging and before recording the installed mod. Recent terminal sessions
-  remain available as history.
+  extraction, including the RAR helper. It also stops container downloads
+  and extraction during resume. Hearth checks the signal before publishing
+  a rebuilt cache, selecting the resumed game, staging, or recording a mod.
+  Recent terminal sessions remain available as history.
 - **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
   configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
@@ -1074,7 +1081,8 @@ inside each `~mods` folder and does not open the paks.
   login (`same_session`, `login_expired`). Switching to an API key fails
   loudly if the old OAuth entry can't be deleted, because startup would
   prefer it. If writing a replacement API key fails, Hearth removes the
-  previous saved key and reports any cleanup failure. Problem reports reduce
+  previous saved key and reports any cleanup failure. A failed OAuth cleanup
+  also clears the previous API key and reports each failure. Problem reports reduce
   every web address to its host. Closing brackets inside a URL span are
   redacted along with the rest of the path and query. Old download history is
   cleaned the same way on load.
