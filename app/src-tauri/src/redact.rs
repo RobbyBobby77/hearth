@@ -95,10 +95,11 @@ static QUERY_SECRET: LazyLock<Regex> =
 
 /// A web address, in any letter case. Group 1 is the scheme, 2 the host
 /// (a name, an IPv4 address or a bracketed IPv6 address), 3 the port and 4
-/// everything after. A user name and password before the host are dropped.
+/// everything after. User info before the host is dropped. An apostrophe
+/// is valid URL data, so single-quoted log fields are ambiguous.
 static URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b(https?)://(?:[^\s/@"'<>]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?([/?#][^\s"'<>]*)?"#,
+        r#"(?i)\b(https?)://(?:[^\s/?#@"<>]*@)?(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d+)?([/?#][^\s"<>]*)?"#,
     )
     .unwrap()
 });
@@ -433,6 +434,29 @@ mod tests {
             "see https://cdn.example/<redacted> now"
         );
         assert_eq!(urls_to_hosts("no links here"), "no links here");
+    }
+
+    #[test]
+    fn url_sub_delimiters_do_not_expose_paths_or_queries() {
+        for delimiter in "!$&'()*+,;=".chars() {
+            let path = format!("https://cdn.example/O{delimiter}Brien.zip?sig=path-value");
+            let query = format!("https://cdn.example/file.zip?sig=one{delimiter}two&token=query-value");
+            for url in [path, query] {
+                assert_eq!(urls_to_hosts(&url), "https://cdn.example/<redacted>");
+            }
+        }
+        assert_eq!(
+            urls_to_hosts("mirror='https://cdn.example/O'Brien.zip?sig=masked' retry"),
+            "mirror='https://cdn.example/<redacted> retry"
+        );
+        assert_eq!(
+            urls_to_hosts("https://cdn.example?sig=one'two@example.net"),
+            "https://cdn.example/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("https://account':secret@example.com/file.zip?sig=value"),
+            "https://example.com/<redacted>"
+        );
     }
 
     #[test]

@@ -195,6 +195,25 @@ fn failed_key_replacement(error: CmdError, entry: Result<keyring::Entry, CmdErro
     }
 }
 
+fn clear_previous_oauth(
+    oauth: Result<keyring::Entry, CmdError>,
+    key: impl FnOnce() -> Result<keyring::Entry, CmdError>,
+) -> Result<(), CmdError> {
+    let Err(error) = delete_credential(oauth) else {
+        return Ok(());
+    };
+    // If OAuth could not be removed, the new key cannot become the current
+    // credential on restart. Still clear the previous API key.
+    let mut message = format!(
+        "Hearth couldn't remove your previous Nexus Mods OAuth login from {CREDENTIAL_STORE} ({error})."
+    );
+    if let Err(error) = delete_credential(key()) {
+        message.push_str(&format!(" Hearth also couldn't remove your saved Nexus Mods key ({error})."));
+    }
+    message.push_str(&format!(" Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."));
+    Err(CmdError::user(message))
+}
+
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
     credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
@@ -528,14 +547,10 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
     end_and_revoke(previous.as_ref()).await;
     // From here the in-memory login is gone. Report any failure to clear
     // a saved login that startup could still restore.
-    if let Err(error) = delete_credential(oauth_entry()) {
-        // Startup prefers a saved OAuth login, so keeping it would quietly
-        // undo this change on the next launch.
+    if let Err(error) = clear_previous_oauth(oauth_entry(), keyring) {
         client.end_session().await;
         show_signed_out(ctx);
-        return Err(CmdError::user(format!(
-            "Hearth couldn't remove your previous Nexus Mods login from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."
-        )));
+        return Err(error);
     }
     if let Err(error) = save_replacement_key(&key, keyring) {
         client.end_session().await;
@@ -812,6 +827,27 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("Couldn't save the key securely"));
         assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn failed_oauth_cleanup_still_clears_the_key_and_reports_both_errors() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("api-key.test-secret");
+        let fixture = || keyring::Entry::new_with_credential(Box::new(FixtureCredential(path.clone())));
+        fixture().set_password("synthetic-old-key").unwrap();
+
+        let bad_oauth = || Err(CmdError::user("OAuth cleanup fixture error"));
+        let error = clear_previous_oauth(bad_oauth(), || Ok(fixture())).unwrap_err();
+        assert!(error.to_string().contains("OAuth cleanup fixture error"));
+        assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+
+        let error = clear_previous_oauth(bad_oauth(), || {
+            Err(CmdError::user("API key cleanup fixture error"))
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("OAuth cleanup fixture error"));
+        assert!(error.contains("API key cleanup fixture error"));
     }
 
     #[test]
