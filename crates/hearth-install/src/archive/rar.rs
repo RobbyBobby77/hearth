@@ -12,6 +12,8 @@ pub(super) fn extract(
     output: &mut Extraction<'_>,
     progress: ProgressSink,
 ) -> Result<Reporter, InstallError> {
+    #[cfg(target_os = "linux")]
+    let _locale = Utf8Locale::activate()?;
     let cancel = output.cancel;
     let mut archive = Archive::open(input, cancel)?;
     let mut reporter = Reporter::new(progress, "Extracting RAR", None);
@@ -34,6 +36,52 @@ pub(super) fn extract(
         reporter.advance(entry.name);
     }
     Ok(reporter)
+}
+
+// libarchive converts RAR4 Unicode names through the active C locale.
+#[cfg(target_os = "linux")]
+struct Utf8Locale {
+    locale: libc::locale_t,
+    previous: libc::locale_t,
+}
+
+#[cfg(target_os = "linux")]
+impl Utf8Locale {
+    fn activate() -> Result<Self, InstallError> {
+        let error = || {
+            InstallError::Rar(format!(
+                "couldn't select the UTF-8 locale: {}",
+                io::Error::last_os_error()
+            ))
+        };
+        // SAFETY: The C string is static and the null base requests a new
+        // locale. uselocale changes only the current thread's locale.
+        unsafe {
+            let locale = libc::newlocale(libc::LC_CTYPE_MASK, c"C.UTF-8".as_ptr(), ptr::null_mut());
+            if locale.is_null() {
+                return Err(error());
+            }
+            let previous = libc::uselocale(locale);
+            if previous.is_null() {
+                let error = error();
+                libc::freelocale(locale);
+                return Err(error);
+            }
+            Ok(Self { locale, previous })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Utf8Locale {
+    fn drop(&mut self) {
+        // SAFETY: This guard stays on the originating thread. Restore the
+        // previous locale before freeing the one the guard owns.
+        unsafe {
+            libc::uselocale(self.previous);
+            libc::freelocale(self.locale);
+        }
+    }
 }
 
 struct Entry {

@@ -183,6 +183,8 @@ manual falls under the [University of California's 1999 rescission](https://cgit
 The RAR5 reader uses the stored-byte counter for stored members. It verifies
 their checksums at the end of packed data, checks any declared unpacked size
 and reports the actual end offset even when the unpacked size was unknown.
+On Linux, the native RAR reader uses a thread-local UTF-8 locale to decode
+Unicode filenames.
 
 Only libarchive's explicit solid RAR4 error triggers the separate
 [7-Zip 26.06 console program](https://github.com/ip7z/7zip/releases/tag/26.06).
