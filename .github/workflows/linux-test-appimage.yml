@@ -13,6 +13,10 @@ jobs:
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1"
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Test builds only: skip link-time optimisation and compile in parallel.
+      # Much faster to build, barely slower to run. Releases keep Cargo.toml's settings.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,6 +32,12 @@ jobs:
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
           toolchain: stable
+
+      # Keeps compiled dependencies between runs, so only Hearth's crates rebuild.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-appimage
 
       - name: Install Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
