@@ -55,6 +55,8 @@ pub fn prefers_native_title_bar(var: impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// The portal's `color-scheme`: 1 prefers dark, 2 prefers light, 0 has no preference.
+// Only the Linux portal reader calls this; the tests cover it everywhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn scheme_name(value: u32) -> Option<&'static str> {
     match value {
         1 => Some("dark"),
@@ -65,6 +67,7 @@ pub fn scheme_name(value: u32) -> Option<&'static str> {
 
 /// The portal's `accent-color`: sRGB channels from 0 to 1. Anything outside
 /// that range means the desktop has no accent colour set.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn accent_hex(r: f64, g: f64, b: f64) -> Option<String> {
     let channel = |c: f64| (c.is_finite() && (0.0..=1.0).contains(&c)).then(|| (c * 255.0).round() as u8);
     Some(format!("#{:02x}{:02x}{:02x}", channel(r)?, channel(g)?, channel(b)?))
