@@ -13,7 +13,7 @@ use hearth_collections::{FomodChoices, FomodGroup, FomodStep};
 use hearth_core::store::{CollectionMembership, NewMod};
 use hearth_core::{GameFamily, GameId, ModSource, NexusRef};
 use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
-use hearth_install::{Analysis, InstallPlan};
+use hearth_install::{Analysis, ExtractCancel, InstallError, InstallPlan};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -158,9 +158,8 @@ pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
     }
 }
 
-/// A game Hearth no longer ships (Coral Island left in 0.2.15) can still be the
-/// saved active game. Every command would then fail with "Unknown game", so
-/// switch to a managed game Hearth still knows, or to none.
+/// A game Hearth no longer ships can still be the saved active game.
+/// Switch to a managed game Hearth still knows, or clear the selection.
 pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
     let Ok(Some(active)) = store.get_setting::<hearth_core::GameId>("active_game") else { return };
     if hearth_games::find_game(&active).is_some() {
@@ -333,7 +332,16 @@ fn nexus_category_row(ctx: &Ctx, game: &GameId, nexus_id: Option<u64>) -> Option
 }
 
 /// Stages a resolved plan and records the mod in the active profile.
-async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut meta: InstallMeta) -> CmdResult<ModView> {
+async fn finalize(
+    ctx: &Ctx,
+    active: &ActiveGame,
+    mut plan: InstallPlan,
+    mut meta: InstallMeta,
+    cancel: ExtractCancel<'_>,
+) -> CmdResult<ModView> {
+    if cancel.is_cancelled() {
+        return Err(InstallError::Cancelled.into());
+    }
     if plan.files.is_empty() {
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
     }
@@ -360,7 +368,13 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
     // The store mutex is not reentrant. Resolve the category before insert;
     // doing it inside that call deadlocks when a Nexus category id is set.
     let category_id = nexus_category_row(ctx, &active.def.id, meta.nexus_category_id);
-    let (record, row) = ctx.store().insert_mod_for_profiles(
+    let store = ctx.store();
+    if cancel.is_cancelled() {
+        drop(store);
+        cleanup(dir);
+        return Err(InstallError::Cancelled.into());
+    }
+    let (record, row) = store.insert_mod_for_profiles(
         &NewMod {
             game: active.def.id.clone(),
             name: meta.name.clone(),
@@ -376,7 +390,8 @@ async fn finalize(ctx: &Ctx, active: &ActiveGame, mut plan: InstallPlan, mut met
         meta.fomod_choices.as_ref(),
         meta.collection.as_ref(),
     )?;
-    let categories = ctx.store().categories(&active.def.id)?;
+    let categories = store.categories(&active.def.id)?;
+    drop(store);
     lock(&ctx.stats).insert(record.id, stats);
     if let Some(id) = meta.download {
         crate::downloads::mark_installed(ctx, id);
@@ -613,6 +628,17 @@ pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: 
 }
 
 pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
+    install_for_with_cancel(ctx, active, archive, meta, unattended, None).await
+}
+
+pub(crate) async fn install_for_with_cancel(
+    ctx: Ctx,
+    active: ActiveGame,
+    archive: PathBuf,
+    meta: InstallMeta,
+    unattended: Unattended,
+    session_cancel: Option<Arc<AtomicBool>>,
+) -> CmdResult<InstallOutcome> {
     if meta.replacement.as_ref().is_some_and(|update| update.original.game != active.def.id) {
         return Err(CmdError::user("Switch back to this mod's game before updating it."));
     }
@@ -629,9 +655,16 @@ pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: I
     let sink = ctx.progress_sink();
     let def = active.def.clone();
     let (archive2, extracted2) = (archive.clone(), extracted.clone());
+    let state = ctx.clone();
+    let extraction_cancel = session_cancel.clone();
     let analysis = blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let report = hearth_install::extract_for_game(&archive2, &extracted2, sink, &cancel, &def)?;
+        let cancel = ExtractCancel::new(&state.extraction_cancelled, extraction_cancel.as_deref());
+        let report = hearth_install::extract_for_game_with_cancel(
+            &archive2, &extracted2, sink, cancel, &def,
+        )?;
+        if cancel.is_cancelled() {
+            return Err(InstallError::Cancelled.into());
+        }
         for w in &report.warnings {
             tracing::warn!(archive = %archive2.display(), "{w}");
         }
@@ -646,9 +679,15 @@ pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: I
         }
     };
 
+    let cancel = ExtractCancel::new(&ctx.extraction_cancelled, session_cancel.as_deref());
+    if cancel.is_cancelled() {
+        cleanup(work_dir);
+        return Err(InstallError::Cancelled.into());
+    }
+
     match analysis {
         Analysis::Simple { plan } => {
-            let res = finalize(&ctx, &active, plan, meta).await;
+            let res = finalize(&ctx, &active, plan, meta, cancel).await;
             cleanup(work_dir);
             Ok(InstallOutcome::Installed { r#mod: res? })
         }
@@ -675,7 +714,7 @@ pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: I
                 match fomod::resolve_for_game(&config, &base, &sel, &env, &active.def) {
                     Ok(plan) => {
                         meta.fomod_choices = recorded_choices(&config, &sel, &env);
-                        let res = finalize(&ctx, &active, plan, meta).await;
+                        let res = finalize(&ctx, &active, plan, meta, cancel).await;
                         cleanup(work_dir);
                         return Ok(InstallOutcome::Installed { r#mod: res? });
                     }
@@ -764,7 +803,7 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         Ok(plan) => {
             let mut meta = s.meta;
             meta.fomod_choices = recorded_choices(&config, &sel, &env);
-            finalize(&ctx, &active, plan, meta).await
+            finalize(&ctx, &active, plan, meta, (&ctx.extraction_cancelled).into()).await
         }
         Err(e) => Err(e.into()),
     };
@@ -782,8 +821,10 @@ pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: Strin
         return Err(CmdError::user("The active game changed during the install."));
     }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
-    let plan = hearth_install::plan_from_root(&s.extracted, &root_path, &active.def);
-    let res = finalize(&ctx, &active, plan, s.meta).await;
+    let res = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
+        Ok(plan) => finalize(&ctx, &active, plan, s.meta, (&ctx.extraction_cancelled).into()).await,
+        Err(error) => Err(error.into()),
+    };
     cleanup(s.work_dir);
     res
 }
@@ -812,19 +853,29 @@ mod folder_name_tests {
             staging_dir: None,
             active_profile: None,
         };
-        store.upsert_install(&install("coralisland")).unwrap();
-        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        let unknown = hearth_core::GameId::new("unregistered-game");
+        let coral_island = hearth_core::GameId::new("coralisland");
+        store.upsert_install(&install(unknown.as_str())).unwrap();
+        store.set_setting("active_game", &unknown).unwrap();
         repair_active_game(&store);
         assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), None);
 
-        store.upsert_install(&install("skyrimse")).unwrap();
-        store.set_setting("active_game", &hearth_core::GameId::new("coralisland")).unwrap();
+        store.upsert_install(&install(coral_island.as_str())).unwrap();
+        store.set_setting("active_game", &unknown).unwrap();
         repair_active_game(&store);
-        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+        assert_eq!(
+            store.get_setting::<hearth_core::GameId>("active_game").unwrap(),
+            Some(coral_island.clone())
+        );
 
-        // A supported active game is left alone.
+        // The other managed game sorts first, so a fallback would change the selection.
+        store.upsert_install(&install("baldursgate3")).unwrap();
+        store.set_setting("active_game", &coral_island).unwrap();
         repair_active_game(&store);
-        assert_eq!(store.get_setting::<hearth_core::GameId>("active_game").unwrap(), Some(hearth_core::GameId::new("skyrimse")));
+        assert_eq!(
+            store.get_setting::<hearth_core::GameId>("active_game").unwrap(),
+            Some(coral_island)
+        );
     }
 
     #[test]

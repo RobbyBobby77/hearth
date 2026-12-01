@@ -3,7 +3,6 @@ use crate::{InstallError, paths};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -14,10 +13,11 @@ pub fn parse(base: &Path) -> Result<ModuleConfig, InstallError> {
         return Err(InstallError::UnsupportedScript);
     }
     let config_path = required_child(&folder, "moduleconfig.xml")?;
-    let root = read_document(&config_path)?;
+    // Allow large generated installers with many choices or UTF-16 text.
+    let root = read_document(&config_path, "ModuleConfig.xml", 8 << 20)?;
     let mut config = parse_config(&root).map_err(|message| invalid(&config_path, message))?;
     if let Some(info_path) = paths::child(&folder, "info.xml")? {
-        config.info = Some(parse_info(&read_document(&info_path)?));
+        config.info = Some(parse_info(&read_document(&info_path, "info.xml", 256 << 10)?));
     }
     Ok(config)
 }
@@ -34,8 +34,8 @@ fn invalid(path: &Path, message: impl Into<String>) -> InstallError {
     }
 }
 
-fn read_document(path: &Path) -> Result<Element, InstallError> {
-    let bytes = fs::read(path).map_err(|e| InstallError::io(path, e))?;
+fn read_document(path: &Path, name: &'static str, limit: u64) -> Result<Element, InstallError> {
+    let bytes = paths::read_metadata(path, name, limit)?;
     let text = decode_xml(&bytes).map_err(|message| invalid(path, message))?;
     read_elements(&text).map_err(|message| invalid(path, message))
 }

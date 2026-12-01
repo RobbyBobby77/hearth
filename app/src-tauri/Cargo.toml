@@ -4,7 +4,7 @@ description = "Hearth Mod Manager desktop app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version = "1.89"
+rust-version.workspace = true
 
 [lib]
 name = "hearth_app_lib"
@@ -52,7 +52,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
-zip = { version = "7.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 dirs = "6"
 
 [target.'cfg(not(windows))'.dependencies]

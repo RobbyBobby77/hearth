@@ -1,0 +1,81 @@
+name: Linux test AppImage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Test builds only: skip link-time optimisation and compile in parallel.
+      # Much faster to build, barely slower to run. Releases keep Cargo.toml's settings.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install AppImage build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl xz-utils file pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+
+      # Keeps compiled dependencies between runs, so only Hearth's crates rebuild.
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-appimage
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Build unsigned AppImage
+        working-directory: app
+        run: |
+          bash ../tools/fetch-7zip.sh
+          npm ci
+          npx --no-install tauri build --bundles appimage --config src-tauri/tauri.appimage-test.json --config src-tauri/tauri.rar-tools.linux.json -- --locked
+          sha256sum "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage
+
+      - name: Archive the built source
+        run: |
+          commit=$(git rev-parse HEAD)
+          git archive --format=tar.gz --prefix="hearth-$commit/" \
+            --output="$CARGO_TARGET_DIR/release/bundle/appimage/hearth-source-$commit.tar.gz" "$commit"
+
+      - name: Download the pinned 7-Zip source
+        # The AppImage ships 7zz as a separate program; its LGPL parts need
+        # the corresponding source next to the binary. Same pin as release.ps1.
+        run: |
+          asset=7z2606-src.tar.xz
+          dest="$CARGO_TARGET_DIR/release/bundle/appimage/$asset"
+          curl -fLsS --retry 3 "https://github.com/ip7z/7zip/releases/download/26.06/$asset" -o "$dest"
+          echo "a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4  $dest" | sha256sum --check --strict
+
+      - name: Upload test AppImage and sources
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hearth-linux-test-x86_64
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/hearth-source-*.tar.gz
+            target/release/bundle/appimage/7z2606-src.tar.xz
+          if-no-files-found: error
+          compression-level: 0

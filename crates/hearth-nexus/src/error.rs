@@ -54,6 +54,10 @@ pub enum NexusError {
     /// and ask them to log in again.
     #[error("nexus sign-in expired")]
     SessionExpired,
+    /// The user signed out while this request or refresh was under way.
+    /// Unlike [`NexusError::SessionExpired`], nothing should ask them to log in.
+    #[error("signed out of nexus mods")]
+    SignedOut,
     /// The user cancelled the browser login, or the waiting task was dropped.
     #[error("nexus login was cancelled")]
     LoginCancelled,

@@ -15,8 +15,11 @@ mod red_engine;
 mod simple;
 mod sims4;
 
-pub use archive::{ExtractReport, extract, extract_for_game};
-pub use simple::{analyze, plan_from_root};
+pub use archive::{
+    ExtractCancel, ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits,
+    extract_for_game_with_cancel, extract_with_limits_and_cancel, set_rar_fallback_program,
+};
+pub use simple::{analyze, plan_from_root, try_plan_from_root};
 
 use hearth_core::{DeployTarget, Progress, ProgressSink};
 use serde::{Deserialize, Serialize};
@@ -41,9 +44,31 @@ pub enum InstallError {
     #[error("invalid 7z archive: {0}")]
     SevenZip(#[from] sevenz_rust2::Error),
     #[error("RAR archive error: {0}")]
-    Rar(#[from] unrar::error::UnrarError),
-    #[error("invalid RAR entry size: {0}")]
-    RarEntrySize(PathBuf),
+    Rar(String),
+    #[error("This RAR archive is encrypted. Extract it with the password, or ask the author for an unencrypted archive.")]
+    EncryptedRar,
+    #[error("This RAR archive is split across multiple files. Extract all of its parts together before installing it.")]
+    MultiVolumeRar,
+    #[error("This mod is an old-style solid RAR archive.")]
+    SolidRar4,
+    #[error("{0} Hearth's 7-Zip fallback is missing. Extract this mod with 7-Zip and repackage it as a ZIP, or use a build of Hearth that includes 7-Zip.")]
+    RarFallbackMissing(Box<InstallError>),
+    #[error("7-Zip couldn't read this RAR archive. Extract it separately or ask the author for a ZIP or 7z.")]
+    RarFallbackFailed,
+    #[error("7-Zip took too long to extract this RAR archive.")]
+    RarFallbackTimeout,
+    #[error("This archive expands to more than the allowed {limit} bytes.")]
+    ArchiveExpandedLimit { limit: u64 },
+    #[error("This archive contains more than the allowed {limit} files and folders.")]
+    ArchiveEntryLimit { limit: usize },
+    #[error("The file and folder names in this archive are too large to process.")]
+    ArchiveNameLimit,
+    #[error("This archive needs more memory to unpack than Hearth allows.")]
+    ArchiveMemoryLimit,
+    #[error("The archive's {name} exceeds the {limit} byte limit.")]
+    ArchiveFileLimit { name: &'static str, limit: u64 },
+    #[error("This mod's {name} exceeds the {limit} byte limit.")]
+    MetadataTooLarge { name: &'static str, limit: u64 },
     #[error("unsafe path: {0}")]
     UnsafePath(PathBuf),
     #[error("duplicate destination: {0}")]

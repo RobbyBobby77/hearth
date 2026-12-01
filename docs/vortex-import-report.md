@@ -115,7 +115,7 @@ Regenerate from the repository root with
 
 Reviewed 666 of 666 game entries in the
 [current Vortex catalog](https://api.nexusmods.com/v3/vortex/extensions).
-Found 366 matching public sources and imported 5 as Basic.
+Found 365 matching public sources and imported 5 as Basic.
 Added 0 new community definitions in this pass.
 The [legacy catalog](https://github.com/Nexus-Mods/Vortex-Backend/blob/main/out/extensions-manifest.json)
 supplies historical source links. Only current game entries are counted.
@@ -132,14 +132,14 @@ supplies historical source links. Only current game entries are counted.
 ### Independent sourcing
 
 Carrier Command 2 retains Basic support for legacy loose-file overrides under `rom_0`. Steam Workshop and the game's current mod loader use a separate workflow.
-Sources: [Steam configuration (app ID and Windows executable)](https://steamdb.info/app/1489630/config/), [CC2 Mod Development Wiki (install layout and rom_0)](https://github.com/cc2modteam/knowledgebase/wiki/Lua-Script-Debugging), [Legacy mod author's install instructions (loose-file overrides)](https://www.nexusmods.com/carriercommand2/mods/3), [Nexus Mods game page (domain)](https://www.nexusmods.com/games/carriercommand2).
+[Steam configuration (app ID and Windows executable)](https://steamdb.info/app/1489630/config/), [CC2 Mod Development Wiki (install layout and rom_0)](https://github.com/cc2modteam/knowledgebase/wiki/Lua-Script-Debugging), [Legacy mod author's install instructions (loose-file overrides)](https://www.nexusmods.com/carriercommand2/mods/3), [Nexus Mods game page (domain)](https://www.nexusmods.com/games/carriercommand2).
+
 See also the [CC2 Community Wiki](https://wiki.cc2-home.net/modding) for the current workflow.
 
-Coral Island was removed. The [Steam configuration](https://steamdb.info/app/1158160/config/)
-and [Windows depot](https://steamdb.info/depot/1158161/) confirm the app ID and executables.
-An [independent mod author's instructions](https://www.nexusmods.com/coralisland/mods/48?tab=description)
-document deploying `.pak` files directly into `ProjectCoral/Content/Paks`. The extension's
-`ProjectCoral/Content/Paks/mods` deployment path could not be independently confirmed.
+Coral Island has Basic support for Steam on Windows. Hearth deploys pak mods to `ProjectCoral/Content/Paks/mods` and launches the game with `-fileopenlog`. Set the same launch option when starting the game from Steam.
+[Steam configuration (app ID and Windows executable)](https://steamdb.info/app/1158160/config/), [Steam Windows depot (shipping executable)](https://steamdb.info/depot/1158161/), [Nick's 100 Percent Chance Skills (pak mod directory)](https://www.nexusmods.com/coralisland/mods/119?category=archived&tab=files), [Edit Character (Nexus domain and launch option)](https://www.nexusmods.com/coralisland/mods/12).
+
+Xbox PC uses the package identity `HumbleBundle.CoralIsland` (store product `9N1T1MQ92PVS`) and a separate `ProjectCoralGDK` layout. This Basic definition covers the Steam layout. The GOG listing is a Dreamlist request. The store search yielded no Epic Games Store ID. [Microsoft catalog](https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=9N1T1MQ92PVS&market=US&languages=en-US), [Xbox installation layout](https://sinnerclownceviri.net/konu/coral-island-tuerkce-yama-guencel-ock-cikti.15093/), [GOG Dreamlist](https://www.gog.com/dreamlist/game/coral-island-2023).
 
 ### Reasons entries were skipped
 
@@ -159,11 +159,12 @@ An entry can have several reasons.
 - 196 — custom launcher
 - 188 — registry lookup
 - 116 — load order
-- 17 — needs independent sourcing
+- 16 — needs independent sourcing
 - 12 — declarative extension needs review
 - 9 — multiple or unresolved registrations
 - 8 — already supported
 - 7 — extension dependency
+- 1 — covered by an independently sourced definition
 
 ### Catalog entries
 
@@ -470,7 +471,7 @@ An entry can have several reasons.
 - [Planet Coaster 2 Vortex Extension](https://www.nexusmods.com/site/mods/1103) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-planetcoaster2), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, installer and mod type interaction, mod types, registration needs manual review, setup steps, unresolved Windows executable, unresolved detection files, unresolved game metadata.
 - [Atlyss Melon Mod Installer](https://www.nexusmods.com/site/mods/1109) (ButteredLilly) — no public source found, license unavailable. **source not public** — no matching public source located.
 - [Car Mechanic Simulator 2021 Vortex Extension](https://www.nexusmods.com/site/mods/1117) (TheSupremeSky) — no public source found, license unavailable. **source not public** — no matching public source located.
-- [Coral Island Vortex Extension](https://www.nexusmods.com/site/mods/1120) (RakibeiXamari) — [source](https://github.com/Rakibei/Coral-Island-VortexExtension/tree/ce4b63a576f9a85a78220043b42184693a0b9c9f), no license found, high confidence. **needs independent sourcing** — no license found. The independently documented Paks layout does not establish support for ProjectCoral/Content/Paks/mods. See the independent sourcing section.
+- [Coral Island Vortex Extension](https://www.nexusmods.com/site/mods/1120) — **skipped** — covered by an independently sourced definition.
 - [Indiana Jones and the Great Circle Vortex Extension](https://www.nexusmods.com/site/mods/1123) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-indianajonesandthegreatcircle), GPL-3.0, low confidence. **skipped** — custom installer, custom launcher, dynamic or external mod path, installer and mod type interaction, mod types, registration needs manual review, setup steps, unresolved Windows executable, unresolved detection files, unresolved game metadata.
 - [Dragon Quest III HD-2D Remake - Vortex Support](https://www.nexusmods.com/site/mods/1125) (mike9k1) — no public source found, license unavailable. **source not public** — no matching public source located.
 - [Marvel Rivals Vortex Extension](https://www.nexusmods.com/site/mods/1132) (ChemBoy1) — [source](https://github.com/ChemGuy1611/ChemBoy1-Vortex-Games/tree/d5490857818bcc4516ca07e4e88ee7e6ebae9e72/game-marvelrivals), GPL-3.0, low confidence. **skipped** — custom deployment, custom installer, custom launcher, dynamic or external mod path, installer and mod type interaction, load order, mod types, registration needs manual review, setup steps, unresolved Windows executable, unresolved detection files, unresolved game metadata.

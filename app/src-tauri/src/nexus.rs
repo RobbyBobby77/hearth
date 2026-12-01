@@ -12,7 +12,7 @@ use crate::games::{NEXUS_USER_KEY, build_state};
 use hearth_nexus::oauth::{self, LoginInProgress, OAuthTokens};
 use hearth_nexus::{NEXUS_API_BASE, NexusClient, NexusError};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -25,6 +25,13 @@ pub struct NexusState {
     client: Mutex<Option<NexusClient>>,
     login: Mutex<Option<LoginInProgress>>,
     reauth_sent: AtomicBool,
+    /// Held while the account changes (sign-in, sign-out, a new API key, a
+    /// background check updating the cached user), so those changes happen
+    /// one at a time and each sees what the previous one did.
+    account: tokio::sync::Mutex<()>,
+    /// Bumped by sign-out and by each new login. A browser login that started
+    /// under an older value finished too late and must not sign anyone in.
+    generation: AtomicU64,
 }
 
 impl Default for NexusState {
@@ -33,6 +40,8 @@ impl Default for NexusState {
             client: Mutex::new(None),
             login: Mutex::new(None),
             reauth_sent: AtomicBool::new(false),
+            account: tokio::sync::Mutex::new(()),
+            generation: AtomicU64::new(0),
         }
     }
 }
@@ -42,8 +51,22 @@ fn env_override(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// A test server for the Nexus API. Debug builds only: a release build always
+/// talks to `api.nexusmods.com`, so nothing in the environment can redirect
+/// the user's saved key or token somewhere else.
+fn api_base_override() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        env_override("HEARTH_NEXUS_API_BASE")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
 fn new_client(key: String) -> NexusClient {
-    if let Some(base) = env_override("HEARTH_NEXUS_API_BASE") {
+    if let Some(base) = api_base_override() {
         match NexusClient::with_base_url(key.clone(), "Hearth", env!("CARGO_PKG_VERSION"), &base) {
             Ok(c) => return c,
             Err(e) => tracing::warn!(error = %e, "bad HEARTH_NEXUS_API_BASE; using the real API"),
@@ -58,7 +81,7 @@ fn new_oauth_client(tokens: OAuthTokens) -> Result<NexusClient, NexusError> {
             "Nexus Mods login is not configured".into(),
         ));
     };
-    let base = env_override("HEARTH_NEXUS_API_BASE").unwrap_or_else(|| NEXUS_API_BASE.to_string());
+    let base = api_base_override().unwrap_or_else(|| NEXUS_API_BASE.to_string());
     let client = NexusClient::with_oauth_base(
         tokens,
         &client_id,
@@ -67,16 +90,42 @@ fn new_oauth_client(tokens: OAuthTokens) -> Result<NexusClient, NexusError> {
         &base,
         &oauth::configured_issuer(),
     )?;
+    Ok(client)
+}
+
+/// Saves refreshed tokens. Only the login that is the current account gets
+/// this: one still being checked, or one being revoked, must never overwrite
+/// the saved login.
+fn attach_token_sink(client: &NexusClient) {
     client.set_token_sink(|updated| {
         if let Err(error) = save_oauth_tokens(&updated) {
             tracing::warn!(error = %error, "couldn't store the refreshed nexus login");
         }
     });
-    Ok(client)
 }
 
+/// The credential store entry name. Tests use their own (debug builds only).
 fn credential_service() -> String {
-    env_override("HEARTH_KEYRING_SERVICE").unwrap_or_else(|| KEYRING_SERVICE.to_string())
+    #[cfg(debug_assertions)]
+    if let Some(service) = env_override("HEARTH_KEYRING_SERVICE") {
+        return service;
+    }
+    KEYRING_SERVICE.to_string()
+}
+
+/// Where saved logins live, for messages.
+const CREDENTIAL_STORE: &str = if cfg!(windows) {
+    "Windows Credential Manager"
+} else {
+    "your system keyring"
+};
+
+/// Removes a saved credential. Already gone counts as success.
+fn delete_credential(entry: Result<keyring::Entry, CmdError>) -> Result<(), String> {
+    match entry.map_err(|e| e.to_string())?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
@@ -125,6 +174,46 @@ fn keyring() -> Result<keyring::Entry, CmdError> {
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
 }
 
+fn save_replacement_key(
+    key: &str,
+    entry: impl Fn() -> Result<keyring::Entry, CmdError>,
+) -> Result<(), CmdError> {
+    let result = entry().and_then(|entry| {
+        entry
+            .set_password(key)
+            .map_err(|error| CmdError::user(format!("Couldn't save the key securely: {error}")))
+    });
+    result.map_err(|error| failed_key_replacement(error, entry()))
+}
+
+fn failed_key_replacement(error: CmdError, entry: Result<keyring::Entry, CmdError>) -> CmdError {
+    match delete_credential(entry) {
+        Ok(()) => error,
+        Err(cleanup) => CmdError::user(format!(
+            "{error}. Hearth also couldn't remove your saved Nexus Mods key from {CREDENTIAL_STORE} ({cleanup}). Remove the \"{KEYRING_SERVICE}\" entries there before reconnecting."
+        )),
+    }
+}
+
+fn clear_previous_oauth(
+    oauth: Result<keyring::Entry, CmdError>,
+    key: impl FnOnce() -> Result<keyring::Entry, CmdError>,
+) -> Result<(), CmdError> {
+    let Err(error) = delete_credential(oauth) else {
+        return Ok(());
+    };
+    // If OAuth could not be removed, the new key cannot become the current
+    // credential on restart. Still clear the previous API key.
+    let mut message = format!(
+        "Hearth couldn't remove your previous Nexus Mods OAuth login from {CREDENTIAL_STORE} ({error})."
+    );
+    if let Err(error) = delete_credential(key()) {
+        message.push_str(&format!(" Hearth also couldn't remove your saved Nexus Mods key ({error})."));
+    }
+    message.push_str(&format!(" Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."));
+    Err(CmdError::user(message))
+}
+
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
     credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
@@ -148,8 +237,8 @@ fn save_oauth_tokens(tokens: &OAuthTokens) -> Result<(), CmdError> {
 }
 
 fn delete_oauth_tokens() {
-    if let Ok(entry) = oauth_entry() {
-        let _ = entry.delete_credential();
+    if let Err(error) = delete_credential(oauth_entry()) {
+        tracing::warn!(%error, "couldn't remove the saved nexus login");
     }
 }
 
@@ -184,6 +273,10 @@ pub fn friendly(e: NexusError) -> CmdError {
         }
         NexusError::SessionExpired => {
             "Nexus Mods signed you out. Log in again to keep downloading.".to_string()
+        }
+        NexusError::SignedOut => {
+            "You signed out of Nexus Mods. Connect your account in Settings to keep downloading."
+                .to_string()
         }
         NexusError::PremiumRequired => "This download needs a click on the Nexus Mods page \
             (free accounts can't download directly). Use \"Mod Manager Download\" on the file's page."
@@ -222,6 +315,7 @@ impl NexusState {
             match serde_json::from_str::<OAuthTokens>(&raw) {
                 Ok(tokens) => match new_oauth_client(tokens) {
                     Ok(client) => {
+                        attach_token_sink(&client);
                         *lock(&self.client) = Some(client);
                         return;
                     }
@@ -244,18 +338,40 @@ impl NexusState {
         *lock(&self.client) = Some(new_client(key));
     }
 
+    /// True while some login is live. What Hearth shows as signed in follows
+    /// this, not only the cached user, so a failed cleanup can't show a ghost.
+    pub fn has_client(&self) -> bool {
+        lock(&self.client).is_some()
+    }
+
+    /// True while `client` is still the signed-in account.
+    fn is_current(&self, client: &NexusClient) -> bool {
+        lock(&self.client)
+            .as_ref()
+            .is_some_and(|current| current.same_session(client))
+    }
+
     pub async fn refresh_saved_user(&self, ctx: &Ctx) {
         let Ok(client) = self.client() else { return };
-        match client.validate().await {
+        let result = client.validate().await;
+        // Only the account that was asked may update what Hearth shows.
+        let _account = self.account.lock().await;
+        if !self.is_current(&client) {
+            return;
+        }
+        match result {
             Ok(user) => {
                 let _ = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));
                 ctx.emit("state-changed", build_state(ctx).ok());
             }
-            Err(NexusError::SessionExpired) => self.expire_oauth_session(ctx),
+            Err(NexusError::SessionExpired) => self.expire_locked(ctx).await,
             Err(NexusError::Unauthorized) => {
                 // Key revoked on the site: forget it so the UI asks again.
                 // OAuth tokens are a separate credential and stay put.
-                *lock(&self.client) = None;
+                if let Some(client) = lock(&self.client).take() {
+                    // Stops copies held by background work, too.
+                    tauri::async_runtime::spawn(async move { client.end_session().await });
+                }
                 let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
                 ctx.toast(
                     "error",
@@ -271,13 +387,45 @@ impl NexusState {
 
     /// Clears an OAuth session whose refresh token was rejected.
     ///
-    /// The personal API key is left alone. Revocation is skipped because the
-    /// grant is already dead. Repeated calls while the prompt is up do nothing.
+    /// Runs in the background under the account lock, so it never interleaves
+    /// with a sign-in, sign-out or key change. Callers can be anywhere,
+    /// including sync code holding other locks.
     pub fn expire_oauth_session(&self, ctx: &crate::ctx::AppCtx) {
+        let ctx: Ctx = ctx.app.state::<Ctx>().inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let nexus = ctx.app.state::<NexusState>();
+            let _account = nexus.account.lock().await;
+            nexus.expire_locked(&ctx).await;
+        });
+    }
+
+    /// [`Self::expire_oauth_session`] for a caller already holding `account`.
+    ///
+    /// Acts only when the current login is the one that expired: an error
+    /// from an older login, or from one the user already signed out of, never
+    /// signs out the account that replaced it. The personal API key is left
+    /// alone. Revocation is skipped because the grant is already dead.
+    /// Repeated calls while the prompt is up do nothing.
+    async fn expire_locked(&self, ctx: &crate::ctx::AppCtx) {
+        let expired = {
+            let current = lock(&self.client);
+            match current.as_ref() {
+                Some(client) if client.login_expired() => client.clone(),
+                _ => return,
+            }
+        };
         if self.reauth_sent.swap(true, Ordering::AcqRel) {
             return;
         }
-        *lock(&self.client) = None;
+        // Let a refresh still running on this login finish and drop its
+        // token sink, so nothing writes its tokens after they're deleted.
+        expired.end_session().await;
+        {
+            let mut current = lock(&self.client);
+            if current.as_ref().is_some_and(|c| c.same_session(&expired)) {
+                *current = None;
+            }
+        }
         delete_oauth_tokens();
         let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
         ctx.toast(
@@ -372,6 +520,8 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
     if key.is_empty() {
         return Err(CmdError::user("Paste your API key first."));
     }
+    // A sign-out or another login while the key is checked wins over it.
+    let generation = nexus.generation.load(Ordering::Acquire);
     let client = new_client(key.clone());
     let user = client.validate().await.map_err(|e| match e {
         NexusError::Unauthorized => CmdError::user(
@@ -379,14 +529,42 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
         ),
         other => friendly(other),
     })?;
-    if oauth::configured_client_id().is_some() {
-        revoke_saved_oauth(nexus).await;
-        delete_oauth_tokens();
+    let _account = nexus.account.lock().await;
+    if nexus.generation.load(Ordering::Acquire) != generation {
+        client.end_session().await;
+        return Err(CmdError::user(
+            "Your Nexus Mods account changed while Hearth was checking the key. Paste it again if you still want to use it.",
+        ));
     }
-    keyring()?
-        .set_password(&key)
-        .map_err(|e| CmdError::user(format!("Couldn't save the key securely: {e}")))?;
-    ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user))?;
+    // A browser login still finishing would otherwise replace this key.
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
+    if let Some(login) = lock(&nexus.login).take() {
+        login.cancel();
+    }
+    // The key replaces the previous login, OAuth included: end it so nothing
+    // refreshes or saves it again, then remove its saved tokens.
+    let previous = lock(&nexus.client).take();
+    end_and_revoke(previous.as_ref()).await;
+    // From here the in-memory login is gone. Report any failure to clear
+    // a saved login that startup could still restore.
+    if let Err(error) = clear_previous_oauth(oauth_entry(), keyring) {
+        client.end_session().await;
+        show_signed_out(ctx);
+        return Err(error);
+    }
+    if let Err(error) = save_replacement_key(&key, keyring) {
+        client.end_session().await;
+        show_signed_out(ctx);
+        return Err(error);
+    }
+    // Its own statement: the store guard must not live across an await.
+    let saved = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));
+    if let Err(error) = saved {
+        let error = failed_key_replacement(error.into(), keyring());
+        client.end_session().await;
+        show_signed_out(ctx);
+        return Err(error);
+    }
     *lock(&nexus.client) = Some(client);
     nexus.reauth_sent.store(false, Ordering::Release);
     crate::categories::kick(ctx.clone());
@@ -398,19 +576,38 @@ pub async fn nexus_logout(
     ctx: State<'_, Ctx>,
     nexus: State<'_, NexusState>,
 ) -> CmdResult<AppStateView> {
+    // One account change at a time: a login can't commit halfway through this.
+    let _account = nexus.account.lock().await;
+    // A browser login that finishes after this point must not sign in.
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
     if let Some(login) = lock(&nexus.login).take() {
         login.cancel();
     }
-    if oauth::configured_client_id().is_some() {
-        revoke_saved_oauth(&nexus).await;
-        delete_oauth_tokens();
-    }
-    if let Ok(entry) = keyring() {
-        let _ = entry.delete_credential();
+    // Nothing new starts with this client once it's out of the state.
+    let client = lock(&nexus.client).take();
+    // End the session before deleting anything, so a refresh that is
+    // finishing right now can't write the tokens back afterwards, and copies
+    // held by background work stop too.
+    end_and_revoke(client.as_ref()).await;
+    // Both entries go, whatever this build supports: an earlier build may
+    // have saved an OAuth login that a later one would restore.
+    let mut failures = Vec::new();
+    for entry in [oauth_entry(), keyring()] {
+        if let Err(error) = delete_credential(entry) {
+            failures.push(error);
+        }
     }
     ctx.store().delete_setting(NEXUS_USER_KEY)?;
-    *lock(&nexus.client) = None;
-    build_state(&ctx)
+    if failures.is_empty() {
+        return build_state(&ctx);
+    }
+    tracing::warn!(errors = ?failures, "couldn't remove saved nexus credentials");
+    // Signed out in Hearth, but the saved login is still on disk: say so.
+    ctx.emit("state-changed", build_state(&ctx).ok());
+    Err(CmdError::user(format!(
+        "Hearth signed you out, but couldn't remove your saved Nexus Mods login from {CREDENTIAL_STORE} ({}). Remove the \"{KEYRING_SERVICE}\" entries there by hand.",
+        failures.join("; ")
+    )))
 }
 
 #[tauri::command]
@@ -437,6 +634,8 @@ pub async fn nexus_oauth_login(
     } else {
         oauth::REDIRECT_PORT
     };
+    // Sign-out or another login bumps this; then this one mustn't commit.
+    let generation = nexus.generation.load(Ordering::Acquire);
     let (progress, wait) = oauth::begin(oauth::LoginParams {
         client_id,
         issuer,
@@ -461,7 +660,7 @@ pub async fn nexus_oauth_login(
     let result = wait.await;
     *lock(&nexus.login) = None;
     match result {
-        Ok(tokens) => finish_oauth_login(&ctx, &nexus, tokens).await,
+        Ok(tokens) => finish_oauth_login(&ctx, &nexus, tokens, generation).await,
         Err(NexusError::LoginCancelled) => build_state(&ctx),
         Err(error) => Err(login_error(error)),
     }
@@ -478,7 +677,10 @@ async fn finish_oauth_login(
     ctx: &Ctx,
     nexus: &NexusState,
     tokens: OAuthTokens,
+    generation: u64,
 ) -> CmdResult<AppStateView> {
+    // Nothing is saved until the commit below, so a failure here leaves any
+    // existing login exactly as it was.
     let client = match new_oauth_client(tokens) {
         Ok(client) => client,
         Err(error) => return Err(friendly(error)),
@@ -486,36 +688,85 @@ async fn finish_oauth_login(
     let user = match client.validate().await {
         Ok(user) => user,
         Err(NexusError::SessionExpired) => {
-            delete_oauth_tokens();
             return Err(CmdError::user(
                 "Nexus Mods didn't finish signing you in. Try again.",
             ));
         }
-        Err(error) => {
-            delete_oauth_tokens();
-            return Err(friendly(error));
-        }
+        Err(error) => return Err(friendly(error)),
     };
-    if let Some(latest) = client.oauth_tokens().await {
-        save_oauth_tokens(&latest)?;
+    let _account = nexus.account.lock().await;
+    if nexus.generation.load(Ordering::Acquire) != generation {
+        // The user signed out or connected a key while this login finished.
+        tracing::info!("discarding a nexus login that finished after sign-out");
+        end_and_revoke(Some(&client)).await;
+        return build_state(ctx);
     }
-    if let Ok(entry) = keyring() {
-        let _ = entry.delete_credential();
+    nexus.generation.fetch_add(1, Ordering::AcqRel);
+    // This login replaces the previous one, whatever it was.
+    // New tokens aren't saved yet, so a revoke of "what's saved" targets the old login.
+    let previous = lock(&nexus.client).take();
+    end_and_revoke(previous.as_ref()).await;
+    // From here the previous login is gone. Any failure leaves Hearth
+    // cleanly signed out and revokes the new grant.
+    if let Some(latest) = client.oauth_tokens().await
+        && let Err(error) = save_oauth_tokens(&latest)
+    {
+        end_and_revoke(Some(&client)).await;
+        show_signed_out(ctx);
+        return Err(error);
     }
-    ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user))?;
+    if let Err(error) = delete_credential(keyring()) {
+        // If the OAuth login later expires, startup would fall back to this
+        // old key and quietly reconnect it, maybe as another account.
+        let _ = delete_credential(oauth_entry());
+        end_and_revoke(Some(&client)).await;
+        show_signed_out(ctx);
+        return Err(CmdError::user(format!(
+            "Hearth couldn't remove your previous Nexus Mods API key from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then log in again."
+        )));
+    }
+    // Its own statement: the store guard must not live across an await.
+    let saved = ctx.store().set_setting(NEXUS_USER_KEY, &user_view(&user));
+    if let Err(error) = saved {
+        let _ = delete_credential(oauth_entry());
+        end_and_revoke(Some(&client)).await;
+        show_signed_out(ctx);
+        return Err(error.into());
+    }
+    // Refreshed tokens are saved only for the login that is now current.
+    attach_token_sink(&client);
     *lock(&nexus.client) = Some(client);
     nexus.reauth_sent.store(false, Ordering::Release);
     build_state(ctx)
 }
 
-async fn revoke_saved_oauth(nexus: &NexusState) {
-    let client = if let Some(client) = lock(&nexus.client).clone() {
-        Some(client)
-    } else {
-        saved_oauth_tokens().and_then(|tokens| new_oauth_client(tokens).ok())
+/// After a failed account change nothing is signed in: make what Hearth shows
+/// match, and tell the UI.
+fn show_signed_out(ctx: &Ctx) {
+    let _ = ctx.store().delete_setting(NEXUS_USER_KEY);
+    ctx.emit("state-changed", build_state(ctx).ok());
+}
+
+/// Ends a login for every copy of its client, then revokes an OAuth grant at
+/// Nexus: the live one, or the saved one when the live login was an API key.
+async fn end_and_revoke(live: Option<&NexusClient>) {
+    let ended = match live {
+        Some(client) => client.end_session().await,
+        None => None,
     };
-    let Some(client) = client else { return };
-    match tokio::time::timeout(Duration::from_secs(10), client.revoke_oauth()).await {
+    if oauth::configured_client_id().is_none() {
+        return;
+    }
+    let (client, tokens) = match (live, ended) {
+        (Some(client), Some(tokens)) => (client.clone(), tokens),
+        // Signed in with an API key, or not loaded: revoke what's saved.
+        _ => {
+            let Some(tokens) = saved_oauth_tokens() else { return };
+            let Ok(client) = new_oauth_client(tokens.clone()) else { return };
+            (client, tokens)
+        }
+    };
+    match tokio::time::timeout(Duration::from_secs(10), client.revoke_oauth_tokens(&tokens)).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => tracing::warn!(error = %error, "couldn't revoke the nexus oauth token"),
         Err(_) => tracing::warn!("nexus oauth revocation timed out"),
@@ -533,5 +784,84 @@ fn login_error(error: NexusError) -> CmdError {
         }
         NexusError::LoginCancelled => CmdError::user("Nexus Mods sign-in was cancelled."),
         other => friendly(other),
+    }
+}
+
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    struct FailingSave(FixtureCredential);
+
+    impl keyring::credential::CredentialApi for FailingSave {
+        fn set_secret(&self, _: &[u8]) -> keyring::Result<()> {
+            Err(keyring::Error::Invalid("test".into(), "save failed".into()))
+        }
+
+        fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+            self.0.get_secret()
+        }
+
+        fn delete_credential(&self) -> keyring::Result<()> {
+            self.0.delete_credential()
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn failed_key_replacement_removes_the_previous_saved_key() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("nexus-key.test-secret");
+        let fixture = || keyring::Entry::new_with_credential(Box::new(FixtureCredential(path.clone())));
+        fixture().set_password("synthetic-old-key").unwrap();
+
+        let error = save_replacement_key("synthetic-replacement", || {
+            Ok(keyring::Entry::new_with_credential(Box::new(FailingSave(
+                FixtureCredential(path.clone()),
+            ))))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("Couldn't save the key securely"));
+        assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn failed_oauth_cleanup_still_clears_the_key_and_reports_both_errors() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("api-key.test-secret");
+        let fixture = || keyring::Entry::new_with_credential(Box::new(FixtureCredential(path.clone())));
+        fixture().set_password("synthetic-old-key").unwrap();
+
+        let bad_oauth = || Err(CmdError::user("OAuth cleanup fixture error"));
+        let error = clear_previous_oauth(bad_oauth(), || Ok(fixture())).unwrap_err();
+        assert!(error.to_string().contains("OAuth cleanup fixture error"));
+        assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+
+        let error = clear_previous_oauth(bad_oauth(), || {
+            Err(CmdError::user("API key cleanup fixture error"))
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("OAuth cleanup fixture error"));
+        assert!(error.contains("API key cleanup fixture error"));
+    }
+
+    #[test]
+    fn failed_key_replacement_also_reports_failed_cleanup() {
+        let scratch = tempfile::tempdir().unwrap();
+        // A directory at the fixture credential path refuses both file operations.
+        let error = save_replacement_key("synthetic-replacement", || {
+            Ok(keyring::Entry::new_with_credential(Box::new(FixtureCredential(
+                scratch.path().to_owned(),
+            ))))
+        })
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("Couldn't save the key securely"));
+        assert!(message.contains("couldn't remove your saved Nexus Mods key"));
     }
 }

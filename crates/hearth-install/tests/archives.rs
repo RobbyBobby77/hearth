@@ -1,5 +1,5 @@
 use hearth_core::{Progress, ProgressSink, noop_sink};
-use hearth_install::{InstallError, extract};
+use hearth_install::{ExtractLimits, InstallError, extract, extract_with_limits};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
 use std::fs;
 use std::io::{Cursor, Write};
@@ -23,18 +23,363 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 
 fn seven_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
-    let mut directory = ArchiveEntry::new_directory("empty");
-    // sevenz-rust2 0.20.2 inverts anti-item flags when writing empty entries.
-    directory.is_anti_item = true;
+    let directory = ArchiveEntry::new_directory("empty");
     writer.push_archive_entry(directory, None::<&[u8]>).unwrap();
     for &(name, bytes) in entries {
-        let mut entry = ArchiveEntry::new_file(name);
-        entry.is_anti_item = bytes.is_empty();
+        let entry = ArchiveEntry::new_file(name);
         writer
             .push_archive_entry(entry, (!bytes.is_empty()).then_some(bytes))
             .unwrap();
     }
     writer.finish().unwrap().into_inner()
+}
+
+fn assert_limit(bytes: &[u8], limits: ExtractLimits, expected: impl FnOnce(&InstallError) -> bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, bytes).unwrap();
+    let error = extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        limits,
+    )
+    .unwrap_err();
+    assert!(expected(&error), "unexpected archive error: {error}");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn archive_entry_limits_cover_zip_7z_and_rar() {
+    for bytes in [
+        zip(&[("a.txt", b"a"), ("b.txt", b"b")]),
+        zip(&[("nested/a.txt", b"a")]),
+        seven_zip(&[("a.txt", b"a")]),
+        include_bytes!("fixtures/compressed.rar").to_vec(),
+    ] {
+        assert_limit(
+            &bytes,
+            ExtractLimits {
+                expanded_bytes: u64::MAX,
+                entries: 1,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
+        );
+    }
+}
+
+fn seven_zip_with_header(data: &[u8], header: &[u8]) -> Vec<u8> {
+    let mut start = Vec::new();
+    start.extend((data.len() as u64).to_le_bytes());
+    start.extend((header.len() as u64).to_le_bytes());
+    start.extend(crc32fast::hash(header).to_le_bytes());
+    let mut archive = b"7z\xbc\xaf\x27\x1c\x00\x04".to_vec();
+    archive.extend(crc32fast::hash(&start).to_le_bytes());
+    archive.extend(start);
+    archive.extend(data);
+    archive.extend(header);
+    archive
+}
+
+#[test]
+fn seven_zip_rejects_the_file_count_before_parsing_file_properties() {
+    // Both header forms have valid framing but leave file properties malformed.
+    let plain = [0x01, 0x05, 2, 0xff];
+    let mut encoded = vec![0x17, 0x06, 0, 1, 0x09, 4, 0];
+    encoded.extend([0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, 4, 0, 0]);
+    for (data, header) in [
+        (&[][..], plain.as_slice()),
+        (plain.as_slice(), encoded.as_slice()),
+    ] {
+        assert_limit(
+            &seven_zip_with_header(data, header),
+            ExtractLimits {
+                expanded_bytes: 10,
+                entries: 1,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveEntryLimit { limit: 1 }),
+        );
+    }
+}
+
+#[test]
+fn seven_zip_charges_stream_tables_against_one_metadata_budget() {
+    use sevenz_rust2::{Archive, Error, Password};
+
+    // Each pack table fits in 1 KiB by itself. Together the pack and folder
+    // allocations exceed the budget, before FilesInfo or decoder setup.
+    let mut tables = vec![0x06, 0, 100, 0x09];
+    tables.extend([0; 100]);
+    tables.extend([
+        0, 0x07, 0x0b, 3, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 0x0c, 0, 0, 0, 0, 0,
+    ]);
+    for prefix in [&[0x01, 0x04][..], &[0x17][..]] {
+        let header = [prefix, &tables].concat();
+        let error = Archive::read_with_limits(
+            &mut Cursor::new(seven_zip_with_header(&[], &header)),
+            &Password::empty(),
+            1,
+            0,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::MaxMemLimited { max_kb: 1, .. }),
+            "{error:?}"
+        );
+    }
+
+    // A Copy-encoded header: its descriptor and its decoded pack table
+    // would each fit if the budget were reset between the two parses.
+    let mut plain = vec![0x01, 0x04, 0x06, 0, 80, 0x09];
+    plain.extend([0; 80]);
+    plain.extend([0, 0, 0]);
+    let mut encoded = vec![0x17, 0x06, 0, 80, 0x09, plain.len() as u8];
+    encoded.extend([0; 79]);
+    encoded.extend([0, 0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, plain.len() as u8, 0, 0]);
+    let error = Archive::read_with_limits(
+        &mut Cursor::new(seven_zip_with_header(&plain, &encoded)),
+        &Password::empty(),
+        1,
+        0,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, Error::MaxMemLimited { max_kb: 1, .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn seven_zip_rejects_substream_sizes_missing_from_the_remaining_header() {
+    use sevenz_rust2::{Archive, Error, Password};
+
+    let header = [
+        0x01, 0x04, 0x06, 0, 1, 0x09, 1, 0, // PackInfo
+        0x07, 0x0b, 1, 0, 1, 1, 0, 0x0c, 1, 0, // UnpackInfo with one Copy folder
+        0x08, 0x0d, 8, 0x09, 0, 0, // Eight sub-streams need seven explicit sizes
+    ];
+    let error = Archive::read_with_limits(
+        &mut Cursor::new(seven_zip_with_header(&[0], &header)),
+        &Password::empty(),
+        1,
+        10,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Other(message) if message.contains("available input")));
+}
+
+#[test]
+fn archive_expanded_byte_limits_cover_zip_7z_and_rar() {
+    for bytes in [
+        // The second file replaces the first on case-insensitive paths.
+        zip(&[("entry.txt", b"one"), ("Entry.txt", b"two")]),
+        // The first entry is decoded and discarded so the decoder can continue.
+        seven_zip(&[("entry.txt", b"one"), ("Entry.txt", b"two")]),
+        include_bytes!("fixtures/stored.rar").to_vec(),
+    ] {
+        assert_limit(
+            &bytes,
+            ExtractLimits {
+                expanded_bytes: 5,
+                entries: 10,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveExpandedLimit { limit: 5 }),
+        );
+    }
+}
+
+#[test]
+fn zip_rejects_understated_size_even_when_both_headers_are_under_the_limit() {
+    let mut bytes = zip(&[("note.txt", b"sample text")]);
+    let central = bytes
+        .windows(4)
+        .position(|field| field == b"PK\x01\x02")
+        .unwrap();
+    // Make the tiny fixture claim one expanded byte in both size fields.
+    bytes[22..26].copy_from_slice(&1u32.to_le_bytes());
+    bytes[central + 24..central + 28].copy_from_slice(&1u32.to_le_bytes());
+    assert_limit(
+        &bytes,
+        ExtractLimits {
+            expanded_bytes: 5,
+            entries: 1,
+            root_file: None,
+        },
+        |error| {
+            matches!(
+                error,
+                InstallError::Io { source, .. }
+                    if source.kind() == std::io::ErrorKind::InvalidData
+                        && source.to_string().contains("larger than its declared uncompressed size")
+            )
+        },
+    );
+}
+
+#[test]
+fn zip_accepts_an_archive_at_both_limits() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, zip(&[("note.txt", b"hello")])).unwrap();
+    let report = extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        ExtractLimits {
+            expanded_bytes: 5,
+            entries: 1,
+            root_file: None,
+        },
+    )
+    .unwrap();
+    assert_eq!((report.files, report.bytes), (1, 5));
+    assert_eq!(fs::read(output.join("note.txt")).unwrap(), b"hello");
+}
+
+#[test]
+fn root_file_limit_matches_case_and_does_not_apply_to_nested_files() {
+    let limits = ExtractLimits {
+        expanded_bytes: 64,
+        entries: 10,
+        root_file: Some(("collection.json", 3)),
+    };
+    for bytes in [
+        zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"hello"),
+        ]),
+        seven_zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"hello"),
+        ]),
+    ] {
+        assert_limit(&bytes, limits, |error| {
+            matches!(
+                error,
+                InstallError::ArchiveFileLimit {
+                    name: "collection.json",
+                    limit: 3
+                }
+            )
+        });
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(
+        &archive,
+        zip(&[
+            ("nested/collection.json", b"allowed"),
+            ("Collection.JSON", b"yes"),
+        ]),
+    )
+    .unwrap();
+    extract_with_limits(
+        &archive,
+        &output,
+        noop_sink(),
+        &AtomicBool::new(false),
+        limits,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(output.join("nested/collection.json")).unwrap(),
+        b"allowed"
+    );
+    assert_eq!(fs::read(output.join("Collection.JSON")).unwrap(), b"yes");
+}
+
+#[test]
+fn unflagged_zip_names_use_cp437_even_when_the_bytes_are_valid_utf8() {
+    let temp = tempfile::tempdir().unwrap();
+    let name = "XX.txt";
+    let mut bytes = zip(&[(name, b"legacy")]);
+    let indexes: Vec<_> = bytes
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(offset, part)| (part == name.as_bytes()).then_some(offset))
+        .collect();
+    assert_eq!(indexes.len(), 2);
+    for offset in indexes {
+        bytes[offset..offset + 2].copy_from_slice("é".as_bytes());
+    }
+    let archive = temp.path().join("archive");
+    let output = temp.path().join("output");
+    fs::write(&archive, bytes).unwrap();
+    extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(fs::read(output.join("├⌐.txt")).unwrap(), b"legacy");
+}
+
+// Create a regular ZIP around a payload produced by a streaming compressor.
+fn zip_with_payload(method: u16, plaintext: &[u8], compressed: &[u8]) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(
+        "note.txt",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(compressed).unwrap();
+    let mut bytes = zip.finish().unwrap().into_inner();
+    let central = bytes
+        .windows(4)
+        .position(|field| field == b"PK\x01\x02")
+        .unwrap();
+    let crc = crc32fast::hash(plaintext).to_le_bytes();
+    let size = (plaintext.len() as u32).to_le_bytes();
+    bytes[8..10].copy_from_slice(&method.to_le_bytes());
+    bytes[14..18].copy_from_slice(&crc);
+    bytes[22..26].copy_from_slice(&size);
+    bytes[central + 10..central + 12].copy_from_slice(&method.to_le_bytes());
+    bytes[central + 16..central + 20].copy_from_slice(&crc);
+    bytes[central + 24..central + 28].copy_from_slice(&size);
+    bytes
+}
+
+#[test]
+fn zip_extracts_with_bounded_xz_lzma_and_zstandard_decoders() {
+    use lzma_rust2::{LzmaOptions, LzmaWriter, XzOptions, XzWriter};
+    let contents = b"bounded ZIP decoder";
+    let mut xz = XzWriter::new(Vec::new(), XzOptions::with_preset(1)).unwrap();
+    xz.write_all(contents).unwrap();
+    let xz = xz.finish().unwrap();
+    let mut lzma = LzmaWriter::new_use_header(
+        Vec::new(),
+        &LzmaOptions::with_preset(1),
+        Some(contents.len() as u64),
+    )
+    .unwrap();
+    lzma.write_all(contents).unwrap();
+    let lzma = lzma.finish().unwrap();
+    let mut zip_lzma = vec![9, 4, 5, 0];
+    zip_lzma.extend_from_slice(&lzma[..5]);
+    zip_lzma.extend_from_slice(&lzma[13..]);
+    let mut large_dictionary = zip_lzma.clone();
+    large_dictionary[5..9].copy_from_slice(&(257u32 << 20).to_le_bytes());
+    assert_limit(
+        &zip_with_payload(14, contents, &large_dictionary),
+        ExtractLimits {
+            expanded_bytes: 1024,
+            entries: 1,
+            root_file: None,
+        },
+        |error| matches!(error, InstallError::ArchiveMemoryLimit),
+    );
+    let zstd = zstd::encode_all(contents.as_slice(), 1).unwrap();
+    for (method, compressed) in [(95, xz), (14, zip_lzma), (93, zstd)] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive");
+        let output = temp.path().join("output");
+        fs::write(&archive, zip_with_payload(method, contents, &compressed)).unwrap();
+        extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(fs::read(output.join("note.txt")).unwrap(), contents);
+    }
 }
 
 #[test]
@@ -329,6 +674,135 @@ fn rar_rejects_archive_links_without_publishing() {
 }
 
 #[test]
+fn rar_reads_unicode_names_from_both_formats() {
+    for (bytes, filename, contents) in [
+        (
+            include_bytes!("fixtures/rar4-unicode.rar").as_slice(),
+            "表だよ/漢字長いファイル名long-filename-in-漢字.txt",
+            b"kanji".as_slice(),
+        ),
+        (
+            include_bytes!("fixtures/rar5-unicode.rar").as_slice(),
+            "\u{1f44b}\u{1f30e}.txt",
+            b"Hello, world!".as_slice(),
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive.rar");
+        let output = temp.path().join("output");
+        fs::write(&archive, bytes).unwrap();
+        extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(fs::read(output.join(filename)).unwrap(), contents);
+    }
+}
+
+#[test]
+fn rar_streams_unknown_sizes_and_enforces_the_decoded_limit() {
+    for (bytes, total) in [
+        (
+            include_bytes!("fixtures/rar4-unknown-size.rar").as_slice(),
+            17,
+        ),
+        (
+            include_bytes!("fixtures/rar5-unknown-size.rar").as_slice(),
+            1200,
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("archive.rar");
+        let output = temp.path().join("output");
+        fs::write(&archive, bytes).unwrap();
+        let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(report.bytes, total);
+        assert_limit(
+            bytes,
+            ExtractLimits {
+                expanded_bytes: 5,
+                entries: 10,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::ArchiveExpandedLimit { limit: 5 }),
+        );
+    }
+}
+
+#[test]
+fn rar5_checks_stored_members_and_never_falls_back_on_a_bad_checksum() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("stored.rar");
+    for (index, fixture) in [
+        include_bytes!("fixtures/rar5-stored.rar").as_slice(),
+        include_bytes!("fixtures/rar5-stored-unknown-size.rar").as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = temp.path().join(index.to_string());
+        fs::write(&archive, fixture).unwrap();
+        let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+        assert_eq!((report.files, report.bytes), (1, 19));
+        assert_eq!(
+            fs::read(output.join("stored.txt")).unwrap(),
+            b"hearth stored RAR5\n"
+        );
+    }
+    for fixture in [
+        include_bytes!("fixtures/rar5-stored-bad-crc.rar").as_slice(),
+        include_bytes!("fixtures/rar5-stored-zero-crc.rar").as_slice(),
+    ] {
+        assert_limit(
+            fixture,
+            ExtractLimits {
+                expanded_bytes: 4096,
+                entries: 16,
+                root_file: None,
+            },
+            |error| matches!(error, InstallError::Rar(message) if message.to_ascii_lowercase().contains("checksum")),
+        );
+    }
+}
+
+#[test]
+fn rar_rejects_encryption_and_multi_volume_archives_clearly() {
+    let limits = ExtractLimits {
+        expanded_bytes: 4096,
+        entries: 16,
+        root_file: None,
+    };
+    for bytes in [
+        include_bytes!("fixtures/rar4-encrypted.rar").as_slice(),
+        include_bytes!("fixtures/rar5-encrypted-names.rar").as_slice(),
+    ] {
+        assert_limit(bytes, limits, |error| {
+            matches!(error, InstallError::EncryptedRar)
+        });
+    }
+    assert_limit(
+        include_bytes!("fixtures/rar5-multi-volume.rar"),
+        limits,
+        |error| matches!(error, InstallError::MultiVolumeRar),
+    );
+}
+
+#[test]
+fn rar4_solid_uses_the_pinned_console_when_present() {
+    let Some(program) = std::env::var_os("HEARTH_7ZIP").map(std::path::PathBuf::from) else {
+        eprintln!("skipped: set HEARTH_7ZIP to the pinned console program");
+        return;
+    };
+    assert!(program.is_absolute() && program.is_file());
+    hearth_install::set_rar_fallback_program(program);
+    let temp = tempfile::tempdir().unwrap();
+    let archive = temp.path().join("-solid.rar");
+    let output = temp.path().join("output");
+    fs::write(&archive, include_bytes!("fixtures/rar4-solid.rar")).unwrap();
+    let report = extract(&archive, &output, noop_sink(), &AtomicBool::new(false)).unwrap();
+    assert_eq!((report.files, report.bytes), (2, 95));
+    assert_eq!(fs::metadata(output.join("one.txt")).unwrap().len(), 48);
+    assert_eq!(fs::metadata(output.join("two.txt")).unwrap().len(), 47);
+}
+
+#[test]
 fn cancellation_from_progress_discards_temporary_directory() {
     let temp = tempfile::tempdir().unwrap();
     let archive = temp.path().join("archive");
@@ -343,6 +817,34 @@ fn cancellation_from_progress_discards_temporary_directory() {
         Err(InstallError::Cancelled)
     ));
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn either_install_cancellation_flag_discards_extracted_files() {
+    let scratch = tempfile::tempdir().unwrap();
+    let archive = scratch.path().join("mod.zip");
+    let output = scratch.path().join("output");
+    let game = hearth_games::find_game(&hearth_core::GameId::new("skyrimse")).unwrap();
+    fs::write(&archive, zip(&[("one.txt", b"one"), ("two.txt", b"two")])).unwrap();
+    for cancel_session in [false, true] {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let session = Arc::new(AtomicBool::new(false));
+        let flag = if cancel_session {
+            session.clone()
+        } else {
+            shutdown.clone()
+        };
+        let progress: ProgressSink = Arc::new(move |_| flag.store(true, Ordering::Relaxed));
+        let result = hearth_install::extract_for_game_with_cancel(
+            &archive,
+            &output,
+            progress,
+            hearth_install::ExtractCancel::new(&shutdown, Some(&session)),
+            &game,
+        );
+        assert!(matches!(result, Err(InstallError::Cancelled)));
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
+    }
 }
 
 #[test]

@@ -26,6 +26,7 @@ mod redact;
 mod recycle_bin;
 mod report;
 mod saves;
+mod temp_work;
 
 use ctx::{AppCtx, Ctx, lock};
 use hearth_core::AppPaths;
@@ -97,6 +98,11 @@ pub fn run() {
         .manage(health::Health::default())
         .manage(mod_updates::ModUpdates::default())
         .setup(move |app| {
+            let tool = if cfg!(windows) { "7z.exe" } else { "7zz" };
+            if let Ok(resources) = app.path().resource_dir() {
+                hearth_install::set_rar_fallback_program(resources.join("rar-tools").join(tool));
+            }
+            temp_work::cleanup(&paths);
             let store = Store::open(&paths.database())?;
             install::repair_staging_names(&store);
             install::repair_active_game(&store);
@@ -233,10 +239,13 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Hearth")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Err(e) = app.state::<collections::Collections>().save()
-            {
-                tracing::warn!(error = %e, "couldn't save collection checkpoints on exit");
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Ctx>()
+                    .extraction_cancelled
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Err(e) = app.state::<collections::Collections>().save() {
+                    tracing::warn!(error = %e, "couldn't save collection checkpoints on exit");
+                }
             }
         });
 }

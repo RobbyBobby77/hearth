@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { connectDesktop } from "./desktop.mjs";
 
 const [fixture] = process.argv.slice(2);
@@ -35,6 +36,13 @@ try {
   assert.equal(fs.readFileSync(deployed, "utf8"), "example mod");
   assert.equal(fs.existsSync(path.join(game, "GameData", "GameData")), false);
   console.log("PASS  Basic install deploys into GameData");
+
+  const rar = fileURLToPath(new URL("../../crates/hearth-install/tests/fixtures/compressed.rar", import.meta.url));
+  await page.evaluate((file) => window.__hearth.installFiles([file]), rar);
+  await page.waitForFunction(() => !window.__hearth.deploying && !window.__hearth.deployDirty);
+  assert.equal(fs.statSync(path.join(game, "GameData", "Textures", "stream.bsa")).size, 1507328);
+  assert.equal(fs.statSync(path.join(game, "GameData", "Docs", "note.txt")).size, 65536);
+  console.log("PASS  Solid RAR5 installs and deploys both entries");
 
   await page.getByRole("button", { name: "Games", exact: true }).click();
   const tile = page.getByRole("article", { name: "Kerbal Space Program" });

@@ -7,13 +7,12 @@ use crate::ctx::{Ctx, blocking};
 use crate::dto::{AuthoredCollectionView, AuthoredExportView, CollectionDraftView, DraftModView, DraftPluginView};
 use crate::error::{CmdError, CmdResult};
 use crate::plugins;
-use hearth_collections::{Draft, DraftMod, DraftSource, FomodChoices, manifest_from_draft, write_collection_zip};
+use hearth_collections::{Draft, DraftMod, DraftSource, FomodChoices, manifest_from_draft, write_collection_zip_from_files};
 use hearth_core::store::{AuthoredCollection, NewAuthored, Store};
 use hearth_core::{Category, ModId, ModRecord, ModSource, ProfileMod};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
@@ -142,21 +141,7 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
         plugins,
     };
     let manifest = manifest_from_draft(&draft)?;
-    let bundle_refs: Vec<(String, Vec<u8>)> = prepared
-        .1
-        .into_iter()
-        .map(|file| (file.file_name, file.bytes))
-        .collect();
-    let zip_bytes = blocking({
-        let manifest = manifest.clone();
-        let bundles = bundle_refs.clone();
-        move || {
-            let pairs: Vec<(&str, &[u8])> = bundles.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).collect();
-            let cursor = write_collection_zip(&manifest, &pairs, Cursor::new(Vec::new()))?;
-            Ok(cursor.into_inner())
-        }
-    })
-    .await?;
+    let bundles = prepared.1;
 
     let now = now_secs();
     let draft_json = serde_json::to_string(&StoredDraft { author: draft.author.clone(), mods: input.mods.clone() })
@@ -190,19 +175,26 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
     let history_dir = ctx.paths.root.join("collections").join("authored").join(id.to_string());
     let history_zip = history_dir.join(format!("r{revision}.zip"));
     let written = blocking({
-        let bytes = zip_bytes.clone();
         let destination = destination.clone();
         let history_zip = history_zip.clone();
         let history_dir = history_dir.clone();
         let source_image = input.image_path.clone();
         move || {
             fs::create_dir_all(&history_dir)?;
+            let pairs: Vec<_> = bundles.iter()
+                .map(|file| (file.file_name.as_str(), file.path.as_path()))
+                .collect();
+            let mut history = tempfile::NamedTempFile::new_in(&history_dir)?;
+            write_collection_zip_from_files(&manifest, &pairs, history.as_file_mut())?;
+            let parent = destination.parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            fs::create_dir_all(parent)?;
+            let mut output = tempfile::NamedTempFile::new_in(parent)?;
+            std::io::copy(&mut fs::File::open(history.path())?, output.as_file_mut())?;
             let stored = copy_image(source_image.as_deref(), &history_dir)?;
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&history_zip, &bytes)?;
-            fs::write(&destination, bytes)?;
+            history.into_temp_path().persist(&history_zip).map_err(|e| e.error)?;
+            output.into_temp_path().persist(&destination).map_err(|e| e.error)?;
             Ok(stored)
         }
     })
@@ -307,7 +299,7 @@ fn category_label(categories: &[Category], record: &ModRecord) -> Option<String>
 
 struct BundleFile {
     file_name: String,
-    bytes: Vec<u8>,
+    path: PathBuf,
 }
 
 fn share_source(record: &ModRecord, used: &mut HashSet<String>) -> CmdResult<(DraftSource, Option<BundleFile>)> {
@@ -323,8 +315,7 @@ fn share_source(record: &ModRecord, used: &mut HashSet<String>) -> CmdResult<(Dr
         )),
         Some(ModSource::Archive { path }) if path.is_file() => {
             let file_name = bundle_name(path, used)?;
-            let bytes = fs::read(path)?;
-            Ok((DraftSource::Bundle { file_name: file_name.clone() }, Some(BundleFile { file_name, bytes })))
+            Ok((DraftSource::Bundle { file_name: file_name.clone() }, Some(BundleFile { file_name, path: path.clone() })))
         }
         _ => Err(CmdError::user(format!(
             "{} can't be shared. It has no Nexus file id and Hearth doesn't have its archive. Leave it out, or reinstall it from a file.",

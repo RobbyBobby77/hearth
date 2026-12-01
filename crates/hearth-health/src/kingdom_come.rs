@@ -13,7 +13,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::hash::Hasher;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use hearth_core::kcd;
@@ -74,8 +74,19 @@ pub fn read_pak_paths(dir: &Path) -> (BTreeMap<String, u64>, bool) {
     let mut unreadable = false;
     let mut paks = Vec::new();
     collect_paks(dir, &mut paks, 0);
-    for pak in paks.into_iter().take(200) {
-        match pak_paths(&pak) {
+    // These are diagnostic scans. Bound the retained paths and the total
+    // number of decoded bytes hashed across this mod's PAK files.
+    let mut budget = PakBudget {
+        entries: 50_000,
+        name_bytes: 16 << 20,
+        decoded_bytes: 2 << 30,
+    };
+    for pak in paks {
+        if budget.entries == 0 || budget.name_bytes == 0 || budget.decoded_bytes == 0 {
+            unreadable = true;
+            break;
+        }
+        match pak_paths(&pak, &mut budget) {
             Some(found) => paths.extend(found),
             None => unreadable = true,
         }
@@ -224,6 +235,9 @@ fn collect_paks(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
     }
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
+        if out.len() >= 200 {
+            break;
+        }
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_symlink() {
             continue;
@@ -241,18 +255,30 @@ fn collect_paks(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usize) {
     }
 }
 
-fn pak_paths(path: &Path) -> Option<BTreeMap<String, u64>> {
+struct PakBudget {
+    entries: usize,
+    name_bytes: usize,
+    decoded_bytes: u64,
+}
+
+fn pak_paths(path: &Path, budget: &mut PakBudget) -> Option<BTreeMap<String, u64>> {
     let file = File::open(path).ok()?;
-    let mut archive = zip::ZipArchive::new(file).ok()?;
+    let mut archive = zip::unstable::read::ZipIterable::try_new(
+        BufReader::new(file), Default::default(),
+    ).ok()?;
+    budget.entries = budget.entries.checked_sub(archive.len())?;
     let mut paths = BTreeMap::new();
-    let limit = archive.len().min(50_000);
-    for index in 0..limit {
-        let mut entry = archive.by_index(index).ok()?;
-        let Some(name) = normalize_entry(entry.name()) else { continue };
+    let entries = archive.files().ok()?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.ok()?;
+        let entry_name = entry.name().ok()?;
+        budget.name_bytes = budget.name_bytes.checked_sub(entry_name.len())?;
+        let Some(name) = normalize_entry(&entry_name) else { continue };
         if is_packed_metadata(&name) {
             continue;
         }
-        paths.insert(name, hash_reader(&mut entry)?);
+        let mut reader = entry.with_reader(entries.reader_mut(), zip::ZipReadOptions::new()).ok()?;
+        paths.insert(name, hash_reader(&mut reader, &mut budget.decoded_bytes)?);
     }
     Some(paths)
 }
@@ -261,13 +287,21 @@ fn is_packed_metadata(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some("mod.manifest" | "mod.cfg"))
 }
 
-fn hash_reader(reader: &mut impl Read) -> Option<u64> {
+fn hash_reader(reader: &mut impl Read, remaining: &mut u64) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
     let mut buf = [0u8; 8192];
     loop {
-        match reader.read(&mut buf) {
+        let need = remaining.saturating_add(1).min(buf.len() as u64) as usize;
+        match reader.read(&mut buf[..need]) {
             Ok(0) => return Some(hasher.finish()),
-            Ok(n) => hasher.write(&buf[..n]),
+            Ok(n) => {
+                let Some(left) = remaining.checked_sub(n as u64) else {
+                    *remaining = 0;
+                    return None;
+                };
+                *remaining = left;
+                hasher.write(&buf[..n]);
+            }
             Err(_) => return None,
         }
     }
@@ -386,6 +420,21 @@ mod tests {
         out.extend_from_slice(&cd_off.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out
+    }
+
+    #[test]
+    fn pak_diagnostics_share_the_decoded_byte_budget() {
+        let temp = tempfile::tempdir().unwrap();
+        let pak = temp.path().join("sample.pak");
+        fs::write(&pak, stored_zip(&[("scripts/test.lua", b"sample")])).unwrap();
+        let mut budget = PakBudget { entries: 3, name_bytes: 200, decoded_bytes: 8 };
+        assert!(pak_paths(&pak, &mut budget).is_some());
+        assert_eq!(budget.decoded_bytes, 2);
+        assert!(pak_paths(&pak, &mut budget).is_none());
+        assert_eq!(budget.decoded_bytes, 0);
+        let mut budget = PakBudget { entries: 0, name_bytes: 200, decoded_bytes: 8 };
+        assert!(pak_paths(&pak, &mut budget).is_none());
+        assert_eq!(budget.decoded_bytes, 8);
     }
 
     #[test]

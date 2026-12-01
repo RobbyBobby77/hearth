@@ -6,7 +6,7 @@ use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, Instal
 
 pub(crate) fn games() -> Vec<GameDef> {
     vec![
-        // Independently sourced game metadata. Legacy loose-file mods only.
+        // Independently sourced game metadata.
         // Steam configuration (app ID and Windows executable): https://steamdb.info/app/1489630/config/
         // CC2 Mod Development Wiki (install layout and rom_0): https://github.com/cc2modteam/knowledgebase/wiki/Lua-Script-Debugging
         // Legacy mod author's install instructions (loose-file overrides): https://www.nexusmods.com/carriercommand2/mods/3
@@ -26,6 +26,31 @@ pub(crate) fn games() -> Vec<GameDef> {
             executable: "carrier_command.exe".into(),
             required_files: vec!["carrier_command.exe".into()],
             mod_dir: "rom_0".into(),
+            install_rules: Default::default(),
+            script_extender: None,
+            local_app_data_dir: None,
+            my_games_dir: None,
+        },
+        // Independently sourced game metadata.
+        // Steam configuration (app ID and Windows executable): https://steamdb.info/app/1158160/config/
+        // Steam Windows depot (shipping executable): https://steamdb.info/depot/1158161/
+        // Nick's 100 Percent Chance Skills (pak mod directory): https://www.nexusmods.com/coralisland/mods/119?category=archived&tab=files
+        // Edit Character (Nexus domain and launch option): https://www.nexusmods.com/coralisland/mods/12
+        GameDef {
+            id: GameId::new("coralisland"),
+            name: "Coral Island".into(),
+            nexus_domain: "coralisland".into(),
+            family: GameFamily::Generic,
+            support: GameSupport::Basic,
+            store_ids: StoreIds {
+                steam: vec![1158160],
+                gog: vec![],
+                epic: vec![],
+                xbox: vec![],
+            },
+            executable: "ProjectCoral.exe".into(),
+            required_files: vec!["ProjectCoral/Binaries/Win64/ProjectCoral-Win64-Shipping.exe".into()],
+            mod_dir: "ProjectCoral/Content/Paks/mods".into(),
             install_rules: Default::default(),
             script_extender: None,
             local_app_data_dir: None,

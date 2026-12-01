@@ -115,7 +115,11 @@ fn recognize_files(files: Vec<PlannedFile>, root: &Path) -> Result<Option<Instal
             continue;
         }
         let manifest = members.iter().find(|file| is_manifest(&file.dst, &spec.prefix));
-        let text = manifest.and_then(|file| read_text(&file.src).ok().flatten());
+        let text = match manifest.map(|file| paths::read_metadata(&file.src, "mod.manifest", 256 << 10)) {
+            Some(Ok(bytes)) => Some(kcd::decode_xml_bytes(&bytes)),
+            Some(Err(error @ InstallError::MetadataTooLarge { .. })) => return Err(error),
+            _ => None,
+        };
         let parsed = text.as_deref().and_then(kcd::parse_manifest);
         let Some(id) = choose_id(&spec.prefix, members, parsed.as_ref()) else {
             return Ok(None);
@@ -311,12 +315,4 @@ fn skippable_outside(rel: &str) -> bool {
     DOC_EXT.contains(&ext)
         || IMAGE_EXT.contains(&ext)
         || matches!(stem, "readme" | "license" | "licence" | "copying" | "changelog" | "changes")
-}
-
-fn read_text(path: &Path) -> Result<Option<String>, InstallError> {
-    let bytes = fs::read(path).map_err(|error| InstallError::io(path, error))?;
-    if bytes.len() > 256 * 1024 {
-        return Ok(None);
-    }
-    Ok(Some(kcd::decode_xml_bytes(&bytes)))
 }

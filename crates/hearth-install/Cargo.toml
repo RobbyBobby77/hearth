@@ -7,16 +7,25 @@ rust-version.workspace = true
 
 [dependencies]
 hearth-core.workspace = true
+hearth-libarchive-sys = { path = "../hearth-libarchive-sys" }
+crc32fast = "1"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 quick-xml = "0.41"
-sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["bzip2", "deflate", "ppmd", "zstd"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["bzip2", "deflate", "ppmd", "zstd"] }
 tempfile = "3"
-unrar = "0.5.8"
-unrar_sys = "0.5.8"
-zip = { version = "7.2", default-features = false, features = ["bzip2", "deflate-flate2-zlib-rs", "deflate64", "lzma", "ppmd", "xz", "zstd"] }
+# Pin the ZIP reader because the entry iterator is an unstable API.
+zip = { version = "=9.9.0", default-features = false, features = ["bzip2", "deflate-flate2-zlib-rs", "deflate64", "ppmd"] }
+zstd = { version = "0.14", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 hearth-games = { path = "../hearth-games" }
-sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["compress"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["compress"] }

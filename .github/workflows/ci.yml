@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        # No rust-toolchain.toml. Cargo.toml rust-version (MSRV) is 1.89.
+        # No rust-toolchain.toml. See Cargo.toml for the workspace Rust version.
         # Stable is newer than that, matching local development.
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15
         with:
@@ -56,6 +56,12 @@ jobs:
       # cargo fmt --check is omitted. The tree is not formatted, and this
       # workflow does not reformat it. Add the step once
       # `cargo fmt --all -- --check` is clean.
+
+      - name: Stage pinned 7-Zip
+        shell: powershell
+        run: |
+          $tool = & .\tools\fetch-7zip.ps1
+          "HEARTH_7ZIP=$tool" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
 
       - name: Cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -120,6 +126,12 @@ jobs:
       - name: Install end-to-end dependencies
         working-directory: tests/e2e
         run: npm ci
+
+      - name: Stage pinned 7-Zip
+        shell: powershell
+        run: |
+          $tool = & .\tools\fetch-7zip.ps1
+          "HEARTH_7ZIP=$tool" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
 
       - name: Report desktop runtime
         shell: powershell
