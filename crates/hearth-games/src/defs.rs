@@ -129,6 +129,7 @@ pub fn my_games_dir(def: &GameDef, store: GameStore) -> Option<String> {
 }
 
 /// Subkey under `HKLM\SOFTWARE\WOW6432Node\Bethesda Softworks`.
+#[cfg(windows)]
 pub(crate) fn bethesda_registry_subkey(id: &GameId) -> Option<&'static str> {
     match id.as_str() {
         "skyrimse" => Some("Skyrim Special Edition"),

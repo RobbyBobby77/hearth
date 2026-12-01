@@ -117,6 +117,7 @@ pub struct AppStateView {
     /// True when this build has a Nexus OAuth client id. The API-key flow is unchanged when false.
     pub nexus_oauth: bool,
     pub nxm_registered: bool,
+    pub linux: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

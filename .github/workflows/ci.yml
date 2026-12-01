@@ -26,7 +26,7 @@ jobs:
   check:
     name: Clippy, test, svelte-check, privacy
     runs-on: windows-latest
-    # A manual run is only the desktop experiment below.
+    # A manual Windows run uses the desktop job below.
     if: github.event_name != 'workflow_dispatch'
     timeout-minutes: 60
     steps:
@@ -80,6 +80,58 @@ jobs:
       - name: Privacy check
         shell: powershell
         run: .\tools\check-privacy.ps1
+
+  check-linux:
+    name: Linux Clippy, tests, and desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HEARTH_SKIP_INSTALL_DISCOVERY: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          if apt-cache show webkitgtk-webdriver >/dev/null 2>&1; then
+            driver=webkitgtk-webdriver
+          else
+            driver=webkit2gtk-driver
+          fi
+          sudo apt-get install -y cmake libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev "$driver" xvfb xauth xdg-utils dbus-daemon
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Cargo test
+        run: cargo test --workspace
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install desktop test dependencies
+        run: |
+          npm ci --prefix app
+          cargo install tauri-driver --version 2.1.0 --locked
+
+      - name: WebKitGTK desktop suite
+        run: |
+          cargo build --bin hearth-app
+          xvfb-run -a node tests/e2e/e2e-linux.mjs "${CARGO_TARGET_DIR:-target}/debug/hearth-app"
 
   e2e:
     name: Desktop end-to-end

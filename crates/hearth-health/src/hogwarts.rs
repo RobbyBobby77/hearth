@@ -113,7 +113,7 @@ fn has_ue4ss(input: &ModCheck<'_>) -> bool {
 }
 
 fn dll_present(root: &Path) -> bool {
-    DLLS.iter().any(|rel| root.join(rel).is_file())
+    DLLS.iter().any(|rel| hearth_core::paths::game_path(root, rel).is_file())
 }
 
 fn is_lua_script(rel: &str) -> bool {

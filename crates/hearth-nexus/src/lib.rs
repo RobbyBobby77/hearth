@@ -11,6 +11,10 @@ mod error;
 mod nxm;
 pub mod oauth;
 mod registry;
+#[cfg(target_os = "linux")]
+mod xdg;
+#[cfg(target_os = "linux")]
+pub use xdg::nxm_handler_is_registered;
 pub mod sso;
 mod types;
 mod updates;

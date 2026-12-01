@@ -9,16 +9,22 @@
 
 mod community_imported;
 mod defs;
+#[cfg(any(windows, test))]
 mod epic;
 mod error;
 mod imported;
 mod ini_profile;
 mod launch;
+#[cfg(any(not(target_os = "linux"), test))]
 mod sims;
 mod steam;
 mod util;
 mod vdf;
+#[cfg(any(windows, test))]
 mod xbox;
+mod paths;
+#[cfg(target_os = "linux")]
+mod linux_steam;
 
 #[cfg(windows)]
 mod registry;
@@ -32,6 +38,8 @@ pub use ini_profile::{ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, 
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use launch::{game_is_running, launch, launch_for_store, verify_install};
+pub use hearth_core::paths::game_path;
+pub use paths::{game_external_mods, game_local_data, game_my_games};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -39,10 +47,24 @@ use std::path::PathBuf;
 
 use crate::util::identity_key;
 
+/// Game definitions exposed by the desktop app on this platform.
+pub fn supported_games() -> Vec<GameDef> {
+    let games = builtin_games();
+    #[cfg(target_os = "linux")]
+    let games = games.into_iter().filter(linux_steam::supports).collect();
+    games
+}
+
+#[cfg(target_os = "linux")]
+pub use linux_steam::require_proton;
+
 /// Resolve Windows' known folder, including a redirected Documents folder.
 ///
 /// `HEARTH_DOCUMENTS_DIR` replaces that folder for tests and portable runs so
 /// Hearth never reads the real Documents directory while a fixture is in use.
+/// On Linux each game has its own Documents inside its Proton prefix; use
+/// [`game_my_games`] there.
+#[cfg(not(target_os = "linux"))]
 pub fn documents_directory() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("HEARTH_DOCUMENTS_DIR").filter(|value| !value.is_empty()) {
         return Some(PathBuf::from(dir));
@@ -51,6 +73,7 @@ pub fn documents_directory() -> Option<PathBuf> {
 }
 
 /// Path for games whose regular mod files live outside the installation.
+#[cfg(not(target_os = "linux"))]
 pub fn external_mod_directory(def: &GameDef) -> Option<PathBuf> {
     match def.family {
         GameFamily::BaldursGate3 => {
@@ -112,7 +135,11 @@ fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
             crate::util::push_install(&mut found, &def.id, path, GameStore::Manual);
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    for root in linux_steam::steam_roots() {
+        found.extend(steam::scan_steam_root(&root, defs));
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (defs, &mut found);
     }

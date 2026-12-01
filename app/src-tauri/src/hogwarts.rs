@@ -280,7 +280,7 @@ fn existing_lines(active: &ActiveGame, staged: &[Staged]) -> Vec<ModsTxtLine> {
         }
     }
     for rel in [WIN64_MODS, UE4SS_MODS] {
-        if let Ok(body) = std::fs::read_to_string(active.install.path.join(rel)) {
+        if let Ok(body) = std::fs::read_to_string(hearth_games::game_path(&active.install.path, rel)) {
             text.push_str(&body);
             text.push('\n');
         }

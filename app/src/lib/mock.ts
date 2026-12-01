@@ -59,6 +59,7 @@ const state: AppState = {
   activeGame: "skyrimse",
   nxmRegistered: true,
   nexusOauth: false,
+  linux: false,
   nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
   games: [
     {
@@ -584,6 +585,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "detect_games":
     case "register_nxm":
       return structuredClone(state);
+    case "desktop_appearance":
+      return { tiling: false, nativeTitleBar: false, colorScheme: null, accent: null };
     case "games_overview":
       return state.games.filter((game) => game.managed).map((game): GameOverview => {
         const installed = game.id === "skyrimse" ? mods : [];

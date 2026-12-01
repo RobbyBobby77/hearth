@@ -49,11 +49,13 @@ fn my_games_folder(active: &ActiveGame) -> CmdResult<PathBuf> {
     if active.def.id.as_str() == "oblivionremastered" {
         return Ok(active.install.path.clone());
     }
-    let folder = hearth_games::my_games_dir(&active.def, active.install.store)
-        .ok_or_else(|| CmdError::user("This game has no settings folder."))?;
-    let documents = hearth_games::documents_directory()
-        .ok_or_else(|| CmdError::user("Couldn't find the Documents folder."))?;
-    Ok(documents.join("My Games").join(folder))
+    if hearth_games::my_games_dir(&active.def, active.install.store).is_none() {
+        return Err(CmdError::user("This game has no settings folder."));
+    }
+    // On Linux this is the game's own Documents inside its Proton prefix.
+    hearth_games::game_my_games(&active.def, &active.install.path, active.install.store)
+        .map_err(|error| CmdError::user(error.to_string()))?
+        .ok_or_else(|| CmdError::user("Couldn't find the Documents folder."))
 }
 
 /// Make the live INI files match `profile`: swap copies when that profile asked

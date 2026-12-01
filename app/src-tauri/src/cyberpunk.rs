@@ -46,12 +46,21 @@ fn present_archives(mods: &[DeployMod], game_root: &Path, previous: Option<&Mani
         }
     }
     let owned = owned_archives(previous);
-    let dir = game_root.join("archive").join("pc").join("mod");
+    let dir = hearth_games::game_path(game_root, "archive/pc/mod");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let Ok(name) = entry.file_name().into_string() else { continue };
             let key = name.to_lowercase();
-            if !is_archive(&name) || by_name.contains_key(&key) || owned.contains(&key) || !entry.path().is_file() {
+            if !is_archive(&name) || !entry.path().is_file() {
+                continue;
+            }
+            if let Some(archive) = by_name.get_mut(&key) {
+                if cfg!(target_os = "linux") {
+                    archive.name = name;
+                }
+                continue;
+            }
+            if owned.contains(&key) {
                 continue;
             }
             by_name.insert(key, Present { name, owner: EXTERNAL.into(), path: entry.path() });
@@ -93,7 +102,7 @@ fn saved_order(ctx: &AppCtx, profile: ProfileId) -> CmdResult<Option<Vec<String>
 }
 
 fn disk_order(game_root: &Path) -> Option<Vec<String>> {
-    let path = game_root.join("archive/pc/mod/modlist.txt");
+    let path = hearth_games::game_path(game_root, "archive/pc/mod/modlist.txt");
     let file = std::fs::File::open(path).ok()?;
     let mut text = String::new();
     file.take(MAX_MODLIST_BYTES + 1).read_to_string(&mut text).ok()?;

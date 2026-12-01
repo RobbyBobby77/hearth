@@ -126,6 +126,7 @@
 
   <div class="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
     <div class="flex max-w-[1500px] flex-col gap-5">
+      {#if managed.length}
       <section aria-labelledby="your-games">
         <h2 id="your-games" class="mb-3 font-display text-[16px] font-semibold">Your games</h2>
         <div class="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-3 min-[1560px]:grid-cols-4">
@@ -214,6 +215,7 @@
           {/each}
         </div>
       </section>
+      {/if}
 
       <section aria-labelledby="found-games">
         <h2 id="found-games" class="mb-3 font-display text-[16px] font-semibold">Found on this PC</h2>

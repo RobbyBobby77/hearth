@@ -8,6 +8,7 @@ mod collections;
 mod ctx;
 mod cyberpunk;
 mod deploy;
+mod desktop;
 mod downloads;
 mod elden_ring;
 mod dto;
@@ -58,6 +59,11 @@ fn nxm_args(argv: &[String]) -> Vec<String> {
 }
 
 pub fn run() {
+    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    if std::env::var_os("HEARTH_E2E_FIXTURE").is_some() {
+        eprintln!("The end-to-end fixture requires a debug build of Hearth.");
+        return;
+    }
     // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
     let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {
         Some(dir) => AppPaths::at(dir),
@@ -118,6 +124,7 @@ pub fn run() {
             ));
             app.state::<nexus::NexusState>().load_saved_client();
             nexus::spawn_oauth_refresh(ctx.clone());
+            desktop::watch(app.handle().clone());
 
             // A cold start from an nxm:// link: deliver once the UI is listening.
             let links = nxm_args(&std::env::args().collect::<Vec<_>>());
@@ -149,6 +156,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             games::app_state,
+            desktop::desktop_appearance,
             games::detect_games,
             games::games_overview,
             games::open_game_folder,

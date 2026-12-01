@@ -1,9 +1,32 @@
 # Hearth Mod Manager: architecture
 
-A fast, small Windows mod manager for Nexus Mods games, written in Rust with a
+A fast, small desktop mod manager for Nexus Mods games, written in Rust with a
 Tauri 2 shell and a Svelte UI. GPL-3.0-or-later. Vortex (`./vortex`, a local
 reference clone, not part of the build) is read for behaviour, never copied
 wholesale.
+
+The Linux build supports Steam installs under Proton for Skyrim Special
+Edition, Fallout 4, Cyberpunk 2077, Baldur's Gate 3, Monster Hunter Wilds,
+Elden Ring, and Hogwarts Legacy. Hearth resolves profile data inside each
+game's Proton prefix, preserves the case of existing game paths, and registers
+`nxm://` through XDG. **Play through Steam** uses the game's configured
+Steam launch options. Elden Ring's Mod Engine 2 and Seamless Co-op launchers
+require a separate Steam-side setup under Proton.
+
+On Linux the window follows the desktop (`app/src-tauri/src/desktop.rs`,
+`app/src/lib/desktop.svelte.ts`). Under a tiling window manager (Hyprland,
+Sway, i3, niri and others, found from their sockets or `XDG_CURRENT_DESKTOP`)
+Hearth shows no window buttons and its top bar doesn't drag the window. On KDE
+it uses KWin's title bar; elsewhere it keeps its own. Settings → Appearance →
+Title bar overrides this. The **Match my desktop** theme, the Linux default,
+reads `color-scheme` and `accent-color` from the XDG settings portal (KDE,
+GNOME, and the GTK portal on wlroots and Hyprland desktops), follows
+`SettingChanged` live, and adjusts the accent until it has 4.5:1 contrast on
+Hearth's cards.
+
+See the [Linux port design](docs/linux-port.md) and
+[Linux testing guide](docs/linux-testing.md) for the WebKitGTK suite and the
+unsigned Ubuntu 22.04 test AppImage.
 
 Supported games: **Skyrim Special Edition**, **Skyrim VR**, **Skyrim Classic /
 Legendary Edition**, **Enderal Special Edition**, **Oblivion (classic)**,
@@ -30,8 +53,6 @@ families decide install rules, plugin handling and health checks.
 5. **Long operations take a `ProgressSink`** (`hearth-core::progress`) and are
    cancellable where it matters.
 6. **Errors are typed** (`thiserror`), never panics on user data.
-
-Ask Hearth development continues on the `agents` branch.
 
 ## Layout
 
@@ -964,16 +985,18 @@ each other:
   `steam_api64.dll`) are not replaced. Inside a Mod Engine 2 package they
   stay next to the launcher and are not added to `external_dlls`.
 
-Launching prefers `Game/modengine2/modengine2_launcher.exe` with
+On Windows, launching prefers `Game/modengine2/modengine2_launcher.exe` with
 `-t er -c config_eldenring.toml --game-path <Game/eldenring.exe>` when that
 launcher exists and the config or the mod folder has a file. Next in order
 is a Seamless Co-op launcher with its matching DLL, including the legacy
 `launch_elden_ring_seamlesscoop.exe` and `elden_ring_seamless_coop.dll` pair.
 A recognized modded install without a usable launcher starts
 `Game/eldenring.exe` directly. A vanilla install starts `start_protected_game.exe`.
-Hearth does not rename either launcher, does not write `steam_appid.txt`,
-and does not use a `steam://` URL. Engine DLLs that sit beside the Mod
-Engine 2 launcher are not treated as installed mods.
+Hearth leaves the launchers and Steam settings intact. On Linux, **Play
+through Steam** opens the app's Steam URI. Use Steam launch options for
+modded play under Proton and keep official matchmaking off when mods are
+deployed. Engine DLLs that sit beside the Mod Engine 2 launcher are not
+treated as installed mods.
 
 Profile priority is higher-wins, so Hearth writes mod folders
 `mod/<id>` with the highest priority first. That is the opposite of Kingdom

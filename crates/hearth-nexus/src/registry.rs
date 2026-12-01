@@ -5,8 +5,8 @@ use std::path::Path;
 /// `HKCU\Software\Classes\nxm`.
 ///
 /// Writes the URL Protocol value and `shell\open\command` =
-/// `"<exe>" "%1"`. On Windows this affects only the current user. Other
-/// operating systems return [`NexusError::Unsupported`].
+/// `"<exe>" "%1"` on Windows. On Linux it writes a user desktop entry and
+/// registers it with XDG MIME applications.
 ///
 /// `exe` should be an absolute path. A path containing `"` is rejected so the
 /// command line cannot be split.
@@ -15,7 +15,11 @@ pub fn register_nxm_handler(exe: &Path) -> Result<(), NexusError> {
     {
         write_handler(exe, r"Software\Classes\nxm")
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::xdg::register(exe)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = exe;
         Err(NexusError::Unsupported(
@@ -116,7 +120,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, not(any(windows, target_os = "linux"))))]
 mod tests {
     use super::*;
 

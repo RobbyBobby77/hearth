@@ -182,7 +182,7 @@ fn arrange(
         by_id.insert(id.clone(), Row { id, group, files });
     }
 
-    let mod_root = active.install.path.join("Game").join("modengine2").join("mod");
+    let mod_root = hearth_games::game_path(&active.install.path, "Game/modengine2/mod");
     if mod_root.is_dir()
         && let Ok(dir) = std::fs::read_dir(&mod_root)
     {
@@ -282,7 +282,7 @@ fn explicit_ids(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<String>> {
     if let Some(saved) = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))? {
         return Ok(saved);
     }
-    let path = active.install.path.join("Game").join("modengine2").join("config_eldenring.toml");
+    let path = hearth_games::game_path(&active.install.path, "Game/modengine2/config_eldenring.toml");
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(elden::parse_mod_ids(&text)),
         Err(_) => Ok(Vec::new()),
@@ -320,9 +320,9 @@ fn seamless_path(active: &ActiveGame, staged: &[Staged], previous: Option<&Manif
         }
     }
     if !owned_seamless {
-        let coop = active.install.path.join("Game").join("SeamlessCoop");
-        modern |= coop.join("ersc.dll").is_file();
-        older |= coop.join("elden_ring_seamless_coop.dll").is_file();
+        let coop = hearth_games::game_path(&active.install.path, "Game/SeamlessCoop");
+        modern |= hearth_games::game_path(&coop, "ersc.dll").is_file();
+        older |= hearth_games::game_path(&coop, "elden_ring_seamless_coop.dll").is_file();
     }
     if modern {
         Some(SEAMLESS_DLL.into())
@@ -341,9 +341,10 @@ fn merge_dlls(
 ) -> Vec<String> {
     let (_, owned_dlls, _) = owned(previous);
     let staged_set: HashSet<String> = staged_dlls.iter().map(|name| name.to_ascii_lowercase()).collect();
-    let existing = std::fs::read_to_string(
-        active.install.path.join("Game").join("modengine2").join("config_eldenring.toml"),
-    )
+    let existing = std::fs::read_to_string(hearth_games::game_path(
+        &active.install.path,
+        "Game/modengine2/config_eldenring.toml",
+    ))
     .map(|text| elden::parse_external_dlls(&text))
     .unwrap_or_default();
     let mut keep = Vec::new();

@@ -21,6 +21,7 @@
 
 use std::path::Path;
 
+use hearth_core::paths::game_path;
 use walkdir::WalkDir;
 
 use crate::{Fix, Issue, ModCheck, Severity};
@@ -68,11 +69,11 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
 }
 
 pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
-    let needs = any_file(&game_root.join("natives"))
-        || any_file(&game_root.join("reframework").join("autorun"))
-        || any_file(&game_root.join("reframework").join("plugins"))
-        || pak_mods_present(&game_root.join("pak_mods"));
-    if !needs || game_root.join("dinput8.dll").is_file() {
+    let needs = any_file(&game_path(game_root, "natives"))
+        || any_file(&game_path(game_root, "reframework/autorun"))
+        || any_file(&game_path(game_root, "reframework/plugins"))
+        || pak_mods_present(&game_path(game_root, "pak_mods"));
+    if !needs || game_path(game_root, "dinput8.dll").is_file() {
         return Vec::new();
     }
     vec![Issue::new(
@@ -97,10 +98,10 @@ fn framework(input: &ModCheck<'_>, code: &str, title: &str, detail: &str) -> Iss
 }
 
 fn has_loader(input: &ModCheck<'_>) -> bool {
-    input.game_root.join("dinput8.dll").is_file()
+    game_path(input.game_root, "dinput8.dll").is_file()
         || std::iter::once(input.staging_dir)
             .chain(input.other_enabled_staging.iter().copied())
-            .any(|root| root.join("dinput8.dll").is_file())
+            .any(|root| game_path(root, "dinput8.dll").is_file())
 }
 
 fn rel_files(root: &Path) -> Vec<String> {

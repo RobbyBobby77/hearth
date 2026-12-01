@@ -2,5 +2,10 @@
   "bundle": {
     "targets": ["appimage"],
     "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": []
+    }
   }
 }

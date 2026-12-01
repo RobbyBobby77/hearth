@@ -6,6 +6,12 @@ use std::path::PathBuf;
 #[derive(Debug, thiserror::Error, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GameError {
+    #[error("Start the game once through Steam so Proton can set it up.")]
+    MissingProtonPrefix,
+
+    #[error("Choose the game folder from a Steam library.")]
+    NotSteamInstall,
+
     #[error("install directory not found: {path}")]
     InstallNotFound { path: PathBuf },
 

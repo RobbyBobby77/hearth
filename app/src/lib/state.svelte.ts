@@ -40,10 +40,22 @@ export interface Toast {
 type RootPick = { session: string; name: string; tree: string[] };
 type InstallDialog = Exclude<InstallOutcome, { kind: "installed" }>;
 
+const WELCOME_SKIPPED = "hearth.welcome.skipped";
+
+function welcomeWasSkipped() {
+  try {
+    return localStorage.getItem(WELCOME_SKIPPED) === "1";
+  } catch {
+    return false;
+  }
+}
+
 class App {
   ready = $state(false);
   state = $state<AppState | null>(null);
   view = $state<View>("mods");
+  /** The welcome screen was skipped: the full app shows even with no game set up. */
+  welcomeSkipped = $state(welcomeWasSkipped());
   mods = $state<ModView[]>([]);
   categories = $state<CategoryView[]>([]);
   modUpdates = $state<ModUpdate[]>([]);
@@ -193,6 +205,17 @@ class App {
     } finally {
       this.ready = true;
     }
+  }
+
+  /** Leaves the welcome screen for the full app; games can be added from Games. */
+  skipWelcome() {
+    this.welcomeSkipped = true;
+    try {
+      localStorage.setItem(WELCOME_SKIPPED, "1");
+    } catch {
+      // Not remembered: the welcome screen shows again next time.
+    }
+    this.view = "games";
   }
 
   async refreshAll() {
@@ -374,7 +397,7 @@ class App {
       if (!(await this.setGame(id)) || !(await this.#finishDeployment())) return;
       const game = this.game;
       if (game?.id === id) {
-        await this.guard("Couldn't launch", () => api.launchGame(game.hasScriptExtender));
+        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender));
       }
     } finally {
       setTimeout(() => (this.launchingGame = null), 2500);

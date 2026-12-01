@@ -99,6 +99,53 @@ fn basic_deploy_and_atomic_manifest_round_trip() {
     assert!(!f.root.join("Data/Meshes").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn arbitrary_case_variants_share_destinations_across_redeploy_and_purge() {
+    fn vary(path: &str, state: &mut u64) -> String {
+        path.chars().map(|ch| {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            if *state & 1 == 0 { ch.to_ascii_uppercase() } else { ch.to_ascii_lowercase() }
+        }).collect()
+    }
+
+    for mut state in 1..=32 {
+        let f = Fixture::new();
+        write(&f.root.join("Data/TeXtures/Base.DDS"), "vanilla");
+        let baseline = tree(&f.root);
+        let mut low = f.staged(1, &[
+            (&vary("Data/Textures/Base.dds", &mut state), "low"),
+            (&vary("data/textures/New/First.dds", &mut state), "first"),
+        ]);
+        low.target = DeployTarget::GameRoot;
+        let mut high = f.staged(2, &[
+            (&vary("data/textures/base.dds", &mut state), "high"),
+            (&vary("data/textures/new/Second.dds", &mut state), "second"),
+        ]);
+        high.target = DeployTarget::GameRoot;
+        let plan = f.plan(vec![low.clone(), high]);
+        assert_eq!(plan.conflicts().len(), 1);
+        let both = f.deploy(&plan, None);
+        assert_eq!(read(&f.root.join("Data/TeXtures/Base.DDS")), "high");
+        let installed = tree(&f.root);
+        assert_eq!(installed.len(), baseline.len() + 3);
+        let folded: BTreeSet<_> = installed.keys().map(|path| key(path)).collect();
+        assert_eq!(folded.len(), installed.len());
+        assert!(folded.contains("data/textures/new/first.dds"));
+        assert!(folded.contains("data/textures/new/second.dds"));
+
+        let only_low = f.deploy(&f.plan(vec![low]), Some(&both));
+        assert_eq!(read(&f.root.join("Data/TeXtures/Base.DDS")), "low");
+        let both = f.deploy(&plan, Some(&only_low));
+        assert_eq!(tree(&f.root), installed);
+        let report = f.purge(&both);
+        assert!(report.preserved.is_empty());
+        assert_eq!(tree(&f.root), baseline);
+    }
+}
+
 #[test]
 fn a_different_install_can_deploy_after_a_clean_purge() {
     let first = Fixture::new();

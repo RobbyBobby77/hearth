@@ -28,6 +28,7 @@
   let address = $state("");
   let editing = $state(false);
   let loading = $state(true);
+  let external = $state(false);
   let shown = false;
 
   const domain = $derived(app.game?.nexusDomain ?? null);
@@ -45,13 +46,33 @@
     if (!r || !isTauri) return;
     const target = app.browserTarget;
     app.browserTarget = null;
-    await app.guard("Couldn't open the browser", () => api.browserShow(r, target ?? (shown ? null : home)));
+    if (external) {
+      if (target) openExternally(target);
+      return;
+    }
+    const result = await app.guard("Couldn't open the browser", async () => {
+      await api.browserShow(r, target ?? (shown ? null : home));
+      return true;
+    });
+    if (!result && app.state?.linux) {
+      external = true;
+      address = target ?? home;
+      loading = false;
+      await api.browserHide();
+    }
     shown = true;
+  }
+
+  function openExternally(url = address || home) {
+    app.guard("Couldn't open the system browser", () => api.openUrl(url));
   }
 
   function go(url: string) {
     editing = false;
-    if (isTauri) app.guard("Couldn't open page", () => api.browserNavigate(url));
+    if (external) {
+      address = url;
+      openExternally(url);
+    } else if (isTauri) app.guard("Couldn't open page", () => api.browserNavigate(url));
     else address = url;
   }
 
@@ -77,7 +98,7 @@
     if (!isTauri) address = home;
     const ro = new ResizeObserver(() => {
       const r = rect();
-      if (r && isTauri && shown && !app.modalOpen) api.browserSetBounds(r);
+      if (r && isTauri && shown && !external && !app.modalOpen) api.browserSetBounds(r);
     });
     if (host) ro.observe(host);
     show();
@@ -110,11 +131,13 @@
 
 <section class="flex min-h-0 flex-1 flex-col">
   <div class="flex h-12 shrink-0 items-center gap-1 border-b border-line-soft bg-panel px-2">
-    <button class="btn btn-ghost h-8 px-2" aria-label="Back" onclick={() => api.browserGo("back")}><ArrowLeft size={16} /></button>
-    <button class="btn btn-ghost h-8 px-2" aria-label="Forward" onclick={() => api.browserGo("forward")}><ArrowRight size={16} /></button>
-    <button class="btn btn-ghost h-8 px-2" aria-label="Reload" onclick={() => api.browserGo("reload")}>
-      {#if loading}<LoaderCircle size={15} class="animate-spin" />{:else}<RotateCw size={15} />{/if}
-    </button>
+    {#if !external}
+      <button class="btn btn-ghost h-8 px-2" aria-label="Back" onclick={() => api.browserGo("back")}><ArrowLeft size={16} /></button>
+      <button class="btn btn-ghost h-8 px-2" aria-label="Forward" onclick={() => api.browserGo("forward")}><ArrowRight size={16} /></button>
+      <button class="btn btn-ghost h-8 px-2" aria-label="Reload" onclick={() => api.browserGo("reload")}>
+        {#if loading}<LoaderCircle size={15} class="animate-spin" />{:else}<RotateCw size={15} />{/if}
+      </button>
+    {/if}
     <button class="btn btn-ghost h-8 px-2" aria-label="Game home" onclick={() => go(home)}><House size={16} /></button>
 
     <form class="mx-1 min-w-0 flex-1" onsubmit={submitAddress}>
@@ -136,13 +159,16 @@
         <LibraryBig size={15} /> Collections
       </button>
     {/if}
+    {#if app.state?.linux}
+      <button class="btn btn-ghost h-8" onclick={() => openExternally()}>Open in browser</button>
+    {/if}
   </div>
 
   {#if app.nexusGuide}
     <div class="flex shrink-0 items-center gap-4 border-b border-ember/30 bg-ember-lo px-4 py-3">
       <KeyRound size={18} class="shrink-0 text-ember" />
       <ol class="min-w-0 flex-1 list-inside list-decimal text-[12.5px] text-dim marker:text-ember">
-        <li><span class="text-fg">Log in</span> to Nexus Mods below if it asks.</li>
+        <li><span class="text-fg">Log in</span> to Nexus Mods {external ? "in your browser" : "below"} if it asks.</li>
         <li>Scroll to <b class="text-fg">Personal API Key</b> at the bottom and click <b class="text-fg">Copy</b> (or <b class="text-fg">Request an API key</b> first).</li>
         <li>Come back here and click <b class="text-fg">Paste &amp; connect</b>.</li>
       </ol>
@@ -159,7 +185,7 @@
       <MousePointerClick size={17} class="shrink-0 text-info" />
       <div class="min-w-0 flex-1 text-[12.5px]">
         <span class="font-semibold text-fg">{g.kind === "update" ? "Mod update" : "Collection download"} {g.index} of {g.count}: {g.modName}.</span>
-        <span class="text-dim">Click <b>Slow download</b> (or <b>Mod Manager Download</b>) below. Hearth continues automatically.</span>
+        <span class="text-dim">Click <b>Slow download</b> (or <b>Mod Manager Download</b>) {external ? "in your browser" : "below"}. Hearth continues automatically.</span>
       </div>
       {#if g.kind === "update"}
         <button class="btn btn-ghost h-7 text-[12px]" onclick={() => api.cancelModUpdateGuide()}>Cancel</button>
@@ -179,7 +205,11 @@
   {/if}
 
   <div bind:this={host} class="relative min-h-0 flex-1 bg-bg">
-    {#if !isTauri}
+    {#if external}
+      <div class="grid h-full place-items-center text-center">
+        <p class="text-dim">Open Nexus Mods in your browser and register Nexus links in Hearth Settings to start downloads from there.</p>
+      </div>
+    {:else if !isTauri}
       <div class="grid h-full place-items-center text-center">
         <div>
           <Compass size={28} class="mx-auto text-mute" />

@@ -87,6 +87,7 @@ pub(crate) fn scan_xbox_roots(roots: &[PathBuf], defs: &[GameDef]) -> Vec<Detect
     found
 }
 
+#[cfg(windows)]
 pub(crate) fn scan_installed(defs: &[GameDef]) -> Vec<DetectedInstall> {
     #[cfg(windows)]
     {

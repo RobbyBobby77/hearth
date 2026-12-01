@@ -16,6 +16,16 @@ pub enum PluginError {
     NoLocalDirectory(String),
     #[error("LOCALAPPDATA is unset")]
     NoLocalAppData,
+    #[cfg(target_os = "linux")]
+    #[error("The Proton game's Local AppData path is required.")]
+    NoProtonLocalAppData,
+    #[cfg(target_os = "linux")]
+    #[error("Couldn't open the Proton plugin list at {path}: {source}")]
+    ProtonPluginList {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     #[error("plugin is not installed: {0}")]
     UnknownPlugin(String),
     #[error("{0} is part of the game and must stay enabled")]
@@ -76,15 +86,20 @@ impl PluginManager {
             // https://github.com/Ortham/libloadorder/blob/18.8.2/src/game_settings.rs
             return Self::with_local_app_data(game, install, Path::new(""));
         }
-        let folder = game
-            .local_app_data_dir
-            .as_deref()
-            .filter(|folder| !folder.is_empty())
-            .ok_or_else(|| PluginError::NoLocalDirectory(game.id.to_string()))?;
-        let root = std::env::var_os("LOCALAPPDATA")
-            .filter(|value| !value.is_empty())
-            .ok_or(PluginError::NoLocalAppData)?;
-        Self::with_local_app_data(game, install, &PathBuf::from(root).join(folder))
+        #[cfg(target_os = "linux")]
+        return Err(PluginError::NoProtonLocalAppData);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let folder = game
+                .local_app_data_dir
+                .as_deref()
+                .filter(|folder| !folder.is_empty())
+                .ok_or_else(|| PluginError::NoLocalDirectory(game.id.to_string()))?;
+            let root = std::env::var_os("LOCALAPPDATA")
+                .filter(|value| !value.is_empty())
+                .ok_or(PluginError::NoLocalAppData)?;
+            Self::with_local_app_data(game, install, &PathBuf::from(root).join(folder))
+        }
     }
 
     /// Use the exact per-game LocalAppData folder (the parent of plugins.txt).
@@ -95,12 +110,19 @@ impl PluginManager {
     ) -> Result<Self, PluginError> {
         let enderal = game.id.as_str() == "enderalse";
         let (id, game) = game_type(game)?;
+        let settings = GameSettings::with_local_path(id, install, local)?;
+        #[cfg(target_os = "linux")]
+        if matches!(id, GameId::SkyrimSE | GameId::Fallout4) {
+            let path = settings.active_plugins_file();
+            normalize_proton_plugin_list(path)
+                .map_err(|source| PluginError::ProtonPluginList { path: path.clone(), source })?;
+        }
         Ok(Self {
             game,
             enderal,
             install: install.to_path_buf(),
             local: local.to_path_buf(),
-            settings: GameSettings::with_local_path(id, install, local)?,
+            settings,
         })
     }
 
@@ -153,6 +175,17 @@ impl PluginManager {
                 })
             })
             .collect()
+    }
+
+    /// Scan the physical Data directory when its spelling differs from the
+    /// game path built into libloadorder.
+    #[cfg(target_os = "linux")]
+    pub fn use_proton_data_directory(&mut self, data: PathBuf) {
+        if data != self.settings.plugins_directory() {
+            let mut paths = self.settings.additional_plugins_directories().to_vec();
+            paths.insert(0, data);
+            self.settings.set_additional_plugins_directories(paths);
+        }
     }
 
     /// Reorder the given plugins within their current slots. Omitted plugins
@@ -216,6 +249,11 @@ impl PluginManager {
             .collect();
         let mut loot = Game::with_local_path(self.game, &self.install, &self.local)
             .map_err(|error| loot_error("opening game", error))?;
+        #[cfg(target_os = "linux")]
+        if !self.settings.additional_plugins_directories().is_empty() {
+            loot.set_additional_data_paths(self.settings.additional_plugins_directories().to_vec())
+                .map_err(|error| loot_error("setting data paths", error))?;
+        }
         if let Some(masterlist) = masterlist {
             loot.database()
                 .write()
@@ -307,6 +345,41 @@ fn save_order(order: &mut dyn WritableLoadOrder, names: &[String]) -> Result<(),
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     order.set_load_order(&names)?;
     Ok(order.save()?)
+}
+
+#[cfg(target_os = "linux")]
+fn normalize_proton_plugin_list(path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use std::io::{Error, ErrorKind};
+
+    let directory = path.parent().expect("plugin path has a parent");
+    let expected = path.file_name().expect("plugin path has a file name");
+    let entries = match directory.read_dir() {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut existing = None;
+    for entry in entries {
+        let name = entry?.file_name();
+        if name.eq_ignore_ascii_case(expected) && existing.replace(name).is_some() {
+            return Err(Error::new(ErrorKind::AlreadyExists, "Multiple plugin lists differ only by case."));
+        }
+    }
+    if let Some(name) = existing
+        && name != expected
+        && !path.exists()
+    {
+        // libloadorder 18.8 and LOOT both use Plugins.txt. Move an existing
+        // case variant without replacing a list created by the game meanwhile.
+        let old = directory.join(name);
+        match renameat_with(CWD, &old, CWD, path, RenameFlags::NOREPLACE) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::NOENT) if path.is_file() && !old.exists() => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 fn game_type(game: &GameDef) -> Result<(GameId, GameType), PluginError> {

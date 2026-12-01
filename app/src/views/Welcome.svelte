@@ -1,7 +1,8 @@
 <script lang="ts">
   // First run: no game is managed yet. Shows only the games Hearth actually
   // found on this PC; the full list of supported games stays tucked behind
-  // "My game isn't here" for the rare install Hearth can't find.
+  // "My game isn't here" for the rare install Hearth can't find. "Skip for
+  // now" opens the full app without a game; Games adds one later.
 
   import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck } from "@lucide/svelte";
   import { tick } from "svelte";
@@ -184,5 +185,11 @@
       <ShieldCheck size={14} class="shrink-0 text-ok" />
       Your game folder isn't changed until you turn a mod on, and Hearth can put it back exactly as it was.
     </p>
+
+    <div class="mt-6 flex justify-center">
+      <button class="btn btn-ghost text-dim" onclick={() => app.skipWelcome()}>
+        Skip for now <ArrowRight size={14} />
+      </button>
+    </div>
   </div>
 </main>

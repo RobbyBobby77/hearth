@@ -17,6 +17,8 @@
 
 use std::path::Path;
 
+use hearth_core::paths::game_path;
+
 use crate::{ArchiveOverride, Fix, Issue, ModCheck, Severity};
 
 const TOGGLER_MOD: u64 = 90;
@@ -82,20 +84,21 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
 }
 
 pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
-    let game = game_root.join("Game");
+    let game = game_path(game_root, "Game");
     let mut issues = Vec::new();
-    let assets = dir_has_file(&game.join("modengine2").join("mod"));
+    let assets = dir_has_file(&game_path(&game, "modengine2/mod"));
+    let mod_engine = game_path(&game, "modengine2/modengine2_launcher.exe").is_file();
+    let hook = game_path(&game, "dinput8.dll").is_file();
     let modded = assets
-        || game.join("SeamlessCoop").join("ersc.dll").is_file()
-        || game.join("SeamlessCoop").join("elden_ring_seamless_coop.dll").is_file()
-        || game.join("dinput8.dll").is_file()
-        || game.join("ersc_launcher.exe").is_file()
-        || game.join("launch_elden_ring_seamlesscoop.exe").is_file();
+        || hook
+        || game_path(&game, "SeamlessCoop/ersc.dll").is_file()
+        || game_path(&game, "SeamlessCoop/elden_ring_seamless_coop.dll").is_file()
+        || game_path(&game, "ersc_launcher.exe").is_file()
+        || game_path(&game, "launch_elden_ring_seamlesscoop.exe").is_file();
     if modded {
         issues.push(ban_issue());
     }
-    if assets && !game.join("modengine2").join("modengine2_launcher.exe").is_file()
-    {
+    if assets && !mod_engine {
         issues.push(Issue::new(
             "missing-mod-engine",
             Severity::Warning,
@@ -103,12 +106,12 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
             "Regulation.bin and parts files are in Game/modengine2/mod, and modengine2_launcher.exe is not. Those files load through Mod Engine 2. Install it into Game/modengine2. Hearth does not download it.",
         ).with_fix(Fix::OpenUrl { url: ME2_RELEASES.into() }));
     }
-    if game.join("dinput8.dll").is_file() && game.join("modengine2").join("modengine2_launcher.exe").is_file() {
+    if hook && mod_engine {
         issues.push(Issue::new(
             "two-loaders",
             Severity::Warning,
             "Elden Mod Loader is not used when Mod Engine 2 launches",
-            "dinput8.dll loads DLLs from Game/mods. Hearth starts modengine2_launcher.exe when Mod Engine 2 is installed, and that launcher does not load Game/mods. Keep DLL mods in Mod Engine 2's external_dlls list, or remove one of the loaders.",
+            "dinput8.dll loads DLLs from Game/mods. When you launch with Mod Engine 2, use its external_dlls list for DLL mods. On Linux, Steam controls the launch command.",
         ));
     }
     issues
@@ -128,21 +131,21 @@ fn ban_issue() -> Issue {
 }
 
 fn has_me2(input: &ModCheck<'_>) -> bool {
-    let launcher = Path::new("Game").join("modengine2").join("modengine2_launcher.exe");
-    input.game_root.join(&launcher).is_file()
+    let launcher = "Game/modengine2/modengine2_launcher.exe";
+    game_path(input.game_root, launcher).is_file()
         || std::iter::once(input.staging_dir)
             .chain(input.other_enabled_staging.iter().copied())
-            .any(|root| root.join(&launcher).is_file())
+            .any(|root| game_path(root, launcher).is_file())
 }
 
 fn has_ersc_dll(input: &ModCheck<'_>) -> bool {
-    let modern = Path::new("Game").join("SeamlessCoop").join("ersc.dll");
-    let older = Path::new("Game").join("SeamlessCoop").join("elden_ring_seamless_coop.dll");
-    input.game_root.join(&modern).is_file()
-        || input.game_root.join(&older).is_file()
+    let modern = "Game/SeamlessCoop/ersc.dll";
+    let older = "Game/SeamlessCoop/elden_ring_seamless_coop.dll";
+    game_path(input.game_root, modern).is_file()
+        || game_path(input.game_root, older).is_file()
         || std::iter::once(input.staging_dir)
             .chain(input.other_enabled_staging.iter().copied())
-            .any(|root| root.join(&modern).is_file() || root.join(&older).is_file())
+            .any(|root| game_path(root, modern).is_file() || game_path(root, older).is_file())
 }
 
 fn is_asset(rel: &str) -> bool {

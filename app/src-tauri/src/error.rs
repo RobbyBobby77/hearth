@@ -10,6 +10,8 @@ pub enum CmdError {
     #[error(transparent)]
     Core(#[from] hearth_core::Error),
     #[error(transparent)]
+    Game(#[from] hearth_games::GameError),
+    #[error(transparent)]
     Install(#[from] hearth_install::InstallError),
     #[error(transparent)]
     Deploy(#[from] hearth_deploy::DeployError),
