@@ -13,7 +13,7 @@ use thiserror::Error;
 
 pub use author::{
     Draft, DraftMod, DraftPlugin, DraftSource, manifest_from_draft, valid_bundle_file_name,
-    write_collection_zip,
+    write_collection_zip, write_collection_zip_from_files,
 };
 pub use manifest::*;
 pub use order::{PlanWarning, order_mods, order_mods_with_warnings};

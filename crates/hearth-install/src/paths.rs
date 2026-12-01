@@ -1,8 +1,23 @@
 use crate::{InstallError, PlannedFile};
 use std::fs::{self, DirEntry, Metadata};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
+
+pub(crate) fn read_metadata(
+    path: &Path,
+    name: &'static str,
+    limit: u64,
+) -> Result<Vec<u8>, InstallError> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(limit + 1).read_to_end(&mut bytes))
+        .map_err(|error| InstallError::io(path, error))?;
+    if bytes.len() as u64 > limit {
+        return Err(InstallError::MetadataTooLarge { name, limit });
+    }
+    Ok(bytes)
+}
 
 pub(crate) fn relative(text: &str) -> Result<String, InstallError> {
     let path = relative_or_empty(text)?;

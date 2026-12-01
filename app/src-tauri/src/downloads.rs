@@ -12,7 +12,7 @@ use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadReques
 use hearth_nexus::NxmLink;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::{Manager, State};
@@ -199,6 +199,18 @@ impl Downloads {
         {
             tracing::warn!(%error, "couldn't backfill collection membership");
         }
+        // Older versions saved failed mirrors with their full signed URL.
+        // Keep only the host, and save the cleaned list straight away.
+        let mut cleaned = false;
+        for r in book.items.values_mut() {
+            if let Some(error) = r.error.as_mut() {
+                let clean = crate::redact::legacy_mirror_errors(error);
+                if clean != *error {
+                    *error = clean;
+                    cleaned = true;
+                }
+            }
+        }
         // Anything unfinished from the last session can't be resumed: Nexus
         // links expire. Mark it so the user can start it again.
         for r in book.items.values_mut() {
@@ -216,12 +228,16 @@ impl Downloads {
                 r.error = Some("The downloaded file is missing.".into());
             }
         }
-        Self {
+        let downloads = Self {
             manager: DownloadManager::new(client, 3),
             book: Mutex::new(book),
             file,
             changed: Default::default(),
+        };
+        if cleaned {
+            downloads.save(&lock(&downloads.book));
         }
+        downloads
     }
 
     fn save(&self, book: &Book) {
@@ -414,6 +430,10 @@ impl Downloads {
                         r.state = RecState::Completed;
                         r.received = bytes;
                         r.total = Some(bytes);
+                        // Publishing numbers the name when another file has it.
+                        if let Some(name) = path.file_name() {
+                            r.name = name.to_string_lossy().into_owned();
+                        }
                         r.path = Some(path);
                         r.md5 = Some(md5);
                         r.speed = 0.0;
@@ -762,6 +782,29 @@ pub fn cancel_download(dl: State<'_, Downloads>, id: u64) {
     }
 }
 
+/// Whether another remaining record still points at this archive. Older
+/// versions could publish two same-named downloads to one path, so removing
+/// one record must not delete the file the other still needs.
+fn path_in_use(items: &BTreeMap<u64, Record>, path: &Path) -> bool {
+    items.values().any(|r| r.path.as_deref() == Some(path))
+}
+
+/// Deletes a forgotten record's archive unless a remaining record still uses
+/// it. Returns the bytes freed.
+fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record) -> u64 {
+    let Some(p) = rec.path.as_deref().filter(|p| p.is_file() && !path_in_use(items, p)) else {
+        return 0;
+    };
+    let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    match std::fs::remove_file(p) {
+        Ok(()) => size,
+        Err(e) => {
+            tracing::warn!(path = %p.display(), error = %e, "couldn't delete archive");
+            0
+        }
+    }
+}
+
 /// Forgets a finished download and deletes its archive (installed mods stay).
 #[tauri::command]
 pub fn remove_download(dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
@@ -770,11 +813,7 @@ pub fn remove_download(dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
         if let Some(m) = book.to_manager.remove(&id) {
             dl.manager.cancel(m);
         }
-        if let Some(p) = rec.path.filter(|p| p.is_file())
-            && let Err(e) = std::fs::remove_file(&p)
-        {
-            tracing::warn!(path = %p.display(), error = %e, "couldn't delete archive");
-        }
+        delete_unused_archive(&book.items, &rec);
     }
     dl.save(&book);
     dl.changed.notify_waiters();
@@ -811,15 +850,7 @@ pub fn clear_installed_downloads(dl: State<'_, Downloads>) -> CmdResult<ClearedD
             continue;
         };
         cleared.count += 1;
-        if let Some(p) = rec.path.filter(|p| p.is_file()) {
-            let size = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
-            match std::fs::remove_file(&p) {
-                Ok(()) => cleared.bytes += size,
-                Err(e) => {
-                    tracing::warn!(path = %p.display(), error = %e, "couldn't delete archive")
-                }
-            }
-        }
+        cleared.bytes += delete_unused_archive(&book.items, &rec);
     }
     dl.save(&book);
     Ok(cleared)
@@ -958,5 +989,35 @@ mod tests {
         ] {
             assert!(store.collection_membership(id).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn a_shared_archive_is_deleted_only_with_its_last_record() {
+        // Version 0.2.15 could publish two same-named downloads to one path.
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.zip");
+        std::fs::write(&shared, b"archive").unwrap();
+        let record = |id| Record {
+            id,
+            name: "shared.zip".into(),
+            state: RecState::Completed,
+            received: 7,
+            total: Some(7),
+            error: None,
+            path: Some(shared.clone()),
+            md5: None,
+            meta: None,
+            installed: id == 1,
+            speed: 0.0,
+        };
+        let mut items = BTreeMap::from([(1, record(1)), (2, record(2))]);
+
+        let installed = items.remove(&1).unwrap();
+        assert_eq!(delete_unused_archive(&items, &installed), 0);
+        assert_eq!(std::fs::read(&shared).unwrap(), b"archive");
+
+        let survivor = items.remove(&2).unwrap();
+        assert_eq!(delete_unused_archive(&items, &survivor), 7);
+        assert!(!shared.exists());
     }
 }

@@ -23,6 +23,7 @@ const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null);
 
 const checkpoint = path.join(fixture, "hearth-data", "collections.json");
 const cache = path.join(fixture, "hearth-data", "tmp", "collections", "testcol-1");
+const currentCache = () => path.join(cache, fs.readFileSync(path.join(cache, "current"), "utf8"));
 const sandboxEnv = sandboxDesktopEnv(fixture);
 let browser, page, restarted;
 let appPid = Number(initialPid);
@@ -139,7 +140,7 @@ const interrupted = s.session;
 const beforeRestart = await downloadedFiles();
 await restart(interrupted, "Better Armor", "installed", () => {
   // Keep the archive but remove the extraction to exercise local recovery.
-  fs.rmSync(path.join(cache, "x"), { recursive: true });
+  fs.rmSync(path.join(currentCache(), "x"), { recursive: true });
 });
 s = await waitFor((s) => s.stage === "paused", "the paused session after the first restart");
 check(s.session === interrupted && state(s, "Better Armor") === "installed", "same session and progress restored after force-stopping Hearth");
@@ -206,8 +207,8 @@ const freeSession = s.session;
 const optionalPhase = s.phase;
 const beforeFreeRestart = await downloadedFiles();
 await restart(freeSession, "Optional Snow", "waitingUser", () => {
-  fs.rmSync(path.join(cache, "x"), { recursive: true });
-  fs.rmSync(path.join(cache, "collection.archive"));
+  fs.rmSync(path.join(currentCache(), "x"), { recursive: true });
+  fs.rmSync(path.join(currentCache(), "collection.archive"));
 });
 s = await waitFor((s) => s.stage === "paused", "the paused free-account session");
 check(s.session === freeSession && s.phase === optionalPhase, "free-account session restores its selected optional phase");

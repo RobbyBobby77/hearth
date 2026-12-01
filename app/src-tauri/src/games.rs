@@ -8,7 +8,7 @@ use crate::error::{CmdError, CmdResult};
 use hearth_core::store::GameInstall;
 use hearth_core::{GameDef, GameId, GameStore};
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 pub const NEXUS_USER_KEY: &str = "nexus.user";
@@ -93,7 +93,15 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
         .get_setting::<GameId>("active_game")?
         .filter(|id| installs.iter().any(|i| &i.game == id))
         .map(|id| id.to_string());
-    let nexus = store.get_setting::<NexusUserView>(NEXUS_USER_KEY)?;
+    // Shown as signed in only while a login is live, so a cached user left
+    // behind by a failed cleanup can't appear connected.
+    let live = ctx
+        .app
+        .try_state::<crate::nexus::NexusState>()
+        .is_none_or(|nexus| nexus.has_client());
+    let nexus = store
+        .get_setting::<NexusUserView>(NEXUS_USER_KEY)?
+        .filter(|_| live);
     Ok(AppStateView {
         version: env!("CARGO_PKG_VERSION").into(),
         games,

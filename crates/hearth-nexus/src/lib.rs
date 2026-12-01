@@ -32,4 +32,6 @@ pub use types::{DownloadLink, FileInfo, GameCategory, GameInfo, Md5Match, ModInf
 pub use updates::{FileUpdate, ModFiles, RecentUpdate, UpdatePeriod};
 
 #[cfg(test)]
+mod credential_tests;
+#[cfg(test)]
 mod tests;

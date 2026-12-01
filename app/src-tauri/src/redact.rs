@@ -93,6 +93,116 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bBearer\s+\S
 static QUERY_SECRET: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)(\b(?:key|expires|user_id)\s*=\s*)[^\s&#"']+"#).unwrap());
 
+/// A web address, in any letter case. Group 1 is the scheme, 2 the whole
+/// authority candidate (user info, host, port) and 3 everything after. The
+/// authority is matched loosely and parsed afterwards, so an unusual host
+/// character can never end the match early and expose what follows. An
+/// apostrophe is valid URL data, so single-quoted log fields are ambiguous.
+/// HTTP parsers treat `\` like `/`, so it also ends the authority.
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b(https?)://([^\s/\\?#"<>]*)([/\\?#][^\s"<>]*)?"#).unwrap()
+});
+
+/// Sentence punctuation that can follow a bare host in prose.
+const PROSE_END: [char; 8] = ['!', '?', '.', ',', ';', ':', '\'', '*'];
+
+static HOST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(\[[0-9a-f:.]+\]|[a-z0-9._~%-]+)(:\d*)?$").unwrap()
+});
+
+/// The host and port of an authority, without user info. None when it is
+/// not a plain host, so the caller drops the whole address.
+fn host_of(authority: &str) -> Option<&str> {
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    (!host.is_empty() && HOST.is_match(host)).then_some(host)
+}
+
+/// Preserve sentence punctuation and a closing log delimiter only at the
+/// end of the matched span. An interior bracket can also belong to the URL.
+fn link_end(rest: &str, open_round: bool, open_square: bool) -> usize {
+    let mut link = rest.trim_end_matches(['.', ',', ';', ':']);
+    if (open_round && link.ends_with(')') && link.matches(')').count() > link.matches('(').count())
+        || (open_square && link.ends_with(']') && link.matches(']').count() > link.matches('[').count())
+    {
+        link = &link[..link.len() - 1];
+    }
+    link.len()
+}
+
+/// Keeps only the scheme and host of every web address. Download links can
+/// carry a signature in the path or the query that works for anyone until it
+/// expires, in any parameter name, so nothing after the host is kept.
+pub fn urls_to_hosts(text: &str) -> String {
+    URL.replace_all(text, |caps: &regex::Captures<'_>| {
+        let scheme = caps[1].to_ascii_lowercase();
+        // Trim closing punctuation from the whole span, so a bare host
+        // followed by "," or ")" keeps that punctuation as text.
+        let whole = caps.get(0).expect("group 0 always matches");
+        // Nothing follows the scheme, such as an already redacted address.
+        if caps.get(2).is_none_or(|m| m.is_empty()) && caps.get(3).is_none() {
+            return whole.as_str().to_owned();
+        }
+        let span = &text[caps.get(2).map_or(whole.end(), |m| m.start())..whole.end()];
+        let before = &text[..whole.start()];
+        let unclosed = |open: char, close: char| {
+            before.matches(open).count() > before.matches(close).count()
+        };
+        let mut end = link_end(span, unclosed('(', ')'), unclosed('[', ']'));
+        if !span[..end].contains(['/', '\\', '?', '#']) {
+            // A bare host: trailing prose punctuation is text, not host.
+            end = span[..end].trim_end_matches(PROSE_END).len();
+        }
+        let (kept, tail) = span.split_at(end);
+        let split = kept.find(['/', '\\', '?', '#']).unwrap_or(kept.len());
+        let (authority, link) = kept.split_at(split);
+        let Some(host) = host_of(authority) else {
+            return format!("{scheme}://<redacted>{tail}");
+        };
+        if link == "/" && text[whole.end()..].starts_with("<redacted>") {
+            // Already redacted on an earlier pass.
+            format!("{scheme}://{host}/{tail}")
+        } else if link.is_empty() || link == "/" {
+            format!("{scheme}://{host}{tail}")
+        } else {
+            format!("{scheme}://{host}/<redacted>{tail}")
+        }
+    })
+    .into_owned()
+}
+
+/// Version 0.2.15 logged and saved mirror URLs exactly as given, so a file
+/// name could hold raw spaces and the generic URL match would stop at the
+/// first one. These are the two formats it wrote, each with a known field
+/// boundary: `url=<url> error=` in log lines and `<url>: <error>` per mirror
+/// (joined by `; `) in saved download errors.
+static LEGACY_LOG_URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\burl=(https?://[^\r\n]*?) error=").unwrap());
+
+static LEGACY_MIRROR_ERROR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(^|; )(https?://[^\r\n]*?): ").unwrap());
+
+/// The URL with raw spaces encoded, reduced to its host.
+fn legacy_host(url: &str) -> String {
+    urls_to_hosts(&url.replace(' ', "%20"))
+}
+
+fn legacy_url_fields(text: &str) -> String {
+    LEGACY_LOG_URL
+        .replace_all(text, |caps: &regex::Captures<'_>| {
+            format!("url={} error=", legacy_host(&caps[1]))
+        })
+        .into_owned()
+}
+
+/// Cleans a saved download error from any version: old mirror errors lose
+/// everything after the host, even when the URL held raw spaces.
+pub fn legacy_mirror_errors(error: &str) -> String {
+    let fields = LEGACY_MIRROR_ERROR.replace_all(error, |caps: &regex::Captures<'_>| {
+        format!("{}{}: ", &caps[1], legacy_host(&caps[2]))
+    });
+    urls_to_hosts(&fields)
+}
+
 static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
@@ -111,7 +221,9 @@ static TOKEN_RUN: LazyLock<Regex> =
 /// name with `<pc>`, and emails, API keys, bearer tokens, `key=` / `expires=`
 /// query values, and long token-like strings with `<redacted>`.
 pub fn redact(text: &str, identity: &Identity) -> String {
-    let mut out = text.to_string();
+    // Links first: a placeholder written into a link by a later rule would
+    // end the match early and leave the rest of the link behind.
+    let mut out = urls_to_hosts(&legacy_url_fields(text));
     out = erase_secrets(&out, &identity.secrets);
     out = EMAIL.replace_all(&out, "<redacted>").into_owned();
     out = API_KEY.replace_all(&out, "$1<redacted>").into_owned();
@@ -338,6 +450,164 @@ fn component_pattern(component: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_addresses_keep_only_their_host() {
+        // Signatures can sit in the query under any name, or in the path.
+        assert_eq!(
+            urls_to_hosts("cdn failed: https://cf-files.nexus-cdn.com/x/mod.7z?md5=abc&expires=1"),
+            "cdn failed: https://cf-files.nexus-cdn.com/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("see https://files.example/sig-9f8e7d/mod.zip; retrying"),
+            "see https://files.example/<redacted>; retrying"
+        );
+        assert_eq!(
+            urls_to_hosts("http://user:pw@127.0.0.1:8080/a?b=c"),
+            "http://127.0.0.1:8080/<redacted>"
+        );
+        assert_eq!(urls_to_hosts("https://www.nexusmods.com/"), "https://www.nexusmods.com");
+        assert_eq!(
+            urls_to_hosts("HTTPS://cdn.example/object?sig=abc"),
+            "https://cdn.example/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("https://[2001:db8::1]:8443/object?sig=abc"),
+            "https://[2001:db8::1]:8443/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("(mirror=https://cdn.example/file?sig=1),errno=5"),
+            "(mirror=https://cdn.example/<redacted>"
+        );
+        for (text, expected) in [
+            ("(mirror=https://cdn.example/mod).zip?sig=abc)", "(mirror=https://cdn.example/<redacted>)"),
+            ("[mirror=https://cdn.example/mod].zip?sig=abc]", "[mirror=https://cdn.example/<redacted>]"),
+            ("(mirror=https://cdn.example/a(b)c?sig=abc), retry", "(mirror=https://cdn.example/<redacted>), retry"),
+            ("(mirror=https://cdn.example/mod).zip?sig=abc retry", "(mirror=https://cdn.example/<redacted> retry"),
+        ] {
+            assert_eq!(urls_to_hosts(text), expected);
+        }
+        // A lone ")" with no "(" before the link is part of the file name, so
+        // the signed query after it is still redacted.
+        assert_eq!(
+            urls_to_hosts("failed https://cdn.example/mod).7z?sig=1 now"),
+            "failed https://cdn.example/<redacted> now"
+        );
+        // Brackets that belong to the link stay inside the redaction.
+        assert_eq!(
+            urls_to_hosts("see https://cdn.example/a(b)c?sig=1 now"),
+            "see https://cdn.example/<redacted> now"
+        );
+        assert_eq!(urls_to_hosts("no links here"), "no links here");
+    }
+
+    #[test]
+    fn url_sub_delimiters_do_not_expose_paths_or_queries() {
+        for delimiter in "!$&'()*+,;=".chars() {
+            let path = format!("https://cdn.example/O{delimiter}Brien.zip?sig=path-value");
+            let query = format!("https://cdn.example/file.zip?sig=one{delimiter}two&token=query-value");
+            for url in [path, query] {
+                assert_eq!(urls_to_hosts(&url), "https://cdn.example/<redacted>");
+            }
+        }
+        assert_eq!(
+            urls_to_hosts("mirror='https://cdn.example/O'Brien.zip?sig=masked' retry"),
+            "mirror='https://cdn.example/<redacted> retry"
+        );
+        assert_eq!(
+            urls_to_hosts("https://cdn.example?sig=one'two@example.net"),
+            "https://cdn.example/<redacted>"
+        );
+        assert_eq!(
+            urls_to_hosts("https://account':secret@example.com/file.zip?sig=value"),
+            "https://example.com/<redacted>"
+        );
+    }
+
+    #[test]
+    fn unusual_host_characters_never_end_the_match_early() {
+        // Underscores are common in CDN host names.
+        assert_eq!(
+            urls_to_hosts("https://cdn_assets.example/file.zip?sig=private"),
+            "https://cdn_assets.example/<redacted>"
+        );
+        // Anything that isn't a plain host drops the whole address.
+        for text in [
+            "https://cdn!x.example/file.zip?sig=private",
+            "https://cdn'x.example/file.zip?sig=private",
+            "https://cdn*x.example?sig=private",
+            "https://host:port/file.zip?sig=private",
+        ] {
+            let out = urls_to_hosts(text);
+            assert!(!out.contains("private") && !out.contains("file.zip"), "{text} -> {out}");
+            assert!(out.starts_with("https://<redacted>"), "{text} -> {out}");
+        }
+        // Bare hosts keep the punctuation that follows them.
+        assert_eq!(urls_to_hosts("see https://www.nexusmods.com, then"), "see https://www.nexusmods.com, then");
+        assert_eq!(urls_to_hosts("(https://www.nexusmods.com)"), "(https://www.nexusmods.com)");
+        assert_eq!(urls_to_hosts("at 'https://www.nexusmods.com'"), "at 'https://www.nexusmods.com'");
+        assert_eq!(urls_to_hosts("https://example.com:8443"), "https://example.com:8443");
+        assert_eq!(urls_to_hosts("See https://example.com!"), "See https://example.com!");
+    }
+
+    #[test]
+    fn legacy_urls_with_raw_spaces_keep_only_their_host() {
+        let saved = "https://cdn.example/My Mod.zip?sig=private: HTTP 403; \
+                     https://cdn2.example/My Mod v2.zip?sig=other: timed out";
+        let clean = legacy_mirror_errors(saved);
+        assert_eq!(
+            clean,
+            "https://cdn.example/<redacted>: HTTP 403; https://cdn2.example/<redacted>: timed out"
+        );
+        assert_eq!(legacy_mirror_errors(&clean), clean);
+        // New-format errors already name only the host.
+        assert_eq!(legacy_mirror_errors("cdn.example: HTTP 403"), "cdn.example: HTTP 403");
+
+        let log = "WARN mirror failed id=7 url=https://cdn.example/My Mod.zip?sig=private error=HTTP 403";
+        let out = redact(log, &casey());
+        assert!(!out.contains("private") && !out.contains("Mod.zip"), "{out}");
+        assert!(out.contains("url=https://cdn.example/<redacted> error=HTTP 403"), "{out}");
+    }
+
+    #[test]
+    fn backslashes_end_the_host_like_http_parsers() {
+        let out = urls_to_hosts(r"https://cdn.example\file@private-token?sig=x");
+        assert_eq!(out, "https://cdn.example/<redacted>");
+    }
+
+    #[test]
+    fn redaction_is_stable_across_repeat_passes() {
+        for text in [
+            "failed https://cdn_assets.example/file.zip?sig=private, retrying",
+            "bad https://cdn!x.example/file.zip?sig=private now",
+            "(mirror=https://cdn.example/mod).zip?sig=abc)",
+            "See https://example.com!",
+        ] {
+            let once = urls_to_hosts(text);
+            assert_eq!(urls_to_hosts(&once), once, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_known_secret_inside_a_link_cannot_split_it() {
+        // The keyring test secret sits in the path; erasing it first would
+        // have ended the match and left the query behind.
+        let out = redact(
+            "https://cdn.example/Hearth-E2E-keyring-9f3c2a/file?sig=xyz",
+            &casey(),
+        );
+        assert!(!out.contains("sig=xyz"), "{out}");
+    }
+
+    #[test]
+    fn reports_never_carry_a_signed_download_link() {
+        let out = redact(
+            "mirror failed: https://cdn.example/files/123/mod.7z?md5=Zq&expires=99",
+            &casey(),
+        );
+        assert!(!out.contains("md5") && !out.contains("mod.7z"), "{out}");
+        assert!(out.contains("cdn.example"), "{out}");
+    }
 
     fn casey() -> Identity {
         Identity {

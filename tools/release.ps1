@@ -58,8 +58,11 @@ if (-not $DryRun) {
   if ($LASTEXITCODE -eq 0) { Fail "v$Version is already published. Raise the version in Cargo.toml and commit first." }
 }
 
+$previousSevenZip = $env:HEARTH_7ZIP
 Push-Location $Root
 try {
+  Step "Preparing the pinned 7-Zip resource"
+  $env:HEARTH_7ZIP = & (Join-Path $Root "tools\fetch-7zip.ps1")
   Push-Location $App; npm ci --no-audit --no-fund --loglevel=error; $npm = $LASTEXITCODE; Pop-Location
   if ($npm) { Fail "npm ci failed" }
 
@@ -84,7 +87,7 @@ try {
     "--remap-path-prefix=$Root=/hearth"
   )
   $env:CARGO_ENCODED_RUSTFLAGS = $remaps -join [char]0x1f
-  Push-Location $App; npx tauri build; $built = $LASTEXITCODE; Pop-Location
+  Push-Location $App; npx tauri build --config src-tauri/tauri.rar-tools.windows.json; $built = $LASTEXITCODE; Pop-Location
   Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
   if ($built) { Fail "Build failed" }
 
@@ -132,8 +135,18 @@ try {
   $sourceZip = Join-Path $out $sourceName
   git -C $Source archive --format=zip --prefix="hearth-$Version/" -o $sourceZip $commit
   if ($LASTEXITCODE) { Fail "Couldn't create the source archive" }
+  Step "Downloading the pinned 7-Zip source archive"
+  $sevenZipSourceName = "7z2606-src.tar.xz"
+  $sevenZipSource = Join-Path $out $sevenZipSourceName
+  $sevenZipSourceHash = "a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4"
+  curl.exe -fLsS --retry 3 "https://github.com/ip7z/7zip/releases/download/26.06/$sevenZipSourceName" -o $sevenZipSource
+  if ($LASTEXITCODE) { Fail "Couldn't download the official 7-Zip source archive" }
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $sevenZipSource).Hash -ne $sevenZipSourceHash) {
+    Fail "The 7-Zip source archive did not match its pinned SHA-256"
+  }
   $notesPath = Join-Path $out "notes.md"
   $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
+  $body += "`n`nThe installer includes 7-Zip 26.06 as a separate program. The corresponding upstream source is attached as **$sevenZipSourceName**. The installer includes License.txt and the full LGPL-2.1 text."
   [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
   if ($DryRun) {
@@ -143,7 +156,7 @@ try {
   }
 
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
   git -C $Source tag "v$Version" $commit 2>$null
   git -C $Source push -q origin "v$Version" 2>$null
@@ -153,5 +166,6 @@ try {
   Write-Host "`n== Cleaning up old build folders"
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "clean-build-cache.ps1")
 } finally {
+  $env:HEARTH_7ZIP = $previousSevenZip
   Pop-Location
 }

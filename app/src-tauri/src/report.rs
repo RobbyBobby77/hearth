@@ -626,7 +626,7 @@ mod tests {
         let mut blob = String::new();
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).unwrap();
-            let name = entry.name().to_string();
+            let name = entry.name().unwrap().into_owned();
             assert_ne!(name, "downloads.json");
             assert!(!name.ends_with(".db"));
             entry.read_to_string(&mut blob).unwrap();

@@ -156,9 +156,13 @@ impl DownloadManager {
   pub fn list(&self) -> Vec<DownloadInfo>;
 }
 ```
-HTTP Range resume, `.part` files renamed on completion, filename from
+HTTP Range resume with a unique `.part` file per job, renamed on completion, filename from
 `Content-Disposition` when present, falls back across mirror URLs, events
 throttled to ~5/s per download, final MD5 computed for Nexus lookup.
+Each download is capped at 128 GiB, matching the expanded mod archive limit.
+Hearth checks declared lengths, existing partial files and each body write.
+A mirror that exceeds the limit loses its partial file. The next mirror starts
+with an empty partial.
 
 ### hearth-install
 
@@ -182,6 +186,69 @@ pub mod fomod {
 }
 pub fn apply_plan(plan: &InstallPlan, staging_dir: &Path, progress: ProgressSink) -> Result<(), InstallError>;
 ```
+RAR extraction uses the RAR4 and RAR5 readers from a static build of
+[libarchive 3.8.11](https://github.com/libarchive/libarchive/releases/tag/v3.8.11).
+Hearth removed the linked UnRAR library because its additional restriction
+on producing RAR archives is incompatible with Hearth's GPL-3.0-or-later
+distribution of the linked program. The source tarball is verified against
+SHA-256 `900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b`.
+The local Rust binding is GPL-3.0-or-later. CMake builds libarchive's read
+core and RAR codecs without system compression packages. The linked
+libarchive code is BSD-2-Clause, its internal PPMd is public domain, and
+its internal BLAKE2 is used under CC0-1.0. The pinned source tarball also
+retains BSD-3-Clause and 0BSD code excluded from Hearth's build, along with
+the original file notices and upstream build tooling. The tooling includes
+permissively licensed macros and GPL-2.0-or-later and GPL-3.0-or-later scripts
+with exceptions. The historical advertising clause in the unused `shar.1`
+manual falls under the [University of California's 1999 rescission](https://cgit.freebsd.org/doc/tree/website/content/en/copyright/license.adoc).
+
+The RAR5 reader uses the stored-byte counter for stored members. It verifies
+their checksums at the end of packed data, checks any declared unpacked size
+and reports the actual end offset even when the unpacked size was unknown.
+On Linux, the native RAR reader uses a thread-local UTF-8 locale to decode
+Unicode filenames.
+
+Only libarchive's explicit solid RAR4 error triggers the separate
+[7-Zip 26.06 console program](https://github.com/ip7z/7zip/releases/tag/26.06).
+Read and checksum errors fail immediately. The helper lists members first.
+Every member must declare an unpacked size, and regular files must include a
+CRC. Hearth checks the listed total and entry count before extraction and
+rejects encrypted, split-volume, alternate-stream and unsafe entries.
+The console emits member data in archive order over stdout. Hearth writes
+each member through its own size and CRC checks and discards the staged tree
+on missing or excess data. This enforces a hard output ceiling even for RAR4
+VM filters that can write past the decoder's normal size clamp.
+The helper has a 2 GiB process memory limit. Windows starts it suspended,
+assigns it to a kill-on-close job, then resumes it. Windows also passes
+`-sns-` to disable alternate streams. Linux applies `RLIMIT_AS` before exec.
+
+Windows stages `7z.exe` and `7z.dll` from the official x64 MSI. Linux stages
+`7zz` from the official x86-64 archive. The Windows installer and AppImage
+include upstream `License.txt` and the full LGPL-2.1 text beside the helper.
+The latter is `DOC/copying.txt` from the 7-Zip source archive. Builds verify
+the official binary release hashes before staging. The AppImage packager
+sets the bundled executable's ELF library search path. Windows releases
+attach the official `7z2606-src.tar.xz` after checking its SHA-256
+`a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`.
+
+The 7z reader uses the Apache-2.0 `sevenz-rust2` 0.27.0 source in
+`vendor/sevenz-rust2` (upstream commit `f4f532cc68d720235f2399a70af17e6ff704a682`).
+Hearth adds an entry limit to the reader constructor so it checks `NumFiles`
+before allocating typed file metadata. A shared 128 MiB allocation budget
+covers parsed tables, indexes, bitmaps, and names across both header passes.
+The parser checks the available wire bytes before reserving each table.
+The independent 128 MiB header buffer and decoder memory limits still apply.
+The Windows installer and AppImage include the crate's Apache-2.0 license.
+The Linux AppImage test workflow uploads an archive of the built source
+commit alongside the binary.
+
+The provenance review of `rars` found an Apache-2.0 license, public-domain
+PPMd, and a later clean-room rule. Its companion specifications previously
+referenced 7-Zip's restricted RAR decoder, and the available history did not
+establish independence for the decoder. Hearth uses only the repository's
+small Apache-2.0 solid-RAR fixture as test data.
+[Research history](https://github.com/bitplane/rar-research/commit/c8a280d28a466e13d05812a2415ab0359950c823)
+
 Data-root heuristics for Bethesda: the folder containing `*.esp|esm|esl|bsa|ba2`
 or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
 means "root is parent". Script extender / ENB / `*.dll` loaders target
@@ -1012,12 +1079,47 @@ inside each `~mods` folder and does not open the paks.
   order. Atomic checkpoints under app
   data restore interrupted installs as paused. On resume, the driver checks
   staging, reuses completed downloads and rebuilds the extracted collection
-  archive when needed. Recent terminal sessions remain available as history.
+  archive when needed. Cancelling a session signals bundled and downloaded mod
+  extraction, including the RAR helper. It also stops container downloads
+  and extraction during resume. Hearth checks the signal before publishing
+  a rebuilt cache, selecting the resumed game, staging, or recording a mod.
+  Recent terminal sessions remain available as history.
 - **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
   configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
-  revokes the refresh token when the revocation endpoint is available, then
-  clears the local entry.
+  first ends the session for every copy of the client, waiting for a refresh
+  already in flight so it can't store tokens afterwards. It then revokes the
+  refresh token when the revocation endpoint is available, and deletes both
+  entries. If a deletion fails, the user is told, not shown a clean sign-out.
+  `end_session` applies to API keys too and is shared by every copy of the
+  client, so background scans stop. Requests caught mid-flight, including a
+  delayed retry after a 401, fail with `SignedOut`, which never prompts a new
+  login.
+- **Account changes happen one at a time.** Sign-in commits, sign-out, a new
+  API key and the startup account check all hold `NexusState::account`.
+  Sign-out and a new key bump a generation counter, and a browser login that
+  started under an older generation is revoked instead of committed. A login
+  saves refreshed tokens only once it is the current account. Expiry and the
+  cached user change only when the error or answer came from the current
+  login (`same_session`, `login_expired`). Switching to an API key fails
+  loudly if the old OAuth entry can't be deleted, because startup would
+  prefer it. If writing a replacement API key fails, Hearth removes the
+  previous saved key and reports any cleanup failure. A failed OAuth cleanup
+  also clears the previous API key and reports each failure. Problem reports reduce
+  every web address to its host. Closing brackets inside a URL span are
+  redacted along with the rest of the path and query. Old download history is
+  cleaned the same way on load.
+- **Where credentials go**: the API client checks every request against the
+  origin it was built with before attaching the `apikey` header or the
+  `Authorization: Bearer` token. Neither is a client default header, and
+  redirects are followed only within that origin. A collection's absolute
+  download link is accepted only on the API origin. Downloads from the CDN use
+  `hearth-download`'s client, which carries no credentials. A failed mirror is
+  logged and saved by host only, because a signed CDN URL works for anyone
+  until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
+  OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
+  so in a release build nothing in the environment can redirect a saved
+  login.
 
 ## Testing
 
@@ -1034,7 +1136,7 @@ formatted, and CI does not reformat it. Add that step once `cargo fmt --all
 -- --check` is clean.
 
 There is no `rust-toolchain.toml`. The workspace MSRV in `Cargo.toml` is
-1.89. CI installs stable Rust, which is newer, and Node 22 for the npm
+1.93. CI installs stable Rust, which is newer, and Node 22 for the npm
 lockfile. Cargo and npm are cached. The workflow has `permissions: contents:
 read` and cancels a superseded run on the same ref. It has no secrets. The
 updater signing key is never used in CI. Publishing stays a manual

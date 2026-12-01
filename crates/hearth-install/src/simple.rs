@@ -162,29 +162,31 @@ fn analyze_plan(extracted: &Path, root: &Path, game: &GameDef) -> Result<Analysi
 /// to the extraction directory. An inaccessible or out-of-tree root yields
 /// an empty plan because the public manual-planning contract is infallible.
 pub fn plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> InstallPlan {
-    let build = || {
-        let base = canonical(extracted)?;
-        let chosen = if root.is_absolute() {
-            canonical(root)?
-        } else {
-            let text = root
-                .to_str()
-                .ok_or_else(|| InstallError::UnsafePath(root.into()))?;
-            let relative = paths::relative_or_empty(text)?;
-            paths::find(&base, &relative)?
-        };
-        if !chosen.starts_with(&base) {
-            return Err(InstallError::UnsafePath(chosen));
-        }
-        if game.family == GameFamily::OblivionRemastered {
-            return oblivion_remastered::manual_plan(&base, &chosen);
-        }
-        build_plan(&chosen, game)
-    };
-    build().unwrap_or_else(|_| InstallPlan {
+    try_plan_from_root(extracted, root, game).unwrap_or_else(|_| InstallPlan {
         files: Vec::new(),
         target: DeployTarget::ModDir,
     })
+}
+
+/// Plans the chosen directory and reports errors to interactive callers.
+pub fn try_plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> {
+    let base = canonical(extracted)?;
+    let chosen = if root.is_absolute() {
+        canonical(root)?
+    } else {
+        let text = root
+            .to_str()
+            .ok_or_else(|| InstallError::UnsafePath(root.into()))?;
+        let relative = paths::relative_or_empty(text)?;
+        paths::find(&base, &relative)?
+    };
+    if !chosen.starts_with(&base) {
+        return Err(InstallError::UnsafePath(chosen));
+    }
+    if game.family == GameFamily::OblivionRemastered {
+        return oblivion_remastered::manual_plan(&base, &chosen);
+    }
+    build_plan(&chosen, game)
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, InstallError> {

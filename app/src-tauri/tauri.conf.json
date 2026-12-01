@@ -39,6 +39,9 @@
       "nsis"
     ],
     "license": "GPL-3.0-or-later",
+    "resources": {
+      "../../crates/hearth-libarchive-sys/NOTICE": "licenses/libarchive.txt"
+    },
     "shortDescription": "Independent mod manager that works with Nexus Mods and Vortex collections",
     "icon": [
       "icons/32x32.png",
