@@ -61,9 +61,6 @@ shows *Restart to update*. Every update is signed, and Hearth refuses any
 that isn't. On first launch, select a detected game or choose its install
 folder. Connect a Nexus Mods account when you’re ready to download mods.
 
-Releases up to 0.2.16 are archived in
-[hearth-releases](https://github.com/RobbyBobby77/hearth-releases/releases).
-
 ## Developing
 
 Hearth uses Rust, Tauri 2, and Svelte 5. On Windows, install stable Rust with
