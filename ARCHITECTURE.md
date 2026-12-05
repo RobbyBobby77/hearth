@@ -58,22 +58,22 @@ families decide install rules, plugin handling and health checks.
 
 ```
 crates/
-  hearth-core      shared types, SQLite store, paths, progress      (lead)
-  hearth-games     game definitions + install detection             (Grok)
-  hearth-nexus     Nexus API client, nxm:// links, SSO               (Grok)
-  hearth-download  resumable download manager                       (Grok)
-  hearth-install   archive extraction, install heuristics, FOMOD    (GPT)
-  hearth-deploy    hardlink deployment, conflicts, purge            (GPT)
-  hearth-plugins   plugins.txt / load order / LOOT sort            (GPT)
+  hearth-core      shared types, SQLite store, paths, progress
+  hearth-games     game definitions + install detection
+  hearth-nexus     Nexus API client, nxm:// links, SSO
+  hearth-download  resumable download manager
+  hearth-install   archive extraction, install heuristics, FOMOD
+  hearth-deploy    hardlink deployment, conflicts, purge
+  hearth-plugins   plugins.txt / load order / LOOT sort
   hearth-saves     Bethesda save headers and plugin gaps
   hearth-bg3       package metadata and modsettings.lsx
-  hearth-collections collection.json parsing + install planning    (GPT)
-  hearth-health    plain-language install/setup health checks       (GPT)
+  hearth-collections collection.json parsing + install planning
+  hearth-health    plain-language install/setup health checks
   hearth-redarchive RED archive file tables and Cyberpunk load order
 app/
-  (root)           Svelte 5 + Vite + Tailwind 4 UI                  (lead)
-  src-tauri        Tauri 2 app: commands, events, wiring            (lead)
-tests/e2e          end-to-end tests driving the real app            (lead)
+  (root)           Svelte 5 + Vite + Tailwind 4 UI
+  src-tauri        Tauri 2 app: commands, events, wiring
+tests/e2e          end-to-end tests driving the real app
 ```
 
 Cargo uses its default target directory. For a checkout in a synced folder,
