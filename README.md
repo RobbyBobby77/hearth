@@ -18,22 +18,30 @@
 - **Mod Monster Hunter Wilds.** Hearth installs REFramework, loose `natives/` files, scripts, and `.pak` mods where the game loads them.
 - **Mod Elden Ring.** Hearth installs Mod Engine 2 mods under `Game/modengine2/mod`, writes `config_eldenring.toml` (the first mod wins), keeps Seamless Co-op in the Game folder, and warns that official online play with modified files can ban the account.
 - **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
-- **Keep separate profiles and choose a theme.** Switch between mod lists and choose from six themes.
+- **Keep separate profiles.** Each profile has its own mods and load order. In the Bethesda games, a profile can also keep its own game settings (INI files) and its own save folder.
+- **See your saves.** The Saves tab lists a game’s saves, points out plugins a save needs that aren’t active, turns them on, and backs saves up. It covers the Skyrim, Fallout, Oblivion, Enderal, and Starfield games.
+- **Choose a theme.** Pick from six themes, or follow Windows light and dark mode.
 
 ## Supported games
 
 | | |
 | --- | --- |
 | Baldur’s Gate 3 | Cyberpunk 2077 |
-| Enderal Special Edition | Fallout 3 and Game of the Year Edition |
-| Fallout 4 | Fallout 4 VR |
-| Fallout: New Vegas | Oblivion (classic) |
-| Skyrim Classic / Legendary Edition | Skyrim Special Edition |
-| Skyrim VR | Starfield |
-| Stardew Valley | The Sims 4 |
-| The Witcher 3: Wild Hunt | Kingdom Come: Deliverance II |
-| Monster Hunter Wilds | Elden Ring |
-| Hogwarts Legacy | |
+| Elden Ring | Enderal Special Edition |
+| Fallout 3 and Game of the Year Edition | Fallout 4 |
+| Fallout 4 VR | Fallout: New Vegas |
+| Hogwarts Legacy | Kingdom Come: Deliverance II |
+| Monster Hunter Wilds | Oblivion (classic) |
+| Oblivion Remastered | Skyrim Classic / Legendary Edition |
+| Skyrim Special Edition | Skyrim VR |
+| Stardew Valley | Starfield |
+| The Sims 4 | The Witcher 3: Wild Hunt |
+
+Hearth also has basic support for Breaking Wheel, Carrier Command 2, Coral
+Island, Elex, Enderal, Farthest Frontier, Godsworn, Grim Dawn, Kerbal Space
+Program, Luma Island, My Time at Sandrock, Potion Permit, State of Decay, Team
+Fortress 2, The Witcher, and The Witcher 2. It installs and deploys their
+mods, without the game-specific extras above.
 
 ## Screenshots
 

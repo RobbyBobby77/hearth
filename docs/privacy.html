@@ -22,7 +22,7 @@
     <header><a href="./"><img src="assets/logo.svg" alt="" width="28" height="28"> Hearth</a></header>
 
     <h1>Privacy</h1>
-    <p class="updated">Last updated 25 November 2026</p>
+    <p class="updated">Last updated 5 December 2026</p>
 
     <div class="summary">
       <p><strong>Short version:</strong> Hearth runs on your PC. There is no Hearth account, no Hearth server, no analytics and no tracking. Hearth only talks to the services listed below, and only to do what you asked.</p>
@@ -43,10 +43,11 @@
     <ul>
       <li><strong>Your Nexus Mods credentials</strong> are kept in Windows Credential Manager, never in Hearth's own files or logs.</li>
       <li><strong>Settings, your mod list, profiles and downloads</strong> are kept in Hearth's folder under <code>%APPDATA%\Hearth</code>.</li>
+      <li><strong>Profile settings and saves</strong>: a profile's own game settings, the saves of a profile that keeps its own save folder, and save backups are kept in the same folder.</li>
       <li><strong>Log files</strong> help with troubleshooting. They stay on your PC and are never uploaded.</li>
       <li><strong>The built-in browser</strong> keeps its cookies and cache in Hearth's local app-data folder, like any browser.</li>
     </ul>
-    <p>Uninstalling Hearth removes the program. To remove your data too, delete <code>%APPDATA%\Hearth</code>, and remove the Hearth entries from Windows Credential Manager.</p>
+    <p>Uninstalling Hearth removes the program. To remove your data too, delete <code>%APPDATA%\Hearth</code>, and remove the Hearth entries from Windows Credential Manager. Copy out any profile saves or save backups you want to keep first.</p>
     <p>Earlier versions offered Ask Hearth, an optional AI assistant. It has been removed. If you saved a key for it, you can delete the 'Hearth Mod Manager' entries ending in '-api-key' in Windows Credential Manager. Keep the <code>nexus-api-key</code> entry for Nexus Mods. To remove old chats, delete the <code>assistant</code> folder inside <code>%APPDATA%\Hearth</code>.</p>
 
 
