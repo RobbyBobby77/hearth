@@ -391,8 +391,8 @@ await shot("07-settings");
 
 const about = page.getByRole("region", { name: "About & credits" });
 check(await about.getByText(/^Hearth \d+\.\d+\.\d+/).isVisible(), "About shows the running Hearth version");
-check((await about.getByRole("link", { name: "Download the source code from the releases page" }).getAttribute("href"))
-  === "https://github.com/RobbyBobby77/hearth-releases/releases", "About links to the release source downloads");
+check((await about.getByRole("link", { name: "Get the source code on GitHub" }).getAttribute("href"))
+  === "https://github.com/RobbyBobby77/hearth", "About links to the source code");
 await about.getByText("Third-party credits", { exact: true }).click();
 check(await about.getByRole("link", { name: "Vortex (Nexus Mods)", exact: true }).isVisible(), "third-party credits expand");
 const aboutA11y = await page.evaluate(async (source) => {

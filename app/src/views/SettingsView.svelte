@@ -23,7 +23,7 @@
   const titleBarChoices: TitleBarChoice[] = ["auto", "hearth", "system", "none"];
   const autoLabels: Record<TitleBarMode, string> = { hearth: "Hearth's", system: "your desktop's", none: "no buttons" };
 
-  const sourceUrl = "https://github.com/RobbyBobby77/hearth-releases/releases";
+  const sourceUrl = "https://github.com/RobbyBobby77/hearth";
 
   function openCreditLink(event: MouseEvent, url: string) {
     if (!isTauri) return;
@@ -341,7 +341,7 @@
       <p class="mt-2 text-dim">
         Hearth is free software under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
-          onclick={(event) => openCreditLink(event, sourceUrl)}>Download the source code from the releases page</a>.
+          onclick={(event) => openCreditLink(event, sourceUrl)}>Get the source code on GitHub</a>.
       </p>
       <p class="mt-2 text-dim">
         Hearth works with Nexus Mods and Vortex collections. Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.

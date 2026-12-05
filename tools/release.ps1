@@ -8,9 +8,12 @@
 # The build runs in a clean temporary checkout of -Ref (default HEAD), so
 # uncommitted or half-finished work in the project folder never ships. The
 # installer, latest.json and a zip of the exact source it was built from go
-# to the public RobbyBobby77/hearth-releases repo. The source zip is what the
-# GPL asks for (Hearth links GPL libraries such as libloot); the working repo,
-# its history and unfinished work stay private.
+# to the releases of RobbyBobby77/hearth, tagged at the commit they came from.
+#
+# Hearth 0.2.16 and older check RobbyBobby77/hearth-releases for updates. So
+# that those copies still find new versions, each release also posts a
+# "bridge" entry there that holds only latest.json, which points at the
+# installer here. -BridgeRepo "" skips it.
 #
 # The signing key lives at %USERPROFILE%\.tauri\hearth-updater.key and must
 # never be committed. Back it up: installed copies only accept installers
@@ -21,7 +24,8 @@ param(
   [string]$NotesFile = "",
   [switch]$SkipChecks,
   [switch]$DryRun,
-  [string]$Repo = "RobbyBobby77/hearth-releases",
+  [string]$Repo = "RobbyBobby77/hearth",
+  [string]$BridgeRepo = "RobbyBobby77/hearth-releases",
   [string]$KeyPath = (Join-Path $env:USERPROFILE ".tauri\hearth-updater.key")
 )
 # Native tools (git, cargo, npm) report progress on stderr, which Windows
@@ -54,8 +58,10 @@ $Version = [regex]::Match($section, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Va
 if (-not $Version) { Fail "No version under [workspace.package] in Cargo.toml" }
 Write-Host "Hearth $Version from $($commit.Substring(0, 10))"
 if (-not $DryRun) {
-  gh release view "v$Version" --repo $Repo *> $null
-  if ($LASTEXITCODE -eq 0) { Fail "v$Version is already published. Raise the version in Cargo.toml and commit first." }
+  foreach ($r in @($Repo, $BridgeRepo) | Where-Object { $_ }) {
+    gh release view "v$Version" --repo $r *> $null
+    if ($LASTEXITCODE -eq 0) { Fail "v$Version is already published in $r. Raise the version in Cargo.toml and commit first." }
+  }
 }
 
 $previousSevenZip = $env:HEARTH_7ZIP
@@ -155,12 +161,31 @@ try {
     return
   }
 
+  Step "Tagging v$Version"
+  # The release must sit on the exact commit that was built, so push the tag
+  # first and make gh use it instead of tagging the default branch.
+  $tagged = git -C $Source rev-parse -q --verify "refs/tags/v$Version^{commit}" 2>$null
+  if ($tagged -and $tagged.Trim() -ne $commit) { Fail "Tag v$Version already points at another commit." }
+  if (-not $tagged) {
+    git -C $Source tag "v$Version" $commit
+    if ($LASTEXITCODE) { Fail "Couldn't create the v$Version tag" }
+  }
+  git -C $Source push -q origin "refs/tags/v$Version"
+  if ($LASTEXITCODE) { Fail "Couldn't push the v$Version tag" }
+
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "Hearth $Version" --notes-file $notesPath --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "Hearth $Version" --notes-file $notesPath --verify-tag --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
-  git -C $Source tag "v$Version" $commit 2>$null
-  git -C $Source push -q origin "v$Version" 2>$null
   Write-Host "`nPublished: https://github.com/$Repo/releases/tag/v$Version" -ForegroundColor Green
+
+  if ($BridgeRepo) {
+    Step "Pointing older copies at v$Version through $BridgeRepo"
+    $bridgeNotes = "Hearth has moved to https://github.com/$Repo/releases.`n`nHearth 0.2.16 and older check this page for updates. This entry only holds the update information that leads them to Hearth $Version. To download Hearth, use the link above."
+    gh release create "v$Version" $latestPath --repo $BridgeRepo --title "Hearth $Version (moved)" --notes $bridgeNotes --latest
+    if ($LASTEXITCODE) {
+      Fail "v$Version is published, but the bridge release in $BridgeRepo failed. Older copies won't see it until you run: gh release create v$Version `"$latestPath`" --repo $BridgeRepo --latest"
+    }
+  }
   Write-Host "Installed copies will offer this update at their next start, or within a few hours."
   # Build folders pile up quickly (several GB per checkout); drop the stale ones.
   Write-Host "`n== Cleaning up old build folders"

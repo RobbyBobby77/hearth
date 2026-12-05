@@ -1,4 +1,4 @@
-// Self-updates. Hearth checks the public hearth-releases repo in the
+// Self-updates. Hearth checks the GitHub releases of the Hearth repo in the
 // background, downloads a new version quietly, then offers "Restart to
 // update". Every installer is signed; the updater refuses anything else.
 

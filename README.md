@@ -46,10 +46,15 @@ These views use sample data.
 
 ## Install
 
-Windows installers are coming soon. Until then, build the NSIS installer
-from source using the command below. On first launch, select a detected game
-or choose its install folder. Connect a Nexus Mods account when you’re ready
-to download mods.
+Download `Hearth_<version>_x64-setup.exe` from the
+[latest release](https://github.com/RobbyBobby77/hearth/releases/latest) and
+run it. Hearth updates itself after that: when a new version is ready, it
+shows *Restart to update*. Every update is signed, and Hearth refuses any
+that isn't. On first launch, select a detected game or choose its install
+folder. Connect a Nexus Mods account when you’re ready to download mods.
+
+Releases up to 0.2.16 are archived in
+[hearth-releases](https://github.com/RobbyBobby77/hearth-releases/releases).
 
 ## Developing
 
