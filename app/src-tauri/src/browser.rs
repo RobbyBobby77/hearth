@@ -63,6 +63,24 @@ fn nexus_page(url: &Url) -> bool {
         && url.host_str().is_some_and(|host| host == "nexusmods.com" || host.ends_with(".nexusmods.com"))
 }
 
+/// Nexus's "Sign in with ..." buttons pass through these providers and come
+/// back to Nexus. They stay inside the embedded browser so the login finishes
+/// there, but they never count as a source of mod download links.
+const SIGN_IN_HOSTS: [&str; 4] = ["accounts.google.com", "appleid.apple.com", "discord.com", "steamcommunity.com"];
+
+fn sign_in_page(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|host| SIGN_IN_HOSTS.contains(&host))
+}
+
+/// Pages the embedded browser may show when the site itself navigates there.
+fn browsable_page(url: &Url) -> bool {
+    embedded_page(url) || sign_in_page(url)
+}
+
 fn embedded_page(url: &Url) -> bool {
     // The desktop harness can substitute its loopback Nexus server in debug builds.
     #[cfg(debug_assertions)]
@@ -114,7 +132,7 @@ fn create(app: &AppHandle, url: Url, r: Rect) -> CmdResult<Webview> {
                 }
                 return false;
             }
-            if embedded_page(url) {
+            if browsable_page(url) {
                 return true;
             }
             if matches!(url.scheme(), "https" | "http") && let Err(error) = open_external(&nav_app, url) {
@@ -124,7 +142,7 @@ fn create(app: &AppHandle, url: Url, r: Rect) -> CmdResult<Webview> {
         })
         .on_new_window(move |url, _| {
             if matches!(url.scheme(), "https" | "http") {
-                let result = if embedded_page(&url) {
+                let result = if browsable_page(&url) {
                     popup_app.get_webview(LABEL).map_or(Ok(()), |wv| wv.navigate(url).map_err(CmdError::from))
                 } else {
                     open_external(&popup_app, &url)
@@ -220,6 +238,25 @@ mod tests {
             "blob:https://nexusmods.com/id", "data:text/html,test",
         ] {
             assert!(!nexus_page(&Url::parse(address).unwrap()), "{address}");
+        }
+    }
+
+    #[test]
+    fn sign_in_providers_are_browsable_but_never_link_sources() {
+        for address in [
+            "https://accounts.google.com/o/oauth2/auth", "https://appleid.apple.com/auth/authorize",
+            "https://discord.com/oauth2/authorize", "https://steamcommunity.com/openid/login",
+        ] {
+            let url = Url::parse(address).unwrap();
+            assert!(browsable_page(&url), "{address}");
+            assert!(!embedded_page(&url), "{address}");
+        }
+        for address in [
+            "http://accounts.google.com/", "https://evil.google.com/", "https://discord.com.evil.net/",
+            concat!("https://discord.com", "@evil.net/"), "https://steamcommunity.com:8443/",
+            "https://example.com/",
+        ] {
+            assert!(!browsable_page(&Url::parse(address).unwrap()), "{address}");
         }
     }
 }
