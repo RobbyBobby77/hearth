@@ -33,24 +33,61 @@ impl Identity {
                 secrets.push(value);
             }
         }
+        let lossy = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        // On Linux the XDG data, config and cache folders can live outside home.
+        let folders = [
+            dirs::document_dir(),
+            dirs::desktop_dir(),
+            dirs::data_dir(),
+            dirs::config_dir(),
+            dirs::cache_dir(),
+        ];
         Self {
-            user_name: env_string("USERNAME"),
-            profile_path: env_string("USERPROFILE"),
-            personal_paths: [dirs::document_dir(), dirs::desktop_dir()]
-                .into_iter()
-                .flatten()
-                .map(|path| path.to_string_lossy().into_owned())
-                .chain(["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].map(env_string))
-                .filter(|path| !path.is_empty())
-                .collect(),
-            computer_name: env_string("COMPUTERNAME"),
             secrets,
+            ..Self::from_parts(
+                |name| std::env::var(name).ok(),
+                dirs::home_dir().map(lossy),
+                folders.into_iter().flatten().map(lossy).collect(),
+                host_name_file(),
+            )
+        }
+    }
+
+    /// Windows names first, then the Unix ones a Linux session sets: `USER`
+    /// or `LOGNAME`, `HOME`, and the host name. Fields left unknown stay empty.
+    fn from_parts(
+        var: impl Fn(&str) -> Option<String>,
+        home_dir: Option<String>,
+        folders: Vec<String>,
+        host_name: Option<String>,
+    ) -> Self {
+        let clean = |value: String| Some(value.trim().to_owned()).filter(|value| !value.is_empty());
+        let first = |names: &[&str]| names.iter().find_map(|name| var(name).and_then(clean));
+        Self {
+            user_name: first(&["USERNAME", "USER", "LOGNAME"]).unwrap_or_default(),
+            profile_path: first(&["USERPROFILE", "HOME"])
+                .or_else(|| home_dir.and_then(clean))
+                .unwrap_or_default(),
+            personal_paths: folders
+                .into_iter()
+                .chain(["OneDrive", "OneDriveConsumer", "OneDriveCommercial"].iter().filter_map(|name| var(name)))
+                .filter_map(clean)
+                .collect(),
+            computer_name: first(&["COMPUTERNAME", "HOSTNAME"])
+                .or_else(|| host_name.and_then(clean))
+                .unwrap_or_default(),
+            secrets: Vec::new(),
         }
     }
 }
 
-fn env_string(name: &str) -> String {
-    std::env::var(name).unwrap_or_default()
+/// Linux sessions rarely export `HOSTNAME`; the kernel always knows it.
+fn host_name_file() -> Option<String> {
+    if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").ok()
+    } else {
+        None
+    }
 }
 
 /// Path and directory variables are not secrets; the profile redactor covers them.
@@ -58,7 +95,10 @@ fn env_name_is_secret(name: &str) -> bool {
     let key = name.to_ascii_uppercase();
     if key.contains("PATH")
         || key.contains("DIR")
-        || matches!(key.as_str(), "USERNAME" | "COMPUTERNAME" | "USERPROFILE")
+        || matches!(
+            key.as_str(),
+            "USERNAME" | "COMPUTERNAME" | "USERPROFILE" | "USER" | "LOGNAME" | "HOME" | "HOSTNAME"
+        )
     {
         return false;
     }
@@ -617,6 +657,75 @@ mod tests {
             computer_name: "RYZEN-BOX".into(),
             secrets: vec!["Hearth-E2E-keyring-9f3c2a".into()],
         }
+    }
+
+    fn linux_casey() -> Identity {
+        Identity::from_parts(
+            |name| match name {
+                "USER" => Some("casey".into()),
+                "HOME" => Some("/home/casey".into()),
+                _ => None,
+            },
+            Some("/home/casey".into()),
+            vec!["/data/casey-xdg".into(), "  ".into()],
+            Some("casey-deck\n".into()),
+        )
+    }
+
+    #[test]
+    fn linux_sessions_supply_the_unix_identity() {
+        let id = linux_casey();
+        assert_eq!(id.user_name, "casey");
+        assert_eq!(id.profile_path, "/home/casey");
+        assert_eq!(id.computer_name, "casey-deck");
+        assert_eq!(id.personal_paths, vec!["/data/casey-xdg".to_string()]);
+
+        // Windows names win when both kinds are set (as in Git Bash).
+        let windows = Identity::from_parts(
+            |name| match name {
+                "USERNAME" => Some("Casey Quinn".into()),
+                "USER" => Some("casey".into()),
+                "USERPROFILE" => Some(r"C:\Users\Casey Quinn".into()),
+                "HOME" => Some("/c/Users/Casey Quinn".into()),
+                "COMPUTERNAME" => Some("RYZEN-BOX".into()),
+                _ => None,
+            },
+            None,
+            Vec::new(),
+            None,
+        );
+        assert_eq!(windows.user_name, "Casey Quinn");
+        assert_eq!(windows.profile_path, r"C:\Users\Casey Quinn");
+        assert_eq!(windows.computer_name, "RYZEN-BOX");
+
+        // HOME unset: fall back to the home folder the system reports.
+        let fallback = Identity::from_parts(|_| None, Some("/home/casey".into()), Vec::new(), None);
+        assert_eq!(fallback.profile_path, "/home/casey");
+    }
+
+    #[test]
+    fn linux_home_paths_lose_the_account_name() {
+        let id = linux_casey();
+        let log = [
+            "library /home/casey/.local/share/Steam/steamapps/common/Skyrim Special Edition",
+            "prefix /var/home/casey/.steam/steam/steamapps/compatdata/489830/pfx",
+            r"proton sees Z:\home\casey\Games\mods",
+            "couldn't save /data/casey-xdg/Hearth/downloads.json",
+            "host casey-deck started Hearth",
+        ]
+        .join("\n");
+        let out = redact(&log, &id);
+        assert!(!out.to_ascii_lowercase().contains("casey"), "{out}");
+        assert!(
+            out.contains("<user>/.local/share/Steam/steamapps/common/Skyrim Special Edition"),
+            "{out}"
+        );
+        assert!(out.contains("host <pc> started"), "{out}");
+        assert_eq!(redact(&out, &id), out, "a second pass changes nothing");
+
+        // Proton's own account is the same on every machine: not personal.
+        let proton = r"C:\users\steamuser\Documents\My Games\Skyrim Special Edition";
+        assert_eq!(redact(proton, &id), proton);
     }
 
     #[test]
