@@ -1942,6 +1942,7 @@ dependencies = [
  "hearth-redarchive",
  "hearth-saves",
  "keyring",
+ "md-5",
  "rayon",
  "regex",
  "reqwest 0.12.28",

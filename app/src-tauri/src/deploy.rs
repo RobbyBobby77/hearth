@@ -334,21 +334,35 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     let preserved = blocking(move || {
         let mut preserved = 0;
         for location in locations {
-            if !location.manifest.is_file() {
+            let manifest = location.manifest.try_exists()?
+                .then(|| Manifest::load(&location.manifest)).transpose()?;
+            let root = &location.input.game_root;
+            let report = if let Some(manifest) = &manifest {
+                hearth_deploy::purge(manifest, &location.backups, ctx2.progress_sink())?
+            } else if hearth_deploy::has_state(&location.backups) {
+                hearth_deploy::purge_state(root, &location.backups, ctx2.progress_sink())?
+            } else {
                 continue;
-            }
-            let manifest = Manifest::load(&location.manifest)?;
-            let report = hearth_deploy::purge(&manifest, &location.backups, ctx2.progress_sink())?;
+            };
+            let root = manifest.as_ref().map_or(root.as_path(), Manifest::game_root);
             preserved += report.preserved.len();
             if family == GameFamily::BaldursGate3 && location.external {
-                crate::baldurs_gate_3::sync(&ctx2, manifest.game_root(), &HashSet::new())?;
+                crate::baldurs_gate_3::sync(&ctx2, root, &HashSet::new())?;
             }
             if family == GameFamily::OblivionRemastered {
-                let removed = deployed_plugins(&active2.def, file_keys(&manifest));
-                let mut pm = hearth_plugins::PluginManager::new(&active2.def, manifest.game_root())?;
+                let removed = if let Some(manifest) = &manifest {
+                    deployed_plugins(&active2.def, file_keys(manifest))
+                } else {
+                    deployed_plugins(&active2.def, report.removed.iter().map(|path| {
+                        (false, path.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
+                    }))
+                };
+                let mut pm = hearth_plugins::PluginManager::new(&active2.def, root)?;
                 pm.prune_removed(&removed)?;
             }
-            std::fs::remove_file(&location.manifest)?;
+            if manifest.is_some() {
+                std::fs::remove_file(&location.manifest)?;
+            }
         }
         Ok(preserved)
     })

@@ -58,7 +58,9 @@ fn session(id: &str) -> Session {
         stage: CollectionStage::Deploying,
         error: None,
         updated_at: persistence::now(),
+        target_profile: Some(17),
         paused: false,
+        driving: false,
         active: None,
         notify: Arc::new(Notify::new()),
         cancel: Arc::default(),
@@ -70,7 +72,8 @@ fn session(id: &str) -> Session {
 fn persists_checkpoints_and_failure_details() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("collections.json");
-    let cols = Collections::load(file.clone());
+    let store = hearth_core::store::Store::open_in_memory().unwrap();
+    let cols = Collections::load(file.clone(), &store);
     let mut s = session("active");
     s.items[0].state = CollectionItemState::Installed;
     s.items[0].installed_mod = Some(17);
@@ -84,12 +87,13 @@ fn persists_checkpoints_and_failure_details() {
     lock(&cols.sessions).insert(s.id.clone(), s);
     cols.save().unwrap(); // Replaces an existing book atomically.
 
-    let restored = Collections::load(file);
+    let restored = Collections::load(file, &store);
     let sessions = lock(&restored.sessions);
     let s = &sessions["active"];
     assert_eq!(s.stage, CollectionStage::Deploying);
     assert_eq!(progress(s).stage, CollectionStage::Paused);
     assert_eq!(s.phase_pos, 1);
+    assert_eq!(s.target_profile, Some(17));
     assert_eq!(s.items[0].installed_mod, Some(17));
     assert_eq!(s.prepared.extracted, PathBuf::from("collection/x"));
     assert_eq!(s.prepared.revision, 3);
@@ -106,10 +110,65 @@ fn persists_checkpoints_and_failure_details() {
 }
 
 #[test]
+fn blocks_profile_changes_for_running_sessions_and_pauses_on_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = hearth_core::store::Store::open_in_memory().unwrap();
+    let cols = Collections::load(dir.path().join("collections.json"), &store);
+    let mut s = session("running");
+    let game = s.prepared.game.id.clone();
+    assert!(s.check_profile(17).is_ok());
+    s.driving = true;
+    lock(&cols.sessions).insert(s.id.clone(), s);
+    assert!(cols.allow_profile_change(&game).is_err());
+    assert!(cols.allow_profile_change(&GameId::new("fallout4")).is_ok());
+    {
+        let mut sessions = lock(&cols.sessions);
+        let s = sessions.get_mut("running").unwrap();
+        assert!(s.check_profile(18).is_err());
+        assert_eq!(progress(s).stage, CollectionStage::Paused);
+        assert!(s.error.is_some());
+        assert_eq!(s.target_profile, Some(17));
+    }
+    assert!(cols.allow_profile_change(&game).is_err());
+    drop(DriverGuard(&cols, "running"));
+    assert!(cols.allow_profile_change(&game).is_ok());
+}
+
+#[test]
+fn older_checkpoints_adopt_the_selected_profile_at_load() {
+    use hearth_core::store::GameInstall;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("collections.json");
+    let store = hearth_core::store::Store::open_in_memory().unwrap();
+    let s = session("legacy");
+    let game = s.prepared.game.id.clone();
+    let first = store.create_profile(&game, "First").unwrap().id;
+    let second = store.create_profile(&game, "Second").unwrap().id;
+    let mut install = GameInstall {
+        game,
+        path: dir.path().join("game"),
+        store: hearth_core::GameStore::Manual,
+        staging_dir: None,
+        active_profile: Some(second),
+    };
+    store.upsert_install(&install).unwrap();
+    let mut json = serde_json::to_value(&s).unwrap();
+    json.as_object_mut().unwrap().remove("target_profile");
+    std::fs::write(&file, serde_json::json!({"legacy": json}).to_string()).unwrap();
+    let restored = Collections::load(file.clone(), &store);
+    assert_eq!(lock(&restored.sessions)["legacy"].target_profile, Some(second));
+    install.active_profile = Some(first);
+    store.upsert_install(&install).unwrap();
+    let restored = Collections::load(file, &store);
+    assert_eq!(lock(&restored.sessions)["legacy"].target_profile, Some(second));
+}
+
+#[test]
 fn prunes_old_history_and_keeps_recent_and_unfinished_sessions() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("collections.json");
-    let cols = Collections::load(file.clone());
+    let store = hearth_core::store::Store::open_in_memory().unwrap();
+    let cols = Collections::load(file.clone(), &store);
     let old = persistence::now() - 8 * 24 * 60 * 60 * 1_000;
     let mut sessions = lock(&cols.sessions);
     for i in 0..10 {
@@ -127,7 +186,7 @@ fn prunes_old_history_and_keeps_recent_and_unfinished_sessions() {
     drop(sessions);
     cols.save().unwrap();
 
-    let restored = Collections::load(file);
+    let restored = Collections::load(file, &store);
     let sessions = lock(&restored.sessions);
     assert_eq!(sessions.len(), 6);
     assert!(sessions.contains_key("old-9"));
@@ -163,6 +222,11 @@ fn resumes_with_present_mods_and_rewinds_for_missing_ones() {
         category_id: None,
     };
     let mods = [
+        installed(17, ModSource::Nexus(NexusRef {
+            domain: s.prepared.domain.clone(),
+            mod_id: 23,
+            file_id: Some(999),
+        })),
         installed(
             31,
             ModSource::Nexus(NexusRef {

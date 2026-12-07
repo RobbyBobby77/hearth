@@ -112,7 +112,7 @@ pub fn run() {
             let store = Store::open(&paths.database())?;
             install::repair_staging_names(&store);
             install::repair_active_game(&store);
-            let collections = collections::Collections::load(paths.root.join("collections.json"));
+            let collections = collections::Collections::load(paths.root.join("collections.json"), &store);
             let downloads =
                 downloads::Downloads::new(paths.root.join("downloads.json"), &store, &collections);
             let ctx: Ctx = Arc::new(AppCtx::new(app.handle().clone(), paths.clone(), store));

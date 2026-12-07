@@ -3,6 +3,7 @@
 
 use super::{Collections, Session};
 use crate::ctx::lock;
+use hearth_core::store::Store;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
@@ -43,7 +44,7 @@ fn prune(sessions: &mut HashMap<String, Session>, now: u64) {
 }
 
 impl Collections {
-    pub fn load(file: PathBuf) -> Self {
+    pub fn load(file: PathBuf, store: &Store) -> Self {
         let mut sessions: HashMap<String, Session> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "couldn't read collection checkpoints");
@@ -57,10 +58,26 @@ impl Collections {
             }
         };
         prune(&mut sessions, now());
+        let mut migrated = false;
         for s in sessions.values_mut() {
             s.paused = !s.finished();
+            if s.paused && s.target_profile.is_none() {
+                let game = &s.prepared.game.id;
+                match (store.install(game), store.profiles(game)) {
+                    (Ok(Some(install)), Ok(profiles)) => {
+                        s.target_profile = install.active_profile
+                            .filter(|id| profiles.iter().any(|p| p.id == *id))
+                            .or_else(|| profiles.first().map(|p| p.id));
+                        migrated |= s.target_profile.is_some();
+                    }
+                    (Err(error), _) | (_, Err(error)) => {
+                        tracing::warn!(%error, "couldn't resolve the profile for a saved collection");
+                    }
+                    _ => {}
+                }
+            }
         }
-        Self {
+        let collections = Self {
             prepared: Mutex::default(),
             sessions: Mutex::new(sessions),
             persistence: Checkpoints {
@@ -69,7 +86,12 @@ impl Collections {
                 dirty: Notify::new(),
             },
             prepare_lock: tokio::sync::Mutex::new(()),
+        };
+        // Save any migrated profile before another startup can select a different one.
+        if migrated && let Err(error) = collections.save() {
+            tracing::warn!(%error, "couldn't save restored collection checkpoints");
         }
+        collections
     }
 
     pub fn save(&self) -> io::Result<()> {

@@ -78,6 +78,11 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     console.log(req.method, p + url.search);
+    if (p === "/__browser-fixture") {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(`<title>Mock Nexus</title><a href="nxm://${DOMAIN}/mods/3333/files/33?key=def&amp;expires=9999999999&amp;user_id=1">Slow download</a>`);
+      return;
+    }
     if (p === "/__set") {
       if (url.searchParams.has("premium")) premium = url.searchParams.get("premium") === "1";
       if (url.searchParams.has("updates")) releasedAt = url.searchParams.get("updates") === "1" ? Math.floor(Date.now() / 1000) : null;

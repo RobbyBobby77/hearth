@@ -558,6 +558,36 @@ fn retry_recovers_a_batch_interrupted_before_manifest_commit() {
     assert_eq!(tree(&f.root), original_tree);
 }
 
+#[test]
+fn purge_recovers_first_deploy_without_a_caller_manifest() {
+    for interrupted in [false, true] {
+        let f = Fixture::new();
+        write(&f.root.join("Data/original"), "original");
+        let original_tree = tree(&f.root);
+        let plan = f.plan(vec![f.staged(1, &[("original", "override"), ("new", "mod")])]);
+        if interrupted {
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                deploy(&plan, None, &f.backup, Arc::new(|event| {
+                    assert!(event.stage != "Updating game files" || event.done != 2,
+                        "simulated process interruption");
+                }))
+            }));
+            assert!(run.is_err());
+            assert!(!f.backup.join("manifest.json").exists());
+        } else {
+            f.deploy(&plan, None);
+        }
+        assert_eq!(read(&f.root.join("Data/original")), "override");
+        assert!(has_state(&f.backup));
+        let wrong_root = tempfile::tempdir().unwrap();
+        assert!(matches!(purge_state(wrong_root.path(), &f.backup, Arc::new(|_| {})),
+            Err(DeployError::WrongGame(_))));
+        purge_state(&f.root, &f.backup, Arc::new(|_| {})).unwrap();
+        assert_eq!(tree(&f.root), original_tree);
+        assert!(!f.backup.join("pending.json").exists());
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn retry_recovers_partially_published_direct_links_and_preserves_foreign_files() {

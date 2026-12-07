@@ -10,9 +10,10 @@ use hearth_core::store::{CollectionMembership, Store};
 use hearth_core::{GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
 use hearth_nexus::NxmLink;
+use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -92,6 +93,15 @@ struct Book {
     to_manager: HashMap<u64, DownloadId>,
     #[serde(skip)]
     last_progress: HashMap<u64, (Instant, u64)>,
+}
+
+impl Book {
+    fn untrack(&mut self, id: u64) -> Option<DownloadId> {
+        let job = self.to_manager.remove(&id)?;
+        self.by_manager.remove(&job.0);
+        self.last_progress.remove(&id);
+        Some(job)
+    }
 }
 
 fn read_book(path: &Path) -> io::Result<Book> {
@@ -366,145 +376,169 @@ impl Downloads {
     pub async fn pump(ctx: Ctx) {
         let dl = ctx.app.state::<Downloads>();
         let mut rx = dl.manager.subscribe();
+        dl.reconcile_terminal(&ctx);
         loop {
-            let ev = match rx.recv().await {
-                Ok(ev) => ev,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => return,
-            };
-            let mgr = match &ev {
-                DownloadEvent::Queued { id }
-                | DownloadEvent::Started { id, .. }
-                | DownloadEvent::PartialChanged { id, .. }
-                | DownloadEvent::Progress { id, .. }
-                | DownloadEvent::Paused { id, .. }
-                | DownloadEvent::Resumed { id, .. }
-                | DownloadEvent::Completed { id, .. }
-                | DownloadEvent::Failed { id, .. }
-                | DownloadEvent::Cancelled { id } => id.0,
-            };
-            let Some(id) = lock(&dl.book).by_manager.get(&mgr).copied() else {
-                continue;
-            };
-            match ev {
-                DownloadEvent::Queued { .. } => {}
-                DownloadEvent::PartialChanged { path, .. } => {
-                    let mut book = lock(&dl.book);
-                    if let Some(record) = book.items.get_mut(&id) {
-                        record.partial_path = path;
-                        dl.save(&book);
-                    }
-                }
-                DownloadEvent::Started {
-                    filename,
-                    total_bytes,
-                    ..
-                } => {
-                    dl.update(&ctx, id, false, |r| {
-                        r.state = RecState::Downloading;
-                        r.name = filename;
-                        r.total = total_bytes;
-                    });
-                }
-                DownloadEvent::Progress {
-                    bytes_downloaded,
-                    total_bytes,
-                    ..
-                }
-                | DownloadEvent::Resumed {
-                    bytes_downloaded,
-                    total_bytes,
-                    ..
-                } => {
-                    let now = Instant::now();
-                    let prev = lock(&dl.book)
-                        .last_progress
-                        .insert(id, (now, bytes_downloaded));
-                    let rec = dl.update(&ctx, id, false, |r| {
-                        if let Some((t, b)) = prev {
-                            let dt = now.duration_since(t).as_secs_f64();
-                            if dt > 0.05 && bytes_downloaded >= b {
-                                let inst = (bytes_downloaded - b) as f64 / dt;
-                                // Smooth so the number doesn't jitter.
-                                r.speed = if r.speed == 0.0 {
-                                    inst
-                                } else {
-                                    r.speed * 0.7 + inst * 0.3
-                                };
-                            }
-                        }
-                        r.state = RecState::Downloading;
-                        r.received = bytes_downloaded;
-                        r.total = total_bytes.or(r.total);
-                    });
-                    if let Some(tag) = rec
-                        .as_ref()
-                        .and_then(|r| r.meta.as_ref())
-                        .and_then(|m| m.collection.as_ref())
-                    {
-                        crate::collections::download_progress(
-                            &ctx,
-                            tag,
-                            bytes_downloaded,
-                            total_bytes,
-                        );
-                    }
-                }
-                DownloadEvent::Paused {
-                    bytes_downloaded, ..
-                } => {
-                    dl.update(&ctx, id, true, |r| {
-                        r.state = RecState::Paused;
-                        r.received = bytes_downloaded;
-                        r.speed = 0.0;
-                    });
-                }
-                DownloadEvent::Failed { error, .. } => {
-                    let rec = dl.update(&ctx, id, true, |r| {
-                        r.state = RecState::Failed;
-                        r.error = Some(error.clone());
-                        r.speed = 0.0;
-                    });
-                    if let Some(tag) = rec.and_then(|r| r.meta.and_then(|m| m.collection)) {
-                        crate::collections::download_failed(&ctx, &tag, error);
-                    }
-                }
-                DownloadEvent::Cancelled { .. } => {
-                    dl.update(&ctx, id, true, |r| {
-                        r.state = RecState::Cancelled;
-                        r.partial_path = None;
-                        r.speed = 0.0;
-                    });
-                }
-                DownloadEvent::Completed {
-                    path, md5, bytes, ..
-                } => {
-                    {
-                        let mut book = lock(&dl.book);
-                        book.by_manager.remove(&mgr);
-                        book.to_manager.remove(&id);
-                    }
-                    let rec = dl.update(&ctx, id, true, |r| {
-                        r.state = RecState::Completed;
-                        r.received = bytes;
-                        r.total = Some(bytes);
-                        // Publishing numbers the name when another file has it.
-                        if let Some(name) = path.file_name() {
-                            r.name = name.to_string_lossy().into_owned();
-                        }
-                        r.path = Some(path);
-                        r.partial_path = None;
-                        r.md5 = Some(md5);
-                        r.speed = 0.0;
-                    });
-                    if let Some(rec) = rec {
-                        let ctx2 = ctx.clone();
-                        tauri::async_runtime::spawn(async move { after_complete(ctx2, rec).await });
-                    }
+            match rx.recv().await {
+                Ok(event) => dl.apply_event(&ctx, event),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => dl.reconcile_terminal(&ctx),
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    }
+
+    fn reconcile_terminal(&self, ctx: &Ctx) {
+        let tracked: Vec<_> = lock(&self.book).to_manager.values().copied().collect();
+        for job in tracked {
+            if let Some(event) = self.manager.terminal_event(job) {
+                self.apply_event(ctx, event);
+            }
+        }
+    }
+
+    fn apply_event(&self, ctx: &Ctx, ev: DownloadEvent) {
+        let mgr = match &ev {
+            DownloadEvent::Queued { id }
+            | DownloadEvent::Started { id, .. }
+            | DownloadEvent::PartialChanged { id, .. }
+            | DownloadEvent::Progress { id, .. }
+            | DownloadEvent::Paused { id, .. }
+            | DownloadEvent::Resumed { id, .. }
+            | DownloadEvent::Completed { id, .. }
+            | DownloadEvent::Failed { id, .. }
+            | DownloadEvent::Cancelled { id } => id.0,
+        };
+        let Some(id) = lock(&self.book).by_manager.get(&mgr).copied() else {
+            return;
+        };
+        match ev {
+            DownloadEvent::Queued { .. } => {}
+            DownloadEvent::PartialChanged { path, .. } => {
+                let mut book = lock(&self.book);
+                if let Some(record) = book.items.get_mut(&id) {
+                    record.partial_path = path;
+                    self.save(&book);
                 }
             }
-            dl.changed.notify_waiters();
+            DownloadEvent::Started {
+                filename,
+                total_bytes,
+                ..
+            } => {
+                self.update(ctx, id, false, |r| {
+                    r.state = RecState::Downloading;
+                    r.error = None;
+                    r.name = filename;
+                    r.total = total_bytes;
+                });
+            }
+            DownloadEvent::Progress {
+                bytes_downloaded,
+                total_bytes,
+                ..
+            }
+            | DownloadEvent::Resumed {
+                bytes_downloaded,
+                total_bytes,
+                ..
+            } => {
+                let now = Instant::now();
+                let prev = lock(&self.book)
+                    .last_progress
+                    .insert(id, (now, bytes_downloaded));
+                let rec = self.update(ctx, id, false, |r| {
+                    if let Some((t, b)) = prev {
+                        let dt = now.duration_since(t).as_secs_f64();
+                        if dt > 0.05 && bytes_downloaded >= b {
+                            let inst = (bytes_downloaded - b) as f64 / dt;
+                            // Smooth so the number doesn't jitter.
+                            r.speed = if r.speed == 0.0 {
+                                inst
+                            } else {
+                                r.speed * 0.7 + inst * 0.3
+                            };
+                        }
+                    }
+                    r.state = RecState::Downloading;
+                    r.error = None;
+                    r.received = bytes_downloaded;
+                    r.total = total_bytes.or(r.total);
+                });
+                if let Some(tag) = rec
+                    .as_ref()
+                    .and_then(|r| r.meta.as_ref())
+                    .and_then(|m| m.collection.as_ref())
+                {
+                    crate::collections::download_progress(
+                        ctx,
+                        tag,
+                        bytes_downloaded,
+                        total_bytes,
+                    );
+                }
+            }
+            DownloadEvent::Paused {
+                bytes_downloaded, ..
+            } => {
+                self.update(ctx, id, true, |r| {
+                    r.state = RecState::Paused;
+                    r.received = bytes_downloaded;
+                    r.speed = 0.0;
+                });
+            }
+            DownloadEvent::Failed { error, .. } => {
+                if lock(&self.book).items.get(&id).is_some_and(|r| {
+                    r.state == RecState::Failed && r.error.as_deref() == Some(error.as_str())
+                }) {
+                    return;
+                }
+                let rec = self.update(ctx, id, true, |r| {
+                    r.state = RecState::Failed;
+                    r.error = Some(error.clone());
+                    r.speed = 0.0;
+                });
+                if let Some(tag) = rec.and_then(|r| r.meta.and_then(|m| m.collection)) {
+                    crate::collections::download_failed(ctx, &tag, error);
+                }
+            }
+            DownloadEvent::Cancelled { .. } => {
+                lock(&self.book).untrack(id);
+                let rec = self.update(ctx, id, true, |r| {
+                    r.state = RecState::Cancelled;
+                    r.partial_path = None;
+                    r.speed = 0.0;
+                });
+                if let Some(tag) = rec.and_then(|r| r.meta.and_then(|m| m.collection)) {
+                    crate::collections::download_failed(ctx, &tag, "The download was cancelled.".into());
+                }
+            }
+            DownloadEvent::Completed {
+                path, md5, bytes, ..
+            } => {
+                // Taking the mapping claims completion before starting an install.
+                if lock(&self.book).untrack(id).is_none() {
+                    return;
+                }
+                let rec = self.update(ctx, id, true, |r| {
+                    r.state = RecState::Completed;
+                    r.error = None;
+                    r.received = bytes;
+                    r.total = Some(bytes);
+                    // Publishing numbers the name when another file has it.
+                    if let Some(name) = path.file_name() {
+                        r.name = name.to_string_lossy().into_owned();
+                    }
+                    r.path = Some(path);
+                    r.partial_path = None;
+                    r.md5 = Some(md5);
+                    r.speed = 0.0;
+                });
+                if let Some(rec) = rec {
+                    let ctx2 = ctx.clone();
+                    tauri::async_runtime::spawn(async move { after_complete(ctx2, rec).await });
+                }
+            }
         }
+        self.changed.notify_waiters();
     }
 
     pub async fn wait_for_archive(&self, id: u64) -> CmdResult<()> {
@@ -874,30 +908,79 @@ fn path_in_use(items: &BTreeMap<u64, Record>, path: &Path) -> bool {
 
 /// Deletes a forgotten record's archive unless a remaining record still uses
 /// it. Returns the bytes freed.
-fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record) -> u64 {
-    let Some(p) = rec.path.as_deref().filter(|p| p.is_file() && !path_in_use(items, p)) else {
+fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> u64 {
+    let Some(path) = rec.path.as_deref().filter(|path| !path_in_use(items, path)) else {
         return 0;
     };
-    let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    match std::fs::remove_file(p) {
-        Ok(()) => size,
+    match owned_archive(path, download_dir, rec).and_then(|owned| {
+        if !owned {
+            tracing::warn!(path = %path.display(), "kept a file that no longer matches its download record");
+            return Ok(0);
+        }
+        std::fs::remove_file(path)?;
+        Ok(rec.received)
+    }) {
+        Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => 0,
         Err(e) => {
-            tracing::warn!(path = %p.display(), error = %e, "couldn't delete archive");
+            tracing::warn!(path = %path.display(), error = %e, "couldn't verify or delete archive");
             0
         }
     }
 }
 
+fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::Result<bool> {
+    const HASH_LIMIT: u64 = 1024 * 1024;
+    let Some(dir) = download_dir else { return Ok(false) };
+    let Some(parent) = dir.parent() else { return Ok(false) };
+    let metadata = path.symlink_metadata()?;
+    if rec.state != RecState::Completed
+        || !metadata.is_file()
+        || metadata.len() != rec.received
+        || redirected(&metadata)
+        || redirected(&dir.symlink_metadata()?)
+        || redirected(&parent.symlink_metadata()?)
+        || path.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
+    {
+        return Ok(false);
+    }
+    if let Some(hash) = &rec.md5 && rec.received <= HASH_LIMIT {
+        let mut data = Vec::new();
+        std::fs::File::open(path)?.take(HASH_LIMIT + 1).read_to_end(&mut data)?;
+        return Ok(data.len() as u64 == rec.received
+            && hash.eq_ignore_ascii_case(&format!("{:x}", Md5::digest(data))));
+    }
+    Ok(true)
+}
+
+#[cfg(windows)]
+fn redirected(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn redirected(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_symlink()
+}
+
+fn forget_download(ctx: &Ctx, dl: &Downloads, book: &mut Book, rec: &Record) -> u64 {
+    if let Some(job) = book.untrack(rec.id) {
+        dl.manager.cancel(job);
+    }
+    let dir = rec.meta.as_ref()
+        .filter(|meta| ctx.games.iter().any(|game| game.id == meta.game))
+        .map(|meta| ctx.paths.downloads(&meta.game));
+    delete_unused_archive(&book.items, rec, dir.as_deref())
+}
+
 /// Forgets a finished download and deletes its archive (installed mods stay).
 #[tauri::command]
-pub fn remove_download(dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
+pub fn remove_download(ctx: State<'_, Ctx>, dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
     let mut book = lock(&dl.book);
     if let Some(rec) = book.items.remove(&id) {
-        if let Some(m) = book.to_manager.remove(&id) {
-            dl.manager.cancel(m);
-        }
-        delete_unused_archive(&book.items, &rec);
+        forget_download(&ctx, &dl, &mut book, &rec);
     }
     dl.save(&book);
     dl.changed.notify_waiters();
@@ -916,7 +999,7 @@ pub struct ClearedDownloads {
 /// free space) plus failed and cancelled ones, in one save. Downloads that
 /// are still waiting to be installed or running are kept.
 #[tauri::command]
-pub fn clear_installed_downloads(dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
+pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
     let mut book = lock(&dl.book);
     let gone: Vec<u64> = book
         .items
@@ -934,9 +1017,10 @@ pub fn clear_installed_downloads(dl: State<'_, Downloads>) -> CmdResult<ClearedD
             continue;
         };
         cleared.count += 1;
-        cleared.bytes += delete_unused_archive(&book.items, &rec);
+        cleared.bytes += forget_download(&ctx, &dl, &mut book, &rec);
     }
     dl.save(&book);
+    dl.changed.notify_waiters();
     Ok(cleared)
 }
 
@@ -1099,12 +1183,49 @@ mod tests {
         let mut items = BTreeMap::from([(1, record(1)), (2, record(2))]);
 
         let installed = items.remove(&1).unwrap();
-        assert_eq!(delete_unused_archive(&items, &installed), 0);
+        assert_eq!(delete_unused_archive(&items, &installed, Some(dir.path())), 0);
         assert_eq!(std::fs::read(&shared).unwrap(), b"archive");
 
         let survivor = items.remove(&2).unwrap();
-        assert_eq!(delete_unused_archive(&items, &survivor), 7);
+        assert_eq!(delete_unused_archive(&items, &survivor, Some(dir.path())), 7);
         assert!(!shared.exists());
+    }
+
+    #[test]
+    fn clearing_an_archive_keeps_replacements_and_files_outside_the_game_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let path = downloads.join("archive.zip");
+        let mut record = Record {
+            id: 1,
+            name: "archive.zip".into(),
+            state: RecState::Completed,
+            received: 3,
+            total: Some(3),
+            error: None,
+            path: Some(path.clone()),
+            partial_path: None,
+            md5: Some(format!("{:x}", Md5::digest(b"mod"))),
+            meta: None,
+            installed: true,
+            speed: 0.0,
+        };
+        let remaining = BTreeMap::new();
+        for replacement in [b"replacement".as_slice(), b"new"] {
+            std::fs::write(&path, replacement).unwrap();
+            assert_eq!(delete_unused_archive(&remaining, &record, Some(&downloads)), 0);
+            assert_eq!(std::fs::read(&path).unwrap(), replacement);
+        }
+        let outside = dir.path().join("archive.zip");
+        std::fs::write(&outside, b"mod").unwrap();
+        record.path = Some(outside.clone());
+        assert_eq!(delete_unused_archive(&remaining, &record, Some(&downloads)), 0);
+        assert!(outside.is_file());
+        std::fs::write(&path, b"mod").unwrap();
+        record.path = Some(path.clone());
+        assert_eq!(delete_unused_archive(&remaining, &record, Some(&downloads)), 3);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1135,11 +1256,11 @@ mod tests {
         std::fs::write(&file, records.to_string()).unwrap();
         std::fs::remove_file(&gone).unwrap();
         let before = read_book(&file).unwrap();
-        assert_eq!(delete_unused_archive(&before.items, &before.items[&1]), 0);
-        assert_eq!(delete_unused_archive(&BTreeMap::new(), &before.items[&1]), 0);
+        assert_eq!(delete_unused_archive(&before.items, &before.items[&1], Some(dir.path())), 0);
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &before.items[&1], Some(dir.path())), 0);
 
         let store = Store::open_in_memory().unwrap();
-        let collections = crate::collections::Collections::load(dir.path().join("collections.json"));
+        let collections = crate::collections::Collections::load(dir.path().join("collections.json"), &store);
         let downloads = Downloads::new(file.clone(), &store, &collections);
         let book = lock(&downloads.book);
         let missing = view(&book.items[&1]);
@@ -1159,7 +1280,7 @@ mod tests {
 
         // A new file with the old name is not owned by the failed records.
         std::fs::write(&gone, b"replacement").unwrap();
-        assert_eq!(delete_unused_archive(&saved.items, &saved.items[&1]), 0);
+        assert_eq!(delete_unused_archive(&saved.items, &saved.items[&1], Some(dir.path())), 0);
         assert_eq!(std::fs::read(&gone).unwrap(), b"replacement");
     }
 }

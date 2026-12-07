@@ -27,7 +27,7 @@ use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
 use hearth_collections::{InstallPlan, InstalledModInfo, Manifest, ModKey, PlannedMod, Source};
 use hearth_core::store::CollectionMembership;
-use hearth_core::{GameDef, GameFamily, GameId, ModId, ModRecord, ModSource};
+use hearth_core::{GameDef, GameFamily, GameId, ModId, ModRecord, ModSource, ProfileId};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -98,8 +98,12 @@ struct Session {
     stage: CollectionStage,
     error: Option<String>,
     updated_at: u64,
+    #[serde(default)]
+    target_profile: Option<ProfileId>,
     #[serde(skip)]
     paused: bool,
+    #[serde(skip)]
+    driving: bool,
     #[serde(skip)]
     active: Option<ActiveGame>,
     #[serde(skip)]
@@ -128,6 +132,44 @@ impl Session {
 
     fn running(&self) -> bool {
         !self.paused && !self.finished()
+    }
+
+    fn check_profile(&mut self, selected: ProfileId) -> CmdResult<()> {
+        if self.target_profile == Some(selected) {
+            return Ok(());
+        }
+        let message = "Select the profile where you started this collection before resuming it.";
+        self.paused = true;
+        self.active = None;
+        self.error = Some(message.into());
+        Err(CmdError::user(message))
+    }
+}
+
+impl Collections {
+    /// Called with the profile-files lock held, which also serializes starts and resumes.
+    pub(crate) fn allow_profile_change(&self, game: &GameId) -> CmdResult<()> {
+        if lock(&self.sessions)
+            .values()
+            .any(|s| &s.prepared.game.id == game && (s.running() || s.driving))
+        {
+            return Err(CmdError::user(
+                "Finish, pause or cancel the collection install before changing profiles.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Keep profile changes blocked until in-flight deployment and plugin writes finish,
+/// even if the user cancels while an operation is already running.
+struct DriverGuard<'a>(&'a Collections, &'a str);
+
+impl Drop for DriverGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = lock(&self.0.sessions).get_mut(self.1) {
+            session.driving = false;
+        }
     }
 }
 
@@ -457,8 +499,6 @@ pub async fn collection_install(
         .cloned()
         .ok_or_else(|| CmdError::user("Preview the collection again before installing."))?;
 
-    let active = select_game(&ctx, &prepared.game.id)?;
-
     let include: HashSet<ModKey> = optional.into_iter().map(ModKey).collect();
     let plan = hearth_collections::plan(&prepared.manifest, &include)?;
     let existing: HashMap<String, ModId> = hearth_collections::match_existing(
@@ -494,25 +534,32 @@ pub async fn collection_install(
         .collect();
     let phases: Vec<u32> = plan.phases.iter().map(|p| p.index).collect();
     let id = uuid::Uuid::new_v4().to_string();
-    let session = Session {
-        id: id.clone(),
-        prepared,
-        plan,
-        items,
-        phases,
-        phase_pos: 0,
-        stage: CollectionStage::Downloading,
-        error: None,
-        updated_at: persistence::now(),
-        paused: false,
-        active: Some(active.clone()),
-        notify: Arc::new(Notify::new()),
-        cancel: Arc::default(),
-        guide_total: 0,
-    };
-    let p = progress(&session);
     let cols = ctx.app.state::<Collections>();
-    lock(&cols.sessions).insert(id.clone(), session);
+    let (active, p) = {
+        let _files = lock(&ctx.profile_files_lock);
+        let active = select_game(&ctx, &prepared.game.id)?;
+        let session = Session {
+            id: id.clone(),
+            prepared,
+            plan,
+            items,
+            phases,
+            phase_pos: 0,
+            stage: CollectionStage::Downloading,
+            error: None,
+            updated_at: persistence::now(),
+            target_profile: Some(active.profile),
+            paused: false,
+            driving: true,
+            active: Some(active.clone()),
+            notify: Arc::new(Notify::new()),
+            cancel: Arc::default(),
+            guide_total: 0,
+        };
+        let p = progress(&session);
+        lock(&cols.sessions).insert(id.clone(), session);
+        (active, p)
+    };
     if let Err(e) = checkpoint(&ctx).await {
         lock(&cols.sessions).remove(&id);
         cols.persistence.dirty.notify_one();
@@ -747,7 +794,7 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
 /// The install record can reach disk before the collection checkpoint. Match
 /// it by its source as well as by any installed ID saved with the item.
 fn reconcile(session: &mut Session, mods: &[ModRecord]) {
-    let ids: HashSet<_> = mods.iter().map(|m| m.id).collect();
+    let sources: HashMap<_, _> = mods.iter().map(|m| (m.id, m.source.as_ref())).collect();
     let archives: HashMap<_, _> = mods
         .iter()
         .filter_map(|m| match &m.source {
@@ -755,8 +802,13 @@ fn reconcile(session: &mut Session, mods: &[ModRecord]) {
             _ => None,
         })
         .collect();
+    let matching_domain: Vec<_> = installed_infos(mods)
+        .into_iter()
+        .filter(|info| matches!(sources.get(&info.mod_id), Some(Some(ModSource::Nexus(n)))
+            if n.domain.eq_ignore_ascii_case(&session.prepared.domain)))
+        .collect();
     let matched: HashMap<_, _> =
-        hearth_collections::match_existing(&session.plan, &installed_infos(mods))
+        hearth_collections::match_existing(&session.plan, &matching_domain)
             .into_iter()
             .collect();
 
@@ -767,16 +819,31 @@ fn reconcile(session: &mut Session, mods: &[ModRecord]) {
         ) {
             continue;
         }
+        let bundle = match &item.planned.source {
+            Source::Bundle { path } => Some(bundle_paths(&session.prepared.extracted, path)),
+            _ => None,
+        };
+        let paths = bundle.as_ref().map_or(&[][..], |paths| paths.as_slice());
+        let domain = if item.planned.domain_name.is_empty() {
+            &session.prepared.domain
+        } else {
+            &item.planned.domain_name
+        };
         item.installed_mod = item
             .installed_mod
-            .filter(|id| ids.contains(id))
-            .or_else(|| matched.get(&item.planned.key).copied())
-            .or_else(|| match &item.planned.source {
-                Source::Bundle { path } => bundle_paths(&session.prepared.extracted, path)
-                    .iter()
-                    .find_map(|p| archives.get(p.as_path()).copied()),
-                _ => None,
-            });
+            .filter(|id| match (&item.planned.source, sources.get(id).copied().flatten()) {
+                (Source::Nexus { mod_id, file_id, .. }, Some(ModSource::Nexus(n))) => {
+                    n.domain.eq_ignore_ascii_case(domain)
+                        && n.mod_id == *mod_id
+                        && n.file_id == Some(*file_id)
+                }
+                (Source::Bundle { .. }, Some(ModSource::Archive { path })) => paths.contains(path),
+                _ => false,
+            })
+            .or_else(|| matched.get(&item.planned.key).copied().filter(|id| {
+                matches!(sources.get(id), Some(Some(ModSource::Nexus(n))) if n.domain.eq_ignore_ascii_case(domain))
+            }))
+            .or_else(|| paths.iter().find_map(|p| archives.get(p.as_path()).copied()));
         item.state = if item.installed_mod.is_some() {
             CollectionItemState::Installed
         } else {
@@ -808,9 +875,20 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
     let _guard = cols.prepare_lock.lock().await;
     let prepared = lock(&cols.sessions)
         .get(&session)
-        .filter(|s| s.paused)
+        .filter(|s| s.paused && !s.driving)
         .map(|s| (s.prepared.clone(), s.cancel.clone()));
     let Some((p, session_cancel)) = prepared else { return Ok(()) };
+    {
+        let _files = lock(&ctx.profile_files_lock);
+        let selected = ctx.active_for(&p.game.id)?.profile;
+        with_session(&ctx, &session, |s| -> CmdResult<()> {
+            if !s.finished() {
+                s.check_profile(selected)?;
+            }
+            Ok(())
+        })
+        .transpose()?;
+    }
     let c = ctx.clone();
     let game = p.game.id.clone();
     let mods = blocking(move || staged_mods(&c, &game)).await?;
@@ -844,18 +922,25 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
         }
     }
     let cancel = hearth_install::ExtractCancel::new(&ctx.extraction_cancelled, Some(&session_cancel.flag));
-    let resume = with_session(&ctx, &session, |s| -> CmdResult<_> {
-        // Serialize game selection with the user's cancellation of this session.
-        if !s.paused || cancel.is_cancelled() {
-            return Ok(None);
-        }
-        let active = select_game(&ctx, &p.game.id)?;
-        s.paused = false;
-        s.active = Some(active.clone());
-        Ok(Some((active, (s.phase_pos, s.stage == CollectionStage::Ordering))))
-    })
-    .transpose()?
-    .flatten();
+    let resume = {
+        let _files = lock(&ctx.profile_files_lock);
+        let selected = ctx.active_for(&p.game.id)?.profile;
+        with_session(&ctx, &session, |s| -> CmdResult<_> {
+            // Serialize game selection with the user's cancellation of this session.
+            if !s.paused || cancel.is_cancelled() {
+                return Ok(None);
+            }
+            s.check_profile(selected)?;
+            let active = select_game(&ctx, &p.game.id)?;
+            s.paused = false;
+            s.driving = true;
+            s.error = None;
+            s.active = Some(active.clone());
+            Ok(Some((active, (s.phase_pos, s.stage == CollectionStage::Ordering))))
+        })
+        .transpose()?
+        .flatten()
+    };
     if let Some((active, resume)) = resume {
         tauri::async_runtime::spawn(drive(ctx.clone(), session, active, Some(resume)));
     }
@@ -892,6 +977,8 @@ async fn wait_phase(ctx: &Ctx, id: &str) -> bool {
 }
 
 async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, bool)>) {
+    let cols = ctx.app.state::<Collections>();
+    let _driver = DriverGuard(&cols, &id);
     let (start, ordering) = resume.unwrap_or((0, false));
     let phases = with_running(&ctx, &id, |s| s.phases.len()).unwrap_or(0);
     let end = if ordering { start } else { phases };
@@ -916,7 +1003,12 @@ async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, 
         if with_running(&ctx, &id, |s| s.stage = CollectionStage::Deploying).is_none() {
             return;
         }
-        if let Err(e) = crate::deploy::run_for(ctx.clone(), active.clone()).await {
+        let deploy = match profile_ready(&ctx, &id, &active) {
+            Ok(true) => crate::deploy::run_for(ctx.clone(), active.clone()).await,
+            Ok(false) => return,
+            Err(error) => Err(error),
+        };
+        if let Err(e) = deploy {
             fail_session(
                 &ctx,
                 &id,
@@ -965,6 +1057,16 @@ async fn drive(ctx: Ctx, id: String, active: ActiveGame, resume: Option<(usize, 
     }
 }
 
+fn profile_ready(ctx: &Ctx, id: &str, active: &ActiveGame) -> CmdResult<bool> {
+    let selected = ctx.active_for(&active.def.id)?.profile;
+    let checked = with_running(ctx, id, |s| s.check_profile(selected));
+    if let Some(Err(error)) = &checked {
+        ctx.emit("browser-guide", Option::<crate::dto::BrowserGuide>::None);
+        ctx.toast("info", "Collection paused", Some(error.to_string()));
+    }
+    Ok(matches!(checked, Some(Ok(()))))
+}
+
 fn fail_session(ctx: &Ctx, id: &str, title: &str, error: CmdError) {
     let detail = error.to_string();
     if with_running(ctx, id, |s| {
@@ -981,6 +1083,9 @@ fn fail_session(ctx: &Ctx, id: &str, title: &str, error: CmdError) {
 /// Puts the collection's mods in the author's order (after the user's other
 /// mods), enables them, deploys, then sets the load order.
 async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
+    if !profile_ready(ctx, id, &active)? {
+        return Ok(());
+    }
     let Some((order, plugins, archive_order)) = with_running(ctx, id, |s| {
         let by_key: HashMap<&str, ModId> = s
             .items
@@ -1035,14 +1140,17 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
     {
         crate::cyberpunk::store_explicit_order(ctx, active.profile, names)?;
     }
+    if !profile_ready(ctx, id, &active)? {
+        return Ok(());
+    }
     crate::deploy::run_for(ctx.clone(), active.clone()).await?;
 
-    if active.def.family.uses_bethesda_plugins() {
+    if active.def.family.uses_bethesda_plugins() && profile_ready(ctx, id, &active)? {
         // LOOT orders plugins; then the author's enabled/disabled choices apply.
         if let Err(e) = crate::plugins::sort_for(ctx.clone(), active.clone()).await {
             tracing::warn!(error = %e, "LOOT sort after collection failed");
         }
-        if let Some(plugins) = plugins {
+        if let Some(plugins) = plugins && profile_ready(ctx, id, &active)? {
             crate::plugins::with_game_mutation(ctx.clone(), active, move |pm| {
                 let present = pm.load()?;
                 for p in plugins {

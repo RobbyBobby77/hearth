@@ -217,7 +217,17 @@ await shot("c07-paused-free");
 await page.getByRole("button", { name: "Resume", exact: true }).click();
 await page.waitForFunction(() => window.__hearth.browserGuide?.modName === "Optional Snow");
 check(true, "resuming a free account reopens the guided browser banner");
-await sendNxm("nxm://skyrimspecialedition/mods/3333/files/33?key=def&expires=9999999999&user_id=1");
+const browserFixture = `${MOCK}/__browser-fixture`;
+let nexusPage;
+for (let attempt = 0; attempt < 100 && !nexusPage; attempt++) {
+  nexusPage = browser.contexts().flatMap((context) => context.pages()).find((p) => p !== page);
+  if (!nexusPage) await settle(100);
+}
+if (!nexusPage) throw new Error("The embedded Nexus page is missing");
+await hearth((url) => window.__TAURI_INTERNALS__.invoke("browser_navigate", { url }), browserFixture);
+await nexusPage.waitForURL(browserFixture);
+// Hearth handles the link and cancels the navigation. Wait for the install below.
+await nexusPage.getByRole("link", { name: "Slow download" }).click({ noWaitAfter: true });
 s = await waitFor((s) => ["done", "failed"].includes(s.stage), "the free-account install to finish");
 check(true, "a site click (nxm link) for a waiting file is claimed by the collection");
 check(state(s, "Optional Snow") === "installed" && s.stage === "done", "selected optional mod installed; collection done");

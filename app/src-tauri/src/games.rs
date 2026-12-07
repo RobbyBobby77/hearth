@@ -347,6 +347,7 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
 pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
     crate::saves::ensure_game_closed(&active)?;
     let name = name.trim();
     if name.is_empty() {
@@ -460,6 +461,7 @@ pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppS
     let _guard = ctx.deploy_lock.lock().await;
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
     let profiles = ctx.store().profiles(&active.def.id)?;
     let index = profiles.iter().position(|p| p.id == profile)
         .ok_or_else(|| CmdError::user("That profile doesn't exist."))?;
@@ -493,6 +495,9 @@ pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppS
 pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    if profile != active.profile {
+        ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
+    }
     crate::saves::sync_profile(&ctx, &active.def.id, profile)?;
     {
         let store = ctx.store();
