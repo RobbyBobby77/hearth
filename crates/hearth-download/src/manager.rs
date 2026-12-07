@@ -919,8 +919,14 @@ async fn seal_hashed(hasher: Md5, bytes: u64, part_path: &Path, final_path: &Pat
                     return Step::Completed { path: candidate, md5, bytes };
                 }
                 Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
-                Err(err) if links_unsupported(&err) => use_links = false,
-                Err(err) => return Step::Fatal(DownloadError::io(&candidate, err).to_string()),
+                // FAT and exFAT drives, some network shares and Linux's
+                // protected links refuse hard links in different ways
+                // (EPERM, ERROR_INVALID_FUNCTION...). Any other failure
+                // falls back to reserving the name and renaming into it.
+                Err(error) => {
+                    tracing::debug!(%error, "hard link refused; publishing by rename");
+                    use_links = false;
+                }
             }
         }
         match reserve_and_rename(part_path, &candidate).await {
@@ -986,15 +992,11 @@ async fn retry_io<T, F: Future<Output = io::Result<T>>>(
     operation().await
 }
 
+/// Virus scanners and indexers briefly hold new files open on Windows
+/// (access denied, sharing violation). Elsewhere a permission error is real.
 fn transient_publish_error(error: &io::Error) -> bool {
-    error.kind() == ErrorKind::PermissionDenied
-        || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32)))
-}
-
-fn links_unsupported(error: &io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::Unsupported | ErrorKind::InvalidInput)
-        // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED.
-        || (cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50 | 120)))
+    cfg!(windows)
+        && (error.kind() == ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(5 | 32)))
 }
 
 const MAX_NAME_ATTEMPTS: u32 = 1000;
@@ -1149,20 +1151,26 @@ mod tests {
         use std::future::ready;
 
         let delays = [Duration::ZERO; 2];
+        // Windows-only: scanners hold files open there. Elsewhere a permission
+        // error is real and must surface at once.
+        let held = if cfg!(windows) { 3 } else { 1 };
         let mut calls = 0;
         let result = retry_io(&delays, || {
             calls += 1;
             ready(match calls {
                 1 => Err(ErrorKind::PermissionDenied.into()),
                 2 if cfg!(windows) => Err(io::Error::from_raw_os_error(32)),
-                2 => Err(ErrorKind::PermissionDenied.into()),
                 _ => Ok("published"),
             })
         }).await;
-        assert_eq!(result.unwrap(), "published");
-        assert_eq!(calls, 3);
+        if cfg!(windows) {
+            assert_eq!(result.unwrap(), "published");
+        } else {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        }
+        assert_eq!(calls, held);
 
-        for (kind, expected_calls) in [(ErrorKind::PermissionDenied, 3), (ErrorKind::NotFound, 1)] {
+        for (kind, expected_calls) in [(ErrorKind::PermissionDenied, held), (ErrorKind::NotFound, 1)] {
             let mut calls = 0;
             let result = retry_io(&delays, || {
                 calls += 1;
@@ -1182,9 +1190,6 @@ mod tests {
         std::fs::write(&partial, b"complete archive").unwrap();
         std::fs::write(&taken, b"existing archive").unwrap();
 
-        assert!(links_unsupported(&ErrorKind::Unsupported.into()));
-        assert!(links_unsupported(&ErrorKind::InvalidInput.into()));
-        assert!(!links_unsupported(&ErrorKind::PermissionDenied.into()));
         assert!(!reserve_and_rename(&partial, &taken).await.unwrap());
         assert!(reserve_and_rename(&partial, &candidate).await.unwrap());
         assert_eq!(std::fs::read(taken).unwrap(), b"existing archive");

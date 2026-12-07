@@ -169,18 +169,19 @@ mod tests {
         let recent = downloads.join(".hearth-ZyX987wVu654TsR3.part");
         let paused = downloads.join(".hearth-QwE123rTy456UiO7.part");
         let legacy_partial = downloads.join(".hearth-EwQ321yTr654OiU7.part");
+        let interrupted = downloads.join(".hearth-MnB098vCx765ZaS4.part");
         let archive = downloads.join("mod.zip");
         let lookalike = downloads.join(".hearth-short.part");
-        for path in [&abandoned, &recent, &paused, &legacy_partial, &archive, &lookalike] {
+        for path in [&abandoned, &recent, &paused, &legacy_partial, &interrupted, &archive, &lookalike] {
             fs::write(path, b"test").unwrap();
         }
         let week_ago = std::time::SystemTime::now() - ABANDONED_PARTIAL - std::time::Duration::from_secs(60);
-        for path in [&abandoned, &paused, &legacy_partial, &archive, &lookalike] {
+        for path in [&abandoned, &paused, &legacy_partial, &interrupted, &archive, &lookalike] {
             fs::File::options().write(true).open(path).unwrap().set_modified(week_ago).unwrap();
         }
 
         let records = serde_json::json!({
-            "next_id": 2,
+            "next_id": 3,
             "items": {
                 "1": {
                     "id": 1, "name": "paused.zip", "state": "paused",
@@ -190,6 +191,10 @@ mod tests {
                 "2": {
                     "id": 2, "name": "legacy.zip", "state": "paused",
                     "received": 4, "installed": false, "path": legacy_partial
+                },
+                "3": {
+                    "id": 3, "name": "interrupted.zip", "state": "failed",
+                    "received": 4, "installed": false, "partial_path": interrupted
                 }
             }
         });
@@ -197,6 +202,8 @@ mod tests {
         cleanup(&paths);
 
         assert!(!abandoned.exists());
+        // A failed record never resumes, so it doesn't keep its partial alive.
+        assert!(!interrupted.exists());
         assert!(paused.exists() && legacy_partial.exists());
         // A recent partial may belong to another live session.
         assert!(recent.exists() && archive.exists() && lookalike.exists());

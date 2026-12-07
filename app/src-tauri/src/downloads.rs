@@ -98,11 +98,17 @@ fn read_book(path: &Path) -> io::Result<Book> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
-/// Include the final-path field in case a saved record uses it for a partial.
-/// Resolve aliases before comparing against the paths found by startup cleanup.
+/// Partials that a queued, running or paused download may still resume.
+/// Finished, failed and cancelled records never resume, so their partials
+/// stay eligible for cleanup (an interrupted download is marked failed).
+/// Includes the final-path field because older records kept the partial
+/// there. Resolves aliases before comparing with what cleanup finds.
 pub(crate) fn saved_download_paths(path: &Path) -> io::Result<HashSet<PathBuf>> {
     let mut paths = HashSet::new();
     for record in read_book(path)?.items.into_values() {
+        if !matches!(record.state, RecState::Queued | RecState::Downloading | RecState::Paused) {
+            continue;
+        }
         for path in [record.path, record.partial_path].into_iter().flatten() {
             match path.canonicalize() {
                 Ok(path) => { paths.insert(path); }
