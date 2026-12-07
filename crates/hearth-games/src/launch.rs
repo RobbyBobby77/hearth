@@ -13,14 +13,7 @@ pub fn game_is_running(def: &GameDef) -> std::io::Result<bool> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    let mut names = vec![def.executable.as_str()];
-    names.extend(def.script_extender.as_deref());
-    match def.id.as_str() {
-        "fallout3" => names.push("Fallout3ng.exe"),
-        "oblivionremastered" => names.extend([obr::STEAM_SHIPPING, obr::XBOX_SHIPPING]),
-        _ => {}
-    }
-    let names: Vec<_> = names.into_iter().filter_map(|name| name.rsplit(['/', '\\']).next()).collect();
+    let names = process_names(def);
     // SAFETY: Toolhelp returns a snapshot handle owned by this call. The
     // initialized entry is valid for both process enumeration calls.
     unsafe {
@@ -48,9 +41,63 @@ pub fn game_is_running(def: &GameDef) -> std::io::Result<bool> {
     }
 }
 
-#[cfg(not(windows))]
+/// File names a running game can show up as: its executable, its script
+/// extender loader, and known alternative builds.
+fn process_names(def: &GameDef) -> Vec<&str> {
+    let mut names = vec![def.executable.as_str()];
+    names.extend(def.script_extender.as_deref());
+    match def.id.as_str() {
+        "fallout3" => names.push("Fallout3ng.exe"),
+        "oblivionremastered" => names.extend([obr::STEAM_SHIPPING, obr::XBOX_SHIPPING]),
+        _ => {}
+    }
+    names.into_iter().filter_map(|name| name.rsplit(['/', '\\']).next()).filter(|name| !name.is_empty()).collect()
+}
+
+/// Proton runs the game's .exe through Wine, so `/proc` shows it in the
+/// command line (often as a Windows path) and, shortened, in `comm`.
+/// Processes that end or can't be read are skipped; an unreadable `/proc`
+/// is an error, so callers don't swap files while the answer is unknown.
+#[cfg(target_os = "linux")]
+pub fn game_is_running(def: &GameDef) -> std::io::Result<bool> {
+    let names = process_names(def);
+    for entry in std::fs::read_dir("/proc")? {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_name().to_str().is_some_and(|pid| pid.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if process_matches(&names, &cmdline, &comm) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn game_is_running(_def: &GameDef) -> std::io::Result<bool> {
     Ok(false)
+}
+
+/// True when a process's NUL-separated command line or its `comm` name
+/// names one of the executables. Arguments are compared by file name, with
+/// either separator, ignoring case; `comm` is cut to 15 bytes by the kernel.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn process_matches(names: &[&str], cmdline: &[u8], comm: &str) -> bool {
+    let base = |arg: &str| arg.rsplit(['/', '\\']).next().unwrap_or(arg).to_owned();
+    let args = cmdline
+        .split(|&byte| byte == 0)
+        .filter(|arg| !arg.is_empty())
+        .map(|arg| base(&String::from_utf8_lossy(arg)));
+    let comm = comm.trim_end_matches('\n');
+    args.chain((!comm.is_empty()).then(|| comm.to_owned()))
+        .any(|seen| {
+            names.iter().any(|name| {
+                seen.eq_ignore_ascii_case(name)
+                    || (seen.len() == 15 && name.len() > 15 && name.is_char_boundary(15) && seen.eq_ignore_ascii_case(&name[..15]))
+            })
+        })
 }
 
 /// True when the game executable and all required entries exist under `path`.
@@ -778,5 +825,26 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("SkyrimSE.exe"), b"MZ").unwrap();
         assert_eq!(launch(&skyrim(), tmp.path(), false), Err(GameError::NotSteamInstall));
+    }
+
+    #[test]
+    fn proton_game_processes_are_recognised() {
+        let def = skyrim();
+        let names = process_names(&def);
+        assert!(names.iter().any(|name| name.eq_ignore_ascii_case("SkyrimSE.exe")));
+
+        // Wine shows the game as a Windows path in argv[0].
+        let wine = b"Z:\\home\\casey\\.steam\\steam\\steamapps\\common\\Skyrim Special Edition\\SkyrimSE.exe\0";
+        assert!(process_matches(&names, wine, "SkyrimSE.exe\n"));
+        // Steam's launch wrapper names it as a later argument.
+        let wrapper = b"/home/casey/.steam/steam/ubuntu12_32/reaper\0SteamLaunch\0--\0/proton\0waitforexitandrun\0/games/Skyrim Special Edition/skyrimse.EXE\0";
+        assert!(process_matches(&names, wrapper, "reaper"));
+        // A kernel-shortened comm still counts for a long executable name.
+        assert!(process_matches(&["OblivionRemastered-Win64-Shipping.exe"], b"", "OblivionRemaste\n"));
+
+        // Other processes, and names that only contain the executable's name, don't.
+        assert!(!process_matches(&names, b"/usr/bin/hearth-app\0", "hearth-app"));
+        assert!(!process_matches(&names, b"/usr/bin/cat\0/tmp/NotSkyrimSE.exe.txt\0", "cat"));
+        assert!(!process_matches(&names, b"", ""));
     }
 }

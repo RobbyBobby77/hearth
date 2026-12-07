@@ -1095,16 +1095,45 @@ fn split_kv(trimmed: &str) -> Option<(String, String)> {
     Some((key.to_string(), value.trim().to_string()))
 }
 
+/// On Linux the game runs under Proton and reads Windows paths, while Hearth
+/// works with the native folders behind them.
+const PROTON: bool = cfg!(target_os = "linux");
+
 fn resolve_save_path(my_games: &Path, value: &str) -> PathBuf {
+    resolve_save_path_for(my_games, value, PROTON)
+}
+
+/// The native folder an `SLocalSavePath` value names. Under Proton, `Z:` is
+/// the Linux root, `C:` (and a path with no drive, which Windows resolves
+/// against the current drive) is the prefix's `drive_c`, and other letters
+/// go through the prefix's `dosdevices` links.
+fn resolve_save_path_for(my_games: &Path, value: &str, proton: bool) -> PathBuf {
     let trimmed = value.trim().trim_matches('"').trim();
     let bare = trimmed.trim_end_matches(['\\', '/']);
     if bare.is_empty() {
         return my_games.join("Saves");
     }
     let bytes = bare.as_bytes();
-    let absolute = bare.starts_with("\\\\")
-        || bare.starts_with('/')
-        || (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'));
+    let drive = (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'))
+        .then(|| bytes[0].to_ascii_lowercase());
+    if proton {
+        if drive == Some(b'z') {
+            return join(Path::new("/"), &bare[2..]);
+        }
+        if let Some(drive_c) = proton_drive_c(my_games) {
+            match drive {
+                Some(b'c') => return join(&drive_c, &bare[2..]),
+                Some(letter) => {
+                    let device = drive_c.with_file_name("dosdevices").join(format!("{}:", letter as char));
+                    return join(&device, &bare[2..]);
+                }
+                // A rooted path without a drive, as older Hearth test builds wrote.
+                None if bare.starts_with('\\') && !bare.starts_with("\\\\") => return join(&drive_c, bare),
+                None => {}
+            }
+        }
+    }
+    let absolute = bare.starts_with("\\\\") || bare.starts_with('/') || drive.is_some();
     if absolute {
         PathBuf::from(bare)
     } else {
@@ -1112,8 +1141,29 @@ fn resolve_save_path(my_games: &Path, value: &str) -> PathBuf {
     }
 }
 
+/// The prefix's `drive_c` above a folder inside it, such as the game's
+/// `.../pfx/drive_c/users/steamuser/Documents/My Games/<game>`.
+fn proton_drive_c(inside: &Path) -> Option<PathBuf> {
+    inside
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name.eq_ignore_ascii_case("drive_c")))
+        .map(Path::to_path_buf)
+}
+
 fn windows_dir(path: &Path) -> String {
-    let mut text = path.display().to_string().replace('/', "\\");
+    windows_dir_for(path, PROTON)
+}
+
+/// The Windows form of a native folder. Under Proton a Linux path is only
+/// reachable through `Z:`, which Wine maps to `/`; without the drive letter
+/// Windows would resolve it against `C:` inside the prefix instead.
+fn windows_dir_for(path: &Path, proton: bool) -> String {
+    let native = path.display().to_string();
+    let mut text = if proton && native.starts_with('/') {
+        format!("Z:{}", native.replace('/', "\\"))
+    } else {
+        native.replace('/', "\\")
+    };
     if !text.ends_with('\\') {
         text.push('\\');
     }
@@ -1708,5 +1758,38 @@ mod tests {
         assert!(relative.ends_with("Alpha"));
         let absolute = resolve_save_path(root, r"D:\Other\");
         assert_eq!(absolute, PathBuf::from(r"D:\Other"));
+    }
+
+    #[test]
+    fn proton_save_paths_round_trip_to_the_folder_hearth_lists() {
+        let prefix = Path::new("/home/casey/.steam/steam/steamapps/compatdata/489830/pfx");
+        let my_games = prefix.join("drive_c/users/steamuser/Documents/My Games/Skyrim Special Edition");
+        let local = Path::new("/home/casey/.local/share/Hearth/saves/skyrimse/3");
+
+        // Written for the game: a Z: path Wine maps back to the Linux folder.
+        let written = windows_dir_for(local, true);
+        assert_eq!(written, r"Z:\home\casey\.local\share\Hearth\saves\skyrimse\3\");
+        assert_eq!(resolve_save_path_for(&my_games, &written, true), local);
+
+        let drive_c = prefix.join("drive_c");
+        assert_eq!(
+            resolve_save_path_for(&my_games, r"C:\Saves\Alpha\", true),
+            drive_c.join("Saves").join("Alpha")
+        );
+        // Older test builds wrote a rooted path with no drive; Windows reads it on C:.
+        assert_eq!(
+            resolve_save_path_for(&my_games, r"\home\casey\saves\", true),
+            drive_c.join("home").join("casey").join("saves")
+        );
+        assert_eq!(
+            resolve_save_path_for(&my_games, r"D:\Games\Saves\", true),
+            prefix.join("dosdevices").join("d:").join("Games").join("Saves")
+        );
+        // Relative values stay under the game's My Games folder.
+        assert_eq!(resolve_save_path_for(&my_games, r"Saves\Beta\", true), my_games.join("Saves").join("Beta"));
+
+        // Windows keeps its paths as they are.
+        assert_eq!(windows_dir_for(Path::new(r"D:\Hearth\saves\3"), false), r"D:\Hearth\saves\3\");
+        assert_eq!(resolve_save_path_for(Path::new(r"C:\Docs\My Games\Skyrim"), r"D:\Other\", false), PathBuf::from(r"D:\Other"));
     }
 }
