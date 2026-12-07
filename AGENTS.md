@@ -36,7 +36,8 @@ with them, stop and say so.
    `RYZEN-BOX`, `example.com`). Commit with a GitHub noreply email.
    `tools/check-privacy.ps1` enforces part of this in CI.
 6. **No secrets or signing keys** in the repository. Only the maintainer
-   publishes releases, with `tools/release.ps1`. Don't run it, and don't
+   publishes releases, with `tools/release.ps1`. Don't run it unless the
+   maintainer explicitly asks you to in the current session, and never
    change the updater keys or endpoints.
 7. **Clean up only what you created.** Never kill processes your code or
    tests didn't start. Never delete files outside temp dirs you made.
