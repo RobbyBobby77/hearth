@@ -1,6 +1,6 @@
 //! Rebuilds a collection's extracted archive from its cached copy or Nexus.
 
-use crate::ctx::{Ctx, blocking};
+use crate::ctx::{Ctx, blocking, lock};
 use crate::error::{CmdError, CmdResult};
 use hearth_collections::Manifest;
 use hearth_core::ProgressSink;
@@ -8,8 +8,8 @@ use hearth_install::{ExtractCancel, ExtractLimits, InstallError};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::Manager;
 use tokio::io::AsyncWriteExt;
@@ -31,6 +31,26 @@ const COLLECTION_LIMITS: ExtractLimits = ExtractLimits {
 const LOCAL_ARCHIVE_LIMIT: u64 = COLLECTION_LIMITS.expanded_bytes + (256 << 20);
 pub(crate) const GENERATION_PREFIX: &str = ".hearth-collection-";
 pub(crate) const POINTER_PREFIX: &str = ".hearth-current-";
+
+#[derive(Default)]
+pub(super) struct SessionCancel {
+    pub(super) flag: Arc<AtomicBool>,
+    cache_swap: Mutex<()>,
+}
+
+impl SessionCancel {
+    pub(super) fn request(&self) {
+        let _guard = lock(&self.cache_swap);
+        self.flag.store(true, Ordering::Relaxed);
+    }
+}
+
+fn extraction_cancel<'a>(
+    shutdown: &'a AtomicBool,
+    session: Option<&'a SessionCancel>,
+) -> ExtractCancel<'a> {
+    ExtractCancel::new(shutdown, session.map(|session| session.flag.as_ref()))
+}
 
 pub(crate) fn generation_name(name: &str) -> bool {
     name.strip_prefix(GENERATION_PREFIX).is_some_and(|suffix| {
@@ -118,9 +138,9 @@ pub(super) async fn restore_archive(
     slug: &str,
     revision: u64,
     link: Option<String>,
-    session_cancel: Option<Arc<AtomicBool>>,
+    session_cancel: Option<Arc<SessionCancel>>,
 ) -> CmdResult<Manifest> {
-    let cancel = ExtractCancel::new(&ctx.extraction_cancelled, session_cancel.as_deref());
+    let cancel = extraction_cancel(&ctx.extraction_cancelled, session_cancel.as_deref());
     check_cancel(cancel)?;
     let dir = cache_dir(extracted)?;
     let archive = current_generation(dir)?
@@ -183,12 +203,12 @@ pub(super) async fn restore_archive(
     let temporary = download_archive(response, work.path(), DOWNLOAD_LIMIT, cancel).await?;
     let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
-        let cancel = ExtractCancel::new(&state.extraction_cancelled, session_cancel.as_deref());
+        let cancel = extraction_cancel(&state.extraction_cancelled, session_cancel.as_deref());
         check_cancel(cancel)?;
         temporary
             .persist(work.path().join("collection.archive"))
             .map_err(|e| e.error)?;
-        publish_generation(work, &cache, sink, cancel, COLLECTION_LIMITS)
+        publish_generation(work, &cache, sink, &state.extraction_cancelled, session_cancel.as_deref(), COLLECTION_LIMITS)
     })
     .await
 }
@@ -300,12 +320,12 @@ pub(super) async fn cache_local_archive(
     archive: &Path,
     extracted: &Path,
     already_cached: bool,
-    session_cancel: Option<Arc<AtomicBool>>,
+    session_cancel: Option<Arc<SessionCancel>>,
 ) -> CmdResult<Manifest> {
     let (archive, cache) = (archive.to_owned(), cache_dir(extracted)?.to_owned());
     let (state, sink) = (ctx.clone(), ctx.progress_sink());
     blocking(move || {
-        let cancel = ExtractCancel::new(&state.extraction_cancelled, session_cancel.as_deref());
+        let cancel = extraction_cancel(&state.extraction_cancelled, session_cancel.as_deref());
         check_cancel(cancel)?;
         check_archive_size(fs::metadata(&archive)?.len())?;
         let work = new_generation(&cache)?;
@@ -313,7 +333,7 @@ pub(super) async fn cache_local_archive(
         if !already_cached || fs::hard_link(&archive, &staged).is_err() {
             copy_archive(&archive, &staged, cancel)?;
         }
-        publish_generation(work, &cache, sink, cancel, COLLECTION_LIMITS)
+        publish_generation(work, &cache, sink, &state.extraction_cancelled, session_cancel.as_deref(), COLLECTION_LIMITS)
     })
     .await
 }
@@ -356,9 +376,11 @@ fn publish_generation(
     work: tempfile::TempDir,
     cache: &Path,
     sink: ProgressSink,
-    cancel: ExtractCancel<'_>,
+    shutdown: &AtomicBool,
+    session: Option<&SessionCancel>,
     limits: ExtractLimits,
 ) -> CmdResult<Manifest> {
+    let cancel = extraction_cancel(shutdown, session);
     let tree = work.path().join("x");
     hearth_install::extract_with_limits_and_cancel(
         &work.path().join("collection.archive"),
@@ -383,15 +405,25 @@ fn publish_generation(
         .tempfile_in(cache)?;
     pointer.write_all(generation.as_bytes())?;
     pointer.as_file().sync_all()?;
-    check_cancel(cancel)?;
-    pointer
-        .into_temp_path()
-        .persist(cache.join("current"))
-        .map_err(|e| e.error)?;
+    commit_pointer(pointer.into_temp_path(), cache, shutdown, session)?;
     // Existing readers may still hold paths into the previous generation.
     // Startup reclaims those directories after the old app has exited.
     let _ = work.keep();
     Ok(manifest)
+}
+
+fn commit_pointer(
+    pointer: tempfile::TempPath,
+    cache: &Path,
+    shutdown: &AtomicBool,
+    session: Option<&SessionCancel>,
+) -> CmdResult<()> {
+    // Cancellation and the pointer replacement have one order. Once the
+    // replacement succeeds, this cache rebuild is complete.
+    let _guard = session.map(|session| lock(&session.cache_swap));
+    check_cancel(extraction_cancel(shutdown, session))?;
+    pointer.persist(cache.join("current")).map_err(|e| e.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -538,7 +570,8 @@ mod tests {
             work,
             dir.path(),
             hearth_core::noop_sink(),
-            (&AtomicBool::new(false)).into(),
+            &AtomicBool::new(false),
+            None,
             ExtractLimits {
                 expanded_bytes: 5,
                 entries: 10,
@@ -577,7 +610,8 @@ mod tests {
                 staged_collection(cache, manifest, bundle),
                 cache,
                 hearth_core::noop_sink(),
-                (&AtomicBool::new(false)).into(),
+                &AtomicBool::new(false),
+                None,
                 COLLECTION_LIMITS,
             )
         };
@@ -616,18 +650,16 @@ mod tests {
 
     #[test]
     fn cancelling_container_extraction_keeps_the_current_cache() {
-        use std::sync::atomic::Ordering;
-
         let cache = tempfile::tempdir().unwrap();
         let manifest = br#"{"info":{"name":"First"},"mods":[]}"#;
         let shutdown = AtomicBool::new(false);
-        let session = Arc::new(AtomicBool::new(false));
-        let cancel = ExtractCancel::new(&shutdown, Some(&session));
+        let session = Arc::new(SessionCancel::default());
         publish_generation(
             staged_collection(cache.path(), manifest, b"old"),
             cache.path(),
             hearth_core::noop_sink(),
-            cancel,
+            &shutdown,
+            Some(&session),
             COLLECTION_LIMITS,
         )
         .unwrap();
@@ -637,8 +669,9 @@ mod tests {
         let result = publish_generation(
             staged_collection(cache.path(), manifest, b"new"),
             cache.path(),
-            Arc::new(move |_| session_for_progress.store(true, Ordering::Relaxed)),
-            cancel,
+            Arc::new(move |_| session_for_progress.request()),
+            &shutdown,
+            Some(&session),
             COLLECTION_LIMITS,
         );
         assert!(matches!(
@@ -648,6 +681,47 @@ mod tests {
         assert_eq!(current_generation(cache.path()).unwrap().unwrap(), old);
         assert_eq!(fs::read(old.join("x/bundled.txt")).unwrap(), b"old");
         assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn cancelling_at_the_pointer_swap_preserves_the_previous_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let old = ".hearth-collection-0123456789abcdef";
+        let new = ".hearth-collection-fedcba9876543210";
+        fs::write(cache.join("current"), old).unwrap();
+        let staged_pointer = || {
+            let mut pointer = tempfile::NamedTempFile::new_in(cache).unwrap();
+            pointer.write_all(new.as_bytes()).unwrap();
+            pointer.as_file().sync_all().unwrap();
+            pointer.into_temp_path()
+        };
+        let shutdown = AtomicBool::new(false);
+        let session = SessionCancel::default();
+        let ready = std::sync::Barrier::new(2);
+        let proceed = std::sync::Barrier::new(2);
+        let result = std::thread::scope(|scope| {
+            let publisher = scope.spawn(|| {
+                check_cancel(extraction_cancel(&shutdown, Some(&session))).unwrap();
+                let pointer = staged_pointer();
+                ready.wait();
+                proceed.wait();
+                commit_pointer(pointer, cache, &shutdown, Some(&session))
+            });
+            ready.wait();
+            session.request();
+            proceed.wait();
+            publisher.join().unwrap()
+        });
+        assert!(matches!(result, Err(CmdError::Install(InstallError::Cancelled))));
+        assert_eq!(current_generation(cache).unwrap(), Some(cache.join(old)));
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 1);
+
+        let session = SessionCancel::default();
+        let result = commit_pointer(staged_pointer(), cache, &shutdown, Some(&session));
+        session.request();
+        assert!(result.is_ok());
+        assert_eq!(current_generation(cache).unwrap(), Some(cache.join(new)));
     }
 
     #[tokio::test]
