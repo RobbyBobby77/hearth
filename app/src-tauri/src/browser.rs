@@ -6,8 +6,9 @@
 use crate::error::{CmdError, CmdResult};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use tauri::webview::{PageLoadEvent, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Url, Webview, WebviewUrl};
+use tauri_plugin_opener::OpenerExt;
 
 const LABEL: &str = "nexus-browser";
 const HOME: &str = "https://www.nexusmods.com/";
@@ -54,6 +55,34 @@ fn parse(url: &str) -> CmdResult<Url> {
     }
 }
 
+fn nexus_page(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|host| host == "nexusmods.com" || host.ends_with(".nexusmods.com"))
+}
+
+fn embedded_page(url: &Url) -> bool {
+    // The desktop harness can substitute its loopback Nexus server in debug builds.
+    #[cfg(debug_assertions)]
+    if url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
+        && url.username().is_empty() && url.password().is_none()
+        && std::env::var_os("HEARTH_E2E_FIXTURE").is_some()
+        && std::env::var("HEARTH_NEXUS_API_BASE").ok()
+            .and_then(|base| Url::parse(&base).ok())
+            .is_some_and(|base| base.origin() == url.origin())
+    {
+        return true;
+    }
+    nexus_page(url)
+}
+
+fn open_external(app: &AppHandle, url: &Url) -> CmdResult<()> {
+    app.opener().open_url(url.as_str(), None::<&str>)
+        .map_err(|_| CmdError::user("Couldn't open the link in your browser."))
+}
+
 fn webview(state: &BrowserState) -> Option<Webview> {
     crate::ctx::lock(&state.webview).clone()
 }
@@ -69,19 +98,42 @@ fn create(app: &AppHandle, url: Url, r: Rect) -> CmdResult<Webview> {
         .get_window("main")
         .ok_or_else(|| CmdError::user("Main window not found."))?;
     let nav_app = app.clone();
+    let popup_app = app.clone();
     let load_app = app.clone();
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(url))
         .initialization_script(INIT_SCRIPT)
         .on_navigation(move |url| {
             if url.scheme() == "nxm" {
-                // Mod Manager Download / collection buttons. Handle in-app and
-                // cancel the navigation so Windows never sees the link.
-                let link = url.to_string();
-                let app = nav_app.clone();
-                tauri::async_runtime::spawn(async move { crate::nxm::handle(&app, &link).await });
+                let source = nav_app.get_webview(LABEL).and_then(|wv| wv.url().ok());
+                if source.as_ref().is_some_and(embedded_page) {
+                    let link = url.to_string();
+                    let app = nav_app.clone();
+                    tauri::async_runtime::spawn(async move { crate::nxm::handle(&app, &link).await });
+                } else {
+                    tracing::warn!("ignored a mod download requested outside a Nexus Mods page");
+                }
                 return false;
             }
-            matches!(url.scheme(), "https" | "http" | "about" | "blob" | "data")
+            if embedded_page(url) {
+                return true;
+            }
+            if matches!(url.scheme(), "https" | "http") && let Err(error) = open_external(&nav_app, url) {
+                tracing::warn!(%error);
+            }
+            false
+        })
+        .on_new_window(move |url, _| {
+            if matches!(url.scheme(), "https" | "http") {
+                let result = if embedded_page(&url) {
+                    popup_app.get_webview(LABEL).map_or(Ok(()), |wv| wv.navigate(url).map_err(CmdError::from))
+                } else {
+                    open_external(&popup_app, &url)
+                };
+                if let Err(error) = result {
+                    tracing::warn!(%error);
+                }
+            }
+            NewWindowResponse::Deny
         })
         .on_page_load(move |_wv, payload| {
             let _ = load_app.emit(
@@ -102,15 +154,23 @@ fn create(app: &AppHandle, url: Url, r: Rect) -> CmdResult<Webview> {
 
 #[tauri::command]
 pub async fn browser_show(app: AppHandle, state: State<'_, BrowserState>, rect: Rect, url: Option<String>) -> CmdResult<()> {
+    let url = url.as_deref().map(parse).transpose()?;
+    let url = match url {
+        Some(url) if !embedded_page(&url) => {
+            open_external(&app, &url)?;
+            None
+        }
+        url => url,
+    };
     if let Some(wv) = webview(&state) {
         place(&wv, rect)?;
         wv.show()?;
-        if let Some(u) = url {
-            wv.navigate(parse(&u)?)?;
+        if let Some(url) = url {
+            wv.navigate(url)?;
         }
         return Ok(());
     }
-    let start = parse(url.as_deref().unwrap_or(HOME))?;
+    let start = url.map_or_else(|| parse(HOME), Ok)?;
     let wv = create(&app, start, rect)?;
     *crate::ctx::lock(&state.webview) = Some(wv);
     Ok(())
@@ -133,10 +193,35 @@ pub fn browser_hide(state: State<'_, BrowserState>) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub fn browser_navigate(state: State<'_, BrowserState>, url: String) -> CmdResult<()> {
+pub fn browser_navigate(app: AppHandle, state: State<'_, BrowserState>, url: String) -> CmdResult<()> {
+    let url = parse(&url)?;
+    if !embedded_page(&url) {
+        return open_external(&app, &url);
+    }
     let wv = webview(&state).ok_or_else(|| CmdError::user("The browser isn't open."))?;
-    wv.navigate(parse(&url)?)?;
+    wv.navigate(url)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_nexus_hosts_are_trusted() {
+        for address in ["https://nexusmods.com", "https://users.nexusmods.com", "https://CDN.NEXUSMODS.COM"] {
+            assert!(nexus_page(&Url::parse(address).unwrap()), "{address}");
+        }
+        for address in [
+            "https://evilnexusmods.com", "https://nexusmods.com.evil.net",
+            concat!("https://nexusmods.com", "@evil.net"),
+            concat!("https://evil.net", "@nexusmods.com"),
+            "https://nexusmods.com:444/", "http://nexusmods.com", "about:blank",
+            "blob:https://nexusmods.com/id", "data:text/html,test",
+        ] {
+            assert!(!nexus_page(&Url::parse(address).unwrap()), "{address}");
+        }
+    }
 }
 
 #[tauri::command]
