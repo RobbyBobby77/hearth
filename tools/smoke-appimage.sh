@@ -29,6 +29,14 @@ if command -v magick >/dev/null; then im() { magick "$@"; }; shot() { magick imp
 else im() { convert "$@"; }; shot() { import "$@"; }; fi
 
 fail() { echo "FAIL  $*" >&2; exit 1; }
+
+# Names the libraries this system lacks, for a failed start.
+missing_libraries() {
+  (cd "$work" && "$appimage" --appimage-extract >/dev/null 2>&1) || return 0
+  local root="$work/squashfs-root" dirs
+  dirs=$(find "$root" -name '*.so*' -printf '%h\n' 2>/dev/null | sort -u | paste -sd:)
+  LD_LIBRARY_PATH="$dirs" ldd "$root/usr/bin/hearth-app" 2>/dev/null | grep 'not found' >&2 || true
+}
 pass() { echo "PASS  $*"; }
 
 echo "== $(. /etc/os-release && echo "$PRETTY_NAME")"
@@ -53,7 +61,7 @@ trap cleanup EXIT
 
 window=""
 for _ in $(seq 1 90); do
-  kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; fail "Hearth exited before its window opened"; }
+  kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; missing_libraries; fail "Hearth exited before its window opened"; }
   window=$(xdotool search --name '^Hearth$' 2>/dev/null | head -n 1 || true)
   [ -n "$window" ] && break
   sleep 1
@@ -77,7 +85,7 @@ pass "interface drew ($colors colours)"
 grep -q "starting Hearth" "$HEARTH_DATA_DIR"/logs/hearth.log* || fail "the log has no start entry"
 pass "log records the start"
 
-(cd "$work" && "$appimage" --appimage-extract >/dev/null)
+[ -d "$work/squashfs-root" ] || (cd "$work" && "$appimage" --appimage-extract >/dev/null)
 sevenzip=$(find "$work/squashfs-root" -type f -name 7zz | head -n 1)
 [ -n "$sevenzip" ] || fail "the bundled 7zz is missing"
 "$sevenzip" i >/dev/null || fail "the bundled 7zz doesn't run"

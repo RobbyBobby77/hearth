@@ -101,6 +101,9 @@ jobs:
     container:
       image: ${{ matrix.image }}
     steps:
+      # The AppImage, like every AppImage, expects the libraries any desktop
+      # has (GTK 3 and the text stack under it: fribidi, harfbuzz, fontconfig).
+      # Bare containers lack them, so install GTK 3 as a stand-in desktop.
       - name: Install a minimal desktop
         run: |
           if command -v apt-get >/dev/null; then
@@ -108,12 +111,13 @@ jobs:
             apt-get update
             apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus dbus-x11 util-linux procps \
               libegl1 libgl1 libgles2 libgbm1 libglib2.0-0 libfontconfig1 fonts-dejavu-core ca-certificates
+            apt-get install -y --no-install-recommends libgtk-3-0t64 || apt-get install -y --no-install-recommends libgtk-3-0
           elif command -v dnf >/dev/null; then
             dnf install -y xorg-x11-server-Xvfb xdotool ImageMagick dbus-daemon dbus-tools util-linux procps-ng \
-              mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm libglvnd-gles fontconfig dejavu-sans-fonts findutils
+              mesa-dri-drivers mesa-libEGL mesa-libGL mesa-libgbm libglvnd-gles fontconfig dejavu-sans-fonts findutils gtk3
           else
             pacman -Syu --noconfirm xorg-server-xvfb xdotool imagemagick dbus util-linux procps-ng \
-              mesa libglvnd fontconfig ttf-dejavu findutils
+              mesa libglvnd fontconfig ttf-dejavu findutils gtk3
           fi
 
       - name: Checkout
