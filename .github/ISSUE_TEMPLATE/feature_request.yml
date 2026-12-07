@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest something Hearth should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem or the situation, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+  - type: textarea
+    id: other
+    attributes:
+      label: How do other tools handle it?
+      description: Vortex, Mod Organizer 2 or others, if you know.

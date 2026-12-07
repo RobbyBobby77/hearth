@@ -2,7 +2,7 @@
 <h1 align="center">Hearth</h1>
 <p align="center">A friendly Windows mod manager that works with Nexus Mods and Vortex collections.</p>
 <p align="center"><a href="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RobbyBobby77/hearth/actions/workflows/ci.yml/badge.svg"></a></p>
-<p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a></p>
+<p align="center"><a href="#install">Install</a> · <a href="#supported-games">Supported games</a> · <a href="#developing">Developing</a> · <a href="#contributing">Contributing</a></p>
 
 ![Hearth’s Mods view showing a sample Skyrim setup with enabled mods and file conflicts](docs/assets/mods.png)
 
@@ -82,6 +82,14 @@ npx.cmd tauri build
   debug build directory.
 - See [the architecture and crate contracts](ARCHITECTURE.md) and
   [the mock UI preview instructions](tools/ui-preview/README.md).
+
+## Contributing
+
+Bug reports, fixes and game support are welcome. Read
+[CONTRIBUTING.md](CONTRIBUTING.md) first. If you work with an AI coding agent,
+point it at [AGENTS.md](AGENTS.md): it lists the rules that keep players' game
+folders, saves and accounts safe. Report security problems privately, as
+[SECURITY.md](SECURITY.md) describes.
 
 Hearth is free software under the [GNU GPL v3](LICENSE.md).
 Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.

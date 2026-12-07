@@ -1,0 +1,37 @@
+name: Game request
+description: Ask for Hearth to support a game.
+labels: [game request]
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Game
+    validations:
+      required: true
+  - type: input
+    id: nexus
+    attributes:
+      label: Nexus Mods page
+      placeholder: "https://www.nexusmods.com/games/..."
+    validations:
+      required: true
+  - type: checkboxes
+    id: stores
+    attributes:
+      label: Stores
+      options:
+        - label: Steam
+        - label: GOG
+        - label: Epic Games Store
+        - label: Xbox / Game Pass
+        - label: Other
+  - type: textarea
+    id: layout
+    attributes:
+      label: Where do mods go?
+      description: The folders mods are installed into, and anything else they need (script extenders, loaders, load order files).
+  - type: textarea
+    id: sources
+    attributes:
+      label: Sources
+      description: Links that back this up, such as a modding wiki, a Vortex extension or popular mods' install instructions.

@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Hearth doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Never paste your Nexus Mods API key, passwords or other secrets here.
+        Security problems go to the [private report form](https://github.com/RobbyBobby77/hearth/security/advisories/new) instead.
+  - type: input
+    id: version
+    attributes:
+      label: Hearth version
+      description: Settings → About shows it.
+      placeholder: "0.2.17"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (desktop)
+        - Steam Deck
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and store
+      placeholder: "Skyrim Special Edition, Steam"
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: Steps that make it happen, as exactly as you can.
+      placeholder: |
+        1. Open Collections
+        2. Install "Example Collection"
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Problem report
+      description: |
+        Settings → Report a problem saves a zip with logs, with your user name, paths and keys removed.
+        Check it, then drag it here. Optional, but it helps a lot.
