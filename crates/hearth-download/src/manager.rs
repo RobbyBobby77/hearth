@@ -142,6 +142,7 @@ enum Command {
 struct Item {
     info: DownloadInfo,
     command: watch::Sender<Command>,
+    published_path: Option<PathBuf>,
 }
 
 struct Inner {
@@ -188,8 +189,17 @@ impl DownloadManager {
         max_concurrent: usize,
         max_bytes: u64,
     ) -> Self {
+        Self::with_limits(client, max_concurrent, max_bytes, EVENT_BUFFER)
+    }
+
+    pub(crate) fn with_limits(
+        client: reqwest::Client,
+        max_concurrent: usize,
+        max_bytes: u64,
+        event_buffer: usize,
+    ) -> Self {
         let slots = max_concurrent.max(1);
-        let (events, _) = broadcast::channel(EVENT_BUFFER);
+        let (events, _) = broadcast::channel(event_buffer);
         Self {
             inner: Arc::new(Inner {
                 max_bytes,
@@ -223,6 +233,7 @@ impl DownloadManager {
             Item {
                 info,
                 command,
+                published_path: None,
             },
         );
         self.inner.emit(DownloadEvent::Queued { id });
@@ -247,6 +258,24 @@ impl DownloadManager {
 
     pub fn subscribe(&self) -> broadcast::Receiver<DownloadEvent> {
         self.inner.events.subscribe()
+    }
+
+    /// Recover the current terminal event after a subscriber misses it.
+    /// A failed job can be retried, so this only reports its current state.
+    pub fn terminal_event(&self, id: DownloadId) -> Option<DownloadEvent> {
+        let items = lock(&self.inner.items);
+        let item = items.get(&id)?;
+        match item.info.state {
+            DownloadState::Completed => Some(DownloadEvent::Completed {
+                id,
+                path: item.published_path.clone()?,
+                md5: item.info.md5.clone()?,
+                bytes: item.info.bytes_downloaded,
+            }),
+            DownloadState::Failed => Some(DownloadEvent::Failed { id, error: item.info.error.clone()? }),
+            DownloadState::Cancelled => Some(DownloadEvent::Cancelled { id }),
+            _ => None,
+        }
     }
 
     pub fn list(&self) -> Vec<DownloadInfo> {
@@ -348,6 +377,7 @@ async fn worker(
                 }
                 inner.update(id, |item| {
                     item.info.state = DownloadState::Completed;
+                    item.published_path = Some(path.clone());
                     item.info.bytes_downloaded = bytes;
                     item.info.md5 = Some(md5.clone());
                     item.info.error = None;

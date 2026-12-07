@@ -14,6 +14,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+md-5 = "0.10"
 hearth-core.workspace = true
 hearth-games = { path = "../../crates/hearth-games" }
 hearth-bg3 = { path = "../../crates/hearth-bg3" }

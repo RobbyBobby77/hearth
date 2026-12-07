@@ -11,6 +11,32 @@ use tokio::task::JoinHandle;
 const BODY: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const BODY_MD5: &str = "c3fcd3d76192e4007dfb496cca67e13b";
 
+#[tokio::test]
+async fn terminal_results_survive_a_lagged_subscriber() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let manager = DownloadManager::with_limits(reqwest::Client::new(), 1, 1024, 1);
+    let mut events = manager.subscribe();
+
+    let complete = manager.enqueue(DownloadRequest::new(vec![server.url("/archive.zip")], dir.path()));
+    wait_info(&manager, complete, |info| info.state == DownloadState::Completed).await;
+    let failed = manager.enqueue(DownloadRequest::new(vec![], dir.path()));
+    wait_info(&manager, failed, |info| info.state == DownloadState::Failed).await;
+    let cancelled = manager.enqueue(DownloadRequest::new(vec![server.url("/unused.zip")], dir.path()));
+    manager.cancel(cancelled);
+    wait_info(&manager, cancelled, |info| info.state == DownloadState::Cancelled).await;
+
+    assert!(matches!(events.recv().await, Err(tokio::sync::broadcast::error::RecvError::Lagged(_))));
+    assert_eq!(manager.terminal_event(complete), Some(DownloadEvent::Completed {
+        id: complete,
+        path: dir.path().join("archive.zip"),
+        md5: BODY_MD5.into(),
+        bytes: BODY.len() as u64,
+    }));
+    assert!(matches!(manager.terminal_event(failed), Some(DownloadEvent::Failed { id, .. }) if id == failed));
+    assert_eq!(manager.terminal_event(cancelled), Some(DownloadEvent::Cancelled { id: cancelled }));
+}
+
 struct Hit {
     path: String,
     range: Option<String>,
