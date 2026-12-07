@@ -187,8 +187,7 @@ try {
     }
   }
   Write-Host "Installed copies will offer this update at their next start, or within a few hours."
-  # Build folders pile up quickly (several GB per checkout); drop the stale ones.
-  Write-Host "`n== Cleaning up old build folders"
+  Write-Host "`n== Removing stale Hearth build and test outputs (paths listed below)"
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "clean-build-cache.ps1")
 } finally {
   $env:HEARTH_7ZIP = $previousSevenZip

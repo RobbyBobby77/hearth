@@ -1,6 +1,4 @@
-# Frees disk space taken by Hearth development: Rust build folders, e2e test
-# sandboxes, preview folders and temp leftovers that haven't been used lately.
-# Everything removed here is rebuilt automatically when it's needed again.
+# Frees disk space taken by known Hearth build and test outputs.
 #
 #   powershell -File tools/clean-build-cache.ps1              # remove anything unused for 2+ days
 #   powershell -File tools/clean-build-cache.ps1 -Days 0      # everything not in use right now
@@ -19,46 +17,86 @@ $cutoff = (Get-Date).AddDays(-$Days)
 # Anything written in the last 30 minutes may belong to a build or test run in progress.
 $busy = (Get-Date).AddMinutes(-30)
 if ($cutoff -gt $busy) { $cutoff = $busy }
-$build = Join-Path $env:LOCALAPPDATA "hearth-build"
-
-function Get-LastUsed([IO.DirectoryInfo]$Dir) {
-  # A folder's time changes when entries are added or renamed in it. Cargo and
-  # the test runs create files in folders two levels down (debug\incremental,
-  # e2e\hearth-data) on every use, so checking those dates the last real use
-  # without walking millions of files.
-  $times = @($Dir.LastWriteTime)
-  foreach ($child in Get-ChildItem -LiteralPath $Dir.FullName -Directory -Force -ErrorAction SilentlyContinue) {
-    $times += $child.LastWriteTime
-    $times += Get-ChildItem -LiteralPath $child.FullName -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object LastWriteTime
+function Get-PlainDirectory([string]$Path) {
+  $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if ($item -is [IO.DirectoryInfo] -and -not $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+    $item
   }
-  ($times | Measure-Object -Maximum).Maximum
 }
 
-$candidates = @()
-if (Test-Path -LiteralPath $build) {
-  $protected = "merge-worktree", "release-worktree", "hearth-releases-repo", "linux-test"
-  $candidates += Get-ChildItem -LiteralPath $build -Directory | Where-Object { $protected -notcontains $_.Name }
-  # The release checkout keeps its own build folder; it only speeds up the next release.
-  $releaseTarget = Join-Path $build "release-worktree\target"
-  if (Test-Path -LiteralPath $releaseTarget) { $candidates += Get-Item -LiteralPath $releaseTarget }
+# Inspect each level without following junctions or symlinks. Skip a tree
+# altogether if any entry is redirected or can't be read.
+function Get-CacheUsage([IO.DirectoryInfo]$Dir) {
+  $last = $Dir.LastWriteTime
+  $bytes = 0L
+  $remaining = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $remaining.Push($Dir)
+  while ($remaining.Count) {
+    $parent = $remaining.Pop()
+    try {
+      $entries = Get-ChildItem -LiteralPath $parent.FullName -Force -ErrorAction Stop
+    } catch {
+      return
+    }
+    foreach ($entry in $entries) {
+      if ($entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { return }
+      if ($entry.LastWriteTime -gt $last) { $last = $entry.LastWriteTime }
+      if ($last -gt $cutoff) { return }
+      if ($entry -is [IO.DirectoryInfo]) { $remaining.Push($entry) }
+      else { $bytes += $entry.Length }
+    }
+  }
+  @{ Last = $last; Bytes = $bytes }
 }
-# e2e builds use their own app identifier per port block; WebView2 may leave a folder for each.
-$candidates += Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter "app.hearth.modmanager.e2e*" -ErrorAction SilentlyContinue
-$candidates += Get-ChildItem -LiteralPath $env:TEMP -Directory -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -like "hearth-*" -or $_.Name -like "Hearth-*-updater-*" }
+
+$local = Get-PlainDirectory $env:LOCALAPPDATA
+$temp = Get-PlainDirectory $env:TEMP
+$candidates = @()
+if ($local) {
+  $build = Get-PlainDirectory (Join-Path $local.FullName "hearth-build")
+  if ($build) {
+    foreach ($entry in Get-ChildItem -LiteralPath $build.FullName -Directory -Force) {
+      if ($entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { continue }
+      if ($entry.Name -match '^(target-e2e-[0-9a-f]{16}|e2e-sandbox-[0-9]{1,5})$') {
+        $candidates += $entry
+        continue
+      }
+      # Release and other checkouts can have a Cargo target. Keep the checkout,
+      # saved installers, and builds set aside for manual Linux testing.
+      if ($entry.Name -in @('releases', 'hearth-releases-repo', 'linux-test')) { continue }
+      $target = Get-PlainDirectory (Join-Path $entry.FullName 'target')
+      if ($target -and (Test-Path -LiteralPath (Join-Path $target.FullName 'CACHEDIR.TAG') -PathType Leaf)) {
+        $candidates += $target
+      }
+    }
+  }
+  $candidates += Get-ChildItem -LiteralPath $local.FullName -Directory -Force |
+    Where-Object { $_.Name -match '^app\.hearth\.modmanager\.e2e(-[0-9]{1,5})?$' }
+}
+if ($temp) {
+  # The 7-Zip fetcher and the UI preview instructions use unique GUIDs.
+  $candidates += Get-ChildItem -LiteralPath $temp.FullName -Directory -Force |
+    Where-Object { $_.Name -match '^(hearth-7zip-[0-9a-f]{32}|hearth-ui-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' }
+}
 
 $removed = 0
 $freedBytes = 0
 foreach ($dir in $candidates) {
-  $last = Get-LastUsed $dir
-  if ($last -gt $cutoff) { continue }
-  $label = "{0}  (last used {1:yyyy-MM-dd HH:mm})" -f $dir.FullName, $last
+  $resolved = Resolve-Path -LiteralPath $dir.FullName -ErrorAction SilentlyContinue
+  if (-not $resolved -or $resolved.Path -ne $dir.FullName -or
+      -not (Get-PlainDirectory $resolved.Path) -or $dir.LastWriteTime -gt $cutoff) { continue }
+  $usage = Get-CacheUsage $dir
+  if (-not $usage) { continue }
+  $label = "{0}  (last used {1:yyyy-MM-dd HH:mm})" -f $dir.FullName, $usage.Last
   if ($WhatIf) { Write-Host "would remove $label"; $removed++; continue }
-  # Measured before removal: the drive's free space also moves with builds running elsewhere.
-  $size = (Get-ChildItem -LiteralPath $dir.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-  cmd /c "rd /s /q `"$($dir.FullName)`"" 2>$null
-  if (Test-Path -LiteralPath $dir.FullName) { Write-Host "skipped (in use) $label" -ForegroundColor Yellow }
-  else { Write-Host "removed $label"; $removed++; $freedBytes += $size }
+  try {
+    Remove-Item -LiteralPath $resolved.Path -Recurse -Force -ErrorAction Stop
+    Write-Host "removed $label"
+    $removed++
+    $freedBytes += $usage.Bytes
+  } catch {
+    Write-Host "could not fully remove $label" -ForegroundColor Yellow
+  }
 }
 
 if ($WhatIf) {
