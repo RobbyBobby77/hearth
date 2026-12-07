@@ -2,7 +2,7 @@
 //! keeps a small persistent record per download (so finished archives survive
 //! restarts), feeds the UI, and installs archives when they finish.
 
-use crate::ctx::{ActiveGame, Ctx, lock};
+use crate::ctx::{ActiveGame, Ctx, blocking, lock};
 use crate::dto::{DownloadStateView, DownloadView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
@@ -11,7 +11,8 @@ use hearth_core::{GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
 use hearth_nexus::NxmLink;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -72,6 +73,8 @@ struct Record {
     total: Option<u64>,
     error: Option<String>,
     path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial_path: Option<PathBuf>,
     md5: Option<String>,
     meta: Option<DlMeta>,
     installed: bool,
@@ -91,6 +94,46 @@ struct Book {
     last_progress: HashMap<u64, (Instant, u64)>,
 }
 
+fn read_book(path: &Path) -> io::Result<Book> {
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
+
+/// Include the final-path field in case a saved record uses it for a partial.
+/// Resolve aliases before comparing against the paths found by startup cleanup.
+pub(crate) fn saved_download_paths(path: &Path) -> io::Result<HashSet<PathBuf>> {
+    let mut paths = HashSet::new();
+    for record in read_book(path)?.items.into_values() {
+        for path in [record.path, record.partial_path].into_iter().flatten() {
+            match path.canonicalize() {
+                Ok(path) => { paths.insert(path); }
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(paths)
+}
+
+const MISSING_ARCHIVE: &str = "The downloaded file is missing.";
+
+impl Record {
+    fn clear_missing_archive(&mut self) -> bool {
+        let missing = match self.path.as_deref() {
+            Some(path) => match path.metadata() {
+                Ok(meta) => !meta.is_file(),
+                Err(error) => error.kind() == ErrorKind::NotFound,
+            },
+            None => self.state == RecState::Completed,
+        };
+        if missing {
+            self.path = None;
+            self.state = RecState::Failed;
+            self.error = Some(MISSING_ARCHIVE.into());
+        }
+        missing
+    }
+}
+
 pub struct Downloads {
     manager: DownloadManager,
     book: Mutex<Book>,
@@ -108,7 +151,7 @@ fn backfill_collection_membership(
         .items
         .values()
         .rev()
-        .filter(|r| r.state == RecState::Completed)
+        .filter(|r| r.state == RecState::Completed || r.error.as_deref() == Some(MISSING_ARCHIVE))
     {
         let Some(meta) = &record.meta else { continue };
         let Some(tag) = &meta.collection else {
@@ -189,10 +232,7 @@ impl Downloads {
             .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_default();
-        let mut book: Book = std::fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let mut book = read_book(&file).unwrap_or_default();
         // A deleted archive can still identify a mod that is installed today.
         if let Err(error) =
             backfill_collection_membership(store, &book, &collections.membership_by_session())
@@ -223,10 +263,7 @@ impl Downloads {
                     "Interrupted when Hearth closed. Download it again from Nexus Mods.".into(),
                 );
             }
-            if r.state == RecState::Completed && r.path.as_ref().is_some_and(|p| !p.exists()) {
-                r.state = RecState::Failed;
-                r.error = Some("The downloaded file is missing.".into());
-            }
+            cleaned |= r.clear_missing_archive();
         }
         let downloads = Self {
             manager: DownloadManager::new(client, 3),
@@ -304,6 +341,7 @@ impl Downloads {
             total: None,
             error: None,
             path: None,
+            partial_path: None,
             md5: None,
             meta: Some(meta),
             installed: false,
@@ -331,6 +369,7 @@ impl Downloads {
             let mgr = match &ev {
                 DownloadEvent::Queued { id }
                 | DownloadEvent::Started { id, .. }
+                | DownloadEvent::PartialChanged { id, .. }
                 | DownloadEvent::Progress { id, .. }
                 | DownloadEvent::Paused { id, .. }
                 | DownloadEvent::Resumed { id, .. }
@@ -343,6 +382,13 @@ impl Downloads {
             };
             match ev {
                 DownloadEvent::Queued { .. } => {}
+                DownloadEvent::PartialChanged { path, .. } => {
+                    let mut book = lock(&dl.book);
+                    if let Some(record) = book.items.get_mut(&id) {
+                        record.partial_path = path;
+                        dl.save(&book);
+                    }
+                }
                 DownloadEvent::Started {
                     filename,
                     total_bytes,
@@ -420,12 +466,18 @@ impl Downloads {
                 DownloadEvent::Cancelled { .. } => {
                     dl.update(&ctx, id, true, |r| {
                         r.state = RecState::Cancelled;
+                        r.partial_path = None;
                         r.speed = 0.0;
                     });
                 }
                 DownloadEvent::Completed {
                     path, md5, bytes, ..
                 } => {
+                    {
+                        let mut book = lock(&dl.book);
+                        book.by_manager.remove(&mgr);
+                        book.to_manager.remove(&id);
+                    }
                     let rec = dl.update(&ctx, id, true, |r| {
                         r.state = RecState::Completed;
                         r.received = bytes;
@@ -435,6 +487,7 @@ impl Downloads {
                             r.name = name.to_string_lossy().into_owned();
                         }
                         r.path = Some(path);
+                        r.partial_path = None;
                         r.md5 = Some(md5);
                         r.speed = 0.0;
                     });
@@ -464,7 +517,8 @@ impl Downloads {
                     }
                     RecState::Failed => {
                         return Err(CmdError::user(
-                            "The download didn't finish. Try updating again.",
+                            rec.error.as_deref().filter(|&error| error == MISSING_ARCHIVE)
+                                .unwrap_or("The download didn't finish. Try updating again."),
                         ));
                     }
                     _ => {}
@@ -556,14 +610,25 @@ pub fn archive_for_install(
     active: &ActiveGame,
     id: u64,
 ) -> CmdResult<(PathBuf, InstallMeta)> {
-    let rec = {
-        let dl = ctx.app.state::<Downloads>();
-        let book = lock(&dl.book);
-        book.items
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| CmdError::user("Download not found."))?
+    let dl = ctx.app.state::<Downloads>();
+    let (rec, changed) = {
+        let mut book = lock(&dl.book);
+        let record = book.items.get_mut(&id)
+            .ok_or_else(|| CmdError::user("Download not found."))?;
+        let changed = record.clear_missing_archive();
+        let rec = record.clone();
+        if changed {
+            dl.save(&book);
+        }
+        (rec, changed)
     };
+    if changed {
+        ctx.emit("download", view(&rec));
+        dl.changed.notify_waiters();
+    }
+    if rec.error.as_deref() == Some(MISSING_ARCHIVE) {
+        return Err(CmdError::user(MISSING_ARCHIVE));
+    }
     let path = rec
         .path
         .clone()
@@ -721,9 +786,21 @@ pub async fn start_nexus_file(
 // ---- commands ------------------------------------------------------------
 
 #[tauri::command]
-pub fn list_downloads(dl: State<'_, Downloads>) -> Vec<DownloadView> {
-    let book = lock(&dl.book);
-    book.items.values().rev().map(view).collect()
+pub async fn list_downloads(ctx: State<'_, Ctx>) -> CmdResult<Vec<DownloadView>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || {
+        let dl = ctx.app.state::<Downloads>();
+        let mut book = lock(&dl.book);
+        let mut changed = false;
+        for record in book.items.values_mut() {
+            changed |= record.clear_missing_archive();
+        }
+        if changed {
+            dl.save(&book);
+            dl.changed.notify_waiters();
+        }
+        Ok(book.items.values().rev().map(view).collect())
+    }).await
 }
 
 fn manager_id(dl: &Downloads, id: u64) -> Option<DownloadId> {
@@ -798,6 +875,7 @@ fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record) -> u64 {
     let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     match std::fs::remove_file(p) {
         Ok(()) => size,
+        Err(e) if e.kind() == ErrorKind::NotFound => 0,
         Err(e) => {
             tracing::warn!(path = %p.display(), error = %e, "couldn't delete archive");
             0
@@ -927,6 +1005,7 @@ mod tests {
                     total: None,
                     error: None,
                     path: Some("downloads/example.zip".into()),
+                    partial_path: None,
                     md5: None,
                     meta: Some(DlMeta {
                         game: GameId::new("cyberpunk2077"),
@@ -1005,6 +1084,7 @@ mod tests {
             total: Some(7),
             error: None,
             path: Some(shared.clone()),
+            partial_path: None,
             md5: None,
             meta: None,
             installed: id == 1,
@@ -1019,5 +1099,61 @@ mod tests {
         let survivor = items.remove(&2).unwrap();
         assert_eq!(delete_unused_archive(&items, &survivor), 7);
         assert!(!shared.exists());
+    }
+
+    #[test]
+    fn startup_clears_removed_archives_without_removing_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("downloads.json");
+        let gone = dir.path().join("gone.zip");
+        let kept = dir.path().join("kept.zip");
+        std::fs::write(&gone, b"removed outside Hearth").unwrap();
+        std::fs::write(&kept, b"another archive").unwrap();
+        let records = serde_json::json!({
+            "next_id": 3,
+            "items": {
+                "1": {
+                    "id": 1, "name": "gone.zip", "state": "completed",
+                    "received": 22, "path": gone, "installed": true
+                },
+                "2": {
+                    "id": 2, "name": "gone.zip", "state": "failed",
+                    "received": 22, "path": gone, "installed": false
+                },
+                "3": {
+                    "id": 3, "name": "kept.zip", "state": "completed",
+                    "received": 15, "path": kept, "installed": true
+                }
+            }
+        });
+        std::fs::write(&file, records.to_string()).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        let before = read_book(&file).unwrap();
+        assert_eq!(delete_unused_archive(&before.items, &before.items[&1]), 0);
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &before.items[&1]), 0);
+
+        let store = Store::open_in_memory().unwrap();
+        let collections = crate::collections::Collections::load(dir.path().join("collections.json"));
+        let downloads = Downloads::new(file.clone(), &store, &collections);
+        let book = lock(&downloads.book);
+        let missing = view(&book.items[&1]);
+        assert!(matches!(missing.state, DownloadStateView::Failed));
+        assert_eq!(missing.error.as_deref(), Some(MISSING_ARCHIVE));
+        assert!(missing.path.is_none() && missing.installed);
+        assert!(!path_in_use(&book.items, &gone));
+        assert!(path_in_use(&book.items, &kept));
+        assert_eq!(std::fs::read(&kept).unwrap(), b"another archive");
+
+        let saved = read_book(&file).unwrap();
+        for id in [1, 2] {
+            assert_eq!(saved.items[&id].state, RecState::Failed);
+            assert!(saved.items[&id].path.is_none());
+        }
+        assert_eq!(saved.items[&3].path.as_deref(), Some(kept.as_path()));
+
+        // A new file with the old name is not owned by the failed records.
+        std::fs::write(&gone, b"replacement").unwrap();
+        assert_eq!(delete_unused_archive(&saved.items, &saved.items[&1]), 0);
+        assert_eq!(std::fs::read(&gone).unwrap(), b"replacement");
     }
 }

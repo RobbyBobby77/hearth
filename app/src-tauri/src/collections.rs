@@ -14,7 +14,8 @@ mod persistence;
 mod tests;
 
 use self::archive::{
-    bundle_paths, bundled_archive, cache_local_archive, find_manifest, read_manifest, restore_archive,
+    SessionCancel, bundle_paths, bundled_archive, cache_local_archive, find_manifest, read_manifest,
+    restore_archive,
 };
 use crate::ctx::{ActiveGame, Ctx, blocking, lock};
 use crate::downloads::CollectionTag;
@@ -30,7 +31,6 @@ use hearth_core::{GameDef, GameFamily, GameId, ModId, ModRecord, ModSource};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{Manager, State};
@@ -105,7 +105,7 @@ struct Session {
     #[serde(skip)]
     notify: Arc<Notify>,
     #[serde(skip)]
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<SessionCancel>,
     /// Total site clicks needed in the current phase (for "N of M").
     #[serde(skip)]
     guide_total: usize,
@@ -550,7 +550,7 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
             .filter(|i| i.phase == phase && i.state == CollectionItemState::Pending)
             .map(|i| (i.key.clone(), i.planned.clone()))
             .collect();
-        (s.prepared.clone(), pending, s.cancel.clone())
+        (s.prepared.clone(), pending, s.cancel.flag.clone())
     }) else {
         return;
     };
@@ -843,7 +843,7 @@ pub async fn collection_resume(ctx: State<'_, Ctx>, session: String) -> CmdResul
             Err(error) => return Err(error),
         }
     }
-    let cancel = hearth_install::ExtractCancel::new(&ctx.extraction_cancelled, Some(&session_cancel));
+    let cancel = hearth_install::ExtractCancel::new(&ctx.extraction_cancelled, Some(&session_cancel.flag));
     let resume = with_session(&ctx, &session, |s| -> CmdResult<_> {
         // Serialize game selection with the user's cancellation of this session.
         if !s.paused || cancel.is_cancelled() {
@@ -1077,7 +1077,7 @@ pub async fn download_finished(ctx: &Ctx, tag: &CollectionTag, download: u64) {
             .find(|i| i.key == tag.key && i.state == CollectionItemState::Downloading)?;
         item.state = CollectionItemState::Installing;
         let membership = s.prepared.membership(Some(item.planned.version.clone()));
-        Some((active, item.planned.clone(), membership, s.cancel.clone()))
+        Some((active, item.planned.clone(), membership, s.cancel.flag.clone()))
     })
     .flatten();
     let Some((active, planned, membership, cancel)) = install else {
@@ -1220,7 +1220,7 @@ pub async fn collection_cancel(ctx: State<'_, Ctx>, session: String) -> CmdResul
         }
         let running = s.running();
         s.paused = false;
-        s.cancel.store(true, Ordering::Relaxed);
+        s.cancel.request();
         s.stage = CollectionStage::Cancelled;
         let downloads: Vec<_> = s
             .items

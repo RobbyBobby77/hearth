@@ -27,17 +27,26 @@ pub(crate) fn cleanup(paths: &AppPaths) {
             }
         }
     }
-    // Each download job writes a uniquely named partial that only that job
-    // knows, and nothing resumes them after a restart. Another session on the
-    // same data folder (possible on Linux) may still own a recent one, so
-    // only partials untouched for a week are treated as abandoned.
+    // Another session sharing the data folder can own a partial even when
+    // paused for more than a week. Keep partials if ownership is uncertain.
+    let saved_paths = match crate::downloads::saved_download_paths(&paths.root.join("downloads.json")) {
+        Ok(paths) => paths,
+        Err(error) => {
+            if error.kind() != ErrorKind::NotFound {
+                tracing::warn!(%error, "couldn't check which partial downloads are still in use");
+            }
+            return;
+        }
+    };
     for game in children(&paths.root.join("downloads")) {
         for entry in children(&game.path()) {
             let name = entry.file_name();
+            let path = entry.path();
             if name.to_str().is_some_and(download_partial_name)
                 && entry.metadata().is_ok_and(|meta| meta.is_file() && untouched_for(&meta, ABANDONED_PARTIAL))
+                && path.canonicalize().is_ok_and(|path| !saved_paths.contains(&path))
             {
-                remove(&entry.path(), false);
+                remove(&path, false);
             }
         }
     }
@@ -158,19 +167,37 @@ mod tests {
         fs::create_dir_all(&downloads).unwrap();
         let abandoned = downloads.join(".hearth-AbC123dEf456GhI7.part");
         let recent = downloads.join(".hearth-ZyX987wVu654TsR3.part");
+        let paused = downloads.join(".hearth-QwE123rTy456UiO7.part");
+        let legacy_partial = downloads.join(".hearth-EwQ321yTr654OiU7.part");
         let archive = downloads.join("mod.zip");
         let lookalike = downloads.join(".hearth-short.part");
-        for path in [&abandoned, &recent, &archive, &lookalike] {
+        for path in [&abandoned, &recent, &paused, &legacy_partial, &archive, &lookalike] {
             fs::write(path, b"test").unwrap();
         }
         let week_ago = std::time::SystemTime::now() - ABANDONED_PARTIAL - std::time::Duration::from_secs(60);
-        for path in [&abandoned, &archive, &lookalike] {
+        for path in [&abandoned, &paused, &legacy_partial, &archive, &lookalike] {
             fs::File::options().write(true).open(path).unwrap().set_modified(week_ago).unwrap();
         }
 
+        let records = serde_json::json!({
+            "next_id": 2,
+            "items": {
+                "1": {
+                    "id": 1, "name": "paused.zip", "state": "paused",
+                    "received": 4, "installed": false,
+                    "partial_path": downloads.join("..").join("skyrimse").join(paused.file_name().unwrap())
+                },
+                "2": {
+                    "id": 2, "name": "legacy.zip", "state": "paused",
+                    "received": 4, "installed": false, "path": legacy_partial
+                }
+            }
+        });
+        fs::write(paths.root.join("downloads.json"), records.to_string()).unwrap();
         cleanup(&paths);
 
         assert!(!abandoned.exists());
+        assert!(paused.exists() && legacy_partial.exists());
         // A recent partial may belong to another live session.
         assert!(recent.exists() && archive.exists() && lookalike.exists());
         for path in [&saved, &legacy, &installed, &game] {
@@ -179,5 +206,24 @@ mod tests {
         for path in [&staged, &old_temp, &install, &partial_pointer] {
             assert!(!path.exists());
         }
+    }
+
+    #[test]
+    fn startup_keeps_old_partials_if_the_download_records_cannot_be_read() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(sandbox.path().join("app-data"));
+        let downloads = paths.root.join("downloads/skyrimse");
+        fs::create_dir_all(&downloads).unwrap();
+        let partial = downloads.join(".hearth-AbC123dEf456GhI7.part");
+        let file = fs::File::create(&partial).unwrap();
+        file.set_modified(std::time::SystemTime::now() - 2 * ABANDONED_PARTIAL).unwrap();
+        drop(file);
+
+        cleanup(&paths);
+        assert!(partial.is_file());
+
+        fs::write(paths.root.join("downloads.json"), b"{\"items\":").unwrap();
+        cleanup(&paths);
+        assert!(partial.is_file());
     }
 }

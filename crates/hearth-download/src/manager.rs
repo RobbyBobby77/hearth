@@ -4,6 +4,7 @@ use md5::{Digest, Md5};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -98,6 +99,10 @@ pub enum DownloadEvent {
         filename: String,
         total_bytes: Option<u64>,
     },
+    PartialChanged {
+        id: DownloadId,
+        path: Option<PathBuf>,
+    },
     Progress {
         id: DownloadId,
         bytes_downloaded: u64,
@@ -151,7 +156,7 @@ struct Inner {
 /// Concurrent HTTP downloader.
 ///
 /// `enqueue` returns immediately and runs on the current tokio runtime.
-/// Each job owns a unique `.part` file, renamed when the body is complete.
+/// Each job owns a unique `.part` file, published when the body is complete.
 /// Pause keeps the partial file; resume sends `Range` and continues.
 /// A server that answers `200` instead of `206` is treated as ignoring
 /// `Range`: the partial file is discarded and the body is written from the
@@ -701,6 +706,10 @@ async fn consume_response(
                 Err(error) => return Step::Fatal(DownloadError::io(&req.dest_dir, error).to_string()),
             };
             let (file, path) = file.into_parts();
+            inner.emit(DownloadEvent::PartialChanged {
+                id,
+                path: Some(path.to_path_buf()),
+            });
             *part = Some(path);
             (tokio::fs::File::from_std(file), Md5::new(), 0)
         }
@@ -857,8 +866,11 @@ async fn size_limit_failure(
     part: &mut Option<tempfile::TempPath>,
 ) -> Step {
     let mut error = format!("Download exceeds the {}-byte size limit.", inner.max_bytes);
-    if let Err(cleanup) = remove_part(part).await {
-        error.push_str(&format!(" Couldn't remove the partial download: {cleanup}"));
+    if part.is_some() {
+        if let Err(cleanup) = remove_part(part).await {
+            error.push_str(&format!(" Couldn't remove the partial download: {cleanup}"));
+        }
+        inner.emit(DownloadEvent::PartialChanged { id, path: None });
     }
     inner.update(id, |item| {
         item.info.bytes_downloaded = 0;
@@ -884,7 +896,7 @@ async fn seal(
     if let Err(err) = file.flush().await {
         return Step::Fatal(DownloadError::io(part_path, err).to_string());
     }
-    if let Err(err) = file.sync_all().await {
+    if let Err(err) = retry_io(&PUBLISH_BACKOFF, || file.sync_all()).await {
         return Step::Fatal(DownloadError::io(part_path, err).to_string());
     }
     drop(file);
@@ -892,35 +904,97 @@ async fn seal(
 }
 
 /// Publishes the finished partial without ever replacing another file. Each
-/// record owns its own archive, even when two downloads hold identical bytes,
-/// so removing one download can never delete another's. The name is reserved
-/// by creating it exclusively, which every filesystem supports, and the
-/// partial is then renamed over that empty reservation.
+/// record owns its own archive, even when two downloads hold identical bytes.
+/// A hard link makes the complete file visible in one step. If Hearth exits
+/// before unlinking the partial, startup can reclaim it later.
 async fn seal_hashed(hasher: Md5, bytes: u64, part_path: &Path, final_path: &Path) -> Step {
     let md5 = hex_encode(&hasher.finalize());
+    let mut use_links = true;
     for attempt in 1..=MAX_NAME_ATTEMPTS {
         let candidate = numbered(final_path, attempt);
-        match tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-            .await
-        {
-            Ok(reservation) => drop(reservation),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Step::Fatal(DownloadError::io(&candidate, err).to_string()),
+        if use_links {
+            match retry_io(&PUBLISH_BACKOFF, || tokio::fs::hard_link(part_path, &candidate)).await {
+                Ok(()) => {
+                    remove_after_publish(part_path).await;
+                    return Step::Completed { path: candidate, md5, bytes };
+                }
+                Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+                Err(err) if links_unsupported(&err) => use_links = false,
+                Err(err) => return Step::Fatal(DownloadError::io(&candidate, err).to_string()),
+            }
         }
-        if let Err(err) = tokio::fs::rename(part_path, &candidate).await {
-            // Release the empty reservation. The job still owns its partial.
-            let _ = tokio::fs::remove_file(&candidate).await;
-            return Step::Fatal(DownloadError::io(part_path, err).to_string());
+        match reserve_and_rename(part_path, &candidate).await {
+            Ok(true) => return Step::Completed { path: candidate, md5, bytes },
+            Ok(false) => continue,
+            Err(err) => return Step::Fatal(err.to_string()),
         }
-        return Step::Completed { path: candidate, md5, bytes };
     }
     Step::Fatal(format!(
         "Couldn't find a free file name for {} after {MAX_NAME_ATTEMPTS} tries.",
         final_path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned())
     ))
+}
+
+/// For filesystems without hard links, reserve the name before replacing it.
+/// Returns false if the name is already taken.
+async fn reserve_and_rename(part: &Path, candidate: &Path) -> Result<bool, DownloadError> {
+    match retry_io(&PUBLISH_BACKOFF, || async {
+        tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(candidate)
+            .await
+    }).await {
+        Ok(reservation) => drop(reservation),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(err) => return Err(DownloadError::io(candidate, err)),
+    }
+    if let Err(err) = retry_io(&PUBLISH_BACKOFF, || tokio::fs::rename(part, candidate)).await {
+        remove_after_publish(candidate).await;
+        return Err(DownloadError::io(part, err));
+    }
+    Ok(true)
+}
+
+async fn remove_after_publish(path: &Path) {
+    if let Err(error) = retry_io(&PUBLISH_BACKOFF, || tokio::fs::remove_file(path)).await
+        && error.kind() != ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "couldn't remove leftover download file");
+    }
+}
+
+const PUBLISH_BACKOFF: [Duration; 6] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_secs(1),
+];
+
+async fn retry_io<T, F: Future<Output = io::Result<T>>>(
+    backoff: &[Duration],
+    mut operation: impl FnMut() -> F,
+) -> io::Result<T> {
+    for &delay in backoff {
+        match operation().await {
+            Err(error) if transient_publish_error(&error) => tokio::time::sleep(delay).await,
+            result => return result,
+        }
+    }
+    operation().await
+}
+
+fn transient_publish_error(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32)))
+}
+
+fn links_unsupported(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::Unsupported | ErrorKind::InvalidInput)
+        // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED.
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50 | 120)))
 }
 
 const MAX_NAME_ATTEMPTS: u32 = 1000;
@@ -1069,6 +1143,54 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn publication_retries_transient_errors_and_stops_at_the_limit() {
+        use std::future::ready;
+
+        let delays = [Duration::ZERO; 2];
+        let mut calls = 0;
+        let result = retry_io(&delays, || {
+            calls += 1;
+            ready(match calls {
+                1 => Err(ErrorKind::PermissionDenied.into()),
+                2 if cfg!(windows) => Err(io::Error::from_raw_os_error(32)),
+                2 => Err(ErrorKind::PermissionDenied.into()),
+                _ => Ok("published"),
+            })
+        }).await;
+        assert_eq!(result.unwrap(), "published");
+        assert_eq!(calls, 3);
+
+        for (kind, expected_calls) in [(ErrorKind::PermissionDenied, 3), (ErrorKind::NotFound, 1)] {
+            let mut calls = 0;
+            let result = retry_io(&delays, || {
+                calls += 1;
+                ready(Err::<(), _>(kind.into()))
+            }).await;
+            assert_eq!(result.unwrap_err().kind(), kind);
+            assert_eq!(calls, expected_calls);
+        }
+    }
+
+    #[tokio::test]
+    async fn reservation_fallback_keeps_existing_files_and_moves_the_complete_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let partial = dir.path().join(".hearth-AbC123dEf456GhI7.part");
+        let taken = dir.path().join("archive.zip");
+        let candidate = numbered(&taken, 2);
+        std::fs::write(&partial, b"complete archive").unwrap();
+        std::fs::write(&taken, b"existing archive").unwrap();
+
+        assert!(links_unsupported(&ErrorKind::Unsupported.into()));
+        assert!(links_unsupported(&ErrorKind::InvalidInput.into()));
+        assert!(!links_unsupported(&ErrorKind::PermissionDenied.into()));
+        assert!(!reserve_and_rename(&partial, &taken).await.unwrap());
+        assert!(reserve_and_rename(&partial, &candidate).await.unwrap());
+        assert_eq!(std::fs::read(taken).unwrap(), b"existing archive");
+        assert_eq!(std::fs::read(candidate).unwrap(), b"complete archive");
+        assert!(!partial.exists());
+    }
 
     #[test]
     fn parses_content_range() {
