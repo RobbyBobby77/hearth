@@ -548,6 +548,17 @@ pub fn purge(
     .map(|(_, report)| report)
 }
 
+/// Recover and purge the engine checkpoint when the caller has no manifest.
+pub fn purge_state(
+    game_root: &Path,
+    backup_dir: &Path,
+    progress: ProgressSink,
+) -> Result<PurgeReport> {
+    let root = fs::canonicalize(game_root).map_err(|error| io(game_root, error))?;
+    transaction::run(&root, Vec::new(), None, backup_dir, progress, DeployOptions::default())
+        .map(|(_, report)| report)
+}
+
 pub fn check_same_volume(a: &Path, b: &Path) -> bool {
     filesystem::volume(a).is_some_and(|volume| filesystem::volume(b) == Some(volume))
 }

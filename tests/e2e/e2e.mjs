@@ -375,9 +375,10 @@ await hearth(() => {
 await waitIdle();
 check(read(path.join(data, "textures", "lanterns", "glass.dds")) === "new frost glass", "the FOMOD update reuses the named choice after its position changes");
 
-// 10. Purge restores the original game folder.
+// 10. Purge restores the original game folder even if the app never saved its manifest.
 await hearth(() => (window.__hearth.view = "settings"));
 await settle(300);
+fs.unlinkSync(path.join(fixture, "hearth-data", "deployments", "skyrimse.json"));
 await page.evaluate(async () => {
   const core = window.__TAURI_INTERNALS__;
   await core.invoke("purge");
