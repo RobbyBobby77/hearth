@@ -243,7 +243,7 @@ async fn run_locked_with(
             }
             let mut plan = plan(&location.input, family)?;
             if let Some(prefixes) = pak_prefixes {
-                plan.prefix_pak_folders(&prefixes);
+                plan.prefix_pak_folders(&prefixes)?;
             }
             let manifest = hearth_deploy::deploy(&plan, previous.as_ref(), &location.backups, ctx2.progress_sink())?;
             if let Some(dir) = location.manifest.parent() {

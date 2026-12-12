@@ -117,7 +117,9 @@ impl DeployPlan {
     /// Rewrite Hogwarts `~mods/<id>/` to `~mods/<prefix>-<id>/` after conflicts
     /// are decided. LogicMods and every other path stay put. The install plan
     /// keeps a stable folder so two mods do not collide before the prefix.
-    pub fn prefix_pak_folders(&mut self, prefixes: &HashMap<String, String>) {
+    /// A rewritten path that lands on another winner's path is a
+    /// [`DeployError::PathCollision`], as it would be in [`plan`].
+    pub fn prefix_pak_folders(&mut self, prefixes: &HashMap<String, String>) -> Result<()> {
         const MARKER: &str = "phoenix/content/paks/~mods/";
         for file in &mut self.winners {
             if file.target != DeployTarget::GameRoot {
@@ -137,6 +139,30 @@ impl DeployPlan {
                 "Phoenix/Content/Paks/~mods/{prefix}-{folder}/{inside}"
             ));
         }
+        self.check_collisions()
+    }
+
+    /// Two winners may not share a destination, and no winner may sit below
+    /// another winner's file.
+    fn check_collisions(&self) -> Result<()> {
+        let mut physical = BTreeSet::new();
+        for file in &self.winners {
+            let destination = self.destination(file);
+            if !physical.insert(key(&destination)) {
+                return Err(DeployError::PathCollision(destination));
+            }
+        }
+        for file in &self.winners {
+            let destination = self.destination(file);
+            if destination
+                .ancestors()
+                .skip(1)
+                .any(|parent| physical.contains(&key(parent)))
+            {
+                return Err(DeployError::PathCollision(destination));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -392,23 +418,7 @@ pub fn plan_with_game_root_redirect(
         }
         plan.winners.push(file);
     }
-    let mut physical = BTreeSet::new();
-    for file in &plan.winners {
-        let destination = plan.destination(file);
-        if !physical.insert(key(&destination)) {
-            return Err(DeployError::PathCollision(destination));
-        }
-    }
-    for file in &plan.winners {
-        let destination = plan.destination(file);
-        if destination
-            .ancestors()
-            .skip(1)
-            .any(|parent| physical.contains(&key(parent)))
-        {
-            return Err(DeployError::PathCollision(destination));
-        }
-    }
+    plan.check_collisions()?;
     Ok(plan)
 }
 

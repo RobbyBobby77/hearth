@@ -1083,7 +1083,9 @@ Asset archives deploy under `Phoenix/Content/Paks/~mods/<id>/`. Unreal does
 not read a Hearth order file. Vortex makes the later mod win by prefixing the
 folder (`AAA-`, `AAB-`, …, index 25 is `ABA`). Hearth keeps the stable folder
 in the install plan, decides file conflicts there, then rewrites that one
-path segment at deploy. A dragged order is stored at
+path segment at deploy. `prefix_pak_folders` checks the rewritten plan for
+collisions again, so a mod whose folder is already named like a prefixed one
+stops the deploy instead of silently replacing the other mod's file. A dragged order is stored at
 `hogwarts_legacy.mod_order.<profile>`, low priority first, and mods that are
 not listed yet are appended so a new install wins. Disabling or bulk-removing
 a pak compacts the remaining prefixes in the same deploy. LogicMods files

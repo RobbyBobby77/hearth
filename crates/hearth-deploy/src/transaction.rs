@@ -425,7 +425,8 @@ fn prepare(
         }
     }
     for (path, file) in wanted {
-        all.entry(disk::key(path))
+        let wanted = &mut all
+            .entry(disk::key(path))
             .or_insert_with(|| {
                 (
                     Slot {
@@ -437,7 +438,11 @@ fn prepare(
                     None,
                 )
             })
-            .1 = Some(*file);
+            .1;
+        // A plan has one winner per path. A second one would silently replace it.
+        if wanted.replace(*file).is_some() {
+            return Err(DeployError::PathCollision(path.clone()));
+        }
     }
     let mut entries = Vec::with_capacity(all.len());
     for (_, (mut slot, wanted)) in all {
