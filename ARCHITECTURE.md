@@ -160,6 +160,11 @@ impl DownloadManager {
 HTTP Range resume with a unique `.part` file per job, renamed on completion, filename from
 `Content-Disposition` when present, falls back across mirror URLs, events
 throttled to ~5/s per download, final MD5 computed for Nexus lookup.
+Hearth appends only when `Content-Range` starts at the saved partial's length,
+its end agrees with any `Content-Length`, and any reported total matches the
+size already recorded for those bytes. The recorded size survives pause and
+mirror fallback within the session. A range that fails these checks or a
+partial longer than the recorded size starts again from byte zero.
 Each download is capped at 128 GiB, matching the expanded mod archive limit.
 Hearth checks declared lengths, existing partial files and each body write.
 A mirror that exceeds the limit loses its partial file. The next mirror starts
