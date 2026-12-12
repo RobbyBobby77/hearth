@@ -569,6 +569,17 @@ async fn replace(
     Ok(crate::mods::view(&new, &row, stats, conflicts, &categories))
 }
 
+/// Removes an install's extraction folder and its asset access.
+fn cleanup_work(ctx: &AppCtx, work_dir: PathBuf) {
+    // Each install allowed its own folder in the asset scope for FOMOD images.
+    // Tauri has no way to drop an allowed path, so forbid it: the folder name
+    // is unique, and a forbidden path wins over an allowed one.
+    if let Err(e) = ctx.app.asset_protocol_scope().forbid_directory(&work_dir, true) {
+        tracing::warn!(error = %e, "couldn't revoke asset access to work folder");
+    }
+    cleanup(work_dir);
+}
+
 fn cleanup(work_dir: PathBuf) {
     std::thread::spawn(move || {
         if let Err(e) = std::fs::remove_dir_all(&work_dir) {
@@ -720,21 +731,21 @@ pub(crate) async fn install_for_with_cancel(
     let analysis = match analysis {
         Ok(a) => a,
         Err(e) => {
-            cleanup(work_dir);
+            cleanup_work(&ctx, work_dir);
             return Err(e);
         }
     };
 
     let cancel = ExtractCancel::new(&ctx.extraction_cancelled, session_cancel.as_deref());
     if cancel.is_cancelled() {
-        cleanup(work_dir);
+        cleanup_work(&ctx, work_dir);
         return Err(InstallError::Cancelled.into());
     }
 
     match analysis {
         Analysis::Simple { plan } => {
             let res = finalize(&ctx, &active, plan, meta, cancel).await;
-            cleanup(work_dir);
+            cleanup_work(&ctx, work_dir);
             Ok(InstallOutcome::Installed { r#mod: res? })
         }
         Analysis::Fomod { config, base } => {
@@ -761,11 +772,11 @@ pub(crate) async fn install_for_with_cancel(
                     Ok(plan) => {
                         meta.fomod_choices = recorded_choices(&config, &sel, &env);
                         let res = finalize(&ctx, &active, plan, meta, cancel).await;
-                        cleanup(work_dir);
+                        cleanup_work(&ctx, work_dir);
                         return Ok(InstallOutcome::Installed { r#mod: res? });
                     }
                     Err(e) if meta.replacement.is_none() => {
-                        cleanup(work_dir);
+                        cleanup_work(&ctx, work_dir);
                         return Err(e.into());
                     }
                     Err(_) => {}
@@ -827,11 +838,11 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
     let s = take_session(&ctx, &session)?;
     let active = ctx.active()?;
     if active.def.id != s.game {
-        cleanup(s.work_dir);
+        cleanup_work(&ctx, s.work_dir);
         return Err(CmdError::user("The active game changed during the install."));
     }
     let SessionKind::Fomod { config, base, env } = s.kind else {
-        cleanup(s.work_dir);
+        cleanup_work(&ctx, s.work_dir);
         return Err(CmdError::user("Not a FOMOD install."));
     };
     let sel = to_selections(&selections);
@@ -853,7 +864,7 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         }
         Err(e) => Err(e.into()),
     };
-    cleanup(s.work_dir);
+    cleanup_work(&ctx, s.work_dir);
     res
 }
 
@@ -863,7 +874,7 @@ pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: Strin
     let s = take_session(&ctx, &session)?;
     let active = ctx.active()?;
     if active.def.id != s.game {
-        cleanup(s.work_dir);
+        cleanup_work(&ctx, s.work_dir);
         return Err(CmdError::user("The active game changed during the install."));
     }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
@@ -871,14 +882,14 @@ pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: Strin
         Ok(plan) => finalize(&ctx, &active, plan, s.meta, (&ctx.extraction_cancelled).into()).await,
         Err(error) => Err(error.into()),
     };
-    cleanup(s.work_dir);
+    cleanup_work(&ctx, s.work_dir);
     res
 }
 
 #[tauri::command]
 pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
     if let Some(s) = lock(&ctx.installs).remove(&session) {
-        cleanup(s.work_dir);
+        cleanup_work(&ctx, s.work_dir);
     }
     Ok(())
 }
