@@ -300,3 +300,94 @@ fn rejects_unsafe_source_and_destination_paths() {
         Err(InstallError::UnsafePath(_))
     ));
 }
+
+const SELECT_ALL_CONFIG: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <moduleName>Select All</moduleName>
+  <installSteps order="Explicit">
+    <installStep name="Core">
+      <optionalFileGroups order="Explicit">
+        <group name="Everything" type="SelectAll">
+          <plugins order="Explicit">
+            <plugin name="Main">
+              <description />
+              <files><file source="Main.esp" /></files>
+              <typeDescriptor><type name="Required" /></typeDescriptor>
+            </plugin>
+            <plugin name="Old Patch">
+              <description />
+              <files><file source="Old.esp" /></files>
+              <typeDescriptor><type name="NotUsable" /></typeDescriptor>
+            </plugin>
+            <plugin name="Extras">
+              <description />
+              <files><file source="Extras.esp" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>"#;
+
+fn planned(plan: &hearth_install::InstallPlan) -> Vec<&str> {
+    let mut files: Vec<_> = plan.files.iter().map(|file| file.dst.as_str()).collect();
+    files.sort_unstable();
+    files
+}
+
+#[test]
+fn select_all_group_requires_only_usable_options() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    write(base, "fomod/ModuleConfig.xml", SELECT_ALL_CONFIG.as_bytes());
+    for file in ["Main.esp", "Old.esp", "Extras.esp"] {
+        write(base, file, file.as_bytes());
+    }
+    let cfg = fomod::parse(base).unwrap();
+    let env = FomodEnv::default();
+
+    // The wizard shows the unusable option unticked because it won't be installed.
+    let defaults = fomod::default_selections(&cfg, &env);
+    assert_eq!(defaults.group(0, 0).unwrap(), &[0, 2].into());
+    assert!(fomod::validate(&cfg, &defaults).is_empty());
+    let plan = fomod::resolve(&cfg, base, &defaults, &env).unwrap();
+    assert_eq!(planned(&plan), ["Extras.esp", "Main.esp"]);
+
+    // Vortex pre-selects every option in the group, so recorded choices may include it.
+    let mut everything = Selections::default();
+    everything.set(0, 0, [0, 1, 2]);
+    assert!(fomod::validate(&cfg, &everything).is_empty());
+    let plan = fomod::resolve(&cfg, base, &everything, &env).unwrap();
+    assert_eq!(planned(&plan), ["Extras.esp", "Main.esp"]);
+
+    let mut missing = Selections::default();
+    missing.set(0, 0, [0, 1]);
+    assert!(fomod::validate(&cfg, &missing)[0].contains("all options"));
+    assert!(matches!(
+        fomod::resolve(&cfg, base, &missing, &env),
+        Err(InstallError::InvalidSelections(message)) if message.contains("all options")
+    ));
+}
+
+#[test]
+fn boolean_attributes_ignore_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let config = SELECT_ALL_CONFIG
+        .replace(
+            "<moduleName>",
+            r#"<moduleImage path="Cover.png" showImage="False" showFade="TRUE" /><moduleName>"#,
+        )
+        .replace(
+            r#"<file source="Extras.esp" />"#,
+            r#"<file source="Extras.esp" alwaysInstall="True" installIfUsable="FALSE" />"#,
+        );
+    write(base, "fomod/ModuleConfig.xml", config.as_bytes());
+    let cfg = fomod::parse(base).unwrap();
+    let image = cfg.module_image.unwrap();
+    assert!(!image.show_image && image.show_fade);
+    let rule = &cfg.steps[0].groups[0].plugins[2].files[0];
+    assert!(rule.always_install && !rule.install_if_usable);
+}

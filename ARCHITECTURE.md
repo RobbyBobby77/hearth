@@ -190,7 +190,7 @@ pub mod fomod {
   pub struct FomodEnv { pub installed_files: HashSet<String>, pub active_plugins: HashSet<String>, pub game_version: Option<String> }
   pub fn visible_steps(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Vec<usize>;
   pub fn default_selections(cfg: &ModuleConfig, env: &FomodEnv) -> Selections;
-  pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String>;  // group-type violations
+  pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String>;  // group-type violations; SelectAll needs only usable options
   pub fn resolve(cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> Result<InstallPlan, InstallError>;
 }
 pub fn apply_plan(plan: &InstallPlan, staging_dir: &Path, progress: ProgressSink) -> Result<(), InstallError>;
