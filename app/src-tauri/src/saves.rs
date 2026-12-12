@@ -413,8 +413,16 @@ pub async fn backup_save(ctx: State<'_, Ctx>, path: String) -> CmdResult<Vec<Str
     .await
 }
 
+// These commands are async because they read profile files and wait for
+// `profile_files_lock`. A sync Tauri command runs on the main thread, where
+// that would freeze the window.
 #[tauri::command]
-pub fn list_game_inis(ctx: State<'_, Ctx>, game: String) -> CmdResult<Vec<IniFileView>> {
+pub async fn list_game_inis(ctx: State<'_, Ctx>, game: String) -> CmdResult<Vec<IniFileView>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || list_game_inis_blocking(ctx, game)).await
+}
+
+fn list_game_inis_blocking(ctx: Ctx, game: String) -> CmdResult<Vec<IniFileView>> {
     let active = ctx.active_for(&GameId::new(game))?;
     let files = require_files(&ctx, &active)?;
     Ok(files
@@ -425,7 +433,12 @@ pub fn list_game_inis(ctx: State<'_, Ctx>, game: String) -> CmdResult<Vec<IniFil
 }
 
 #[tauri::command]
-pub fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdResult<String> {
+pub async fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdResult<String> {
+    let ctx = ctx.inner().clone();
+    blocking(move || read_game_ini_blocking(ctx, game, storage)).await
+}
+
+fn read_game_ini_blocking(ctx: Ctx, game: String, storage: String) -> CmdResult<String> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
     ensure_game_closed(&active)?;
@@ -440,7 +453,12 @@ pub fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdR
 }
 
 #[tauri::command]
-pub fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: String) -> CmdResult<()> {
+pub async fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: String) -> CmdResult<()> {
+    let ctx = ctx.inner().clone();
+    blocking(move || write_game_ini_blocking(ctx, game, storage, text)).await
+}
+
+fn write_game_ini_blocking(ctx: Ctx, game: String, storage: String, text: String) -> CmdResult<()> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
     ensure_game_closed(&active)?;
@@ -456,7 +474,12 @@ pub fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: 
 }
 
 #[tauri::command]
-pub fn set_profile_separate_inis(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+pub async fn set_profile_separate_inis(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || set_profile_separate_inis_blocking(ctx, enabled)).await
+}
+
+fn set_profile_separate_inis_blocking(ctx: Ctx, enabled: bool) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     let profiles = ctx.store().profiles(&active.def.id)?;
@@ -470,7 +493,12 @@ pub fn set_profile_separate_inis(ctx: State<'_, Ctx>, enabled: bool) -> CmdResul
 }
 
 #[tauri::command]
-pub fn set_profile_local_saves(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+pub async fn set_profile_local_saves(ctx: State<'_, Ctx>, enabled: bool) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || set_profile_local_saves_blocking(ctx, enabled)).await
+}
+
+fn set_profile_local_saves_blocking(ctx: Ctx, enabled: bool) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     ensure_game_closed(&active)?;

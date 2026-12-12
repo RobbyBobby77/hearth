@@ -702,7 +702,11 @@ impl Store {
     // ---- profiles -------------------------------------------------------
 
     pub fn create_profile(&self, game: &GameId, name: &str) -> Result<Profile> {
-        Self::insert_profile(&self.conn, game, name, false, false)
+        // The profile row and the id high-water mark land together or not at all.
+        let tx = self.conn.unchecked_transaction()?;
+        let profile = Self::insert_profile(&tx, game, name, false, false)?;
+        tx.commit()?;
+        Ok(profile)
     }
 
     /// SQLite hands a deleted profile's id to the next new row. Settings and
@@ -1465,6 +1469,21 @@ mod tests {
         let copy = s.duplicate_profile(first.id, &game, "Copy", |_| Vec::new()).unwrap();
         assert!(copy.id > next.id);
         assert_eq!(s.get_setting::<Vec<String>>(&format!("order.{}", last.id)).unwrap(), None);
+    }
+
+    #[test]
+    fn a_profile_is_not_created_when_its_id_mark_cannot_be_saved() {
+        let s = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        s.conn
+            .execute_batch(&format!(
+                "CREATE TRIGGER refuse_mark BEFORE INSERT ON settings
+                 WHEN NEW.key = '{PROFILE_ID_HIGH_WATER}'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ))
+            .unwrap();
+        assert!(s.create_profile(&game, "Default").is_err());
+        assert!(s.profiles(&game).unwrap().is_empty());
     }
 
     #[test]

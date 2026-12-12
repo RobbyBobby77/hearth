@@ -161,7 +161,6 @@ pub fn run() {
             games::games_overview,
             games::open_game_folder,
             games::manage_game,
-            games::unmanage_game,
             games::set_active_game,
             games::create_profile,
             games::switch_profile,

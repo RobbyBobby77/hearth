@@ -15,7 +15,7 @@ pub struct RateLimits {
 }
 
 /// Account behind the API key, from `users/validate.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(from = "RawUser")]
 pub struct User {
     pub user_id: u64,
@@ -24,8 +24,23 @@ pub struct User {
     pub profile_url: String,
     pub is_supporter: bool,
     pub email: Option<String>,
-    /// Echo of the key, when the API includes it. Not logged.
+    /// Echo of the key, when the API includes it. Never logged or serialized.
+    #[serde(skip_serializing)]
     pub key: Option<String>,
+}
+
+impl std::fmt::Debug for User {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("User")
+            .field("user_id", &self.user_id)
+            .field("name", &self.name)
+            .field("is_premium", &self.is_premium)
+            .field("profile_url", &self.profile_url)
+            .field("is_supporter", &self.is_supporter)
+            .field("email", &self.email)
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// The wire shape of `users/validate.json`. The live API sends each flag
@@ -531,5 +546,21 @@ pub(crate) mod de {
         {
             deserializer.deserialize_any(Self)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::User;
+
+    #[test]
+    fn the_user_key_is_never_debug_printed_or_serialized() {
+        let user = User { name: "casey".into(), key: Some("secret-key-123".into()), ..User::default() };
+        let debug = format!("{user:?}");
+        assert!(!debug.contains("secret-key-123"), "{debug}");
+        assert!(debug.contains("casey"), "{debug}");
+        let json = serde_json::to_string(&user).unwrap();
+        assert!(!json.contains("secret-key-123"), "{json}");
+        assert!(json.contains("casey"), "{json}");
     }
 }

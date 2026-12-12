@@ -5,7 +5,8 @@ use crate::dto::PluginView;
 use crate::error::{CmdError, CmdResult};
 use hearth_core::GameFamily;
 use hearth_plugins::{PluginEntry, PluginManager};
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::State;
 
@@ -309,16 +310,29 @@ async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
         let Ok(body) = resp.bytes().await else {
             continue;
         };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if std::fs::write(&path, &body).is_ok() {
-            tracing::info!(%url, "updated LOOT masterlist");
-            return Some(path);
+        match replace_file(&path, &body) {
+            Ok(()) => {
+                tracing::info!(%url, "updated LOOT masterlist");
+                return Some(path);
+            }
+            Err(error) => tracing::warn!(%error, "couldn't save the LOOT masterlist"),
         }
     }
     // Offline: an old copy beats none.
     path.exists().then_some(path)
+}
+
+/// Writes `body` to a temporary file next to `path` and renames it over
+/// `path`. A crash mid-write leaves the old file (or none), never a torn one
+/// whose fresh timestamp would stop the next download for days.
+fn replace_file(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("the file has no folder"))?;
+    std::fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    temp.write_all(body)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -368,4 +382,23 @@ pub async fn sort_for(ctx: Ctx, active: ActiveGame) -> CmdResult<Vec<PluginView>
         Ok(views(pm.load()?))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_file_swaps_the_whole_file_and_leaves_no_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loot").join("skyrimse").join("masterlist.yaml");
+        replace_file(&path, b"first version, longer than the second").unwrap();
+        replace_file(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["masterlist.yaml"]);
+    }
 }

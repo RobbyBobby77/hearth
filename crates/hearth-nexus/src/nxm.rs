@@ -7,11 +7,22 @@ use std::str::FromStr;
 ///
 /// Free accounts must pass this to [`crate::NexusClient::download_links`].
 /// Premium requests omit it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NxmKey {
+    /// Secret: never logged or serialized.
+    #[serde(skip_serializing)]
     pub key: String,
     /// Unix seconds from the `expires` query, when the link has one.
     pub expires: Option<u64>,
+}
+
+impl fmt::Debug for NxmKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NxmKey")
+            .field("key", &"<redacted>")
+            .field("expires", &self.expires)
+            .finish()
+    }
 }
 
 /// A parsed `nxm://` mod-file link.
@@ -191,6 +202,17 @@ mod tests {
         assert_eq!(link.user_id, Some(42));
         assert_eq!(link.to_string(), REAL);
         assert_eq!(REAL.parse::<NxmLink>().unwrap(), link);
+    }
+
+    #[test]
+    fn the_key_is_never_debug_printed_or_serialized() {
+        let link: NxmLink = REAL.parse().unwrap();
+        let debug = format!("{link:?}");
+        assert!(!debug.contains("abc123"), "{debug}");
+        assert!(debug.contains("1700000000"), "{debug}");
+        let json = serde_json::to_string(&link).unwrap();
+        assert!(!json.contains("abc123"), "{json}");
+        assert!(json.contains("1700000000"), "{json}");
     }
 
     #[test]

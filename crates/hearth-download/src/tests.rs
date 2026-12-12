@@ -185,6 +185,14 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
         return Ok(());
     }
 
+    if let Some(rest) = path.strip_prefix("/redirect/") {
+        let head = format!(
+            "HTTP/1.1 302 Found\r\nLocation: /files/{rest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        sock.write_all(head.as_bytes()).await?;
+        return Ok(());
+    }
+
     if path.starts_with("/small/") {
         sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
             .await?;
@@ -375,6 +383,22 @@ async fn wait_info(
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_redirect_policy_still_follows_ordinary_redirects() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let client = reqwest::Client::builder()
+        .redirect(crate::redirect_policy())
+        .build()
+        .unwrap();
+    let mgr = DownloadManager::new(client, 2);
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/redirect/moved.bin")], &dir));
+    let info = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(info.bytes_downloaded, BODY.len() as u64);
+    assert!(server.hits().iter().any(|hit| hit.path == "/files/moved.bin"));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

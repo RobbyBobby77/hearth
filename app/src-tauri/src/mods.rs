@@ -140,8 +140,11 @@ pub async fn list_mods(ctx: State<'_, Ctx>) -> CmdResult<Vec<ModView>> {
     Ok(out)
 }
 
+// Mod choices change under `deploy_lock`, so a deploy never plans from a
+// half-changed profile.
 #[tauri::command]
-pub fn set_mod_enabled(ctx: State<'_, Ctx>, mod_id: ModId, enabled: bool) -> CmdResult<()> {
+pub async fn set_mod_enabled(ctx: State<'_, Ctx>, mod_id: ModId, enabled: bool) -> CmdResult<()> {
+    let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
     let store = ctx.store();
     let mut row = store
@@ -222,7 +225,8 @@ pub fn disabled_snapshot(ctx: State<'_, Ctx>) -> CmdResult<Option<usize>> {
 }
 
 #[tauri::command]
-pub fn reorder_mods(ctx: State<'_, Ctx>, order: Vec<ModId>) -> CmdResult<()> {
+pub async fn reorder_mods(ctx: State<'_, Ctx>, order: Vec<ModId>) -> CmdResult<()> {
+    let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
     let mut store = ctx.store();
     let known: Vec<ModId> = store.profile_mods(active.profile)?.iter().map(|r| r.mod_id).collect();
