@@ -81,7 +81,8 @@ pub struct SaveView {
     pub readable: bool,
     pub note: Option<String>,
     pub gaps: Vec<SaveGapView>,
-    /// Plain sentence such as "This save needs 3 mods you don't have enabled".
+    /// Plain sentence such as "This save needs 3 mods you don't have enabled",
+    /// or one saying the save's mod list couldn't be read (then `gaps` is empty).
     pub summary: Option<String>,
 }
 
