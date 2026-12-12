@@ -244,8 +244,13 @@ impl Downloads {
         store: &Store,
         collections: &crate::collections::Collections,
     ) -> Self {
+        // A mirror that never completes the connection moves on to the next
+        // one. There is deliberately no total timeout: large archives can
+        // take hours. The download manager gives up on a mirror that stops
+        // sending headers or bytes.
         let client = reqwest::Client::builder()
             .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(30))
             .build()
             .unwrap_or_default();
         let mut book = read_book(&file).unwrap_or_default();

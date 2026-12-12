@@ -172,6 +172,11 @@ Each download is capped at 128 GiB, matching the expanded mod archive limit.
 Hearth checks declared lengths, existing partial files and each body write.
 A mirror that exceeds the limit loses its partial file. The next mirror starts
 with an empty partial.
+Pause and Cancel take effect while a request waits for headers as well as
+between body chunks. A mirror that sends no headers, or no body bytes, for 60
+seconds counts as failed; the next mirror resumes from the saved partial.
+There is no total time limit. The app's client adds a 30-second connect
+timeout.
 
 ### hearth-install
 
