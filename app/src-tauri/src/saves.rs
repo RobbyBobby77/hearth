@@ -10,7 +10,7 @@ use crate::error::{CmdError, CmdResult};
 use crate::games;
 use hearth_core::{GameId, Profile};
 use hearth_games::ProfileFiles;
-use hearth_saves::{KnownPlugin, PluginGapKind, SaveKind, compare_plugins, gap_sentence};
+use hearth_saves::{KnownPlugin, PluginGapKind, SaveKind, plugin_report};
 use std::path::{Path, PathBuf};
 use tauri::State;
 
@@ -246,8 +246,12 @@ fn save_views(ctx: &AppCtx, active: &ActiveGame, dir: &Path) -> CmdResult<Vec<Sa
     Ok(listed
         .into_iter()
         .map(|save| {
-            let gaps = compare_plugins(&save.summary.plugins, &known);
-            let summary = gap_sentence(gaps.len());
+            // An unreadable save already says so in its note.
+            let (gaps, summary) = if save.summary.readable {
+                plugin_report(save.summary.plugins.as_deref(), &known)
+            } else {
+                (Vec::new(), None)
+            };
             SaveView {
                 path: save.path.display().to_string(),
                 file_name: save.summary.file_name,

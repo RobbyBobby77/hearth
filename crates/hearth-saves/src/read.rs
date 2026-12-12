@@ -102,6 +102,15 @@ impl<'a> R<'a> {
         Ok(slice)
     }
 
+    /// Up to `n` bytes, fewer when the buffer ends first. For a compressed
+    /// payload that is only partly read from disk and only partly decoded.
+    pub fn take_up_to(&mut self, n: usize) -> &'a [u8] {
+        let end = self.pos.saturating_add(n).min(self.data.len());
+        let slice = &self.data[self.pos.min(end)..end];
+        self.pos = self.pos.max(end);
+        slice
+    }
+
     fn str_bytes(&mut self, len: usize) -> Result<String, SaveError> {
         if len > MAX_STRING {
             return Err(SaveError::Bad("string is larger than a save header can be".into()));

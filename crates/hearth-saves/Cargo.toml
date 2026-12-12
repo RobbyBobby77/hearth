@@ -7,7 +7,10 @@ license.workspace = true
 
 [dependencies]
 flate2 = "1"
-lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 serde.workspace = true
 tempfile = "3"
 thiserror.workspace = true
+
+[dev-dependencies]
+# Builds LZ4 test saves; the reader decodes LZ4 itself so it can stop early.
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode"] }

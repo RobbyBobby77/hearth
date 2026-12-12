@@ -1,8 +1,8 @@
 //! Bethesda save-game headers.
 //!
 //! The readers never panic on corrupt input: a bad file becomes an unreadable
-//! [`SaveSummary`] (or a summary with player fields and no plugin list when the
-//! screenshot is not usable). See `parse` for the format citations.
+//! [`SaveSummary`] (or a summary with player fields and `plugins: None` when
+//! the plugin table can't be read). See `parse` for the format citations.
 
 mod parse;
 mod png;
@@ -14,7 +14,12 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+/// Only the header, the screenshot (at most 8 MB) and the plugin tables are
+/// read, and compressed bodies are decoded only that far, so a save larger
+/// than this still lists its plugins: the remaining 8 MiB holds a compressed
+/// table of up to `parse::MAX_PLUGIN_TABLE` bytes with room to spare.
 const READ_LIMIT: u64 = 16 * 1024 * 1024;
+const _: () = assert!(READ_LIMIT as usize >= 8_000_000 + parse::MAX_PLUGIN_TABLE * 2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,7 +121,9 @@ pub struct SaveSummary {
     pub location: Option<String>,
     pub play_time: Option<String>,
     pub saved_at: Option<i64>,
-    pub plugins: Vec<String>,
+    /// Plugins the save was made with. `None` means the list could not be
+    /// read, which is not the same as a save that needs no plugins.
+    pub plugins: Option<Vec<String>>,
     pub thumbnail_png: Option<Vec<u8>>,
     pub readable: bool,
     pub note: Option<String>,
@@ -131,7 +138,7 @@ impl SaveSummary {
             location: None,
             play_time: None,
             saved_at: None,
-            plugins: Vec::new(),
+            plugins: None,
             thumbnail_png: None,
             readable: false,
             note: Some(note),
@@ -233,6 +240,23 @@ pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<Pl
         }
     }
     gaps
+}
+
+/// Shown instead of the gap sentence when a save's plugin list can't be read.
+pub const UNKNOWN_PLUGINS_SENTENCE: &str =
+    "Hearth couldn't read which mods this save needs, so it can't warn about missing ones. Make sure the mods you played it with are enabled before loading it.";
+
+/// Gaps and the sentence for one readable save. An unread plugin list gives no
+/// gaps and [`UNKNOWN_PLUGINS_SENTENCE`], never a clean bill of health.
+pub fn plugin_report(save_plugins: Option<&[String]>, known: &[KnownPlugin]) -> (Vec<PluginGap>, Option<String>) {
+    match save_plugins {
+        Some(plugins) => {
+            let gaps = compare_plugins(plugins, known);
+            let sentence = gap_sentence(gaps.len());
+            (gaps, sentence)
+        }
+        None => (Vec::new(), Some(UNKNOWN_PLUGINS_SENTENCE.to_string())),
+    }
 }
 
 pub fn gap_sentence(count: usize) -> Option<String> {
@@ -343,7 +367,7 @@ fn inspect_remastered(file_name: &str, bytes: &[u8]) -> SaveSummary {
         location: None,
         play_time: None,
         saved_at: None,
-        plugins: Vec::new(),
+        plugins: None,
         thumbnail_png: None,
         readable: true,
         note: None,
@@ -514,6 +538,11 @@ mod tests {
     }
 
     fn skyrim(se: bool, magic_nul: bool, compression: u16, width: u32, height: u32) -> Vec<u8> {
+        skyrim_with(se, magic_nul, compression, width, height, &[])
+    }
+
+    /// `rest` follows the plugin table inside the (possibly compressed) body.
+    fn skyrim_with(se: bool, magic_nul: bool, compression: u16, width: u32, height: u32, rest: &[u8]) -> Vec<u8> {
         let mut fields = Vec::new();
         fields.extend_from_slice(&(if se { 12u32 } else { 9 }).to_le_bytes());
         fields.extend_from_slice(&7u32.to_le_bytes());
@@ -555,6 +584,7 @@ mod tests {
         let mut body = vec![74u8];
         body.extend_from_slice(&(info.len() as u32).to_le_bytes());
         body.extend(info);
+        body.extend_from_slice(rest);
         match compression {
             0 => out.extend(body),
             2 => {
@@ -564,7 +594,9 @@ mod tests {
                 out.extend(compressed);
             }
             _ => {
-                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+                // Stored blocks keep a large test body quick to build.
+                let level = if rest.is_empty() { Compression::fast() } else { Compression::none() };
+                let mut encoder = ZlibEncoder::new(Vec::new(), level);
                 encoder.write_all(&body).unwrap();
                 let compressed = encoder.finish().unwrap();
                 out.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -582,7 +614,7 @@ mod tests {
         assert_eq!(summary.location.as_deref(), Some("Whiterun"));
         assert_eq!(summary.play_time.as_deref(), Some("1h 05m 00s"));
         assert_eq!(summary.saved_at, Some(1_577_836_800));
-        assert_eq!(summary.plugins, vec!["Skyrim.esm", "BetterArmor.esp"]);
+        assert_eq!(summary.plugins.as_deref().unwrap(), ["Skyrim.esm", "BetterArmor.esp"]);
         let png = summary.thumbnail_png.as_deref().unwrap();
         assert!(png.starts_with(&[137, 80, 78, 71]));
     }
@@ -621,7 +653,7 @@ mod tests {
         assert!(summary.readable);
         assert_eq!(summary.character.as_deref(), Some("Hearth"));
         assert!(summary.thumbnail_png.is_none());
-        assert!(summary.plugins.is_empty());
+        assert!(summary.plugins.is_none(), "an unread plugin table is unknown, not empty");
     }
 
     #[test]
@@ -659,7 +691,7 @@ mod tests {
         assert_eq!(summary.level, Some(8));
         assert_eq!(summary.location.as_deref(), Some("Sanctuary"));
         assert_eq!(summary.play_time.as_deref(), Some("0d 1h 05m"));
-        assert_eq!(summary.plugins, plugins);
+        assert_eq!(summary.plugins.as_deref().unwrap(), plugins);
     }
 
     fn delim_u32(value: u32) -> Vec<u8> {
@@ -718,11 +750,11 @@ mod tests {
         assert_eq!(fo3.location.as_deref(), Some("Megaton"));
         assert_eq!(fo3.level, Some(6));
         assert_eq!(fo3.play_time.as_deref(), Some("1h 05m 00s"));
-        assert_eq!(fo3.plugins, vec!["Fallout3.esm"]);
+        assert_eq!(fo3.plugins.as_deref().unwrap(), ["Fallout3.esm"]);
         let nv = inspect(SaveKind::FalloutNv, "b.fos", &fallout3_like(true));
         assert_eq!(nv.character.as_deref(), Some("Courier"));
         assert_eq!(nv.location.as_deref(), Some("Goodsprings"));
-        assert_eq!(nv.plugins, vec!["FalloutNV.esm"]);
+        assert_eq!(nv.plugins.as_deref().unwrap(), ["FalloutNV.esm"]);
         assert!(fo3.readable && nv.readable);
     }
 
@@ -759,10 +791,18 @@ mod tests {
         assert_eq!(summary.level, Some(3));
         assert_eq!(summary.location.as_deref(), Some("ImperialCity"));
         assert_eq!(summary.play_time.as_deref(), Some("1h 05m 00s"));
-        assert_eq!(summary.plugins, vec!["Oblivion.esm"]);
+        assert_eq!(summary.plugins.as_deref().unwrap(), ["Oblivion.esm"]);
     }
 
     fn starfield_payload() -> Vec<u8> {
+        let mut info = vec![0, 0, 1];
+        info.extend(wstr("Starfield.esm"));
+        info.push(0);
+        starfield_with(140, &info)
+    }
+
+    /// `info` is everything pluginInfoSize covers: two unknown bytes, then the tables.
+    fn starfield_with(form_version: u8, info: &[u8]) -> Vec<u8> {
         let mut fields = Vec::new();
         fields.extend_from_slice(&1u32.to_le_bytes());
         fields.push(1);
@@ -781,15 +821,157 @@ mod tests {
         let mut out = b"SFS_SAVEGAME".to_vec();
         out.extend_from_slice(&(fields.len() as u32).to_le_bytes());
         out.extend(fields);
-        out.push(140);
+        out.push(form_version);
         out.extend(wstr("1.15.216"));
         out.extend(wstr("1.15.216"));
-        let mut info = vec![0, 0, 1];
-        info.extend(wstr("Starfield.esm"));
-        info.push(0);
         out.extend_from_slice(&(info.len() as u16).to_le_bytes());
-        out.extend(info);
+        out.extend_from_slice(info);
         out
+    }
+
+    /// One Starfield plugin entry. From form version 140 a flag byte says
+    /// whether the Creations fields follow; 122 to 139 imply them for non-core plugins.
+    fn sf_plugin(form_version: u8, name: &str, creation: bool) -> Vec<u8> {
+        let mut out = wstr(name);
+        if form_version >= 140 {
+            out.push(u8::from(creation));
+        }
+        if creation {
+            out.extend(wstr("Example Creation"));
+            out.extend(wstr("SFBGS-example"));
+            out.extend(wstr("0"));
+            out.push(1);
+        }
+        out
+    }
+
+    fn zlib(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// `BCPS` wrapper with one zlib stream per `chunk` bytes of `plain`, as
+    /// StarfieldSaveTool's `SFS.bt` lays it out.
+    fn bcps(plain: &[u8], chunk: usize) -> Vec<u8> {
+        let chunks: Vec<Vec<u8>> = plain.chunks(chunk).map(zlib).collect();
+        let align = 16usize;
+        let sizes_at = 72usize;
+        let comp_at = (sizes_at + 4 * chunks.len()).div_ceil(align) * align;
+        let mut out = b"BCPS".to_vec();
+        out.extend_from_slice(&1u32.to_le_bytes());
+        for value in [sizes_at, 0, comp_at, plain.len(), 0, chunk, align] {
+            out.extend_from_slice(&(value as u64).to_le_bytes());
+        }
+        out.resize(sizes_at, 0);
+        for compressed in &chunks {
+            out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+        }
+        for compressed in &chunks {
+            out.resize(out.len().div_ceil(align) * align, 0);
+            out.extend_from_slice(compressed);
+        }
+        out
+    }
+
+    /// Incompressible bytes, so a compressed body really is this large.
+    fn noise(len: usize) -> Vec<u8> {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        (0..len)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect()
+    }
+
+    /// More than the old 16 MiB caps on the compressed body, the declared
+    /// decompressed size and the bytes read from disk.
+    const BIG_BODY: usize = 17 * 1024 * 1024;
+
+    #[test]
+    fn skyrim_se_zlib_save_larger_than_the_read_limit_lists_its_plugins() {
+        let bytes = skyrim_with(true, false, 1, 1, 1, &noise(BIG_BODY));
+        assert!(bytes.len() as u64 > READ_LIMIT);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Big.ess"), &bytes).unwrap();
+        let listed = list_saves(SaveKind::SkyrimSe, dir.path());
+        assert_eq!(listed.len(), 1);
+        assert_hearth(&listed[0].summary);
+    }
+
+    #[test]
+    fn skyrim_se_lz4_body_larger_than_the_old_cap_lists_its_plugins() {
+        let bytes = skyrim_with(true, false, 2, 1, 1, &noise(BIG_BODY));
+        assert_hearth(&inspect(SaveKind::SkyrimSe, "Big.ess", &bytes));
+    }
+
+    #[test]
+    fn unreadable_plugin_tables_are_unknown_not_empty() {
+        // A compressed body that breaks off inside the plugin table.
+        for compression in [1, 2] {
+            let mut bytes = skyrim(true, false, compression, 1, 1);
+            bytes.truncate(bytes.len() - 6);
+            let summary = inspect(SaveKind::SkyrimSe, "Cut.ess", &bytes);
+            assert!(summary.readable, "{summary:?}");
+            assert_eq!(summary.character.as_deref(), Some("Hearth"));
+            assert_eq!(summary.plugins, None, "compression {compression}");
+        }
+        // An uncompressed table that ends partway through a name is not a shorter list.
+        let mut bytes = skyrim(true, false, 0, 1, 1);
+        bytes.truncate(bytes.len() - 3);
+        assert_eq!(inspect(SaveKind::SkyrimSe, "Cut.ess", &bytes).plugins, None);
+
+        let known = [KnownPlugin { name: "Skyrim.esm".into(), enabled: true, mod_id: None }];
+        let (gaps, sentence) = plugin_report(None, &known);
+        assert!(gaps.is_empty());
+        assert_eq!(sentence.as_deref(), Some(UNKNOWN_PLUGINS_SENTENCE));
+        let (gaps, sentence) = plugin_report(Some(&["Skyrim.esm".to_string(), "Ghost.esp".to_string()]), &known);
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(sentence.as_deref(), Some("This save needs 1 mod you don't have enabled"));
+        assert_eq!(plugin_report(Some(&[]), &known), (Vec::new(), None));
+    }
+
+    #[test]
+    fn starfield_lists_full_light_and_medium_plugins() {
+        for form_version in [122u8, 140] {
+            let mut info = vec![0, 0, 2];
+            info.extend(sf_plugin(form_version, "Starfield.esm", false));
+            info.extend(sf_plugin(form_version, "Outposts.esm", true));
+            info.extend_from_slice(&2u16.to_le_bytes());
+            info.extend(sf_plugin(form_version, "TinyHabs.esm", true));
+            info.extend(sf_plugin(form_version, "Lanterns.esm", true));
+            info.extend_from_slice(&1u32.to_le_bytes());
+            info.extend(sf_plugin(form_version, "Shipyard.esm", true));
+            let summary = inspect(SaveKind::Starfield, "Save.sfs", &starfield_with(form_version, &info));
+            assert!(summary.readable, "{summary:?}");
+            assert_eq!(
+                summary.plugins.as_deref().unwrap(),
+                ["Starfield.esm", "Outposts.esm", "TinyHabs.esm", "Lanterns.esm", "Shipyard.esm"],
+                "form version {form_version}"
+            );
+        }
+    }
+
+    #[test]
+    fn starfield_plugin_table_across_bcps_chunks_is_read_in_full() {
+        let names = ["Starfield.esm", "Constellation.esm", "Alpha.esm", "Bravo.esm", "Charlie.esm", "Delta.esm"];
+        let mut info = vec![0, 0, names.len() as u8];
+        for name in names {
+            info.extend(sf_plugin(140, name, false));
+        }
+        let plain = starfield_with(140, &info);
+        // The first chunk ends partway through "Charlie.esm".
+        let cut = find(&plain, b"Charlie.esm") + 4;
+        let summary = inspect(SaveKind::Starfield, "Save.sfs", &bcps(&plain, cut));
+        assert!(summary.readable, "{summary:?}");
+        assert_eq!(summary.plugins.as_deref().unwrap(), names);
+    }
+
+    fn find(haystack: &[u8], needle: &[u8]) -> usize {
+        haystack.windows(needle.len()).position(|window| window == needle).unwrap()
     }
 
     #[test]
@@ -801,7 +983,7 @@ mod tests {
         assert_eq!(summary.level, Some(5));
         assert_eq!(summary.location.as_deref(), Some("NewAtlantis"));
         assert_eq!(summary.play_time.as_deref(), Some("0d 2h 00m"));
-        assert_eq!(summary.plugins, vec!["Starfield.esm"]);
+        assert_eq!(summary.plugins.as_deref().unwrap(), ["Starfield.esm"]);
         assert!(summary.thumbnail_png.is_none());
 
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -839,7 +1021,7 @@ mod tests {
         assert_eq!(summary.level, Some(12));
         assert_eq!(summary.location.as_deref(), Some("Whiterun"));
         assert_eq!(summary.play_time.as_deref(), Some("1h 05m 00s"));
-        assert!(summary.plugins.is_empty());
+        assert!(summary.plugins.is_none(), "an unread plugin table is unknown, not empty");
         let autosave = inspect(SaveKind::OblivionRemastered, "autosave.sav", b"nope");
         assert!(autosave.readable);
         assert!(autosave.character.is_none());

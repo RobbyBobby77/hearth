@@ -325,6 +325,7 @@ pub fn inspect(kind: SaveKind, file_name: &str, bytes: &[u8]) -> SaveSummary;
 pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave>;
 pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<PluginGap>;
 pub fn gap_sentence(count: usize) -> Option<String>; // "This save needs N mods you don't have enabled"
+pub fn plugin_report(save_plugins: Option<&[String]>, known: &[KnownPlugin]) -> (Vec<PluginGap>, Option<String>);
 pub fn recycle_save(saves_dir: &Path, save: &Path, kind: SaveKind, confirm: bool, delete: impl Fn(&Path) -> io::Result<()>) -> Result<(), SaveError>;
 ```
 
@@ -339,6 +340,19 @@ Oblivion Remastered saves are GVAS, so the readable fields come from the
 file name. Plugin name lengths are byte counts, as in Wrye Bash
 `save_headers.py` and MO2 `gamebryosavegame.cpp`. Screenshot dimensions are
 capped before any buffer is allocated.
+
+`SaveSummary::plugins` is `None` when the plugin table can't be read (a
+broken screenshot, a table cut short, an unknown compression). That is not
+the same as a save that needs no plugins: `plugin_report` then returns no
+gaps and a sentence saying the check didn't run. Tables are read by their
+counts, so a short table is `None`, never a shorter list. Light masters
+(Skyrim SE form 78+, Fallout 4 form 68+) and Starfield's light (`u16` count)
+and medium (`u32` count) masters from form 122, as in Wrye Bash's
+`StarfieldSaveHeader`, join the same flat list. Compressed bodies are
+decoded only as far as the plugin tables, like Wrye Bash's light header
+reads: Skyrim SE zlib/LZ4 up to 4 MiB of table, Starfield `BCPS` chunk by
+chunk until the table reads in full. So only the first 16 MiB of a save is
+read, and a larger save still lists its plugins.
 
 ### hearth-collections
 
@@ -1134,7 +1148,9 @@ then removes that profile's INI copies and save path bookkeeping. Any saves
 and co-saves under `saves/<game>/<id>` stay there. Profile IDs are never reused.
 
 The Saves tab reads metadata and plugin requirements through `hearth-saves`.
-Oblivion Remastered metadata comes from the save filename. Back up copies a
+When a save's plugin list can't be read, the row says so instead of showing
+no missing mods. Oblivion Remastered metadata comes from the save filename,
+and its plugin list is never read, so its rows always carry that sentence. Back up copies a
 save and its co-save into `backups/<game>/saves`. Deleting an individual save
 uses the Recycle Bin on Windows and the system trash elsewhere.
 
