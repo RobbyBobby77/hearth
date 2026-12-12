@@ -29,7 +29,11 @@
   let editing = $state(false);
   let loading = $state(true);
   let external = $state(false);
-  let shown = false;
+  // Reactive so the dialog and navigation effects below catch up once the
+  // first (slow, background) show finishes.
+  let shown = $state(false);
+  let destroyed = false;
+  let hiddenForModal = false;
 
   const domain = $derived(app.game?.nexusDomain ?? null);
   const home = $derived(domain ? `https://www.nexusmods.com/games/${domain}` : "https://www.nexusmods.com/");
@@ -54,6 +58,12 @@
       await api.browserShow(r, target ?? (shown ? null : home));
       return true;
     });
+    // The view went away while the page was still opening: the hide from
+    // onDestroy ran too early to catch it.
+    if (destroyed) {
+      if (result) await api.browserHide();
+      return;
+    }
     if (!result && app.state?.linux) {
       external = true;
       address = target ?? home;
@@ -93,7 +103,10 @@
     listen<BrowserNav>("browser-nav", (n) => {
       if (!editing) address = n.url;
       loading = n.loading;
-    }).then((u) => (unlisten = u));
+    }).then((u) => {
+      if (destroyed) u();
+      else unlisten = u;
+    });
 
     if (!isTauri) address = home;
     const ro = new ResizeObserver(() => {
@@ -109,14 +122,24 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     if (isTauri) api.browserHide();
   });
 
   // Native views draw above HTML, so hide the page while a dialog is open.
+  // Only re-show after a hide this effect did; the first show is onMount's.
   $effect(() => {
     const open = app.modalOpen;
     if (!isTauri || !shown) return;
-    untrack(() => (open ? api.browserHide() : show()));
+    untrack(() => {
+      if (open) {
+        hiddenForModal = true;
+        api.browserHide();
+      } else if (hiddenForModal) {
+        hiddenForModal = false;
+        show();
+      }
+    });
   });
 
   // Another part of the app asked to open a page (e.g. a collection download).

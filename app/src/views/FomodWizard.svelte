@@ -11,6 +11,8 @@
   let busy = $state(false);
   let imageSrc = $state<string | null>(null);
   let stepContents = $state<HTMLElement>();
+  // Toggles can answer out of order; only the newest request may apply.
+  let toggleSeq = 0;
 
   const f = $derived(app.fomod);
   const stepIndex = $derived(f ? f.visibleSteps[Math.min(pos, f.visibleSteps.length - 1)] : 0);
@@ -88,7 +90,9 @@
     }
     sel[stepIndex][g] = [...cur].sort((a, b) => a - b);
     f.selections = sel;
+    const seq = ++toggleSeq;
     const updated = await app.guard("Installer error", () => api.fomodUpdate(f.session, sel));
+    if (seq !== toggleSeq) return;
     if (updated && app.fomod?.session === updated.session) app.fomod = updated;
   }
 

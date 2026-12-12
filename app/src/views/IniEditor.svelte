@@ -76,35 +76,37 @@
 </script>
 
 <Modal open={app.iniEditor} onclose={close} width="640px" labelledby="ini-editor-title">
-  <div class="flex items-start gap-3">
-    <div class="min-w-0 flex-1">
-      <h2 id="ini-editor-title" class="font-display text-[18px] font-semibold">Game INI files</h2>
-      <p class="mt-1 text-[12.5px] text-mute">Edits are checked as an INI before they are saved. A bad line is left unchanged.</p>
+  <div class="min-h-0 overflow-y-auto p-5">
+    <div class="flex items-start gap-3">
+      <div class="min-w-0 flex-1">
+        <h2 id="ini-editor-title" class="font-display text-[18px] font-semibold">Game INI files</h2>
+        <p class="mt-1 text-[12.5px] text-mute">Edits are checked as an INI before they are saved. A bad line is left unchanged.</p>
+      </div>
+      <button class="btn btn-ghost" onclick={close}>Close</button>
     </div>
-    <button class="btn btn-ghost" onclick={close}>Close</button>
-  </div>
-  {#if files.length}
-    <div class="mt-4 flex flex-wrap gap-1" role="tablist" aria-label="INI files">
-      {#each files as file (file.storage)}
-        <button
-          class="btn h-8 {file.storage === storage ? 'btn-primary' : 'btn-outline'}"
-          role="tab"
-          aria-selected={file.storage === storage}
-          disabled={busy}
-          onclick={() => gameId && load(gameId, file.storage)}
-        >{file.name}</button>
-      {/each}
+    {#if files.length}
+      <div class="mt-4 flex flex-wrap gap-1" role="tablist" aria-label="INI files">
+        {#each files as file (file.storage)}
+          <button
+            class="btn h-8 {file.storage === storage ? 'btn-primary' : 'btn-outline'}"
+            role="tab"
+            aria-selected={file.storage === storage}
+            disabled={busy}
+            onclick={() => gameId && load(gameId, file.storage)}
+          >{file.name}</button>
+        {/each}
+      </div>
+    {/if}
+    <label class="mt-3 block">
+      <span class="sr-only">INI text</span>
+      <textarea class="field min-h-72 w-full resize-y font-mono text-[12.5px] leading-relaxed" bind:value={text} spellcheck="false" aria-label="INI text" disabled={busy || !storage}></textarea>
+    </label>
+    {#if fault}
+      <p class="mt-2 text-[12.5px] text-bad" role="alert">{fault}</p>
+    {/if}
+    <div class="mt-4 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={close}>Cancel</button>
+      <button class="btn btn-primary" disabled={busy || !storage || text === saved} onclick={save}>Save</button>
     </div>
-  {/if}
-  <label class="mt-3 block">
-    <span class="sr-only">INI text</span>
-    <textarea class="field min-h-72 w-full resize-y font-mono text-[12.5px] leading-relaxed" bind:value={text} spellcheck="false" aria-label="INI text" disabled={busy || !storage}></textarea>
-  </label>
-  {#if fault}
-    <p class="mt-2 text-[12.5px] text-bad" role="alert">{fault}</p>
-  {/if}
-  <div class="mt-4 flex justify-end gap-2">
-    <button class="btn btn-ghost" onclick={close}>Cancel</button>
-    <button class="btn btn-primary" disabled={busy || !storage || text === saved} onclick={save}>Save</button>
   </div>
 </Modal>

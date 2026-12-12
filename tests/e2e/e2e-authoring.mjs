@@ -164,6 +164,37 @@ await page.waitForFunction((first) => window.__hearth.mods.at(-1)?.name === firs
 await waitIdle();
 check(true, "dragging in the flat view changes global priority");
 
+// A drag the system takes away (pointercancel, or the window losing focus)
+// must end it: the release that follows must not drop the row.
+for (const [what, cancel] of [
+  ["pointercancel", () => window.dispatchEvent(new PointerEvent("pointercancel"))],
+  ["window blur", () => window.dispatchEvent(new Event("blur"))],
+]) {
+  const orderBefore = (await modsNow()).map((mod) => mod.name).join("|");
+  const grip = await grips.first().boundingBox();
+  const lastRow = await rows.last().boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, lastRow.y + lastRow.height - 1, { steps: 6 });
+  const wasDragging = await rows.first().evaluate((row) => row.classList.contains("opacity-40"));
+  await page.evaluate(cancel);
+  await page.mouse.up();
+  await settle();
+  const stillDragging = await installed.locator("[data-reorder-row].opacity-40").count();
+  check(wasDragging && stillDragging === 0 && (await modsNow()).map((mod) => mod.name).join("|") === orderBefore,
+    `${what} mid-drag cancels the drag without reordering`);
+  await page.keyboard.press("Escape");
+}
+
+// A rename the backend refuses must not leave the refused name on screen.
+const renameResult = await hearth(async () => {
+  const mod = window.__hearth.mods[0];
+  const before = mod.name;
+  await window.__hearth.renameMod(mod, "   ");
+  return [before, window.__hearth.mods.find((row) => row.id === mod.id)?.name];
+});
+check(renameResult[0] === renameResult[1], `a failed rename shows the old name again (${JSON.stringify(renameResult)})`);
+
 async function dragToEnd(handle, last) {
   const grip = await handle.boundingBox();
   const lastRow = await last.boundingBox();
@@ -187,6 +218,14 @@ const pluginLines = (text(pluginsTxt) ?? "").split(/\r?\n/).map((line) => line.t
 check(beforeFiles.glow === "dark glow" && beforeFiles.smoke === "smoke", "the saved FOMOD choices are on disk before export");
 
 const draftPlugins = await hearth(() => window.__TAURI_INTERNALS__.invoke("collection_draft").then((draft) => draft.plugins));
+await hearth(() => (window.__hearth.view = "collections"));
+// App events (open-browser, browser-guide) switch views even with the wizard
+// open. It closes with the view and must not keep counting as a dialog.
+await page.getByRole("button", { name: "New collection Beta" }).click();
+await page.getByRole("dialog", { name: "New collection" }).waitFor();
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+check(await hearth(() => window.__hearth.modalOpen === false), "leaving Collections with the wizard open clears the dialog flag");
 await hearth(() => (window.__hearth.view = "collections"));
 await page.getByRole("button", { name: "New collection Beta" }).click();
 const wizard = page.getByRole("dialog", { name: "New collection" });
