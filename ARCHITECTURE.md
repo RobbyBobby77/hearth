@@ -838,7 +838,8 @@ deployed to the game root and is not also copied into the mod. Two of them
 in one archive are a manual pick. Two enabled mods that each ship one are a
 health warning: the higher-priority file replaces the whole file. Health
 also names duplicate mod ids and paks that share an internal path (the mod
-later in `mod_order.txt` wins). It tells the player to add
+later in `mod_order.txt` wins). A `Localization/*.pak` only competes with
+the same language's pak, so its paths are keyed by the pak's name too. It tells the player to add
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
