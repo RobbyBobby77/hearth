@@ -14,8 +14,54 @@ use tauri_plugin_opener::OpenerExt;
 
 #[derive(Default)]
 pub struct Health {
-    by_mod: Mutex<HashMap<ModId, Vec<Issue>>>,
+    by_mod: Mutex<ModIssues>,
     setup: Mutex<Vec<Issue>>,
+}
+
+/// Per-mod issues, each stamped with when it was written. A recheck runs its
+/// checks without the lock, so an install check or a removal that lands in
+/// the meantime is newer than the recheck's result and must win.
+#[derive(Default)]
+struct ModIssues {
+    clock: u64,
+    /// An empty list records a removal, so an older recheck can't bring a
+    /// forgotten mod's issues back.
+    entries: HashMap<ModId, (u64, Vec<Issue>)>,
+}
+
+impl ModIssues {
+    fn set(&mut self, id: ModId, issues: Vec<Issue>) {
+        self.clock += 1;
+        self.entries.insert(id, (self.clock, issues));
+    }
+
+    fn forget(&mut self, id: ModId) {
+        self.set(id, Vec::new());
+    }
+
+    /// Marks the start of a recheck, for [`ModIssues::replace_older`].
+    fn stamp(&self) -> u64 {
+        self.clock
+    }
+
+    fn get(&self, id: ModId) -> Option<&[Issue]> {
+        self.entries.get(&id).map(|(_, issues)| issues.as_slice())
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Issue> {
+        self.entries.values().flat_map(|(_, issues)| issues)
+    }
+
+    /// Replaces everything written at or before `started` with `next`.
+    /// Entries written after `started` are newer than `next` and are kept.
+    fn replace_older(&mut self, started: u64, next: HashMap<ModId, Vec<Issue>>) {
+        self.entries.retain(|_, (stamp, _)| *stamp > started);
+        for (id, issues) in next {
+            if !self.entries.contains_key(&id) {
+                self.set(id, issues);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -163,25 +209,36 @@ fn run_mod_check(
 fn recheck_mods(ctx: &AppCtx, active: &ActiveGame) {
     let enabled = enabled_staging(ctx, active);
     let health = ctx.app.state::<Health>();
-    let previous = std::mem::take(&mut *lock(&health.by_mod));
+    let (started, corrupted) = {
+        let by_mod = lock(&health.by_mod);
+        let corrupted: HashMap<ModId, Vec<Issue>> = enabled
+            .iter()
+            .filter_map(|(id, _)| {
+                let kept: Vec<Issue> = by_mod
+                    .get(*id)?
+                    .iter()
+                    .filter(|i| i.code == "download-corrupted")
+                    .cloned()
+                    .collect();
+                (!kept.is_empty()).then_some((*id, kept))
+            })
+            .collect();
+        (by_mod.stamp(), corrupted)
+    };
     let mut next: HashMap<ModId, Vec<Issue>> = HashMap::new();
     for (id, _) in &enabled {
         let Ok(Some(record)) = ctx.store().mod_by_id(*id) else {
             continue;
         };
         let mut issues = run_mod_check(ctx, active, &record, &enabled, None, None);
-        if let Some(old) = previous.get(id) {
-            issues.extend(
-                old.iter()
-                    .filter(|i| i.code == "download-corrupted")
-                    .cloned(),
-            );
+        if let Some(old) = corrupted.get(id) {
+            issues.extend(old.iter().cloned());
         }
         if !issues.is_empty() {
             next.insert(*id, issues);
         }
     }
-    *lock(&health.by_mod) = next;
+    lock(&health.by_mod).replace_older(started, next);
 }
 
 /// Checks a freshly installed mod. `expected_md5` is what Nexus says the
@@ -228,7 +285,7 @@ pub async fn check_installed(
     .unwrap_or_default();
     let health = ctx.app.state::<Health>();
     let views = issues.iter().map(view).collect();
-    lock(&health.by_mod).insert(record.id, issues);
+    lock(&health.by_mod).set(record.id, issues);
     ctx.emit("health-changed", ());
     views
 }
@@ -303,7 +360,7 @@ pub async fn check_setup(ctx: &Ctx) {
 }
 
 pub fn forget_mod(ctx: &AppCtx, mod_id: ModId) {
-    lock(&ctx.app.state::<Health>().by_mod).remove(&mod_id);
+    lock(&ctx.app.state::<Health>().by_mod).forget(mod_id);
 }
 
 /// Setup and per-mod checks can report the same plugin problem (e.g. a
@@ -311,7 +368,7 @@ pub fn forget_mod(ctx: &AppCtx, mod_id: ModId) {
 /// the higher severity, still linked to the mod that brought it in.
 fn all_issues(health: &Health) -> Vec<Issue> {
     let mut all: Vec<Issue> = lock(&health.setup).clone();
-    all.extend(lock(&health.by_mod).values().flatten().cloned());
+    all.extend(lock(&health.by_mod).all().cloned());
     all.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)
@@ -417,4 +474,59 @@ async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
 #[tauri::command]
 pub async fn health_fix(ctx: State<'_, Ctx>, id: String) -> CmdResult<()> {
     apply_fix(ctx.inner(), &id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(code: &str, mod_id: ModId) -> Issue {
+        Issue {
+            code: code.into(),
+            severity: Severity::Warning,
+            title: code.into(),
+            detail: String::new(),
+            mod_id: Some(mod_id),
+            plugin: None,
+            fix: None,
+        }
+    }
+
+    fn codes(issues: &ModIssues, id: ModId) -> Vec<String> {
+        issues.get(id).unwrap_or_default().iter().map(|i| i.code.clone()).collect()
+    }
+
+    #[test]
+    fn a_recheck_keeps_results_written_while_it_ran() {
+        let mut issues = ModIssues::default();
+        issues.set(1, vec![issue("old", 1)]);
+        issues.set(2, vec![issue("old", 2)]);
+        issues.set(3, vec![issue("old", 3)]);
+        let started = issues.stamp();
+        // While the recheck runs unlocked: mod 2 is installed again and mod 3
+        // is removed.
+        issues.set(2, vec![issue("fresh-install", 2)]);
+        issues.forget(3);
+        let next = HashMap::from([
+            (1, vec![issue("recheck", 1)]),
+            (2, vec![issue("recheck", 2)]),
+            (3, vec![issue("recheck", 3)]),
+        ]);
+        issues.replace_older(started, next);
+        assert_eq!(codes(&issues, 1), ["recheck"]);
+        assert_eq!(codes(&issues, 2), ["fresh-install"]);
+        assert!(codes(&issues, 3).is_empty());
+    }
+
+    #[test]
+    fn a_recheck_drops_mods_it_no_longer_reports() {
+        let mut issues = ModIssues::default();
+        issues.set(1, vec![issue("old", 1)]);
+        issues.set(2, vec![issue("old", 2)]);
+        let started = issues.stamp();
+        issues.replace_older(started, HashMap::from([(1, vec![issue("recheck", 1)])]));
+        assert_eq!(codes(&issues, 1), ["recheck"]);
+        assert!(issues.get(2).is_none());
+        assert_eq!(issues.all().count(), 1);
+    }
 }
