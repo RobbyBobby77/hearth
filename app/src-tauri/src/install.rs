@@ -181,15 +181,56 @@ pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
     }
 }
 
-fn unique_dir(root: &Path, name: &str) -> PathBuf {
+/// An empty staging folder claimed with `create_dir`. Collection items
+/// install concurrently, and checking `exists()` let two same-named mods pick
+/// the same folder long before either was published. `publish` accepts the
+/// empty reservation; dropping it without `keep` removes it again.
+struct ReservedDir {
+    path: PathBuf,
+    kept: bool,
+}
+
+impl ReservedDir {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn keep(mut self) -> PathBuf {
+        self.kept = true;
+        std::mem::take(&mut self.path)
+    }
+}
+
+impl Drop for ReservedDir {
+    fn drop(&mut self) {
+        // remove_dir only removes an empty folder, so a published mod is never touched.
+        if !self.kept && let Err(error) = std::fs::remove_dir(&self.path) {
+            tracing::warn!(path = %self.path.display(), %error, "couldn't remove an unused staging folder");
+        }
+    }
+}
+
+fn staging_error(error: std::io::Error) -> CmdError {
+    CmdError::user(format!(
+        "Couldn't create a folder for this mod in the staging folder ({error}). Check that Hearth can write there, then try again."
+    ))
+}
+
+fn reserve_dir(root: &Path, name: &str) -> std::io::Result<ReservedDir> {
+    std::fs::create_dir_all(root)?;
     let base = folder_name(name);
     let mut candidate = root.join(&base);
     let mut n = 2;
-    while candidate.exists() {
-        candidate = root.join(format!("{base} ({n})"));
-        n += 1;
+    loop {
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(ReservedDir { path: candidate, kept: false }),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                candidate = root.join(format!("{base} ({n})"));
+                n += 1;
+            }
+            Err(error) => return Err(error),
+        }
     }
-    candidate
 }
 
 /// Facts about the current setup that FOMOD conditions can test.
@@ -351,15 +392,16 @@ async fn finalize(
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
-    let dir = unique_dir(&active.staging_root, &meta.name);
+    let reserved = reserve_dir(&active.staging_root, &meta.name).map_err(staging_error)?;
     let sink = ctx.progress_sink();
     let target = plan.target;
-    let dir2 = dir.clone();
+    let dir2 = reserved.path().to_path_buf();
     let stats = blocking(move || {
         hearth_install::apply_plan(&plan, &dir2, sink)?;
         Ok(crate::mods::measure(&dir2))
     })
     .await?;
+    let dir = reserved.keep();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -466,14 +508,16 @@ async fn replace(
             .ok_or_else(|| CmdError::user("This mod is missing from the active profile."))?;
         (old, row)
     };
-    let dir = unique_dir(&active.staging_root, &format!(".hearth-update-{}", old.id));
+    let reserved =
+        reserve_dir(&active.staging_root, &format!(".hearth-update-{}", old.id)).map_err(staging_error)?;
     let target = plan.target;
     let sink = ctx.progress_sink();
-    let staged = dir.clone();
+    let staged = reserved.path().to_path_buf();
     let stats = blocking(move || {
         hearth_install::apply_plan(&plan, &staged, sink)?;
         Ok(crate::mods::measure(&staged))
     }).await?;
+    let dir = reserved.keep();
     let mut new = old.clone();
     new.version = meta.version;
     new.author = meta.author.or(new.author);
@@ -942,5 +986,62 @@ mod folder_name_tests {
 
         assert_eq!(store.mod_by_id(broken).unwrap().unwrap().staging_dir, real);
         assert_eq!(store.mod_by_id(fine).unwrap().unwrap().staging_dir, root.join("Other"));
+    }
+
+    #[test]
+    fn concurrent_reservations_of_one_name_get_distinct_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let barrier = std::sync::Barrier::new(8);
+        let reserved: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        reserve_dir(&root, "Same Mod").unwrap().keep()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+        });
+        let unique: BTreeSet<_> = reserved.iter().collect();
+        assert_eq!(unique.len(), 8);
+        assert!(reserved.iter().all(|dir| dir.is_dir()));
+        assert!(unique.contains(&root.join("Same Mod")));
+        assert!(unique.contains(&root.join("Same Mod (8)")));
+    }
+
+    #[test]
+    fn a_reservation_is_published_into_and_removed_when_unused() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let source = temp.path().join("mod.esp");
+        std::fs::write(&source, b"plugin").unwrap();
+        let plan = |dst: &str| InstallPlan {
+            files: vec![hearth_install::PlannedFile { src: source.clone(), dst: dst.into() }],
+            target: hearth_core::DeployTarget::ModDir,
+        };
+        let sink: hearth_core::ProgressSink = Arc::new(|_| {});
+
+        let failed = reserve_dir(&root, "Mod").unwrap();
+        let failed_path = failed.path().to_path_buf();
+        assert!(hearth_install::apply_plan(&plan("../escape.esp"), failed.path(), sink.clone()).is_err());
+        drop(failed);
+        assert!(!failed_path.exists());
+
+        let reserved = reserve_dir(&root, "Mod").unwrap();
+        assert_eq!(reserved.path(), root.join("Mod"));
+        hearth_install::apply_plan(&plan("mod.esp"), reserved.path(), sink).unwrap();
+        let dir = reserved.keep();
+        assert_eq!(std::fs::read(dir.join("mod.esp")).unwrap(), b"plugin");
+
+        // Dropping never deletes a folder that already holds files.
+        std::fs::write(root.join("Other"), b"").unwrap();
+        let populated = reserve_dir(&root, "Other").unwrap();
+        assert_eq!(populated.path(), root.join("Other (2)"));
+        std::fs::write(populated.path().join("kept.txt"), b"").unwrap();
+        let populated_path = populated.path().to_path_buf();
+        drop(populated);
+        assert!(populated_path.join("kept.txt").is_file());
     }
 }
