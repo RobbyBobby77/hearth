@@ -225,8 +225,17 @@ fn default_staging(ctx: &AppCtx, game: &GameId, game_path: &Path) -> PathBuf {
     }
 }
 
+// Commands that take `profile_files_lock` or copy profile files are async and
+// do their work in `blocking`: a sync Tauri command runs on the main thread,
+// so waiting for a save backup or copying a save folder would freeze the
+// window.
 #[tauri::command]
-pub fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult<AppStateView> {
+pub async fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || manage_game_blocking(ctx, game, path)).await
+}
+
+fn manage_game_blocking(ctx: Ctx, game: String, path: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let id = GameId::new(game);
     let def = ctx.game_def(&id)?;
@@ -306,28 +315,12 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 #[tauri::command]
-pub async fn unmanage_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateView> {
-    let id = GameId::new(game);
-    // Remove deployed files first so the game folder is left clean.
-    if ctx.active_game_id()?.as_ref() == Some(&id) {
-        crate::deploy::purge_all(ctx.inner().clone()).await?;
-    }
-    {
-        let store = ctx.store();
-        let selected = store.get_setting::<GameId>("active_game")?.as_ref() == Some(&id);
-        store.remove_install(&id)?;
-        if selected {
-            match store.installs()?.first() {
-                Some(other) => store.set_setting("active_game", &other.game)?,
-                None => store.delete_setting("active_game")?,
-            }
-        }
-    }
-    build_state(&ctx)
+pub async fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || set_active_game_blocking(ctx, game)).await
 }
 
-#[tauri::command]
-pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateView> {
+fn set_active_game_blocking(ctx: Ctx, game: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let id = GameId::new(game);
     if ctx.store().install(&id)?.is_none() {
@@ -344,7 +337,12 @@ pub fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateV
 }
 
 #[tauri::command]
-pub fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateView> {
+pub async fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || create_profile_blocking(ctx, name)).await
+}
+
+fn create_profile_blocking(ctx: Ctx, name: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
@@ -425,7 +423,12 @@ fn owned_profile(store: &hearth_core::store::Store, game: &GameId, profile: i64)
 }
 
 #[tauri::command]
-pub fn rename_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+pub async fn rename_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || rename_profile_blocking(ctx, profile, name)).await
+}
+
+fn rename_profile_blocking(ctx: Ctx, profile: i64, name: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     {
@@ -439,7 +442,12 @@ pub fn rename_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdRes
 
 /// Copies a profile's mod choices, load order and INIs into a new profile.
 #[tauri::command]
-pub fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+pub async fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || duplicate_profile_blocking(ctx, profile, name)).await
+}
+
+fn duplicate_profile_blocking(ctx: Ctx, profile: i64, name: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     let copy = {
@@ -459,6 +467,11 @@ pub fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> Cmd
 #[tauri::command]
 pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
     let _guard = ctx.deploy_lock.lock().await;
+    let ctx = ctx.inner().clone();
+    blocking(move || delete_profile_blocking(ctx, profile)).await
+}
+
+fn delete_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
@@ -492,7 +505,12 @@ pub async fn delete_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppS
 }
 
 #[tauri::command]
-pub fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
+pub async fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
+    let ctx = ctx.inner().clone();
+    blocking(move || switch_profile_blocking(ctx, profile)).await
+}
+
+fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
     if profile != active.profile {

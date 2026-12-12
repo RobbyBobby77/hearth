@@ -453,7 +453,6 @@ export const api = {
   gamesOverview: () => call<GameOverview[]>("games_overview"),
   openGameFolder: (game: string, mods: boolean) => call<void>("open_game_folder", { game, mods }),
   manageGame: (game: string, path: string) => call<AppState>("manage_game", { game, path }),
-  unmanageGame: (game: string) => call<AppState>("unmanage_game", { game }),
   setActiveGame: (game: string) => call<AppState>("set_active_game", { game }),
   createProfile: (name: string) => call<AppState>("create_profile", { name }),
   switchProfile: (profile: number) => call<AppState>("switch_profile", { profile }),
