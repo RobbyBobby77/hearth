@@ -251,6 +251,7 @@ impl Downloads {
         let client = reqwest::Client::builder()
             .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(30))
+            .redirect(hearth_download::redirect_policy())
             .build()
             .unwrap_or_default();
         let mut book = read_book(&file).unwrap_or_default();

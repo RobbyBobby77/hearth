@@ -12,12 +12,14 @@
 mod error;
 mod filename;
 mod manager;
+mod redirect;
 
 pub use error::DownloadError;
 pub use filename::{choose_filename, filename_from_content_disposition, sanitize_windows_filename};
 pub use manager::{
     DownloadEvent, DownloadId, DownloadInfo, DownloadManager, DownloadRequest, DownloadState,
 };
+pub use redirect::{RedirectRefused, check_redirect, redirect_policy};
 
 #[cfg(test)]
 mod tests;

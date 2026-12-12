@@ -191,6 +191,7 @@ pub(super) async fn restore_archive(
         .ok_or_else(|| CmdError::user("No download servers for this collection."))?;
     let http = reqwest::Client::builder()
         .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
+        .redirect(hearth_download::redirect_policy())
         .build()
         .map_err(|e| CmdError::user(e.to_string()))?;
     let response = cancellable_request(cancel, download_response(&http, &url.uri)).await?;
