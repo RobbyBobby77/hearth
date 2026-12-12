@@ -614,6 +614,16 @@ fn identifies_other_games_without_rejecting_fallout4_versions() {
 }
 
 #[test]
+fn new_vegas_rejects_light_plugins() {
+    let fixture = Fixture::new("falloutnv");
+    write(&fixture.staging, "Weapons.esl", tes4(1.34, Some(15), &[]));
+    let issues = check_mod(&fixture.check_mod());
+    assert_eq!(codes(&issues), ["unsupported-light-plugin"]);
+    assert_eq!(issues[0].severity, Severity::Error);
+    assert_eq!(issues[0].plugin.as_deref(), Some("Weapons.esl"));
+}
+
+#[test]
 fn checks_plugin_masters_case_insensitively_and_ignores_plugin_body() {
     let fixture = Fixture::new("skyrimse");
     let mut data = tes4(
