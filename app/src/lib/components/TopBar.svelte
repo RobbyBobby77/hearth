@@ -178,7 +178,11 @@
       <div class="flex items-center">
         <button
           class="btn btn-ghost h-8"
-          onclick={() => (app.view === "browse" ? app.cancelNexusGuide() : (app.view = "mods"))}
+          onclick={() => {
+            app.cancelNexusGuide();
+            // Any view but browse or settings shows the welcome screen during setup.
+            app.view = "mods";
+          }}
         ><ArrowLeft size={15} /> Back to setup</button>
       </div>
     {/if}

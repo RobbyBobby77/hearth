@@ -134,6 +134,28 @@ check(read(path.join(data, "LightingCore.esm")) !== null, "FOMOD required files 
 const lighting = await hearth(() => window.__hearth.mods.find((m) => m.name === "Lighting Overhaul"));
 check(lighting?.version === "2.0" && lighting?.author === "Tester", "FOMOD mod named from its installer info (name, version, author)");
 
+// 4b. A choice on a later FOMOD step keeps that step open.
+await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Seasons FOMOD.zip"));
+await page.waitForFunction(() => window.__hearth.fomod?.modName === "Seasons", null, { timeout: 15000 });
+await settle(300);
+await page.getByText("Winter", { exact: true }).click();
+await settle(300);
+await page.getByRole("button", { name: "Next" }).click();
+const conditions = page.getByRole("group", { name: "Conditions", exact: true });
+await conditions.waitFor();
+await page.getByText("Heavy rain", { exact: true }).click();
+await settle(500);
+check(await conditions.isVisible(), "choosing an option on FOMOD step 2 stays on step 2");
+await page.getByText("Thick fog", { exact: true }).click();
+await settle(500);
+check(await conditions.isVisible(), "a second choice on FOMOD step 2 stays on step 2");
+await page.getByRole("button", { name: "Install", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.fomod === null, null, { timeout: 15000 });
+await waitIdle();
+const seasons = path.join(data, "textures", "seasons");
+check(read(path.join(seasons, "season.dds")) === "winter" && read(path.join(seasons, "rain.dds")) === "rain" && read(path.join(seasons, "fog.dds")) === "fog",
+  "a multi-step FOMOD installs the choices from every step");
+
 // 5. Conflict: later mod wins; counts shown.
 await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Iron Retexture-5678-2-1-1700000001.zip"));
 await waitIdle();

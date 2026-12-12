@@ -30,6 +30,14 @@ const welcomeKey = page.getByRole("button", { name: "Use an API key instead" });
 check((await welcomeLogin.count()) === 1, "Welcome shows Log in with Nexus Mods");
 check((await welcomeKey.count()) === 1, "Welcome shows Use an API key instead");
 
+// Before any game is set up, the key page needs a way back to the welcome screen.
+await welcomeKey.click();
+await page.waitForFunction(() => window.__hearth.view === "browse" && window.__hearth.nexusGuide, null, { timeout: 10000 });
+await page.getByRole("button", { name: "Back to setup" }).click();
+await settle(500);
+check(await page.getByRole("heading", { name: "Welcome to Hearth" }).isVisible()
+  && await hearth(() => !window.__hearth.nexusGuide), "Back to setup returns to the welcome screen");
+
 await hearth(() => (window.__hearth.view = "settings"));
 await settle();
 check((await page.getByRole("button", { name: "Log in with Nexus Mods" }).count()) === 1, "Settings shows Log in with Nexus Mods");

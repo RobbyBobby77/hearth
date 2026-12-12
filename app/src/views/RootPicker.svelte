@@ -7,6 +7,12 @@
   let chosen = $state("");
   const r = $derived(app.rootPick);
   const dirs = $derived(r ? r.tree.filter((p) => p.endsWith("/")) : []);
+  const openSession = $derived(r?.session);
+
+  // This dialog stays mounted, so forget the last archive's folder.
+  $effect(() => {
+    if (openSession !== undefined) chosen = "";
+  });
 
   async function confirm() {
     if (!r) return;
