@@ -104,6 +104,18 @@ check(backups.some((name) => name.endsWith("-Quicksave.ess")), `backup copy exis
 check(backups.some((name) => name.endsWith("-Quicksave.skse")), "the SKSE co-save is backed up with the save");
 check(fs.existsSync(path.join(savesDir, "Quicksave.ess")), "backup leaves the original save in place");
 
+// App events (a collection link, a browser guide) switch views even with the
+// delete confirm open. The confirm closes with the view and must not keep
+// counting as an open dialog, or the embedded browser stays hidden.
+await hearthSave.getByRole("button", { name: "Delete" }).click();
+await page.getByRole("dialog", { name: "Move this save to the Recycle Bin?" }).waitFor();
+await call(() => (window.__hearth.view = "mods"));
+await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+check(await call(() => window.__hearth.modalOpen === false), "leaving Saves with the delete confirm open clears the dialog flag");
+await nav.getByRole("button", { name: "Saves", exact: true }).click();
+await hearthSave.waitFor();
+check(fs.existsSync(path.join(savesDir, "Quicksave.ess")), "the save is still there after leaving the confirm");
+
 const menu = () => page.getByTitle("Switch game or profile");
 const separate = () => page.locator("#game-switch-menu").getByRole("menuitemcheckbox", { name: "Use separate game settings for this profile" });
 const fakeProcessDir = path.join(game, "running-fixture");

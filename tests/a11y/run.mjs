@@ -21,6 +21,7 @@ const views = {
   mods: ["mods", "Mods"],
   games: ["games", "Games"],
   downloads: ["downloads", "Downloads"],
+  plugins: ["plugins", "Load order"],
   welcome: ["mods", "Welcome to Hearth", "window.__HEARTH_FIRST_RUN=true"],
 };
 

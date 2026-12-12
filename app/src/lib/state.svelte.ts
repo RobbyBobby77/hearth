@@ -578,8 +578,16 @@ class App {
   }
 
   async renameMod(mod: ModView, name: string) {
+    const previous = mod.name;
     mod.name = name;
-    await this.guard("Couldn't rename", () => api.renameMod(mod.id, name));
+    const ok = await this.guard("Couldn't rename", async () => {
+      await api.renameMod(mod.id, name);
+      return true;
+    });
+    if (ok) return;
+    // The list may have been reloaded meanwhile, so revert the row it shows now.
+    const shown = this.mods.find((row) => row.id === mod.id) ?? mod;
+    if (shown.name === name) shown.name = previous;
   }
 
   async setModsCategory(modIds: number[], categoryId: number) {

@@ -14,6 +14,7 @@
     Play,
     X,
   } from "@lucide/svelte";
+  import { onDestroy } from "svelte";
   import {
     api,
     type AuthoredCollectionView,
@@ -40,6 +41,9 @@
   $effect(() => {
     app.authoringOpen = creating;
   });
+  // An app event can switch views with the wizard open; it closes with the
+  // view, so the flag must not keep the native browser hidden.
+  onDestroy(() => (app.authoringOpen = false));
 
   $effect(() => {
     if (app.view !== "collections" || !app.game) return;

@@ -46,6 +46,14 @@
     return `overrides ${parts.join(" and ")}`;
   }
 
+  /** The row commands `onKey` handles, for assistive technology. */
+  function shortcuts(p: PluginView): string | undefined {
+    const keys: string[] = [];
+    if (!ordered && !p.locked) keys.push("Space", "Enter");
+    if (canReorder && movable(p)) keys.push("Alt+ArrowUp", "Alt+ArrowDown");
+    return keys.join(" ") || undefined;
+  }
+
   function onKey(e: KeyboardEvent, p: PluginView) {
     if (!ordered && (e.key === " " || e.key === "Enter") && !p.locked) {
       e.preventDefault();
@@ -105,13 +113,16 @@
       <span></span><span></span><span>Index</span><span>{bg3 ? "Mod" : "Plugin"}</span><span>{bg3 ? "" : "Flags"}</span>
     </div>
     {/if}
-    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="listbox" aria-label={kcd || er || hl ? "Mods" : cp ? "Archives" : bg3 ? "Mods" : "Plugins"}>
+    <!-- Rows are groups, not listbox options: they hold a drag handle and a switch. -->
+    <div class="min-h-0 flex-1 overflow-y-auto" bind:this={list} role="group" aria-label={kcd || er || hl ? "Mods" : cp ? "Archives" : bg3 ? "Mods" : "Plugins"}>
       {#if ordered}
         {#each shown as p, i (key(p))}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focus a row to use its keyboard commands.) -->
           <div
             data-reorder-row
-            role="option"
-            aria-selected="true"
+            role="group"
+            aria-label={p.name}
+            aria-keyshortcuts={shortcuts(p)}
             tabindex="0"
             onkeydown={(e) => onKey(e, p)}
             class="group relative grid grid-cols-[28px_56px_minmax(0,1.1fr)_minmax(0,0.8fr)_minmax(0,1.3fr)] items-center gap-2 border-b border-line-soft px-2 py-[6px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
@@ -140,10 +151,12 @@
         {/each}
       {:else}
       {#each shown as p, i (key(p))}
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focus a row to use its keyboard commands.) -->
         <div
           data-reorder-row
-          role="option"
-          aria-selected={p.active}
+          role="group"
+          aria-label={p.name}
+          aria-keyshortcuts={shortcuts(p)}
           tabindex="0"
           onkeydown={(e) => onKey(e, p)}
           class="group relative grid grid-cols-[28px_44px_64px_minmax(0,1fr)_120px] items-center gap-2 border-b border-line-soft px-2 py-[6px] outline-none last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover

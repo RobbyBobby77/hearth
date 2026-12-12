@@ -33,6 +33,7 @@ class Updates {
 
   #pending: Pending = null;
   #timer: ReturnType<typeof setInterval> | undefined;
+  #firstCheck: ReturnType<typeof setTimeout> | undefined;
 
   setAuto(on: boolean) {
     this.auto = on;
@@ -42,14 +43,19 @@ class Updates {
       /* remembered for this session only */
     }
     if (on) this.start();
-    else clearInterval(this.#timer);
+    else this.#stop();
+  }
+
+  #stop() {
+    clearTimeout(this.#firstCheck);
+    clearInterval(this.#timer);
   }
 
   /** Called once at startup: first check shortly after launch, then every few hours. */
   start() {
     if (!this.available || !this.auto) return;
-    clearInterval(this.#timer);
-    setTimeout(() => this.check(false), 8000);
+    this.#stop();
+    this.#firstCheck = setTimeout(() => this.check(false), 8000);
     this.#timer = setInterval(() => this.check(false), CHECK_EVERY_MS);
   }
 

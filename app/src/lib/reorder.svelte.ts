@@ -34,6 +34,10 @@ export class Reorder<K> {
     window.addEventListener("pointermove", this.#move);
     window.addEventListener("pointerup", this.#up, { once: true });
     window.addEventListener("keydown", this.#key);
+    // Leaving the window mid-drag (Alt+Tab, a touch the system takes over)
+    // can swallow the release; without these the next click would drop.
+    window.addEventListener("pointercancel", this.#cancel);
+    window.addEventListener("blur", this.#cancel);
     this.#raf = requestAnimationFrame(this.#autoscroll);
     document.body.style.cursor = "grabbing";
   }
@@ -84,11 +88,15 @@ export class Reorder<K> {
     if (e.key === "Escape") this.#end();
   };
 
+  #cancel = () => this.#end();
+
   #end() {
     cancelAnimationFrame(this.#raf);
     window.removeEventListener("pointermove", this.#move);
     window.removeEventListener("pointerup", this.#up);
     window.removeEventListener("keydown", this.#key);
+    window.removeEventListener("pointercancel", this.#cancel);
+    window.removeEventListener("blur", this.#cancel);
     document.body.style.cursor = "";
     this.dragging = null;
     this.over = null;

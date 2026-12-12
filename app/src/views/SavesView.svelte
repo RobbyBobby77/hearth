@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { api, errorText, type SaveView } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
@@ -12,6 +13,9 @@
   $effect(() => {
     app.savePrompt = pendingDelete !== null;
   });
+  // An app event can switch views with the confirm open; it closes with the
+  // view, so the flag must not keep the native browser hidden.
+  onDestroy(() => (app.savePrompt = false));
 
   $effect(() => {
     const id = app.game?.id;
@@ -150,13 +154,15 @@
 </section>
 
 <Modal open={pendingDelete !== null} onclose={() => (pendingDelete = null)} labelledby="delete-save-title">
-  <h2 id="delete-save-title" class="font-display text-[18px] font-semibold">Move this save to the Recycle Bin?</h2>
-  <p class="mt-2 text-[13px] text-dim">
-    {pendingDelete?.fileName} can be restored from the Recycle Bin. Hearth will not delete it permanently.
-    {#if pendingDelete?.character}{pendingDelete.character}{/if}
-  </p>
-  <div class="mt-5 flex justify-end gap-2">
-    <button class="btn btn-ghost" onclick={() => (pendingDelete = null)}>Cancel</button>
-    <button class="btn btn-primary" onclick={confirmDelete}>Move to Recycle Bin</button>
+  <div class="p-5">
+    <h2 id="delete-save-title" class="font-display text-[18px] font-semibold">Move this save to the Recycle Bin?</h2>
+    <p class="mt-2 text-[13px] text-dim">
+      {pendingDelete?.fileName} can be restored from the Recycle Bin. Hearth will not delete it permanently.
+      {#if pendingDelete?.character}{pendingDelete.character}{/if}
+    </p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={() => (pendingDelete = null)}>Cancel</button>
+      <button class="btn btn-primary" onclick={confirmDelete}>Move to Recycle Bin</button>
+    </div>
   </div>
 </Modal>
