@@ -5,6 +5,8 @@ use std::path::PathBuf;
 pub enum DownloadError {
     #[error("no download url was provided")]
     NoUrl,
+    #[error("The mirror sent an invalid byte range. Retry the download.")]
+    InvalidContentRange,
     #[error("could not access {path}: {source}")]
     Io {
         path: PathBuf,

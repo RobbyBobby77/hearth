@@ -5,6 +5,7 @@ use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, ErrorKind};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -158,7 +159,8 @@ struct Inner {
 ///
 /// `enqueue` returns immediately and runs on the current tokio runtime.
 /// Each job owns a unique `.part` file, published when the body is complete.
-/// Pause keeps the partial file; resume sends `Range` and continues.
+/// Pause keeps the partial file. Resume sends `Range` and checks the returned
+/// range and any remembered total before appending.
 /// A server that answers `200` instead of `206` is treated as ignoring
 /// `Range`: the partial file is discarded and the body is written from the
 /// start. Cancel deletes the partial file. The MD5 is hashed as bytes are
@@ -619,7 +621,7 @@ fn mirror_host(url: &str) -> String {
 }
 
 struct ContentRange {
-    start: Option<u64>,
+    span: Option<Range<u64>>,
     total: Option<u64>,
 }
 
@@ -632,12 +634,18 @@ async fn attempt(
     part: &mut Option<tempfile::TempPath>,
     announced: &mut bool,
 ) -> Step {
-    let existing = match part.as_deref() {
+    let mut existing = match part.as_deref() {
         Some(path) => file_len(path).await.unwrap_or(0),
         None => 0,
     };
     if existing > inner.max_bytes {
         return size_limit_failure(inner, id, part).await;
+    }
+    if inner.bytes(id).1.is_some_and(|total| existing > total) {
+        if let Err(error) = reset_partial(inner, id, part.as_deref()).await {
+            return Step::Fatal(error.to_string());
+        }
+        existing = 0;
     }
     let response = match send(inner, url, existing).await {
         Ok(response) => response,
@@ -650,7 +658,12 @@ async fn attempt(
 }
 
 async fn send(inner: &Inner, url: &str, existing: u64) -> Result<reqwest::Response, String> {
-    let mut request = inner.client.get(url);
+    // Mod archives are already compressed. A compressed transfer would make
+    // Content-Length and Content-Range count encoded bytes, not file bytes.
+    let mut request = inner
+        .client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
@@ -669,56 +682,62 @@ async fn consume_response(
     mut response: reqwest::Response,
     mut existing: u64,
 ) -> Step {
-    let mut status = response.status();
-    if status == StatusCode::RANGE_NOT_SATISFIABLE {
-        if let Some(total) = content_range(header_str(&response, "content-range").as_deref())
-            .and_then(|range| range.total)
-            && existing > 0
-            && existing == total
-        {
-            return finish_existing(inner, id, req, part).await;
-        }
-        if existing > 0 {
-            match send(inner, url, 0).await {
-                Ok(again) => {
-                    response = again;
-                    status = response.status();
-                    existing = 0;
-                }
-                Err(err) => return Step::MirrorFailed(err),
+    let (range_end, total) = loop {
+        let status = response.status();
+        let len =
+            header_str(&response, "content-length").and_then(|value| value.parse::<u64>().ok());
+        let remembered = if existing > 0 { inner.bytes(id).1 } else { None };
+        match status {
+            StatusCode::OK => break (None, len),
+            // A request without Range wants the whole file. Some servers
+            // still answer 206; without a range, that is the full body.
+            StatusCode::PARTIAL_CONTENT
+                if existing == 0 && header_str(&response, "content-range").is_none() =>
+            {
+                break (None, len);
             }
-        }
-    }
-
-    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
-        return Step::MirrorFailed(format!("HTTP {status}"));
-    }
-
-    let mut restart = part.is_none() || existing == 0 || status == StatusCode::OK;
-    if status == StatusCode::PARTIAL_CONTENT && existing > 0 {
-        let start = content_range(header_str(&response, "content-range").as_deref())
-            .and_then(|range| range.start)
-            .unwrap_or(existing);
-        if start != existing {
-            match send(inner, url, 0).await {
-                Ok(again) => {
-                    response = again;
-                    status = response.status();
-                    if status != StatusCode::OK && status != StatusCode::PARTIAL_CONTENT {
-                        return Step::MirrorFailed(format!("HTTP {status}"));
-                    }
-                    restart = true;
-                    existing = 0;
+            StatusCode::PARTIAL_CONTENT => {
+                if let Some(range) = content_range(header_str(&response, "content-range").as_deref())
+                    && let Some(span) = range.span
+                    && span.start == existing
+                    && len.is_none_or(|len| len == span.end - span.start)
+                    && remembered.is_none_or(|size| {
+                        span.end <= size && range.total.is_none_or(|total| total == size)
+                    })
+                {
+                    break (Some(span.end), range.total.or(remembered));
                 }
-                Err(err) => return Step::MirrorFailed(err),
+                if existing == 0 {
+                    return Step::MirrorFailed(DownloadError::InvalidContentRange.to_string());
+                }
             }
-        } else {
-            restart = false;
+            StatusCode::RANGE_NOT_SATISFIABLE if existing > 0 => {
+                if let Some(range) = content_range(header_str(&response, "content-range").as_deref())
+                    && range.span.is_none()
+                    && range.total == Some(existing)
+                    && remembered.is_none_or(|size| size == existing)
+                {
+                    return finish_existing(inner, id, req, part).await;
+                }
+            }
+            _ => return Step::MirrorFailed(format!("HTTP {status}")),
         }
-    }
 
-    let total = total_len(status, &response, existing, restart);
-    if total.is_some_and(|total| total > inner.max_bytes) {
+        // Discard the old bytes even if the clean request fails and another
+        // mirror has to take over.
+        drop(response);
+        if let Err(error) = reset_partial(inner, id, part.as_deref()).await {
+            return Step::Fatal(error.to_string());
+        }
+        existing = 0;
+        response = match send(inner, url, existing).await {
+            Ok(response) => response,
+            Err(error) => return Step::MirrorFailed(error),
+        };
+    };
+
+    let restart = existing == 0 || range_end.is_none();
+    if total.or(range_end).is_some_and(|end| end > inner.max_bytes) {
         return size_limit_failure(inner, id, part).await;
     }
     let filename = stored_filename(inner, id).unwrap_or_else(|| {
@@ -770,7 +789,7 @@ async fn consume_response(
     inner.update(id, |item| {
         item.info.filename = Some(filename.clone());
         item.info.bytes_downloaded = bytes;
-        item.info.total_bytes = total.or(item.info.total_bytes);
+        item.info.total_bytes = total;
     });
     if !*announced {
         inner.emit(DownloadEvent::Started {
@@ -828,6 +847,14 @@ async fn consume_response(
                     drop(file);
                     return size_limit_failure(inner, id, part).await;
                 }
+                if range_end.is_some_and(|end| bytes + chunk.len() as u64 > end) {
+                    let _ = file.flush().await;
+                    drop(file);
+                    if let Err(error) = reset_partial(inner, id, part.as_deref()).await {
+                        return Step::Fatal(error.to_string());
+                    }
+                    return Step::MirrorFailed(DownloadError::InvalidContentRange.to_string());
+                }
                 if let Err(err) = file.write_all(&chunk).await {
                     return Step::Fatal(DownloadError::io(part_path, err).to_string());
                 }
@@ -844,7 +871,7 @@ async fn consume_response(
                 }
             }
             Wake::Chunk(Ok(None)) => {
-                if let Some(total) = total
+                if let Some(total) = total.or(range_end)
                     && bytes < total
                 {
                     let _ = file.flush().await;
@@ -868,6 +895,21 @@ async fn consume_response(
             }
         }
     }
+}
+
+async fn reset_partial(
+    inner: &Inner,
+    id: DownloadId,
+    path: Option<&Path>,
+) -> Result<(), DownloadError> {
+    if let Some(path) = path {
+        open_truncated(path).await.map_err(|error| DownloadError::io(path, error))?;
+    }
+    inner.update(id, |item| {
+        item.info.bytes_downloaded = 0;
+        item.info.total_bytes = None;
+    });
+    Ok(())
 }
 
 async fn finish_existing(
@@ -1050,42 +1092,39 @@ fn stored_filename(inner: &Inner, id: DownloadId) -> Option<String> {
         .and_then(|item| item.info.filename.clone())
 }
 
-fn total_len(
-    status: StatusCode,
-    response: &reqwest::Response,
-    existing: u64,
-    restart: bool,
-) -> Option<u64> {
-    if let Some(range) = content_range(header_str(response, "content-range").as_deref())
-        && let Some(total) = range.total
-    {
-        return Some(total);
+fn content_range(value: Option<&str>) -> Option<ContentRange> {
+    let (unit, value) = value?.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
     }
-    let len = header_str(response, "content-length").and_then(|value| value.parse().ok());
-    if status == StatusCode::OK || restart {
-        return len;
+    let (range, total) = value.split_once('/')?;
+    let total = match total {
+        "*" => None,
+        text => Some(range_number(text)?),
+    };
+    if range == "*" {
+        return Some(ContentRange {
+            span: None,
+            total: Some(total?),
+        });
     }
-    len.map(|len| existing.saturating_add(len))
+    let (first, last) = range.split_once('-')?;
+    let start = range_number(first)?;
+    let end = range_number(last)?.checked_add(1)?;
+    if start >= end || total.is_some_and(|total| end > total) {
+        return None;
+    }
+    Some(ContentRange {
+        span: Some(start..end),
+        total,
+    })
 }
 
-fn content_range(value: Option<&str>) -> Option<ContentRange> {
-    let value = value?.trim().strip_prefix("bytes")?;
-    let (range, total) = value.trim().split_once('/')?;
-    let total = match total.trim() {
-        "*" => None,
-        text => Some(text.parse().ok()?),
-    };
-    let range = range.trim();
-    if range == "*" {
-        return Some(ContentRange { start: None, total });
+fn range_number(value: &str) -> Option<u64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
-    let (start, _) = range.split_once('-')?;
-    let start = if start.is_empty() {
-        None
-    } else {
-        Some(start.parse().ok()?)
-    };
-    Some(ContentRange { start, total })
+    value.parse().ok()
 }
 
 fn header_str(response: &reqwest::Response, name: &str) -> Option<String> {
@@ -1230,15 +1269,24 @@ mod tests {
     #[test]
     fn parses_content_range() {
         let range = content_range(Some("bytes 10-25/26")).unwrap();
-        assert_eq!(range.start, Some(10));
+        assert_eq!(range.span, Some(10..26));
         assert_eq!(range.total, Some(26));
         let unknown = content_range(Some("bytes 0-9/*")).unwrap();
-        assert_eq!(unknown.start, Some(0));
+        assert_eq!(unknown.span, Some(0..10));
         assert_eq!(unknown.total, None);
         let size_only = content_range(Some("bytes */100")).unwrap();
-        assert_eq!(size_only.start, None);
+        assert_eq!(size_only.span, None);
         assert_eq!(size_only.total, Some(100));
-        assert!(content_range(Some("not-a-range")).is_none());
+        for malformed in [
+            "not-a-range",
+            "bytes 10-/26",
+            "bytes 10-abc/26",
+            "bytes 10-9/26",
+            "bytes 10-26/26",
+            "bytes 0-18446744073709551615/*",
+        ] {
+            assert!(content_range(Some(malformed)).is_none(), "{malformed}");
+        }
     }
 
     #[test]

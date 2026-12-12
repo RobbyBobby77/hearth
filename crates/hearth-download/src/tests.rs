@@ -40,11 +40,20 @@ async fn terminal_results_survive_a_lagged_subscriber() {
 struct Hit {
     path: String,
     range: Option<String>,
+    accept_encoding: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct RangeReply {
+    content_range: Option<&'static str>,
+    body: &'static [u8],
+    chunked: bool,
 }
 
 struct Cfg {
     body: Vec<u8>,
     honor_range: AtomicBool,
+    range_reply: Mutex<Option<RangeReply>>,
     /// Send this many bytes of a non-range response, then wait.
     stall_after: AtomicUsize,
     disposition: Mutex<Option<String>>,
@@ -67,6 +76,7 @@ impl TestServer {
         let cfg = Arc::new(Cfg {
             body: BODY.to_vec(),
             honor_range: AtomicBool::new(true),
+            range_reply: Mutex::new(None),
             stall_after: AtomicUsize::new(usize::MAX),
             disposition: Mutex::new(None),
             hits: Mutex::new(Vec::new()),
@@ -130,7 +140,21 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     cfg.hits.lock().unwrap().push(Hit {
         path: path.clone(),
         range: range.clone(),
+        accept_encoding: headers
+            .iter()
+            .find(|(name, _)| name == "accept-encoding")
+            .map(|(_, value)| value.clone()),
     });
+
+    if path.starts_with("/bare206/") && range.is_none() {
+        let head = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            cfg.body.len()
+        );
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(&cfg.body).await?;
+        return Ok(());
+    }
 
     if path.contains("/fail") {
         let body = b"nope";
@@ -166,7 +190,7 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
         if cfg.honor_range.load(Ordering::SeqCst) {
             let start = range_start(header).unwrap_or(0);
             let start_at = usize::try_from(start).unwrap_or(usize::MAX);
-            if start_at > full.len() {
+            if start_at >= full.len() {
                 let head = format!(
                     "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                     full.len()
@@ -181,17 +205,29 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     } else {
         (200, 0, false)
     };
-    let slice = &full[slice_start..];
+    let range_reply = if honor {
+        *cfg.range_reply.lock().unwrap()
+    } else {
+        None
+    };
+    let slice = range_reply.map_or(&full[slice_start..], |reply| reply.body);
     let reason = if status == 206 {
         "Partial Content"
     } else {
         "OK"
     };
-    let mut head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",
-        slice.len()
-    );
-    if honor {
+    let mut head = format!("HTTP/1.1 {status} {reason}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n");
+    let chunked = range_reply.is_some_and(|reply| reply.chunked);
+    if chunked {
+        head.push_str("Transfer-Encoding: chunked\r\n");
+    } else {
+        head.push_str(&format!("Content-Length: {}\r\n", slice.len()));
+    }
+    if let Some(reply) = range_reply {
+        if let Some(value) = reply.content_range {
+            head.push_str(&format!("Content-Range: {value}\r\n"));
+        }
+    } else if honor {
         head.push_str(&format!(
             "Content-Range: bytes {}-{}/{}\r\n",
             slice_start,
@@ -206,7 +242,14 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     sock.write_all(head.as_bytes()).await?;
 
     let stall = cfg.stall_after.load(Ordering::SeqCst);
-    if range.is_none() && stall < slice.len() {
+    if chunked {
+        sock.write_all(format!("{:x}\r\n", slice.len()).as_bytes())
+            .await?;
+        sock.write_all(slice).await?;
+        sock.write_all(b"\r\n0\r\n\r\n").await?;
+    } else if path.starts_with("/interrupted/") {
+        sock.write_all(&slice[..slice.len().min(10)]).await?;
+    } else if range.is_none() && stall < slice.len() {
         sock.write_all(&slice[..stall]).await?;
         sock.flush().await?;
         let mut shutdown = cfg.shutdown.subscribe();
@@ -367,6 +410,33 @@ async fn full_download_uses_content_disposition_and_md5() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_request_accepts_a_206_without_a_range() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/bare206/mod.zip")], &dir));
+    let info = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(info.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(std::fs::read(dir.join("mod.zip")).unwrap(), BODY);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn downloads_ask_for_uncompressed_bytes() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/files/mod.zip")], &dir));
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    assert!(!hits.is_empty());
+    for hit in hits {
+        assert_eq!(hit.accept_encoding.as_deref(), Some("identity"), "{}", hit.path);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pause_then_resume_continues_with_range() {
     let server = TestServer::start().await;
     server.cfg.stall_after.store(10, Ordering::SeqCst);
@@ -388,17 +458,149 @@ async fn pause_then_resume_continues_with_range() {
     assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
     assert!(!part.exists());
     let hits = server.hits();
-    assert!(
-        hits.iter().any(|hit| hit
-            .range
-            .as_deref()
-            .is_some_and(|range| range.starts_with("bytes="))),
-        "{:?}",
-        hits.iter()
-            .map(|hit| format!("{} {:?}", hit.path, hit.range))
-            .collect::<Vec<_>>()
-    );
+    assert!(hits.iter().all(|hit| hit.path == "/alpha.bin"));
+    let ranges: Vec<_> = hits.iter().map(|hit| hit.range.as_deref()).collect();
+    assert_eq!(ranges, [None, Some("bytes=10-")]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn assert_resume_restarts(content_range: Option<&'static str>, body: &'static [u8]) {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = pause_after_ten_bytes(&server, &mgr, dir.path()).await;
+    *server.cfg.range_reply.lock().unwrap() = Some(RangeReply {
+        content_range,
+        body,
+        chunked: false,
+    });
+
+    mgr.resume(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    let ranges: Vec<_> = hits.iter().map(|hit| hit.range.as_deref()).collect();
+    assert_eq!(ranges, [None, Some("bytes=10-"), None]);
+    assert_eq!(std::fs::read(dir.path().join("resume.bin")).unwrap(), BODY);
+}
+
+async fn pause_after_ten_bytes(
+    server: &TestServer,
+    mgr: &DownloadManager,
+    dir: &std::path::Path,
+) -> crate::DownloadId {
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/resume.bin")], dir));
+    wait_info(mgr, id, |info| info.bytes_downloaded == 10).await;
+    mgr.pause(id);
+    wait_info(mgr, id, |info| info.state == DownloadState::Paused).await;
+    server.cfg.stall_after.store(usize::MAX, Ordering::SeqCst);
+    id
+}
+
+#[tokio::test]
+async fn resume_restarts_without_content_range() {
+    assert_resume_restarts(None, &[b'x'; 16]).await;
+}
+
+#[tokio::test]
+async fn resume_restarts_at_the_wrong_offset() {
+    assert_resume_restarts(Some("bytes 9-25/26"), &[b'x'; 17]).await;
+}
+
+#[tokio::test]
+async fn resume_restarts_when_total_changes() {
+    assert_resume_restarts(Some("bytes 10-29/30"), &[b'x'; 20]).await;
+}
+
+#[tokio::test]
+async fn resume_restarts_when_range_and_content_length_disagree() {
+    assert_resume_restarts(Some("bytes 10-24/26"), &[b'x'; 16]).await;
+}
+
+#[tokio::test]
+async fn resume_restarts_a_fallback_mirror_when_total_changes() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    *server.cfg.range_reply.lock().unwrap() = Some(RangeReply {
+        content_range: Some("bytes 10-29/30"),
+        body: &[b'x'; 20],
+        chunked: false,
+    });
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![server.url("/interrupted/mirror.bin"), server.url("/mirror.bin")],
+        dir.path(),
+    ));
+
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    let requests: Vec<_> = hits
+        .iter()
+        .map(|hit| (hit.path.as_str(), hit.range.as_deref()))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            ("/interrupted/mirror.bin", None),
+            ("/mirror.bin", Some("bytes=10-")),
+            ("/mirror.bin", None),
+        ]
+    );
+    assert_eq!(std::fs::read(dir.path().join("mirror.bin")).unwrap(), BODY);
+}
+
+#[tokio::test]
+async fn resume_rejects_a_chunked_body_that_exceeds_the_declared_range() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = pause_after_ten_bytes(&server, &mgr, dir.path()).await;
+    *server.cfg.range_reply.lock().unwrap() = Some(RangeReply {
+        content_range: Some("bytes 10-25/26"),
+        body: &[b'x'; 17],
+        chunked: true,
+    });
+
+    mgr.resume(id);
+    let result = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Failed | DownloadState::Completed)
+    })
+    .await;
+    assert_eq!(result.state, DownloadState::Failed);
+    assert!(!dir.path().join("resume.bin").exists());
+    assert_eq!(std::fs::metadata(only_partial(dir.path())).unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn resume_starts_fresh_when_partial_exceeds_remembered_total() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = pause_after_ten_bytes(&server, &mgr, dir.path()).await;
+    std::fs::write(only_partial(dir.path()), [b'x'; 27]).unwrap();
+
+    mgr.resume(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().all(|hit| hit.range.is_none()));
+    assert_eq!(std::fs::read(dir.path().join("resume.bin")).unwrap(), BODY);
+}
+
+#[tokio::test]
+async fn resume_finishes_a_complete_partial_on_416() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = pause_after_ten_bytes(&server, &mgr, dir.path()).await;
+    std::fs::write(only_partial(dir.path()), BODY).unwrap();
+
+    mgr.resume(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    let ranges: Vec<_> = hits.iter().map(|hit| hit.range.as_deref()).collect();
+    assert_eq!(ranges, [None, Some("bytes=26-")]);
+    assert_eq!(std::fs::read(dir.path().join("resume.bin")).unwrap(), BODY);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
