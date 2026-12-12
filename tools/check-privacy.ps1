@@ -23,7 +23,10 @@ function Normalize-ProfileName([string]$name) {
 }
 
 function Test-AllowedProfileName([string]$name) {
-    return (Normalize-ProfileName $name).Equals("Casey Quinn", [StringComparison]::OrdinalIgnoreCase)
+    $name = Normalize-ProfileName $name
+    # steamuser is the account inside every Proton prefix, not a person.
+    return $name.Equals("Casey Quinn", [StringComparison]::OrdinalIgnoreCase) -or
+        $name.Equals("steamuser", [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Find-PrivacyHits([string]$text) {
@@ -76,6 +79,7 @@ function Invoke-PrivacySelfTest {
     Assert-Clean "fixture-slash" 'C:/Users/casey quinn/Desktop'
     Assert-Clean "fixture-escaped" 'opened C:\\Users\\Casey Quinn\\AppData'
     Assert-Clean "retina" 'icons/128x128@2x.png'
+    Assert-Clean "proton" 'C:\users\steamuser\Documents\My Games'
 
     Assert-Hit "mail" ("contact dev@" + "gmail.com today")
     Assert-Hit "other-mail" ("a@" + "outlook.com")
