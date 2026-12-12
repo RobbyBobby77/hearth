@@ -184,6 +184,41 @@ fn manager_redating_keeps_ownership_but_content_edits_are_preserved() {
 }
 
 #[test]
+fn redating_after_an_interrupted_deploy_survives_its_recovery() {
+    let f = Fixture::new();
+    let first = f.staged(1, &[("Ordered.esp", "plugin")]);
+    let manifest = f.deploy(&f.plan(vec![first.clone()]), None);
+    let second = f.staged(2, &[("extra/a", "a"), ("extra/b", "b")]);
+    let plan = f.plan(vec![first, second]);
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy(
+            &plan,
+            Some(&manifest),
+            &f.backup,
+            Arc::new(|event| {
+                assert!(
+                    event.stage != "Updating game files" || event.done == 0,
+                    "simulated process interruption"
+                );
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    assert!(f.backup.join("pending.json").exists());
+
+    let ordered = f.root.join("Data/Ordered.esp");
+    record_plugin_timestamps(&f.root, Path::new("Data"), &f.backup, || {
+        set_modified(&ordered, 1);
+    })
+    .unwrap();
+    assert!(!f.backup.join("pending.json").exists());
+    let manifest = f.deploy(&plan, Some(&manifest));
+    let report = f.purge(&manifest);
+    assert!(!ordered.exists(), "the redated plugin is still Hearth's to remove");
+    assert!(report.preserved.is_empty(), "{:?}", report.preserved);
+}
+
+#[test]
 fn conflicts_are_case_insensitive_and_later_mods_win() {
     let f = Fixture::new();
     let a = f.staged(1, &[("Textures/Test.dds", "first")]);

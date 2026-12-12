@@ -68,7 +68,9 @@ pub(super) fn xbox_issues(game_root: &Path) -> Vec<Issue> {
 /// add no paths and do not fail the check. Official paks are stored zips;
 /// deflate is accepted because some authors compress them anyway.
 /// `mod.manifest` and `mod.cfg` inside a pak are not loaded (those files are
-/// loose-only), and identical bytes are not an override.
+/// loose-only), and identical bytes are not an override. Paths inside a
+/// `Localization/*.pak` are keyed by that pak's name too: every language pak
+/// holds the same file names, and only paks of the same language compete.
 pub fn read_pak_paths(dir: &Path) -> (BTreeMap<String, u64>, bool) {
     let mut paths = BTreeMap::new();
     let mut unreadable = false;
@@ -87,7 +89,13 @@ pub fn read_pak_paths(dir: &Path) -> (BTreeMap<String, u64>, bool) {
             break;
         }
         match pak_paths(&pak, &mut budget) {
-            Some(found) => paths.extend(found),
+            Some(found) => match localization_pak(&pak) {
+                // normalize_entry never yields "//", so these keys can't meet a Data path.
+                Some(language) => paths.extend(
+                    found.into_iter().map(|(path, hash)| (format!("{language}//{path}"), hash)),
+                ),
+                None => paths.extend(found),
+            },
             None => unreadable = true,
         }
     }
@@ -281,6 +289,15 @@ fn pak_paths(path: &Path, budget: &mut PakBudget) -> Option<BTreeMap<String, u64
         paths.insert(name, hash_reader(&mut reader, &mut budget.decoded_bytes)?);
     }
     Some(paths)
+}
+
+/// The lowercased file name of a pak that sits directly in `Localization/`.
+fn localization_pak(pak: &Path) -> Option<String> {
+    let folder = pak.parent()?.file_name()?.to_str()?;
+    if !folder.eq_ignore_ascii_case("localization") {
+        return None;
+    }
+    pak.file_name()?.to_str().map(str::to_ascii_lowercase)
 }
 
 fn is_packed_metadata(path: &str) -> bool {
@@ -529,17 +546,23 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let first = temp.path().join("first");
         let second = temp.path().join("second");
-        let pak = stored_zip(&[("text_ui.xml", b"translations")]);
-        touch(&first, "Localization/English_xml.pak", &pak);
-        touch(&second, "Localization/German_xml.pak", &pak);
+        touch(&first, "Localization/English_xml.pak", &stored_zip(&[("text_ui.xml", b"Sword")]));
+        touch(&second, "Localization/German_xml.pak", &stored_zip(&[("text_ui.xml", b"Schwert")]));
         let (english, _) = read_pak_paths(&first);
         let (german, _) = read_pak_paths(&second);
         assert!(!english.is_empty() && !german.is_empty());
         assert!(pak_pairs(&[("english", &english), ("german", &german)]).is_empty());
         let third = temp.path().join("third");
-        touch(&third, "Localization/English_xml.pak", &stored_zip(&[("text_ui.xml", b"other translations")]));
+        touch(&third, "localization/english_XML.pak", &stored_zip(&[("Text_UI.xml", b"Blade")]));
         let (same_language, _) = read_pak_paths(&third);
-        assert_eq!(pak_pairs(&[("first", &english), ("third", &same_language)]).len(), 1);
+        let pairs = pak_pairs(&[("first", &english), ("third", &same_language)]);
+        assert_eq!(pairs.len(), 1, "{pairs:?}");
+        assert_eq!((pairs[0].winner.as_str(), pairs[0].files), ("third", 1));
+        // A Data pak with the same inner path is a different file.
+        let data = temp.path().join("data");
+        touch(&data, "Data/text.pak", &stored_zip(&[("text_ui.xml", b"Data")]));
+        let (data, _) = read_pak_paths(&data);
+        assert!(pak_pairs(&[("english", &english), ("data", &data)]).is_empty());
     }
 
     #[test]

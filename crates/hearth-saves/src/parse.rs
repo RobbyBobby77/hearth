@@ -16,7 +16,14 @@
 //!   public notes and Wrye's `Fallout4SaveHeader`); it has no compression field.
 //!
 //! A header that ends early returns [`SaveError`]. Once the player fields are
-//! in hand, a broken screenshot or plugin table still yields those fields.
+//! in hand, a broken screenshot or plugin table still yields those fields, with
+//! `plugins: None` so callers never mistake an unread table for an empty one.
+//!
+//! Compressed bodies (Skyrim SE zlib/LZ4, Starfield `BCPS`) are decoded only as
+//! far as the plugin tables, which sit at the start of the body. Wrye Bash's
+//! "light" header reads do the same. A Skyrim SE body costs at most
+//! [`MAX_PLUGIN_TABLE`] bytes of output however large the save; `BCPS` stops
+//! at the chunk where the table ends, within its existing 16 MiB cap.
 
 use crate::SaveError;
 use crate::SaveKind;
@@ -28,6 +35,11 @@ const MAX_SHOT_BYTES: u64 = 8_000_000;
 const MAX_DIMENSION: u32 = 8_192;
 const MAX_PLUGINS: usize = 4_096;
 const MAX_INFLATE: usize = 16 * 1024 * 1024;
+/// Largest plugin table read: 255 full, 4,096 light and 256 medium names at
+/// a few hundred bytes each fit with room to spare.
+pub const MAX_PLUGIN_TABLE: usize = 4 * 1024 * 1024;
+/// Form version byte plus the `u32` plugin-info size that opens a Skyrim body.
+const SKYRIM_BODY_HEAD: usize = 5;
 
 #[derive(Debug)]
 pub struct Shot {
@@ -44,7 +56,8 @@ pub struct Parsed {
     pub location: String,
     pub play_raw: String,
     pub saved_at: Option<i64>,
-    pub plugins: Vec<String>,
+    /// `None` when the plugin table could not be read.
+    pub plugins: Option<Vec<String>>,
     pub shot: Option<Shot>,
 }
 
@@ -112,7 +125,7 @@ fn parse_skyrim_magic(bytes: &[u8], magic_len: usize, se: bool) -> Result<Parsed
         location,
         play_raw,
         saved_at,
-        plugins: Vec::new(),
+        plugins: None,
         shot: None,
     };
     let bpp = if se { 4 } else { 3 };
@@ -120,7 +133,7 @@ fn parse_skyrim_magic(bytes: &[u8], magic_len: usize, se: bool) -> Result<Parsed
         return Ok(player);
     };
     if se && compression != 0 {
-        let Some(plain) = inflate_block(&mut reader, compression) else {
+        let Some(plain) = inflate_plugin_head(&mut reader, compression) else {
             return Ok(with_shot(player, shot));
         };
         return Ok(finish_skyrim(player, shot, &plain, se));
@@ -139,7 +152,7 @@ fn finish_skyrim_reader(mut player: Parsed, shot: Shot, reader: &mut R<'_>, se: 
         return player;
     };
     let light = se && form_version >= 78;
-    player.plugins = read_plugin_block(reader, 4, light, false);
+    player.plugins = read_plugin_block(reader, light);
     player
 }
 
@@ -169,7 +182,7 @@ fn parse_fallout4(bytes: &[u8]) -> Result<Parsed, SaveError> {
     if reader.pos.saturating_sub(start) != header_size {
         return Err(SaveError::Bad("Fallout 4 header size does not match".into()));
     }
-    let mut player = Parsed { character, level, location, play_raw, saved_at, plugins: Vec::new(), shot: None };
+    let mut player = Parsed { character, level, location, play_raw, saved_at, plugins: None, shot: None };
     let Some(shot) = read_shot(&mut reader, width, height, 4) else {
         return Ok(player);
     };
@@ -181,7 +194,7 @@ fn parse_fallout4(bytes: &[u8]) -> Result<Parsed, SaveError> {
         return Ok(player);
     }
     let light = version == 15 && form_version >= 68;
-    player.plugins = read_plugin_block(&mut reader, 4, light, false);
+    player.plugins = read_plugin_block(&mut reader, light);
     Ok(player)
 }
 
@@ -210,7 +223,7 @@ fn parse_fallout3(bytes: &[u8], new_vegas: bool) -> Result<Parsed, SaveError> {
         location,
         play_raw,
         saved_at: None,
-        plugins: Vec::new(),
+        plugins: None,
         shot: None,
     };
     let Some(shot) = read_shot(&mut reader, width, height, 3) else {
@@ -252,24 +265,27 @@ fn parse_oblivion(bytes: &[u8]) -> Result<Parsed, SaveError> {
         location,
         play_raw,
         saved_at: None,
-        plugins: Vec::new(),
+        plugins: None,
         shot: None,
     };
     let Some(shot) = read_shot(&mut reader, width, height, 3) else {
         return Ok(player);
     };
     player.shot = Some(shot);
-    let Ok(count) = reader.u8() else {
-        return Ok(player);
-    };
-    let count = usize::from(count).min(MAX_PLUGINS);
+    player.plugins = read_oblivion_plugins(&mut reader);
+    Ok(player)
+}
+
+fn read_oblivion_plugins(reader: &mut R<'_>) -> Option<Vec<String>> {
+    let count = reader.u8().ok()?;
+    let mut names = Vec::new();
     for _ in 0..count {
-        match reader.str8() {
-            Ok(name) if !name.is_empty() => player.plugins.push(name),
-            _ => break,
+        let name = reader.str8().ok()?;
+        if !name.is_empty() {
+            names.push(name);
         }
     }
-    Ok(player)
+    Some(names)
 }
 
 fn parse_starfield(bytes: &[u8]) -> Result<Parsed, SaveError> {
@@ -309,7 +325,7 @@ fn parse_sfs(bytes: &[u8]) -> Result<Parsed, SaveError> {
     if reader.pos.saturating_sub(start) != header_size {
         return Err(SaveError::Bad("Starfield header size does not match".into()));
     }
-    let mut player = Parsed { character, level, location, play_raw, saved_at, plugins: Vec::new(), shot: None };
+    let mut player = Parsed { character, level, location, play_raw, saved_at, plugins: None, shot: None };
     let Ok(form_version) = reader.u8() else {
         return Ok(player);
     };
@@ -320,32 +336,40 @@ fn parse_sfs(bytes: &[u8]) -> Result<Parsed, SaveError> {
     Ok(player)
 }
 
-fn read_starfield_plugins(reader: &mut R<'_>, form_version: u8) -> Vec<String> {
-    let Ok(info_size) = reader.u16() else {
-        return Vec::new();
-    };
-    let start = reader.pos;
-    let end = start.saturating_add(usize::from(info_size)).min(reader.remaining() + reader.pos);
-    // Two unknown bytes sit inside pluginInfoSize, ahead of the count.
-    if reader.u8().is_err() || reader.u8().is_err() {
-        return Vec::new();
+/// Wrye Bash `StarfieldSaveHeader`: a `u8` count of full masters, then from
+/// form version 122 a `u16` count of light masters and a `u32` count of medium
+/// masters, every entry in the same per-plugin layout. Names are read by
+/// count, so a table cut short (by the end of a `BCPS` chunk, say) fails
+/// instead of looking complete.
+fn read_starfield_plugins(reader: &mut R<'_>, form_version: u8) -> Option<Vec<String>> {
+    let info_size = reader.u16().ok()?;
+    // The size counts from here, so it covers the two unknown bytes below.
+    let end = reader.pos.saturating_add(usize::from(info_size));
+    reader.take(2).ok()?;
+    let count = reader.u8().ok()?;
+    let mut plugins = read_starfield_names(reader, usize::from(count), form_version, end)?;
+    // Older saves end the table after the full masters.
+    if form_version >= 122 && reader.pos < end {
+        let light = reader.u16().ok()?;
+        plugins.extend(read_starfield_names(reader, usize::from(light), form_version, end)?);
+        let medium = usize::try_from(reader.u32().ok()?).ok()?;
+        plugins.extend(read_starfield_names(reader, medium, form_version, end)?);
     }
-    let Ok(count) = reader.u8() else {
-        return Vec::new();
-    };
-    let mut plugins = Vec::new();
-    for _ in 0..usize::from(count).min(MAX_PLUGINS) {
-        if reader.pos >= end {
-            break;
-        }
-        let Ok(name) = read_starfield_plugin(reader, form_version, end) else {
-            break;
-        };
+    Some(plugins)
+}
+
+fn read_starfield_names(reader: &mut R<'_>, count: usize, form_version: u8, end: usize) -> Option<Vec<String>> {
+    if count > MAX_PLUGINS {
+        return None;
+    }
+    let mut names = Vec::new();
+    for _ in 0..count {
+        let name = read_starfield_plugin(reader, form_version, end).ok()?;
         if !name.is_empty() {
-            plugins.push(name);
+            names.push(name);
         }
     }
-    plugins
+    Some(names)
 }
 
 fn read_starfield_plugin(reader: &mut R<'_>, form_version: u8, end: usize) -> Result<String, SaveError> {
@@ -418,7 +442,11 @@ fn unwrap_bcps(bytes: &[u8]) -> Result<Vec<u8>, SaveError> {
         plain.extend_from_slice(&chunk);
         let padded = comp_size.div_ceil(align).saturating_mul(align);
         comp_at = comp_at.saturating_add(padded);
-        if find_subsequence(&plain, b"SFS_SAVEGAME").is_some() && parse_sfs(&plain).is_ok() {
+        // The plugin table can cross a chunk boundary: stop only once it reads
+        // in full, not as soon as the header does.
+        if let Some(at) = find_subsequence(&plain, b"SFS_SAVEGAME")
+            && parse_sfs(&plain[at..]).is_ok_and(|parsed| parsed.plugins.is_some())
+        {
             break;
         }
     }
@@ -432,62 +460,52 @@ fn usize_from_u64(value: u64) -> Result<usize, SaveError> {
     usize::try_from(value).map_err(|_| SaveError::Bad("offset does not fit".into()))
 }
 
-/// `info_width` is 4 for Skyrim/Fallout 4 (`u32`) plugin-info sizes.
-/// The size covers the count and the names, not the size field itself.
-fn read_plugin_block(reader: &mut R<'_>, info_width: usize, light: bool, _medium: bool) -> Vec<String> {
-    let info_size = match info_width {
-        4 => reader.u32().map(|n| n as usize),
-        2 => reader.u16().map(|n| n as usize),
-        _ => return Vec::new(),
-    };
-    let Ok(info_size) = info_size else {
-        return Vec::new();
-    };
-    if info_size > MAX_INFLATE {
-        return Vec::new();
+/// Skyrim/Fallout 4 `u32` plugin-info size, `u8` count of full masters and,
+/// when `light`, a `u16` count of light masters. The size covers the counts
+/// and names, not the size field itself. A table that runs past its size or
+/// past the bytes in hand is `None`, never a shorter list.
+fn read_plugin_block(reader: &mut R<'_>, light: bool) -> Option<Vec<String>> {
+    let info_size = reader.u32().ok()? as usize;
+    if info_size > MAX_PLUGIN_TABLE || info_size > reader.remaining() {
+        return None;
     }
-    let start = reader.pos;
-    let end = start.saturating_add(info_size);
-    let Ok(count) = reader.u8() else {
-        return Vec::new();
-    };
-    let mut plugins = read_names(reader, usize::from(count), end);
-    if light && reader.pos + 2 <= end && let Ok(extra) = reader.u16() {
-        plugins.extend(read_names(reader, usize::from(extra), end));
+    let end = reader.pos + info_size;
+    let count = reader.u8().ok()?;
+    let mut plugins = read_names(reader, usize::from(count), end)?;
+    if light && reader.pos + 2 <= end {
+        let extra = reader.u16().ok()?;
+        plugins.extend(read_names(reader, usize::from(extra), end)?);
     }
-    plugins
+    Some(plugins)
 }
 
-fn read_names(reader: &mut R<'_>, count: usize, end: usize) -> Vec<String> {
+fn read_names(reader: &mut R<'_>, count: usize, end: usize) -> Option<Vec<String>> {
+    if count > MAX_PLUGINS {
+        return None;
+    }
     let mut names = Vec::new();
-    for _ in 0..count.min(MAX_PLUGINS) {
-        if reader.pos >= end || reader.pos.saturating_add(2) > end {
-            break;
+    for _ in 0..count {
+        let name = reader.wstr().ok()?;
+        if reader.pos > end {
+            return None;
         }
-        let at = reader.pos;
-        match reader.wstr() {
-            Ok(name) if reader.pos <= end && !name.is_empty() => names.push(name),
-            _ => {
-                reader.pos = at;
-                break;
-            }
+        if !name.is_empty() {
+            names.push(name);
         }
     }
-    names
+    Some(names)
 }
 
-fn read_delimited_plugins(reader: &mut R<'_>) -> Vec<String> {
-    let Ok(count) = reader.delim_u8() else {
-        return Vec::new();
-    };
+fn read_delimited_plugins(reader: &mut R<'_>) -> Option<Vec<String>> {
+    let count = reader.delim_u8().ok()?;
     let mut names = Vec::new();
-    for _ in 0..usize::from(count).min(MAX_PLUGINS) {
-        match reader.delim_wstr() {
-            Ok(name) if !name.is_empty() => names.push(name),
-            _ => break,
+    for _ in 0..count {
+        let name = reader.delim_wstr().ok()?;
+        if !name.is_empty() {
+            names.push(name);
         }
     }
-    names
+    Some(names)
 }
 
 /// `None` means the screenshot could not be taken and plugins must not be read
@@ -507,18 +525,91 @@ fn read_shot(reader: &mut R<'_>, width: u32, height: u32, bpp: usize) -> Option<
     Some(Shot { width, height, bpp, pixels })
 }
 
-fn inflate_block(reader: &mut R<'_>, compression: u16) -> Option<Vec<u8>> {
-    let decomp = reader.u32().ok()? as usize;
-    let comp = reader.u32().ok()? as usize;
-    if decomp > MAX_INFLATE || comp > MAX_INFLATE {
-        return None;
-    }
-    let payload = reader.take(comp).ok()?;
-    match compression {
-        1 => inflate_zlib(payload, decomp.saturating_add(64)).ok(),
-        2 => lz4_flex::block::decompress(payload, decomp).ok(),
+/// Decode just the start of a compressed Skyrim SE body: the form version, the
+/// plugin-info size and the plugin table. The declared sizes are not trusted
+/// and may exceed what was read from disk; only the table's bytes are needed.
+fn inflate_plugin_head(reader: &mut R<'_>, compression: u16) -> Option<Vec<u8>> {
+    let _decompressed = reader.u32().ok()?;
+    let compressed = reader.u32().ok()? as usize;
+    let payload = reader.take_up_to(compressed);
+    let decode = |limit: usize| match compression {
+        1 => Some(zlib_prefix(payload, limit)),
+        2 => Some(lz4_prefix(payload, limit)),
         _ => None,
+    };
+    let head = decode(SKYRIM_BODY_HEAD)?;
+    let Some(size) = head.get(1..SKYRIM_BODY_HEAD) else {
+        return Some(head);
+    };
+    let info_size = u32::from_le_bytes([size[0], size[1], size[2], size[3]]) as usize;
+    // An oversized table is refused by `read_plugin_block`; the head alone says so.
+    decode(SKYRIM_BODY_HEAD + info_size.min(MAX_PLUGIN_TABLE))
+}
+
+/// Up to `limit` bytes of a zlib stream. A stream that breaks off keeps
+/// whatever decoded before the break.
+fn zlib_prefix(payload: &[u8], limit: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let _ = ZlibDecoder::new(payload).take(limit as u64).read_to_end(&mut out);
+    out
+}
+
+/// Up to `limit` bytes of an LZ4 block. Each sequence copies only from output
+/// already written, so a prefix decodes without the rest of the block. Stops
+/// at the limit, the end of the input or the first invalid sequence.
+fn lz4_prefix(input: &[u8], limit: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while out.len() < limit {
+        let Some(&token) = input.get(at) else {
+            break;
+        };
+        at += 1;
+        let Some(literals) = lz4_length(input, &mut at, token >> 4) else {
+            break;
+        };
+        let copy = literals.min(input.len() - at).min(limit - out.len());
+        out.extend_from_slice(&input[at..at + copy]);
+        if copy < literals {
+            break;
+        }
+        at += literals;
+        // The last sequence of a block has literals only.
+        let Some(offset) = input.get(at..at + 2) else {
+            break;
+        };
+        let offset = usize::from(u16::from_le_bytes([offset[0], offset[1]]));
+        at += 2;
+        if offset == 0 || offset > out.len() {
+            break;
+        }
+        let Some(length) = lz4_length(input, &mut at, token & 0x0F) else {
+            break;
+        };
+        let length = length.saturating_add(4).min(limit - out.len());
+        let from = out.len() - offset;
+        // Byte by byte: a match may overlap the bytes it is producing.
+        for index in from..from + length {
+            out.push(out[index]);
+        }
     }
+    out
+}
+
+/// An LZ4 length nibble; 15 continues with bytes until one is below 255.
+fn lz4_length(input: &[u8], at: &mut usize, nibble: u8) -> Option<usize> {
+    let mut length = usize::from(nibble);
+    if nibble == 0x0F {
+        loop {
+            let byte = *input.get(*at)?;
+            *at += 1;
+            length = length.saturating_add(usize::from(byte));
+            if byte != 0xFF {
+                break;
+            }
+        }
+    }
+    Some(length)
 }
 
 fn inflate_zlib(payload: &[u8], cap: usize) -> Result<Vec<u8>, SaveError> {

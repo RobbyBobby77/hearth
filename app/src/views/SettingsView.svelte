@@ -370,7 +370,7 @@
     <p class="mt-2 text-dim">Hearth removes every file it deployed and restores any original game files it replaced. Your installed mods stay in Hearth; deploy again to put them back.</p>
     <div class="mt-5 flex justify-end gap-2">
       <button class="btn btn-ghost" onclick={() => (purgeOpen = false)}>Cancel</button>
-      <button class="btn bg-bad text-white hover:brightness-110" onclick={async () => { purgeOpen = false; await app.guard("Purge failed", () => api.purge()); app.toast("ok", "Game folder restored"); }}>Remove</button>
+      <button class="btn bg-bad text-white hover:brightness-110" onclick={async () => { purgeOpen = false; const done = await app.guard("Purge failed", async () => { await api.purge(); return true; }); if (done) app.toast("ok", "Game folder restored"); }}>Remove</button>
     </div>
   </div>
 </Modal>

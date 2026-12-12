@@ -67,6 +67,51 @@ MODULE_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
 </config>
 """
 
+# Two steps, so a click on a later step must not send the wizard back to the first.
+SEASONS_CONFIG = """<?xml version="1.0" encoding="utf-8"?>
+<config>
+  <moduleName>Seasons</moduleName>
+  <installSteps order="Explicit">
+    <installStep name="Season">
+      <optionalFileGroups order="Explicit">
+        <group name="Season" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Summer">
+              <description>Long days.</description>
+              <files><folder source="Summer" destination="" /></files>
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+            <plugin name="Winter">
+              <description>Snow everywhere.</description>
+              <files><folder source="Winter" destination="" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Conditions">
+      <optionalFileGroups order="Explicit">
+        <group name="Weather" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Heavy rain">
+              <description>More rain.</description>
+              <files><folder source="Rain" destination="" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+            <plugin name="Thick fog">
+              <description>More fog.</description>
+              <files><folder source="Fog" destination="" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>
+"""
+
 # 1x1 PNG so the FOMOD image path resolves to a real image.
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -111,6 +156,13 @@ def main():
         "Dark/Lighting.esp": plugin(["Skyrim.esm", "LightingCore.esm"]),
         "Dark/textures/light/glow.dds": b"dark glow",
         "Extras/smoke.nif": b"smoke",
+    })
+    write_zip(arch / "Seasons FOMOD.zip", {
+        "fomod/ModuleConfig.xml": SEASONS_CONFIG.encode("utf-8"),
+        "Summer/textures/seasons/season.dds": b"summer",
+        "Winter/textures/seasons/season.dds": b"winter",
+        "Rain/textures/seasons/rain.dds": b"rain",
+        "Fog/textures/seasons/fog.dds": b"fog",
     })
     write_zip(arch / "Iron Retexture-5678-2-1-1700000001.zip", {
         "textures/armor/iron.dds": b"retextured iron (should win over Better Armor)",

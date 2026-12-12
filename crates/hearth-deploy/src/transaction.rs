@@ -97,15 +97,7 @@ pub(crate) fn run(
     let backup = backup_root(backup_dir, root)?;
     let _lock = lock_deployment(&backup)?;
     let state_path = backup.join("manifest.json");
-    let journal_path = backup.join("pending.json");
-    if let Some(mut journal) = load_optional::<Journal>(&journal_path)? {
-        check_game(root, root_id, &journal.game_root, journal.root_identity)?;
-        if journal.ready.is_some() {
-            let (manifest, _) = execute(&mut journal, &backup, &progress, true)?;
-            manifest.save(&state_path)?;
-        }
-        finish(&journal, &backup, &journal_path)?;
-    }
+    recover(root, root_id, &backup, &progress)?;
     // A clean purge can leave an empty checkpoint. With no caller manifest
     // and no owned files, backups or directories, it is safe to use a new
     // installation. Recovery above still requires the original root.
@@ -143,6 +135,22 @@ pub(crate) fn run(
     )
 }
 
+/// Finishes a batch an earlier run left in `pending.json`, so `manifest.json`
+/// is current before anything reads or rewrites it. The caller holds the
+/// deployment lock.
+fn recover(root: &Path, root_id: FileIdentity, backup: &Path, progress: &ProgressSink) -> Result<()> {
+    let journal_path = backup.join("pending.json");
+    let Some(mut journal) = load_optional::<Journal>(&journal_path)? else {
+        return Ok(());
+    };
+    check_game(root, root_id, &journal.game_root, journal.root_identity)?;
+    if journal.ready.is_some() {
+        let (manifest, _) = execute(&mut journal, backup, progress, true)?;
+        manifest.save(&backup.join("manifest.json"))?;
+    }
+    finish(&journal, backup, &journal_path)
+}
+
 fn lock_deployment(backup: &Path) -> Result<File> {
     let path = backup.join("deployment.lock");
     if disk::metadata(&path)?.is_some_and(|info| disk::reparse(&info) || !info.is_file()) {
@@ -167,6 +175,9 @@ pub(crate) fn record_plugin_timestamps<T>(
 ) -> Result<T> {
     let backup = backup_root(backup_dir, root)?;
     let _lock = lock_deployment(&backup)?;
+    // A later replay of an unfinished batch would overwrite the dates
+    // recorded here, so finish that batch first.
+    recover(root, disk::directory_id(root)?, &backup, &hearth_core::noop_sink())?;
     let state_path = backup.join("manifest.json");
     let Some(mut manifest) = load_optional::<Manifest>(&state_path)? else {
         return Ok(operation());

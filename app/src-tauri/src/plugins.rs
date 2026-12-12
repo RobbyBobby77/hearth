@@ -88,7 +88,7 @@ fn views(entries: Vec<PluginEntry>) -> Vec<PluginView> {
                 load_index,
                 group: None,
                 overrides: Vec::new(),
-                unreadable: false,
+                unreadable: p.unreadable,
             }
         })
         .collect()

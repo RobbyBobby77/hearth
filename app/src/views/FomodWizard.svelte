@@ -17,9 +17,12 @@
   const step = $derived(f?.steps[stepIndex]);
   const last = $derived(f ? pos >= f.visibleSteps.length - 1 : true);
 
+  // Each click replaces app.fomod with the backend's answer, so depend on the
+  // session id alone: a new object for the same installer must keep the step.
+  const session = $derived(f?.session);
   $effect(() => {
     // Reset when a new installer opens.
-    if (f?.session) {
+    if (session) {
       pos = 0;
       focus = null;
     }

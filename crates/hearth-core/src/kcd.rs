@@ -113,7 +113,9 @@ pub fn normalized_manifest(text: &str, id: &str) -> Option<String> {
     if info.id != id {
         return None;
     }
-    if let Some((start, end)) = element_content_span(text, "modid") {
+    // Search where parse_manifest looked, then edit the original at the same offsets.
+    let visible = blank_comments(text);
+    if let Some((start, end)) = element_content_span(&visible, "modid") {
         if &text[start..end] == id {
             return None;
         }
@@ -123,10 +125,26 @@ pub fn normalized_manifest(text: &str, id: &str) -> Option<String> {
         out.push_str(&text[end..]);
         return Some(out);
     }
-    if element(text, "name").unwrap_or_default() == id {
+    if element(&visible, "name").unwrap_or_default() == id {
         return None;
     }
-    Some(insert_modid(text, id))
+    Some(insert_modid(text, &visible, id))
+}
+
+/// `xml` with every comment replaced by spaces, byte for byte, so offsets
+/// found here are valid in `xml`. Like `strip_comments`, an unclosed comment
+/// hides the rest of the file.
+fn blank_comments(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        let len = rest[start + 4..].find("-->").map_or(rest.len() - start, |end| 4 + end + 3);
+        out.extend(std::iter::repeat_n(' ', len));
+        rest = &rest[start + len..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Manifests are XML. Editors save them as UTF-8, UTF-8 with a BOM, or UTF-16.
@@ -307,9 +325,11 @@ fn push_id(out: &mut Vec<String>, seen: &mut HashSet<String>, disabled: &HashSet
     out.push(id);
 }
 
-fn insert_modid(text: &str, id: &str) -> String {
+/// `visible` is `text` with its comments blanked, so a commented-out
+/// `</info>` is not the insertion point.
+fn insert_modid(text: &str, visible: &str, id: &str) -> String {
     let snippet = format!("<modid>{id}</modid>");
-    let lower = text.to_ascii_lowercase();
+    let lower = visible.to_ascii_lowercase();
     let at = lower.rfind("</info>").or_else(|| lower.rfind("</kcd_mod>"));
     let Some(at) = at else {
         return format!("{text}{snippet}");
@@ -442,6 +462,25 @@ mod tests {
         assert_eq!(parse_manifest("<kcd_mod><info><modid>../bad</modid><name>Fallback</name></info></kcd_mod>").unwrap().id, "bad");
         // An unclosed comment hides everything after it.
         assert!(parse_manifest("<kcd_mod><info><!-- <modid>gone</modid></info></kcd_mod>").is_none());
+    }
+
+    #[test]
+    fn normalizing_rewrites_the_real_modid_not_a_commented_one() {
+        let text = "<kcd_mod><info><!-- <modid>old</modid> --><name>Žlutý</name><modid>My Mod</modid></info></kcd_mod>";
+        assert_eq!(
+            normalized_manifest(text, "my_mod").unwrap(),
+            "<kcd_mod><info><!-- <modid>old</modid> --><name>Žlutý</name><modid>my_mod</modid></info></kcd_mod>"
+        );
+        // A name-only manifest gets its <modid> before the real </info>.
+        let name_only = "<kcd_mod><info><name>My Mod</name></info><!-- </info> --></kcd_mod>";
+        assert_eq!(
+            normalized_manifest(name_only, "my_mod").unwrap(),
+            "<kcd_mod><info><name>My Mod</name><modid>my_mod</modid></info><!-- </info> --></kcd_mod>"
+        );
+        // A commented <name> that already equals the id doesn't stop the insert.
+        let commented_name = "<kcd_mod><info><!-- <name>my_mod</name> --><name>My Mod</name></info></kcd_mod>";
+        assert!(normalized_manifest(commented_name, "my_mod").unwrap().contains("<modid>my_mod</modid>"));
+        assert_eq!(blank_comments("a<!--é-->b<!--x"), format!("a{}b{}", " ".repeat(9), " ".repeat(5)));
     }
 
     #[test]
