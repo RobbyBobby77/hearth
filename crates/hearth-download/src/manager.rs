@@ -658,7 +658,12 @@ async fn attempt(
 }
 
 async fn send(inner: &Inner, url: &str, existing: u64) -> Result<reqwest::Response, String> {
-    let mut request = inner.client.get(url);
+    // Mod archives are already compressed. A compressed transfer would make
+    // Content-Length and Content-Range count encoded bytes, not file bytes.
+    let mut request = inner
+        .client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
@@ -684,6 +689,13 @@ async fn consume_response(
         let remembered = if existing > 0 { inner.bytes(id).1 } else { None };
         match status {
             StatusCode::OK => break (None, len),
+            // A request without Range wants the whole file. Some servers
+            // still answer 206; without a range, that is the full body.
+            StatusCode::PARTIAL_CONTENT
+                if existing == 0 && header_str(&response, "content-range").is_none() =>
+            {
+                break (None, len);
+            }
             StatusCode::PARTIAL_CONTENT => {
                 if let Some(range) = content_range(header_str(&response, "content-range").as_deref())
                     && let Some(span) = range.span

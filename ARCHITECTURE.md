@@ -165,6 +165,9 @@ its end agrees with any `Content-Length`, and any reported total matches the
 size already recorded for those bytes. The recorded size survives pause and
 mirror fallback within the session. A range that fails these checks or a
 partial longer than the recorded size starts again from byte zero.
+Requests ask for `Accept-Encoding: identity`, so lengths and ranges count file
+bytes. A `206` without `Content-Range` to a request without `Range` is read as
+the whole file.
 Each download is capped at 128 GiB, matching the expanded mod archive limit.
 Hearth checks declared lengths, existing partial files and each body write.
 A mirror that exceeds the limit loses its partial file. The next mirror starts

@@ -40,6 +40,7 @@ async fn terminal_results_survive_a_lagged_subscriber() {
 struct Hit {
     path: String,
     range: Option<String>,
+    accept_encoding: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +140,21 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
     cfg.hits.lock().unwrap().push(Hit {
         path: path.clone(),
         range: range.clone(),
+        accept_encoding: headers
+            .iter()
+            .find(|(name, _)| name == "accept-encoding")
+            .map(|(_, value)| value.clone()),
     });
+
+    if path.starts_with("/bare206/") && range.is_none() {
+        let head = format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            cfg.body.len()
+        );
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(&cfg.body).await?;
+        return Ok(());
+    }
 
     if path.contains("/fail") {
         let body = b"nope";
@@ -391,6 +406,33 @@ async fn full_download_uses_content_disposition_and_md5() {
         }
     }
     assert!(saw_completed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_request_accepts_a_206_without_a_range() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/bare206/mod.zip")], &dir));
+    let info = wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(info.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(std::fs::read(dir.join("mod.zip")).unwrap(), BODY);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn downloads_ask_for_uncompressed_bytes() {
+    let server = TestServer::start().await;
+    let dir = temp_dir();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/files/mod.zip")], &dir));
+    wait_info(&mgr, id, |info| info.state == DownloadState::Completed).await;
+    let hits = server.hits();
+    assert!(!hits.is_empty());
+    for hit in hits {
+        assert_eq!(hit.accept_encoding.as_deref(), Some("identity"), "{}", hit.path);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
