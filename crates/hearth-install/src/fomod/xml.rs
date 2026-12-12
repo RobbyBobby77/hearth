@@ -133,10 +133,11 @@ impl Element {
     }
 
     fn bool(&self, name: &str, default: bool) -> Result<bool, String> {
+        // Schema booleans are lowercase, but other managers accept any case.
         match self.attr(name).map(str::trim) {
             None => Ok(default),
-            Some("true" | "1") => Ok(true),
-            Some("false" | "0") => Ok(false),
+            Some(value) if value == "1" || value.eq_ignore_ascii_case("true") => Ok(true),
+            Some(value) if value == "0" || value.eq_ignore_ascii_case("false") => Ok(false),
             Some(value) => Err(format!("invalid {name} value {value:?} on <{}>", self.name)),
         }
     }

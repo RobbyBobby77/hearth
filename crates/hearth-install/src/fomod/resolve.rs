@@ -192,7 +192,7 @@ pub fn default_selections(cfg: &ModuleConfig, env: &FomodEnv) -> Selections {
 
 fn default_group(group: GroupType, types: &[PluginType]) -> BTreeSet<usize> {
     if group == GroupType::SelectAll {
-        return (0..types.len()).collect();
+        return usable_indices(types).collect();
     }
     let of_type = |kind| {
         types
@@ -222,6 +222,24 @@ fn default_group(group: GroupType, types: &[PluginType]) -> BTreeSet<usize> {
     selections
 }
 
+fn usable_indices(types: &[PluginType]) -> impl Iterator<Item = usize> + '_ {
+    types
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &kind)| (kind != PluginType::NotUsable).then_some(i))
+}
+
+/// Without an environment, only a plugin that no pattern can make unusable is
+/// known to be usable.
+fn always_usable(plugin: &Plugin) -> bool {
+    let descriptor = &plugin.type_descriptor;
+    descriptor.default_type != PluginType::NotUsable
+        && descriptor
+            .patterns
+            .iter()
+            .all(|pattern| pattern.plugin_type != PluginType::NotUsable)
+}
+
 /// Checks indices and group cardinality without a game environment. Conditional
 /// steps with no selections are checked by resolve once their visibility is known.
 pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String> {
@@ -230,10 +248,14 @@ pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String> {
         for (group_idx, group) in step.groups.iter().enumerate() {
             let chosen = sel.group(step_idx, group_idx);
             if step.visible.is_none() || chosen.is_some() {
-                let count = chosen.map_or(0, |indices| {
-                    indices.iter().filter(|&&i| i < group.plugins.len()).count()
-                });
-                check_count(step, group, count, &mut errors);
+                let empty = BTreeSet::new();
+                check_count(
+                    step,
+                    group,
+                    chosen.unwrap_or(&empty),
+                    |i| always_usable(&group.plugins[i]),
+                    &mut errors,
+                );
             }
         }
     }
@@ -262,12 +284,23 @@ fn validate_indices(cfg: &ModuleConfig, sel: &Selections) -> Vec<String> {
     errors
 }
 
-fn check_count(step: &Step, group: &Group, count: usize, errors: &mut Vec<String>) {
+/// `usable` says which options a SelectAll group requires. Unusable options
+/// can't be selected, so requiring them would leave the locked group unfinishable.
+fn check_count(
+    step: &Step,
+    group: &Group,
+    chosen: &BTreeSet<usize>,
+    usable: impl Fn(usize) -> bool,
+    errors: &mut Vec<String>,
+) {
+    let count = chosen.iter().filter(|&&i| i < group.plugins.len()).count();
     let rule = match group.kind {
         GroupType::SelectExactlyOne => (count != 1).then_some("requires exactly one selection"),
         GroupType::SelectAtMostOne => (count > 1).then_some("allows at most one selection"),
         GroupType::SelectAtLeastOne => (count == 0).then_some("requires at least one selection"),
-        GroupType::SelectAll => (count != group.plugins.len()).then_some("requires all options"),
+        GroupType::SelectAll => (0..group.plugins.len())
+            .any(|i| usable(i) && !chosen.contains(&i))
+            .then_some("requires all options"),
         GroupType::SelectAny => None,
     };
     if let Some(rule) = rule {
@@ -291,7 +324,8 @@ pub fn resolve(
         check_count(
             &cfg.steps[step],
             group,
-            chosen.iter().filter(|&&i| i < types.len()).count(),
+            &chosen,
+            |i| types[i] != PluginType::NotUsable,
             &mut errors,
         );
         for (idx, kind) in types.iter().enumerate() {
@@ -300,7 +334,11 @@ pub fn resolve(
                 PluginType::Required if !chosen.contains(&idx) => {
                     errors.push(format!("{name:?} is required"))
                 }
-                PluginType::NotUsable if chosen.contains(&idx) => {
+                // Players can't change a SelectAll group, and Vortex pre-selects
+                // every option in one, so walk drops the unusable ones instead.
+                PluginType::NotUsable
+                    if chosen.contains(&idx) && group.kind != GroupType::SelectAll =>
+                {
                     errors.push(format!("{name:?} is unusable"))
                 }
                 _ => {}
