@@ -295,7 +295,8 @@ next plan removes it when Hearth still owns it.
 
 ```rust
 pub struct PluginEntry { pub name: String, pub active: bool, pub is_master: bool, pub is_light: bool, pub is_medium: bool,
-                         pub masters: Vec<String>, pub missing_masters: Vec<String>, pub locked: bool /* implicitly active */ }
+                         pub masters: Vec<String>, pub missing_masters: Vec<String>, pub locked: bool /* implicitly active */,
+                         pub unreadable: bool /* header unreadable; flags and masters unknown */ }
 pub struct PluginManager;
 impl PluginManager {
   pub fn new(game: &GameDef, install: &Path) -> Result<Self, PluginError>;
@@ -306,6 +307,8 @@ impl PluginManager {
 }
 ```
 Uses Ortham's `loadorder` and `esplugin` crates and sorts with `libloot`.
+`load` resolves Wrye Bash's `.ghost` suffix read-only and never fails on one
+plugin's header: that entry comes back with `unreadable` set.
 For timestamp-based games, load-order writes update the durable deploy
 manifest only for files whose contents and identity still match, so the next
 deploy or purge recognizes files Hearth redated.

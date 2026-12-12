@@ -177,6 +177,11 @@
                 <CircleAlert size={12} class="shrink-0" /> Missing: {p.missingMasters.join(", ")}
               </div>
             {/if}
+            {#if p.unreadable}
+              <div class="flex items-center gap-1 truncate text-[11.5px] text-warn">
+                <CircleAlert size={12} class="shrink-0" /> Couldn't read this plugin file. Close any tool that has it open, or reinstall the mod it came from.
+              </div>
+            {/if}
           </div>
           <div class="flex gap-1">
             {#if p.isMaster}<span class="rounded bg-raised px-1.5 py-px text-[10.5px] font-semibold text-dim ring-1 ring-line">ESM</span>{/if}
