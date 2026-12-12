@@ -71,6 +71,13 @@ impl SaveKind {
         })
     }
 
+    /// Whether Hearth reads this game's saves for the mods they need. Oblivion
+    /// Remastered saves are described from their file names only, so the
+    /// Saves tab shouldn't warn about an unread list on every row.
+    pub fn lists_plugins(self) -> bool {
+        self != Self::OblivionRemastered
+    }
+
     pub fn all() -> &'static [Self] {
         &[
             Self::SkyrimLe,
@@ -1022,6 +1029,8 @@ mod tests {
         assert_eq!(summary.location.as_deref(), Some("Whiterun"));
         assert_eq!(summary.play_time.as_deref(), Some("1h 05m 00s"));
         assert!(summary.plugins.is_none(), "an unread plugin table is unknown, not empty");
+        assert!(!SaveKind::OblivionRemastered.lists_plugins());
+        assert!(SaveKind::all().iter().filter(|kind| !kind.lists_plugins()).count() == 1);
         let autosave = inspect(SaveKind::OblivionRemastered, "autosave.sav", b"nope");
         assert!(autosave.readable);
         assert!(autosave.character.is_none());

@@ -247,7 +247,7 @@ fn save_views(ctx: &AppCtx, active: &ActiveGame, dir: &Path) -> CmdResult<Vec<Sa
         .into_iter()
         .map(|save| {
             // An unreadable save already says so in its note.
-            let (gaps, summary) = if save.summary.readable {
+            let (gaps, summary) = if save.summary.readable && kind.lists_plugins() {
                 plugin_report(save.summary.plugins.as_deref(), &known)
             } else {
                 (Vec::new(), None)
