@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use hearth_core::paths::game_path;
+
 use crate::{Fix, Issue, ModCheck, Severity, StagedEntry, extension};
 
 // Core layout verified against the Vortex extension and upstream releases.
@@ -78,11 +80,13 @@ impl Requirements {
 
 pub(super) fn check(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     let requirements = Requirements::scan(input.staging_dir);
+    // Framework files keep their release casing, which can differ on disk.
+    // game_path matches each component case-insensitively on Linux.
     let has_file = |file: &str| {
         [input.game_root, input.staging_dir]
             .into_iter()
             .chain(input.other_enabled_staging.iter().copied())
-            .any(|root| root.join(file).is_file())
+            .any(|root| game_path(root, file).is_file())
     };
     // Nexus IDs match the framework links in the Cyberpunk Modding wiki.
     // https://wiki.redmodding.org/cyberpunk-2077-modding/for-mod-creators-theory/core-mods-explained
