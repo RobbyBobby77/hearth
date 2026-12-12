@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::steam::{read_install_dir, steam_libraries};
+use crate::steam::{is_steamapps_common, read_install_dir, steam_libraries};
 use crate::{GameDef, GameError};
 
 pub(crate) fn supports(def: &GameDef) -> bool {
@@ -60,7 +60,7 @@ fn discover_roots(home: &Path, xdg_data: Option<PathBuf>) -> Vec<PathBuf> {
 pub(crate) fn steam_app_id(def: &GameDef, install: &Path) -> Result<u32, GameError> {
     let common = install
         .parent()
-        .filter(|path| path.ends_with("steamapps/common"))
+        .filter(|path| is_steamapps_common(path))
         .ok_or(GameError::NotSteamInstall)?;
     let steamapps = common.parent().ok_or(GameError::NotSteamInstall)?;
     let canonical = install

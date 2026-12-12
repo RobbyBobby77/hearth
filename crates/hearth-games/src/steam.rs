@@ -97,6 +97,15 @@ fn absolute_library(steam_root: &Path, raw: &str) -> PathBuf {
     }
 }
 
+/// Whether `path` is a library's `steamapps/common` folder. Older Steam
+/// clients created `SteamApps`, which a case-sensitive file system keeps.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn is_steamapps_common(path: &Path) -> bool {
+    let mut names = path.components().rev().map(|part| part.as_os_str().to_str());
+    matches!(names.next(), Some(Some(name)) if name.eq_ignore_ascii_case("common"))
+        && matches!(names.next(), Some(Some(name)) if name.eq_ignore_ascii_case("steamapps"))
+}
+
 fn drive_readable(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -122,6 +131,20 @@ mod tests {
             .replace('\\', "\\\\")
             .replace('"', "\\\"");
         format!("\"{escaped}\"")
+    }
+
+    #[test]
+    fn recognises_steamapps_common_in_any_casing() {
+        for path in [
+            "/srv/Steam/steamapps/common",
+            "/mnt/games/SteamLibrary/SteamApps/common",
+            "/mnt/games/SteamLibrary/STEAMAPPS/Common",
+        ] {
+            assert!(is_steamapps_common(Path::new(path)), "{path}");
+        }
+        for path in ["/mnt/games/common", "/mnt/steamapps", "/mnt/steamapps/common/Game", "common"] {
+            assert!(!is_steamapps_common(Path::new(path)), "{path}");
+        }
     }
 
     #[test]

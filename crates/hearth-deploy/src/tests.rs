@@ -1035,7 +1035,7 @@ fn hogwarts_prefixes_are_applied_after_conflicts() {
     let mut prefixes = std::collections::HashMap::new();
     prefixes.insert("lanterns".into(), "AAA".into());
     prefixes.insert("robes".into(), "AAB".into());
-    planned.prefix_pak_folders(&prefixes);
+    planned.prefix_pak_folders(&prefixes).unwrap();
     let paths: Vec<String> = planned
         .winners()
         .iter()
@@ -1044,4 +1044,51 @@ fn hogwarts_prefixes_are_applied_after_conflicts() {
     assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/~mods/AAA-lanterns/outfit_P.pak"));
     assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/~mods/AAB-robes/outfit_P.pak"));
     assert!(paths.iter().any(|path| path == "Phoenix/Content/Paks/LogicMods/spell.pak"));
+}
+
+#[test]
+fn a_hogwarts_prefix_that_lands_on_another_mods_folder_is_a_collision() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Hogwarts");
+    fs::create_dir_all(&root).unwrap();
+    let lanterns = temp.path().join("lanterns");
+    let copy = temp.path().join("copy");
+    write(&lanterns.join("Phoenix/Content/Paks/~mods/lanterns/outfit_P.pak"), "lantern");
+    // A folder already named like a prefixed one.
+    write(&copy.join("Phoenix/Content/Paks/~mods/AAA-lanterns/outfit_P.pak"), "copy");
+    let mods = [(1, "Lanterns", lanterns), (2, "Copy", copy)]
+        .into_iter()
+        .map(|(id, name, staging_dir)| DeployMod {
+            id,
+            name: name.into(),
+            staging_dir,
+            target: DeployTarget::GameRoot,
+        })
+        .collect();
+    let mut planned = plan(&DeployInput {
+        game_root: root,
+        mod_dir: PathBuf::new(),
+        mods,
+        generated: Vec::new(),
+    })
+    .unwrap();
+    let prefixes = std::collections::HashMap::from([("lanterns".to_string(), "AAA".to_string())]);
+    let error = planned.prefix_pak_folders(&prefixes).unwrap_err();
+    assert!(matches!(error, DeployError::PathCollision(path)
+        if path.to_string_lossy().replace('\\', "/") == "Phoenix/Content/Paks/~mods/AAA-lanterns/outfit_P.pak"));
+}
+
+#[test]
+fn deploy_refuses_two_winners_for_one_path() {
+    let fixture = Fixture::new();
+    let mut planned = fixture.plan(vec![fixture.staged(1, &[("Meshes/A.nif", "one")])]);
+    let mut twin = planned.winners[0].clone();
+    twin.rel_path = "MESHES/a.nif".into();
+    planned.winners.push(twin);
+    let error = deploy(&planned, None, &fixture.backup, noop_sink()).unwrap_err();
+    assert!(matches!(error, DeployError::PathCollision(_)), "{error:?}");
+    assert!(!fixture.root.join("Data/Meshes/A.nif").exists());
+    planned.winners.pop();
+    fixture.deploy(&planned, None);
+    assert_eq!(read(&fixture.root.join("Data/Meshes/A.nif")), "one");
 }

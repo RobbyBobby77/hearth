@@ -100,6 +100,8 @@ impl LoadOrder {
 
     /// Enable newly deployed packages and remove entries for packages that
     /// Hearth removed. Manually installed or in-game mods keep their positions.
+    /// Entries for packages in `added` take the package's current version and
+    /// MD5, so an updated mod does not keep the old values.
     pub fn sync(
         &mut self,
         inventory: &Inventory,
@@ -112,6 +114,14 @@ impl LoadOrder {
             !before.contains(&module.id) || installed.contains_key(&module.id)
         });
         let mut modified = self.modules.len() != old_len;
+        let current = inventory.unique_modules();
+        for module in &mut self.modules {
+            if added.contains(&module.id)
+                && let Some(package) = current.get(&module.id)
+            {
+                modified |= refresh_module(module, package);
+            }
+        }
         for module in inventory.packages.iter().flat_map(|package| &package.modules) {
             if added.contains(&module.id) && !before.contains(&module.id)
                 && installed[&module.id] == 1
@@ -137,7 +147,10 @@ impl LoadOrder {
             .collect();
         children.children.retain(|node| node.as_element().is_none_or(|node| node_id(node) != Some("ModuleShortDesc")));
         for module in &self.modules {
-            let node = original.get(&module.id).cloned().unwrap_or_else(|| desc(module));
+            let node = match original.get(&module.id) {
+                Some(node) => refreshed_node(node, module),
+                None => desc(module),
+            };
             children.children.push(XMLNode::Element(node));
         }
         if let Some(legacy) = find_branch_mut(root, "node", "ModOrder") {
@@ -156,6 +169,47 @@ impl LoadOrder {
         temporary.as_file().sync_all().map_err(|source| io_error(path, source))?;
         temporary.persist(path).map_err(|error| io_error(path, error.error))?;
         Ok(())
+    }
+}
+
+/// Copy the version and, when the package has one, the MD5 of `package`.
+fn refresh_module(module: &mut Module, package: &Module) -> bool {
+    let mut changed = false;
+    if module.version != package.version {
+        module.version.clone_from(&package.version);
+        changed = true;
+    }
+    if !package.md5.is_empty() && module.md5 != package.md5 {
+        module.md5.clone_from(&package.md5);
+        changed = true;
+    }
+    changed
+}
+
+/// The profile's own node for `module`, keeping attributes Hearth does not
+/// manage. Version64 and MD5 change only when `module` differs from the node.
+fn refreshed_node(node: &Element, module: &Module) -> Element {
+    let mut node = node.clone();
+    let Some(saved) = read_desc(&node) else {
+        return node;
+    };
+    if saved.version != module.version {
+        set_attr(&mut node, "Version64", "int64", &module.version);
+    }
+    if !module.md5.is_empty() && saved.md5 != module.md5 {
+        set_attr(&mut node, "MD5", "LSString", &module.md5);
+    }
+    node
+}
+
+fn set_attr(node: &mut Element, id: &str, ty: &str, data: &str) {
+    let existing = node.children.iter_mut().filter_map(XMLNode::as_mut_element)
+        .find(|child| child.name == "attribute" && node_id(child) == Some(id));
+    match existing {
+        Some(attribute) => {
+            attribute.attributes.insert("value".into(), data.into());
+        }
+        None => node.children.push(XMLNode::Element(value(id, ty, data))),
     }
 }
 

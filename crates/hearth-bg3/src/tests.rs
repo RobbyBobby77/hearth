@@ -108,6 +108,41 @@ fn sync_preserves_an_unmanaged_legacy_module_and_unknown_profile_regions() {
 }
 
 #[test]
+fn an_updated_package_refreshes_its_version_and_md5_in_place() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("modsettings.lsx");
+    let mods = temp.path().join("Mods");
+    fs::create_dir(&mods).unwrap();
+    package(&mods.join("Required.pak"), &meta(DEP_ID, "Required Mod", ""), false);
+    package(&mods.join("Mod.pak"), &meta(MOD_ID, "Updated Mod", ""), false);
+    let managed = HashSet::from([DEP_ID, MOD_ID]);
+    let mut order = LoadOrder::read(&path).unwrap();
+    assert!(order.sync(&Inventory::scan(&mods).unwrap(), &HashSet::new(), &managed));
+    order.set_order(&Inventory::scan(&mods).unwrap(), &[MOD_ID.to_string(), DEP_ID.to_string()]).unwrap();
+    order.save(&path).unwrap();
+    let old = fs::read_to_string(&path).unwrap();
+    assert_eq!(old.matches("36028797018963969").count(), 2);
+
+    // Version 1.0.0.2 with an MD5, the same UUID and folder.
+    let updated = meta(MOD_ID, "Updated Mod", "")
+        .replace("268435457", "268435458")
+        .replace(r#"<attribute id="Folder""#, r#"<attribute id="MD5" type="LSString" value="0123456789abcdef"/><attribute id="Folder""#);
+    package(&mods.join("Mod.pak"), &updated, false);
+    let inventory = Inventory::scan(&mods).unwrap();
+    let mut order = LoadOrder::read(&path).unwrap();
+    assert!(order.sync(&inventory, &managed, &managed));
+    order.save(&path).unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(written.contains("36028797018963970") && written.contains("0123456789abcdef"), "{written}");
+    assert_eq!(written.matches("36028797018963969").count(), 1, "only Required Mod keeps 1.0.0.1: {written}");
+    let order = LoadOrder::read(&path).unwrap();
+    assert_eq!(inventory.entries(&order).iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+        ["Updated Mod", "Required Mod"]);
+    let mut order = LoadOrder::read(&path).unwrap();
+    assert!(!order.sync(&inventory, &managed, &managed), "nothing changed on the second sync");
+}
+
+#[test]
 fn duplicate_and_unreadable_packages_do_not_replace_the_order() {
     let temp = tempfile::tempdir().unwrap();
     package(&temp.path().join("One.pak"), &meta(MOD_ID, "First", ""), false);

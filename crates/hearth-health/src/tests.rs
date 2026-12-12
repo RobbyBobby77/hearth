@@ -298,6 +298,29 @@ fn cyberpunk_fixture() -> Fixture {
 }
 
 #[test]
+fn cyberpunk_frameworks_are_found_whatever_their_folder_casing() {
+    let fixture = cyberpunk_fixture();
+    write(&fixture.staging, "bin/x64/plugins/cyber_engine_tweaks/mods/Menu/init.lua", []);
+    write(&fixture.staging, "red4ext/plugins/NewMenu/NewMenu.dll", []);
+    write(&fixture.staging, "r6/scripts/NewMenu/menu.reds", []);
+    for path in [
+        "Bin/X64/Plugins/Cyber_Engine_Tweaks.asi",
+        "Bin/X64/WinMM.dll",
+        "Red4Ext/red4ext.dll",
+        "Engine/Config/Base/Scripts.ini",
+        "Engine/TOOLS/SCC.exe",
+    ] {
+        write(&fixture.game_root, path, []);
+    }
+    let issues = check_mod(&fixture.check_mod());
+    assert!(
+        !issues.iter().any(|issue| issue.code.starts_with("missing-")),
+        "{:?}",
+        codes(&issues)
+    );
+}
+
+#[test]
 fn cyberpunk_framework_checks_link_to_nexus_and_accept_enabled_or_deployed_files() {
     for (payload, code, mod_id, name, markers) in [
         (
@@ -611,6 +634,16 @@ fn identifies_other_games_without_rejecting_fallout4_versions() {
             .iter()
             .any(|issue| issue.detail.contains("Fallout: New Vegas"))
     );
+}
+
+#[test]
+fn new_vegas_rejects_light_plugins() {
+    let fixture = Fixture::new("falloutnv");
+    write(&fixture.staging, "Weapons.esl", tes4(1.34, Some(15), &[]));
+    let issues = check_mod(&fixture.check_mod());
+    assert_eq!(codes(&issues), ["unsupported-light-plugin"]);
+    assert_eq!(issues[0].severity, Severity::Error);
+    assert_eq!(issues[0].plugin.as_deref(), Some("Weapons.esl"));
 }
 
 #[test]

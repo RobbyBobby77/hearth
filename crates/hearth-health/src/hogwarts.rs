@@ -16,6 +16,10 @@ use crate::{ArchiveOverride, Fix, Issue, ModCheck, Severity};
 
 const UE4SS_MOD: u64 = 942;
 
+/// Game folders that hold LogicMods paks and UE4SS lua mods. The setup check
+/// walks only these, not the whole install.
+const SCAN_DIRS: &[&str] = &["Phoenix/Binaries/Win64", "Phoenix/Content/Paks"];
+
 const DLLS: &[&str] = &[
     "Phoenix/Binaries/Win64/dwmapi.dll",
     "Phoenix/Binaries/Win64/UE4SS.dll",
@@ -80,7 +84,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
 }
 
 pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
-    let files = rel_files(game_root);
+    let files = game_files(game_root);
     if needs_ue4ss(&files) && !dll_present(game_root) {
         vec![missing_ue4ss("Blueprint and Lua mods need UE4SS")]
     } else {
@@ -131,6 +135,19 @@ fn is_logic_pak(rel: &str) -> bool {
 fn rel_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     walk(root, root, 0, &mut out);
+    out
+}
+
+/// Files under [`SCAN_DIRS`], relative to the game root like [`rel_files`].
+/// Each folder starts at its own depth so the depth limit matches a full walk.
+fn game_files(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for rel in SCAN_DIRS {
+        let dir = hearth_core::paths::game_path(root, rel);
+        if std::fs::symlink_metadata(&dir).is_ok_and(|info| info.is_dir()) {
+            walk(root, &dir, rel.split('/').count(), &mut out);
+        }
+    }
     out
 }
 
@@ -264,5 +281,22 @@ mod tests {
             plugins: &[],
         });
         assert!(!issues.iter().any(|issue| issue.code == "missing-ue4ss"));
+    }
+
+    #[test]
+    fn setup_reads_only_the_ue4ss_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("game");
+        touch(&root, "HogwartsLegacy.exe");
+        // A copy outside the game's own folders is not loaded and is not walked.
+        touch(&root, "Backup/Phoenix/Content/Paks/LogicMods/spell.pak");
+        touch(&root, "Backup/Phoenix/Binaries/Win64/Mods/Spells/Scripts/main.lua");
+        assert!(setup_issues(&root).is_empty());
+        touch(&root, "Phoenix/Binaries/Win64/Mods/Spells/Scripts/main.lua");
+        assert_eq!(
+            game_files(&root),
+            ["Phoenix/Binaries/Win64/Mods/Spells/Scripts/main.lua"]
+        );
+        assert!(setup_issues(&root).iter().any(|issue| issue.code == "missing-ue4ss"));
     }
 }

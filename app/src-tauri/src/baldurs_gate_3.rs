@@ -23,7 +23,9 @@ pub(crate) fn sync(ctx: &AppCtx, directory: &Path, names: &HashSet<String>) -> C
     let inventory = Inventory::scan(directory)?;
     let current = inventory.modules_for_files(names);
     let previous = ctx.store().get_setting(MANAGED_IDS)?.unwrap_or_default();
-    if previous != current {
+    // An updated package keeps its UUID, so the set can stay the same while
+    // its version and MD5 change. Sync refreshes those for managed modules.
+    if previous != current || !current.is_empty() {
         let path = profile(directory);
         let mut order = LoadOrder::read(&path)?;
         if order.sync(&inventory, &previous, &current) {

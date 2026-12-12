@@ -355,13 +355,53 @@ fn finish(journal: &Journal, backup: &Path, journal_path: &Path) -> Result<()> {
     }
     for path in owned {
         // This randomly named, identity-checked directory is reserved for scratch artifacts.
-        match fs::remove_dir_all(&path) {
+        match remove_scratch(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(io(&path, error)),
         }
     }
     fs::remove_file(journal_path).map_err(|error| io(journal_path, error))
+}
+
+/// Removes a scratch directory this engine created. On FAT32 and exFAT,
+/// Windows cannot delete a read-only file, and a read-only `restore-N` copy
+/// would leave `pending.json` behind so every later run fails in recovery.
+/// Only files inside `path` lose the attribute, and only after a refusal.
+fn remove_scratch(path: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(path) {
+        #[cfg(windows)]
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            clear_readonly(path)?;
+            fs::remove_dir_all(path)
+        }
+        other => other,
+    }
+}
+
+/// Clears the read-only attribute below `dir` without following links or
+/// junctions out of it.
+#[cfg(windows)]
+fn clear_readonly(dir: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let info = fs::symlink_metadata(&path)?;
+        if disk::reparse(&info) {
+            continue;
+        }
+        if info.is_dir() {
+            clear_readonly(&path)?;
+        }
+        let mut permissions = info.permissions();
+        if permissions.readonly() {
+            // On Windows this clears FILE_ATTRIBUTE_READONLY only.
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions)?;
+        }
+    }
+    Ok(())
 }
 
 fn prepare(
@@ -385,7 +425,8 @@ fn prepare(
         }
     }
     for (path, file) in wanted {
-        all.entry(disk::key(path))
+        let wanted = &mut all
+            .entry(disk::key(path))
             .or_insert_with(|| {
                 (
                     Slot {
@@ -397,7 +438,11 @@ fn prepare(
                     None,
                 )
             })
-            .1 = Some(*file);
+            .1;
+        // A plan has one winner per path. A second one would silently replace it.
+        if wanted.replace(*file).is_some() {
+            return Err(DeployError::PathCollision(path.clone()));
+        }
     }
     let mut entries = Vec::with_capacity(all.len());
     for (_, (mut slot, wanted)) in all {
@@ -1113,5 +1158,43 @@ impl<'a> Reporter<'a> {
             total: Some(self.total as u64),
             detail: None,
         });
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    fn set_readonly(path: &Path) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    #[test]
+    fn read_only_scratch_files_are_cleared_before_removal() {
+        let temp = tempfile::tempdir().unwrap();
+        let scratch = temp.path().join(".hearth-deploy-test");
+        let restore = scratch.join("restore-0");
+        fs::create_dir_all(&restore).unwrap();
+        let copy = restore.join("Skyrim.ini");
+        fs::write(&copy, "original").unwrap();
+        set_readonly(&copy);
+        let outside = temp.path().join("Outside.ini");
+        fs::write(&outside, "player").unwrap();
+        set_readonly(&outside);
+
+        clear_readonly(&scratch).unwrap();
+        assert!(!fs::metadata(&copy).unwrap().permissions().readonly());
+        assert!(fs::metadata(&outside).unwrap().permissions().readonly());
+
+        set_readonly(&copy);
+        remove_scratch(&scratch).unwrap();
+        assert!(!scratch.exists());
+        assert!(fs::metadata(&outside).unwrap().permissions().readonly());
+        let mut permissions = fs::metadata(&outside).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&outside, permissions).unwrap();
     }
 }

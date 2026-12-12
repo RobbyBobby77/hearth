@@ -644,7 +644,10 @@ uses the package UUIDs to track which entries it enabled. `hearth-bg3` owns
 the load-order contract. `Inventory::scan` reads local packages,
 `LoadOrder::read` opens the Public profile, `set_active` and `set_order` edit
 it, `sync` reconciles deployed UUIDs, and `save` replaces the profile file
-atomically. A package without module metadata can provide assets and appears
+atomically. An updated package keeps its UUID and position; `sync` copies its
+current `Version64`, and its MD5 when `meta.lsx` has one, into the existing
+entry, and the app runs `sync` on every deploy while it manages any package.
+A package without module metadata can provide assets and appears
 as always loaded. An unreadable or duplicate package gets a health issue.
 
 ### Stardew Valley
@@ -808,7 +811,8 @@ file next to `system.cfg`, in the same plan. FOMOD selections go through the
 same recognizer (`kingdom_come::plan_fomod`). Vortex's KCD2 mod path is
 `<game>/Mods`, so a destination is usually `<folder>/...`; a leading `Mods/`
 is accepted too. Manifests Hearth generates for FOMOD output are written to a
-scratch folder, not over the archive's files. A selection with loose
+scratch folder. A shipped manifest whose `<modid>` needs normalizing is
+rewritten in the install's extracted copy; the archive is not changed. A selection with loose
 binaries is refused (`UnsupportedFomodLayout`).
 
 Game Pass discovery needs the package identity from `appxmanifest.xml` (at
@@ -1085,7 +1089,9 @@ Asset archives deploy under `Phoenix/Content/Paks/~mods/<id>/`. Unreal does
 not read a Hearth order file. Vortex makes the later mod win by prefixing the
 folder (`AAA-`, `AAB-`, …, index 25 is `ABA`). Hearth keeps the stable folder
 in the install plan, decides file conflicts there, then rewrites that one
-path segment at deploy. A dragged order is stored at
+path segment at deploy. `prefix_pak_folders` checks the rewritten plan for
+collisions again, so a mod whose folder is already named like a prefixed one
+stops the deploy instead of silently replacing the other mod's file. A dragged order is stored at
 `hogwarts_legacy.mod_order.<profile>`, low priority first, and mods that are
 not listed yet are appended so a new install wins. Disabling or bulk-removing
 a pak compacts the remaining prefixes in the same deploy. LogicMods files

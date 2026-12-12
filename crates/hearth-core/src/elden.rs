@@ -156,8 +156,10 @@ fn toml_string(value: &str) -> String {
 }
 
 /// Quoted strings in the `external_dlls` array. Empty when the key is absent.
+/// A DLL the player commented out with `#` stays out.
 pub fn parse_external_dlls(text: &str) -> Vec<String> {
-    let Some(body) = array_body(text, "external_dlls") else {
+    let text = strip_comments(text);
+    let Some(body) = array_body(&text, "external_dlls") else {
         return Vec::new();
     };
     quoted_strings(body)
@@ -207,6 +209,36 @@ fn array_body<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let open = after.find('[')?;
     let close = after[open + 1..].find(']')?;
     Some(&after[open + 1..open + 1 + close])
+}
+
+/// `text` without TOML `#` comments. A `#` inside a basic (`"`) or literal
+/// (`'`) string is kept. Strings do not span lines here.
+fn strip_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut quote = None;
+        let mut escaped = false;
+        let mut end = line.len();
+        for (index, ch) in line.char_indices() {
+            match quote {
+                Some('"') if escaped => escaped = false,
+                Some('"') if ch == '\\' => escaped = true,
+                Some(open) if ch == open => quote = None,
+                Some(_) => {}
+                None if ch == '"' || ch == '\'' => quote = Some(ch),
+                None if ch == '#' => {
+                    end = index;
+                    break;
+                }
+                None => {}
+            }
+        }
+        out.push_str(&line[..end]);
+        if end < line.len() && line.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 fn quoted_strings(body: &str) -> Vec<String> {
@@ -260,6 +292,24 @@ mod tests {
         assert_eq!(
             parse_external_dlls(&text),
             vec!["custom_hook.dll".to_string(), "../SeamlessCoop/ersc.dll".to_string()]
+        );
+    }
+
+    #[test]
+    fn commented_out_dlls_stay_out() {
+        let text = r#"[modengine]
+debug = false
+# external_dlls = ["old.dll"]
+external_dlls = [
+  "custom_hook.dll", # keep this one
+  # "disabled.dll",
+  #"also_disabled.dll",
+  "../Mods/hash#name.dll",
+]
+"#;
+        assert_eq!(
+            parse_external_dlls(text),
+            vec!["custom_hook.dll".to_string(), "../Mods/hash#name.dll".to_string()]
         );
     }
 
