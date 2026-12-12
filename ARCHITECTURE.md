@@ -45,7 +45,9 @@ families decide install rules, plugin handling and health checks.
 ## Principles
 
 1. **The UI thread never touches disk or network.** All I/O happens in Rust on
-   tokio tasks or `spawn_blocking`; the UI gets events.
+   tokio tasks or `spawn_blocking`; the UI gets events. Tauri runs non-async
+   commands on the main thread, so commands that copy files or wait on
+   `profile_files_lock` are `async` and do their work in `blocking`.
 2. **No whole-state blobs.** State lives in SQLite rows (`hearth-core::store`).
 3. **Subsystem crates don't depend on each other.** Each depends only on
    `hearth-core`. The app (`app/src-tauri`) wires them together.
@@ -177,6 +179,9 @@ between body chunks. A mirror that sends no headers, or no body bytes, for 60
 seconds counts as failed; the next mirror resumes from the saved partial.
 There is no total time limit. The app's client adds a 30-second connect
 timeout.
+`redirect_policy()` follows up to ten redirects like reqwest's default, but
+refuses to continue over plain http once a chain has used https. The app's
+download and collection-archive clients use it.
 
 ### hearth-install
 
@@ -1194,7 +1199,8 @@ well as the main ini.
   When the mod name was only guessed from the file name, FOMOD info wins.
 - **Health**: per-mod checks run after each install; after every deploy the
   setup check runs and per-mod checks re-run for enabled mods, so framework
-  warnings clear or appear as mods change. Issues are de-duplicated per plugin
+  warnings clear or appear as mods change. Per-mod results are stamped, so an
+  install check or removal that lands while a recheck runs is not overwritten. Issues are de-duplicated per plugin
   and fixes are applied by issue id (`health_fix`).
 - **Collections** (`app/src-tauri/src/collections.rs`): preview downloads and
   parses the collection archive; install walks phases (optional mods last).
