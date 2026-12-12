@@ -53,8 +53,10 @@ struct Root {
 /// Route the files a FOMOD selected. Vortex roots KCD2 mods at `<game>/Mods`,
 /// so destinations are usually `<folder>/...`; some authors write
 /// `Mods/<folder>/...` instead. Both end up as `Mods/<modid>/...`, and a
-/// `user.cfg` goes to the game root. Generated manifests are written under
-/// `scratch`, never over the archive's own files.
+/// `user.cfg` goes to the game root. A missing manifest is generated under
+/// `scratch`. A shipped manifest whose `<modid>` needs normalizing is
+/// rewritten in place, in this install's extracted copy; the archive itself
+/// is not changed.
 pub(crate) fn plan_fomod(files: &[PlannedFile], scratch: &Path) -> Result<Option<InstallPlan>, InstallError> {
     let files = files
         .iter()

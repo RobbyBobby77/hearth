@@ -806,7 +806,8 @@ file next to `system.cfg`, in the same plan. FOMOD selections go through the
 same recognizer (`kingdom_come::plan_fomod`). Vortex's KCD2 mod path is
 `<game>/Mods`, so a destination is usually `<folder>/...`; a leading `Mods/`
 is accepted too. Manifests Hearth generates for FOMOD output are written to a
-scratch folder, not over the archive's files. A selection with loose
+scratch folder. A shipped manifest whose `<modid>` needs normalizing is
+rewritten in the install's extracted copy; the archive is not changed. A selection with loose
 binaries is refused (`UnsupportedFomodLayout`).
 
 Game Pass discovery needs the package identity from `appxmanifest.xml` (at
