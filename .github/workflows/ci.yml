@@ -12,11 +12,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The Cargo and npm caches use the runner's own cache token, not
+# GITHUB_TOKEN, so they need no permission here. No step calls the Actions API.
 permissions:
   contents: read
-  # Cargo and npm caches use the Actions cache API. Setting any permission
-  # clears the others, so contents: read alone would reject the cache save.
-  actions: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -24,7 +23,7 @@ concurrency:
 
 jobs:
   check:
-    name: Clippy, test, svelte-check, privacy
+    name: Clippy, test, UI build, accessibility, privacy
     runs-on: windows-latest
     # A manual Windows run uses the desktop job below.
     if: github.event_name != 'workflow_dispatch'
@@ -32,6 +31,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         # No rust-toolchain.toml. See Cargo.toml for the workspace Rust version.
@@ -51,7 +52,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            tests/e2e/package-lock.json
 
       # cargo fmt --check is omitted. The tree is not formatted, and this
       # workflow does not reformat it. Add the step once
@@ -77,6 +80,24 @@ jobs:
         working-directory: app
         run: npx svelte-check --threshold warning
 
+      - name: Production UI build
+        working-directory: app
+        run: npm run build
+
+      - name: Vortex import tool tests
+        run: node --test tools/vortex-import/scan.test.mjs
+
+      # Builds the preview UI and checks it in headless Chromium with axe-core.
+      # No desktop app; the page blocks all network requests.
+      - name: Install accessibility test dependencies
+        working-directory: tests/e2e
+        run: |
+          npm ci
+          node node_modules/playwright-core/cli.js install chromium
+
+      - name: Accessibility
+        run: node tests/a11y/run.mjs
+
       - name: Privacy check
         shell: powershell
         run: .\tools\check-privacy.ps1
@@ -90,6 +111,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       - name: Install system dependencies
         run: |
@@ -146,6 +169,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # 2026-11-15

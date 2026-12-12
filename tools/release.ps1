@@ -37,6 +37,9 @@ $App = Join-Path $Root "app"
 
 function Step($text) { Write-Host "`n== $text" -ForegroundColor Cyan }
 function Fail($text) { Write-Host $text -ForegroundColor Red; exit 1 }
+function Remove-SigningEnv {
+  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
+}
 
 if (-not (Test-Path $KeyPath)) { Fail "Signing key not found at $KeyPath" }
 if ($NotesFile) { $Notes = Get-Content -Raw -Encoding utf8 $NotesFile }
@@ -75,9 +78,11 @@ try {
   if (-not $SkipChecks) {
     Step "Checks"
     cargo test -q --workspace; if ($LASTEXITCODE) { Fail "Tests failed" }
-    cargo clippy -q --workspace --all-targets; if ($LASTEXITCODE) { Fail "Clippy failed" }
+    cargo clippy -q --workspace --all-targets -- -D warnings; if ($LASTEXITCODE) { Fail "Clippy failed" }
     Push-Location $App; npx svelte-check --threshold error; $sc = $LASTEXITCODE; Pop-Location
     if ($sc) { Fail "svelte-check failed" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "tools\check-privacy.ps1")
+    if ($LASTEXITCODE) { Fail "Privacy check failed" }
   }
 
   Step "Building the signed installer"
@@ -94,7 +99,9 @@ try {
   )
   $env:CARGO_ENCODED_RUSTFLAGS = $remaps -join [char]0x1f
   Push-Location $App; npx tauri build --config src-tauri/tauri.rar-tools.windows.json; $built = $LASTEXITCODE; Pop-Location
-  Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD, Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
+  # Drop the key as soon as the build is done. The finally block below does
+  # it again, so a failure or Ctrl+C during the build can't leave it set.
+  Remove-SigningEnv
   if ($built) { Fail "Build failed" }
 
   $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
@@ -190,6 +197,7 @@ try {
   Write-Host "`n== Removing stale Hearth build and test outputs (paths listed below)"
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "clean-build-cache.ps1")
 } finally {
+  Remove-SigningEnv
   $env:HEARTH_7ZIP = $previousSevenZip
   Pop-Location
 }

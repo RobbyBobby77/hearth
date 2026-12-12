@@ -4,7 +4,11 @@
 #
 #   powershell -File tests/e2e/run.ps1                 # all suites
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
-#   powershell -File tests/e2e/run.ps1 e2e-cyberpunk -Exe path\to\hearth-app.exe
+#   powershell -File tests/e2e/run.ps1 e2e-cyberpunk -Exe path\to\target\debug\hearth-app.exe
+#
+# -Exe does not skip the build. It picks the cargo target directory (two levels
+# above the exe), and the script still rebuilds debug\hearth-app.exe there,
+# because each run bakes its own devUrl and app identifier in per port base.
 #
 # First run: `npm ci` in app and tests/e2e.
 param(

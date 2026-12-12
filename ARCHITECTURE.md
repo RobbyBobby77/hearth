@@ -1257,9 +1257,13 @@ well as the main ini.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and on pull
 requests to `main`, on `windows-latest`. The check job runs `cargo clippy
---workspace --all-targets -- -D warnings`, `cargo test --workspace`, `npm ci`
-and `npx svelte-check --threshold warning` in `app/`, and
-`tools/check-privacy.ps1`.
+--workspace --all-targets -- -D warnings`, `cargo test --workspace`, `npm ci`,
+`npx svelte-check --threshold warning` and `npm run build` in `app/`, the
+Vortex import tool tests (`node --test tools/vortex-import/scan.test.mjs`),
+the accessibility check (`tests/a11y/run.mjs`: the preview UI in headless
+Chromium with axe-core, no desktop app and no network), and
+`tools/check-privacy.ps1`. A separate Linux job runs Clippy, the tests and
+the WebKitGTK desktop suite.
 
 `cargo fmt --check` is not part of the job. The tree is not currently
 formatted, and CI does not reformat it. Add that step once `cargo fmt --all
@@ -1267,18 +1271,24 @@ formatted, and CI does not reformat it. Add that step once `cargo fmt --all
 
 There is no `rust-toolchain.toml`. The workspace MSRV in `Cargo.toml` is
 1.93. CI installs stable Rust, which is newer, and Node 22 for the npm
-lockfile. Cargo and npm are cached. The workflow has `permissions: contents:
-read` and cancels a superseded run on the same ref. It has no secrets. The
+lockfile. Cargo and npm are cached (the cache uses the runner's own token,
+not `GITHUB_TOKEN`). The workflow has only `permissions: contents: read`,
+checks out with `persist-credentials: false`, and cancels a superseded run
+on the same ref. It has no secrets. The
 updater signing key is never used in CI. Publishing stays a manual
 `tools/release.ps1` run.
 
 `tools/check-privacy.ps1` fails the job when a tracked file contains an email
 address other than a GitHub noreply address (`@users.noreply.github.com`) or
 an RFC 2606 example domain (`example.com`, `example.org`, `example.net`), or
-a Windows profile path (`C:\Users\<name>`, either slash style, including a
-source-escaped backslash). The redaction tests use the fictional account
-Casey Quinn with `casey.quinn@example.com`. That account is the one allowed
-profile name. Any other account fails the check.
+a home folder path: Windows `C:\Users\<name>` (either slash style, including
+a source-escaped backslash), Linux `/home/<name>` (also `/var/home/<name>`)
+or macOS `/Users/<name>` (also Git Bash's `/c/Users/<name>`). UTF-16 text
+files with a byte order mark are decoded and scanned; other files with zero
+bytes are skipped as binary. The redaction tests use the fictional account
+Casey Quinn with `casey.quinn@example.com`, `casey` on Linux. That account,
+Proton's `steamuser`, and placeholders such as `$USER` are the allowed
+names. Any other account fails the check. Release runs the same check.
 
 The desktop suites (`tests/e2e/run.ps1`) need WebView2 and an interactive
 session. They are a separate job that runs only from `workflow_dispatch`,
