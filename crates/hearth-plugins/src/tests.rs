@@ -402,3 +402,41 @@ fn loot_sorts_dependencies_and_masterlist_rules() {
         sorted.order
     );
 }
+
+#[test]
+fn ghosted_inactive_plugins_are_read_without_unghosting() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Ghost.esp", 0, &["Skyrim.esm"]);
+    fs::rename(
+        fixture.data.join("Ghost.esp"),
+        fixture.data.join("Ghost.esp.ghost"),
+    )
+    .unwrap();
+    fixture.plugins_txt("Ghost.esp\n");
+    let entries = fixture.manager.load().unwrap();
+    let ghost = entries
+        .iter()
+        .find(|entry| entry.name == "Ghost.esp")
+        .unwrap();
+    assert!(!ghost.active && !ghost.unreadable);
+    assert_eq!(ghost.masters, ["Skyrim.esm"]);
+    assert!(fixture.data.join("Ghost.esp.ghost").is_file());
+    assert!(!fixture.data.join("Ghost.esp").exists());
+}
+
+#[test]
+fn an_unreadable_plugin_header_is_flagged_instead_of_failing() {
+    let fixture = Fixture::new("skyrimse");
+    fs::write(fixture.data.join("Broken.esp"), b"not a plugin").unwrap();
+    let names = HashSet::from([UniCase::new("Broken.esp")]);
+    let entry = fixture.manager.entry(
+        &fixture.manager.settings,
+        "Broken.esp",
+        &names,
+        &names,
+    );
+    assert!(entry.unreadable && entry.active);
+    assert!(entry.masters.is_empty() && entry.missing_masters.is_empty());
+    assert!(!entry.is_master && !entry.is_light && !entry.is_medium);
+}

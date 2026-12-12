@@ -9,6 +9,7 @@ rust-version = "1.89"
 hearth-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 esplugin = "6.1"
 libloadorder = "18.8"
 libloot = "0.29.7"

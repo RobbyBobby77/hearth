@@ -34,12 +34,6 @@ pub enum PluginError {
     DuplicatePlugin(String),
     #[error(transparent)]
     LoadOrder(#[from] loadorder::Error),
-    #[error("could not read plugin {name}: {source}")]
-    Header {
-        name: String,
-        #[source]
-        source: esplugin::Error,
-    },
     #[error("LOOT {action}: {message}")]
     Loot {
         action: &'static str,
@@ -58,6 +52,9 @@ pub struct PluginEntry {
     /// Missing files, plus disabled masters required by an active plugin.
     pub missing_masters: Vec<String>,
     pub locked: bool,
+    /// The header couldn't be read, so the flags and masters are unknown.
+    #[serde(default)]
+    pub unreadable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,45 +133,58 @@ impl PluginManager {
             .into_iter()
             .map(UniCase::new)
             .collect();
-        names
+        Ok(names
             .into_iter()
-            .map(|name| {
-                let is_active = active.contains(&UniCase::new(name));
-                let path = settings.plugin_path(name);
-                let mut plugin = esplugin::Plugin::new(settings.id().to_esplugin_id(), &path);
-                let masters = plugin
-                    .parse_file(esplugin::ParseOptions::header_only())
-                    .and_then(|()| plugin.masters())
-                    .map_err(|source| PluginError::Header {
-                        name: name.to_owned(),
-                        source,
-                    })?;
-                let missing_masters = masters
-                    .iter()
-                    .filter(|master| {
-                        let name = UniCase::new(master.as_str());
-                        !installed.contains(&name) || (is_active && !active.contains(&name))
-                    })
-                    .cloned()
-                    .collect();
-                Ok(PluginEntry {
-                    name: name.to_owned(),
-                    active: is_active,
-                    is_master: plugin.is_master_file(),
-                    is_light: plugin.is_light_plugin(),
-                    is_medium: plugin.is_medium_plugin(),
-                    masters,
-                    missing_masters,
-                    // Starfield removes Blueprint entries from plugins.txt.
-                    // https://github.com/loot/loot/issues/2198
-                    locked: settings.is_implicitly_active(name)
-                        || self.required(name)
-                        || (settings.id() == GameId::Starfield
-                            && (plugin.is_blueprint_plugin()
-                                || name.to_ascii_lowercase().starts_with("blueprintships-"))),
-                })
+            .map(|name| self.entry(settings, name, &installed, &active))
+            .collect())
+    }
+
+    /// Never fails: one damaged or locked file shouldn't hide the whole list.
+    fn entry(
+        &self,
+        settings: &GameSettings,
+        name: &str,
+        installed: &HashSet<UniCase<&str>>,
+        active: &HashSet<UniCase<&str>>,
+    ) -> PluginEntry {
+        let is_active = active.contains(&UniCase::new(name));
+        let path = unghosted_or_ghosted(settings.plugin_path(name));
+        let mut plugin = esplugin::Plugin::new(settings.id().to_esplugin_id(), &path);
+        let (masters, unreadable) = match plugin
+            .parse_file(esplugin::ParseOptions::header_only())
+            .and_then(|()| plugin.masters())
+        {
+            Ok(masters) => (masters, false),
+            Err(error) => {
+                tracing::warn!(plugin = name, %error, "couldn't read a plugin header");
+                (Vec::new(), true)
+            }
+        };
+        let missing_masters = masters
+            .iter()
+            .filter(|master| {
+                let name = UniCase::new(master.as_str());
+                !installed.contains(&name) || (is_active && !active.contains(&name))
             })
-            .collect()
+            .cloned()
+            .collect();
+        PluginEntry {
+            name: name.to_owned(),
+            active: is_active,
+            is_master: plugin.is_master_file(),
+            is_light: plugin.is_light_plugin(),
+            is_medium: plugin.is_medium_plugin(),
+            masters,
+            missing_masters,
+            // Starfield removes Blueprint entries from plugins.txt.
+            // https://github.com/loot/loot/issues/2198
+            locked: settings.is_implicitly_active(name)
+                || self.required(name)
+                || (settings.id() == GameId::Starfield
+                    && (plugin.is_blueprint_plugin()
+                        || name.to_ascii_lowercase().starts_with("blueprintships-"))),
+            unreadable,
+        }
     }
 
     /// Scan the physical Data directory when its spelling differs from the
@@ -331,6 +341,20 @@ impl PluginManager {
         }
         Ok(())
     }
+}
+
+/// Wrye Bash ghosts inactive plugins as `X.esp.ghost`, which libloadorder
+/// lists as `X.esp`. Its `plugin_path` resolves the suffix only in additional
+/// plugin directories, so resolve it here for the main one. Read-only: the
+/// file is never renamed.
+fn unghosted_or_ghosted(path: PathBuf) -> PathBuf {
+    if path.exists() {
+        return path;
+    }
+    let mut ghosted = path.clone().into_os_string();
+    ghosted.push(".ghost");
+    let ghosted = PathBuf::from(ghosted);
+    if ghosted.exists() { ghosted } else { path }
 }
 
 const ENDERAL_PRIMARY: &[&str] = &["Enderal - Forgotten Stories.esm", "SkyUI_SE.esp"];

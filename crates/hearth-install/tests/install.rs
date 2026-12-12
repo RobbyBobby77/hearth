@@ -819,6 +819,25 @@ fn apply_plan_rolls_back_and_preserves_populated_destination() {
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
 }
 
+#[test]
+fn apply_plan_publishes_into_an_empty_reserved_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let src = temp.path().join("source.txt");
+    fs::write(&src, b"contents").unwrap();
+    let stage = temp.path().join("stage");
+    fs::create_dir(&stage).unwrap();
+    let plan = InstallPlan {
+        target: DeployTarget::ModDir,
+        files: vec![PlannedFile {
+            src,
+            dst: "data.txt".into(),
+        }],
+    };
+    apply_plan(&plan, &stage, noop_sink()).unwrap();
+    assert_eq!(fs::read(stage.join("data.txt")).unwrap(), b"contents");
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
 fn kcd() -> GameDef {
     hearth_games::find_game(&GameId::new("kingdomcomedeliverance2")).unwrap()
 }
