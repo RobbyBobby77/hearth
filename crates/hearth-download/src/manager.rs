@@ -16,6 +16,12 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, watch};
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const EVENT_BUFFER: usize = 256;
 const MAX_DOWNLOAD_BYTES: u64 = 128 << 30;
+/// How long a mirror may go without sending headers or body bytes before the
+/// next mirror takes over. A busy CDN can pause for many seconds and a slow
+/// connection still delivers something each minute; a full minute of silence
+/// means the mirror has stopped. No total limit applies: large archives take
+/// as long as they take.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Handle returned by [`DownloadManager::enqueue`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -148,6 +154,7 @@ struct Item {
 
 struct Inner {
     max_bytes: u64,
+    stall_timeout: Duration,
     client: reqwest::Client,
     sem: Arc<Semaphore>,
     next_id: AtomicU64,
@@ -200,11 +207,32 @@ impl DownloadManager {
         max_bytes: u64,
         event_buffer: usize,
     ) -> Self {
+        Self::build(client, max_concurrent, max_bytes, event_buffer, STALL_TIMEOUT)
+    }
+
+    /// A manager that gives up on a silent mirror after `stall_timeout`.
+    #[cfg(test)]
+    pub(crate) fn with_stall_timeout(
+        client: reqwest::Client,
+        max_concurrent: usize,
+        stall_timeout: Duration,
+    ) -> Self {
+        Self::build(client, max_concurrent, MAX_DOWNLOAD_BYTES, EVENT_BUFFER, stall_timeout)
+    }
+
+    fn build(
+        client: reqwest::Client,
+        max_concurrent: usize,
+        max_bytes: u64,
+        event_buffer: usize,
+        stall_timeout: Duration,
+    ) -> Self {
         let slots = max_concurrent.max(1);
         let (events, _) = broadcast::channel(event_buffer);
         Self {
             inner: Arc::new(Inner {
                 max_bytes,
+                stall_timeout,
                 client,
                 sem: Arc::new(Semaphore::new(slots)),
                 next_id: AtomicU64::new(1),
@@ -647,9 +675,9 @@ async fn attempt(
         }
         existing = 0;
     }
-    let response = match send(inner, url, existing).await {
+    let response = match send_watched(inner, id, url, existing, cmd).await {
         Ok(response) => response,
-        Err(err) => return Step::MirrorFailed(err),
+        Err(step) => return step,
     };
     consume_response(
         inner, id, req, url, cmd, part, announced, response, existing,
@@ -668,6 +696,65 @@ async fn send(inner: &Inner, url: &str, existing: u64) -> Result<reqwest::Respon
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
     request.send().await.map_err(|err| err.without_url().to_string())
+}
+
+/// Sends the request while still obeying Pause and Cancel, and gives up on a
+/// mirror that accepts the connection but sends no headers. Without this a
+/// silent mirror would hold the download's slot for good.
+async fn send_watched(
+    inner: &Inner,
+    id: DownloadId,
+    url: &str,
+    existing: u64,
+    cmd: &mut watch::Receiver<Command>,
+) -> Result<reqwest::Response, Step> {
+    let request = tokio::time::timeout(inner.stall_timeout, send(inner, url, existing));
+    tokio::pin!(request);
+    loop {
+        // `changed()` borrows `cmd` for its whole life, so the command is
+        // copied only after that future has been dropped.
+        enum Wake {
+            Command,
+            Closed,
+            Sent(Result<Result<reqwest::Response, String>, tokio::time::error::Elapsed>),
+        }
+        let wake = tokio::select! {
+            biased;
+            changed = cmd.changed() => {
+                if changed.is_err() { Wake::Closed } else { Wake::Command }
+            }
+            sent = &mut request => Wake::Sent(sent),
+        };
+        match wake {
+            Wake::Closed => return Err(Step::Cancelled),
+            Wake::Command => {
+                let command = *cmd.borrow();
+                match command {
+                    Command::Pause => {
+                        return Err(Step::Paused {
+                            bytes: inner.bytes(id).0,
+                        });
+                    }
+                    Command::Cancel => return Err(Step::Cancelled),
+                    Command::Run => {}
+                }
+            }
+            Wake::Sent(Ok(Ok(response))) => return Ok(response),
+            Wake::Sent(Ok(Err(error))) => return Err(Step::MirrorFailed(error)),
+            Wake::Sent(Err(_)) => return Err(Step::MirrorFailed(stalled(inner.stall_timeout))),
+        }
+    }
+}
+
+/// The failure recorded when a mirror goes quiet. The next mirror, or a
+/// retry, carries on from the bytes already saved.
+fn stalled(timeout: Duration) -> String {
+    let wait = if timeout.subsec_millis() == 0 {
+        format!("{} seconds", timeout.as_secs())
+    } else {
+        format!("{} ms", timeout.as_millis())
+    };
+    format!("The mirror sent nothing for {wait}. Retry the download to try again.")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -730,9 +817,9 @@ async fn consume_response(
             return Step::Fatal(error.to_string());
         }
         existing = 0;
-        response = match send(inner, url, existing).await {
+        response = match send_watched(inner, id, url, existing, cmd).await {
             Ok(response) => response,
-            Err(error) => return Step::MirrorFailed(error),
+            Err(step) => return step,
         };
     };
 
@@ -802,6 +889,9 @@ async fn consume_response(
 
     let mut gate = EmitGate::new(PROGRESS_INTERVAL);
     let mut last_emitted = None;
+    // Only arriving bytes push the deadline back, so a mirror that holds the
+    // connection open without sending anything hands over to the next one.
+    let mut deadline = tokio::time::Instant::now() + inner.stall_timeout;
     loop {
         // `changed()` borrows `cmd` for its whole life, so the command is
         // copied only after that future has been dropped.
@@ -809,6 +899,7 @@ async fn consume_response(
             Command,
             Closed,
             Chunk(C),
+            Stalled,
         }
         let wake = tokio::select! {
             biased;
@@ -816,8 +907,14 @@ async fn consume_response(
                 if changed.is_err() { Wake::Closed } else { Wake::Command }
             }
             chunk = response.chunk() => Wake::Chunk(chunk),
+            () = tokio::time::sleep_until(deadline) => Wake::Stalled,
         };
         match wake {
+            Wake::Stalled => {
+                let _ = file.flush().await;
+                inner.update(id, |item| item.info.bytes_downloaded = bytes);
+                return Step::MirrorFailed(stalled(inner.stall_timeout));
+            }
             Wake::Closed => {
                 let _ = file.flush().await;
                 return Step::Cancelled;
@@ -840,6 +937,7 @@ async fn consume_response(
                 }
             }
             Wake::Chunk(Ok(Some(chunk))) => {
+                deadline = tokio::time::Instant::now() + inner.stall_timeout;
                 if chunk.len() as u64 > inner.max_bytes - bytes {
                     // Flush earlier writes before closing so the file can be
                     // removed even if Tokio has a write in flight on Windows.
@@ -1287,6 +1385,12 @@ mod tests {
         ] {
             assert!(content_range(Some(malformed)).is_none(), "{malformed}");
         }
+    }
+
+    #[test]
+    fn stall_message_names_the_wait() {
+        assert!(stalled(STALL_TIMEOUT).contains("sent nothing for 60 seconds"));
+        assert!(stalled(Duration::from_millis(300)).contains("sent nothing for 300 ms"));
     }
 
     #[test]

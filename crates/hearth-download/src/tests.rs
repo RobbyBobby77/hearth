@@ -146,6 +146,17 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
             .map(|(_, value)| value.clone()),
     });
 
+    if path.starts_with("/silent/") {
+        // Accept the request and never answer, until the client hangs up.
+        let mut shutdown = cfg.shutdown.subscribe();
+        let mut buf = [0_u8; 8];
+        tokio::select! {
+            _ = sock.read(&mut buf) => {}
+            _ = shutdown.changed() => {}
+        }
+        return Ok(());
+    }
+
     if path.starts_with("/bare206/") && range.is_none() {
         let head = format!(
             "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -665,6 +676,102 @@ async fn falls_back_to_the_next_mirror() {
     assert_eq!(done.state, DownloadState::Completed, "{done:?}");
     assert_eq!(std::fs::read(dir.join("ok.bin")).unwrap(), BODY);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Waits until the test server has received `count` requests in total.
+async fn wait_hits(server: &TestServer, count: usize) {
+    let start = Instant::now();
+    while server.cfg.hits.lock().unwrap().len() < count {
+        assert!(start.elapsed() < Duration::from_secs(5), "the server never saw request {count}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+const SHORT_STALL: Duration = Duration::from_millis(300);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mirror_that_never_answers_can_be_cancelled() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    // The default stall timeout is far longer than `wait_info` waits.
+    let mgr = DownloadManager::new(reqwest::Client::new(), 1);
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/silent/mod.zip")], dir.path()));
+    wait_hits(&server, 1).await;
+    mgr.cancel(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Cancelled).await;
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pausing_a_mirror_that_never_answers_frees_its_slot() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    // One slot: if the paused job kept it, the next job could never start.
+    let mgr = DownloadManager::new(reqwest::Client::new(), 1);
+    let silent = mgr.enqueue(DownloadRequest::new(vec![server.url("/silent/mod.zip")], dir.path()));
+    wait_hits(&server, 1).await;
+    mgr.pause(silent);
+    wait_info(&mgr, silent, |info| info.state == DownloadState::Paused).await;
+
+    let next = mgr.enqueue(DownloadRequest::new(vec![server.url("/next.zip")], dir.path()));
+    let done = wait_info(&mgr, next, |info| info.state == DownloadState::Completed).await;
+    assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
+
+    mgr.resume(silent);
+    wait_hits(&server, 3).await;
+    mgr.cancel(silent);
+    wait_info(&mgr, silent, |info| info.state == DownloadState::Cancelled).await;
+    assert!(partials(dir.path()).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mirror_that_sends_no_headers_falls_back_to_the_next() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_stall_timeout(reqwest::Client::new(), 1, SHORT_STALL);
+    let finished =
+        |info: &crate::DownloadInfo| matches!(info.state, DownloadState::Completed | DownloadState::Failed);
+    let start = Instant::now();
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![server.url("/silent/mirror.zip"), server.url("/ok/mirror.zip")],
+        dir.path(),
+    ));
+    let done = wait_info(&mgr, id, finished).await;
+    assert_eq!(done.state, DownloadState::Completed, "{done:?}");
+    assert!(start.elapsed() >= SHORT_STALL);
+    assert_eq!(std::fs::read(dir.path().join("mirror.zip")).unwrap(), BODY);
+    let hits = server.hits();
+    let requests: Vec<_> = hits.iter().map(|hit| (hit.path.as_str(), hit.range.as_deref())).collect();
+    assert_eq!(requests, [("/silent/mirror.zip", None), ("/ok/mirror.zip", None)]);
+
+    // With no mirror left the download fails and says why.
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/silent/alone.zip")], dir.path()));
+    let failed = wait_info(&mgr, id, finished).await;
+    assert_eq!(failed.state, DownloadState::Failed);
+    assert!(failed.error.unwrap().contains("sent nothing for 300 ms"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_body_that_stalls_resumes_from_the_next_mirror() {
+    let server = TestServer::start().await;
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = DownloadManager::with_stall_timeout(reqwest::Client::new(), 1, SHORT_STALL);
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![server.url("/one/mirror.zip"), server.url("/two/mirror.zip")],
+        dir.path(),
+    ));
+    let done = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Completed | DownloadState::Failed)
+    })
+    .await;
+    assert_eq!(done.state, DownloadState::Completed, "{done:?}");
+    assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(std::fs::read(dir.path().join("mirror.zip")).unwrap(), BODY);
+    assert!(partials(dir.path()).is_empty());
+    let hits = server.hits();
+    let requests: Vec<_> = hits.iter().map(|hit| (hit.path.as_str(), hit.range.as_deref())).collect();
+    assert_eq!(requests, [("/one/mirror.zip", None), ("/two/mirror.zip", Some("bytes=10-"))]);
 }
 
 #[test]
