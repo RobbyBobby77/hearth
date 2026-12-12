@@ -639,7 +639,10 @@ uses the package UUIDs to track which entries it enabled. `hearth-bg3` owns
 the load-order contract. `Inventory::scan` reads local packages,
 `LoadOrder::read` opens the Public profile, `set_active` and `set_order` edit
 it, `sync` reconciles deployed UUIDs, and `save` replaces the profile file
-atomically. A package without module metadata can provide assets and appears
+atomically. An updated package keeps its UUID and position; `sync` copies its
+current `Version64`, and its MD5 when `meta.lsx` has one, into the existing
+entry, and the app runs `sync` on every deploy while it manages any package.
+A package without module metadata can provide assets and appears
 as always loaded. An unreadable or duplicate package gets a health issue.
 
 ### Stardew Valley
