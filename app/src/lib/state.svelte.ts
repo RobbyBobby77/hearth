@@ -663,6 +663,31 @@ class App {
     return (this.#deployment ??= this.#runDeployment());
   }
 
+  /**
+   * Removes everything Hearth deployed. A scheduled or failed deploy is
+   * dropped first, so the next Play doesn't quietly put the mods back.
+   * Returns true when the purge succeeded.
+   */
+  async purge() {
+    clearTimeout(this.#deployTimer);
+    if (this.#removal) await this.#removal;
+    while (this.#deployment) await this.#deployment;
+    clearTimeout(this.#deployTimer);
+    // A change made while the purge runs sets this again and deploys as usual.
+    const dirty = this.deployDirty;
+    this.deployDirty = false;
+    try {
+      await api.purge();
+    } catch (e) {
+      this.deployDirty ||= dirty;
+      this.toast("error", "Purge failed", errorText(e));
+      return false;
+    }
+    this.lastDeploy = null;
+    await this.guard("Couldn't refresh mods", () => Promise.all([this.refreshMods(), this.refreshPlugins()]));
+    return true;
+  }
+
   #recordDeployment(result: DeploySummary) {
     this.lastDeploy = result;
     if (result.preserved.length) {
