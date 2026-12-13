@@ -60,10 +60,13 @@ fn matches(deps: &Dependencies, env: &Environment<'_>, flags: &BTreeMap<String, 
             actual == *state
         }
         Dependency::Flag { flag, value } => flags.get(flag).map_or("", String::as_str) == value,
-        Dependency::Game { version } => env
-            .game_version
-            .is_some_and(|game| version_at_least(game, version)),
+        Dependency::Game { version } => known_at_least(env.game_version, version),
         Dependency::Fomm { .. } => true,
+        // Unlike the game version, an unknown extender version passes. Hearth
+        // reads it from the loader's version resource, which isn't confirmed for
+        // every extender and is never available on Linux. Failing unknown
+        // versions, as Vortex does, would mark extender options unusable for
+        // players who have the extender installed.
         Dependency::ScriptExtender { version, .. } => env
             .script_extender_version
             .is_none_or(|actual| version_at_least(actual, version)),
@@ -73,6 +76,12 @@ fn matches(deps: &Dependencies, env: &Environment<'_>, flags: &BTreeMap<String, 
         Operator::And => conditions.all(|matched| matched),
         Operator::Or => conditions.any(|matched| matched),
     }
+}
+
+/// Vortex's installer reads an unknown game version as 0.0.0.0, so a game
+/// version condition holds only when it asks for version 0.
+fn known_at_least(actual: Option<&str>, minimum: &str) -> bool {
+    version_at_least(actual.unwrap_or("0"), minimum)
 }
 
 fn version_at_least(actual: &str, minimum: &str) -> bool {
@@ -229,37 +238,49 @@ fn usable_indices(types: &[PluginType]) -> impl Iterator<Item = usize> + '_ {
         .filter_map(|(i, &kind)| (kind != PluginType::NotUsable).then_some(i))
 }
 
-/// Without an environment, only a plugin that no pattern can make unusable is
-/// known to be usable.
-fn always_usable(plugin: &Plugin) -> bool {
-    let descriptor = &plugin.type_descriptor;
-    descriptor.default_type != PluginType::NotUsable
-        && descriptor
-            .patterns
-            .iter()
-            .all(|pattern| pattern.plugin_type != PluginType::NotUsable)
+/// Checks the choices the way resolve will use them: only steps the player can
+/// see are checked, so a hidden step's group never blocks the install even when
+/// the wizard sends an empty answer for it.
+pub fn validate(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Vec<String> {
+    check_selections(cfg, sel, &Environment::from(env)).0
 }
 
-/// Checks indices and group cardinality without a game environment. Conditional
-/// steps with no selections are checked by resolve once their visibility is known.
-pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String> {
+/// Walks the wizard with the player's choices and collects every problem with
+/// them, along with the state the walk produced.
+fn check_selections(
+    cfg: &ModuleConfig,
+    sel: &Selections,
+    env: &Environment<'_>,
+) -> (Vec<String>, WizardState) {
     let mut errors = validate_indices(cfg, sel);
-    for (step_idx, step) in cfg.steps.iter().enumerate() {
-        for (group_idx, group) in step.groups.iter().enumerate() {
-            let chosen = sel.group(step_idx, group_idx);
-            if step.visible.is_none() || chosen.is_some() {
-                let empty = BTreeSet::new();
-                check_count(
-                    step,
-                    group,
-                    chosen.unwrap_or(&empty),
-                    |i| always_usable(&group.plugins[i]),
-                    &mut errors,
-                );
+    let state = walk(cfg, env, |step, group_idx, group, types| {
+        let chosen = sel.group(step, group_idx).cloned().unwrap_or_default();
+        check_count(
+            &cfg.steps[step],
+            group,
+            &chosen,
+            |i| types[i] != PluginType::NotUsable,
+            &mut errors,
+        );
+        for (idx, kind) in types.iter().enumerate() {
+            let name = &group.plugins[idx].name;
+            match kind {
+                PluginType::Required if !chosen.contains(&idx) => {
+                    errors.push(format!("{name:?} is required"))
+                }
+                // Players can't change a SelectAll group, and Vortex pre-selects
+                // every option in one, so walk drops the unusable ones instead.
+                PluginType::NotUsable
+                    if chosen.contains(&idx) && group.kind != GroupType::SelectAll =>
+                {
+                    errors.push(format!("{name:?} is unusable"))
+                }
+                _ => {}
             }
         }
-    }
-    errors
+        chosen
+    });
+    (errors, state)
 }
 
 fn validate_indices(cfg: &ModuleConfig, sel: &Selections) -> Vec<String> {
@@ -318,34 +339,7 @@ pub fn resolve(
     if !dependencies_met(cfg, &env) {
         return Err(InstallError::UnmetDependencies);
     }
-    let mut errors = validate_indices(cfg, sel);
-    let state = walk(cfg, &env, |step, group_idx, group, types| {
-        let chosen = sel.group(step, group_idx).cloned().unwrap_or_default();
-        check_count(
-            &cfg.steps[step],
-            group,
-            &chosen,
-            |i| types[i] != PluginType::NotUsable,
-            &mut errors,
-        );
-        for (idx, kind) in types.iter().enumerate() {
-            let name = &group.plugins[idx].name;
-            match kind {
-                PluginType::Required if !chosen.contains(&idx) => {
-                    errors.push(format!("{name:?} is required"))
-                }
-                // Players can't change a SelectAll group, and Vortex pre-selects
-                // every option in one, so walk drops the unusable ones instead.
-                PluginType::NotUsable
-                    if chosen.contains(&idx) && group.kind != GroupType::SelectAll =>
-                {
-                    errors.push(format!("{name:?} is unusable"))
-                }
-                _ => {}
-            }
-        }
-        chosen
-    });
+    let (errors, state) = check_selections(cfg, sel, &env);
     if !errors.is_empty() {
         return Err(InstallError::InvalidSelections(errors.join(", ")));
     }

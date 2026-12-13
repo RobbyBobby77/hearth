@@ -400,6 +400,15 @@ export interface CollectionItemProgress {
   error: string | null;
   /** Page the user must open to download (free accounts, browse sources). */
   url: string | null;
+  /** The archive waits for the player to pick the folder that holds the mod. */
+  needsRoot: boolean;
+}
+
+/** A waiting install whose archive needs the player to pick the mod folder. */
+export interface RootChoice {
+  session: string;
+  name: string;
+  tree: string[];
 }
 
 export interface CollectionProgress {
@@ -539,6 +548,10 @@ export const api = {
   collectionOpenNext: (session: string) => call<void>("collection_open_next", { session }),
   collectionCancel: (session: string) => call<void>("collection_cancel", { session }),
   collectionSkip: (session: string, key: string) => call<void>("collection_skip", { session, key }),
+  collectionRootChoice: (session: string, key: string) =>
+    call<RootChoice>("collection_root_choice", { session, key }),
+  collectionInstallWithRoot: (session: string, key: string, root: string) =>
+    call<void>("collection_install_with_root", { session, key, root }),
 
   /** Shows the embedded Nexus Mods browser over `rect` (CSS pixels), optionally navigating. */
   browserShow: (rect: BrowserRect, url: string | null) => call<void>("browser_show", { rect, url }),

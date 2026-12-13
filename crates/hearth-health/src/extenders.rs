@@ -1,6 +1,7 @@
 use std::fs::{self, DirEntry};
 use std::path::{Path, PathBuf};
 
+use hearth_core::file_version::{Version, file_version};
 use hearth_core::{DeployTarget, GameDef, GameStore};
 
 use crate::{Fix, Issue, ModCheck, SetupCheck, Severity};
@@ -309,8 +310,6 @@ fn child(dir: &Path, name: &str) -> PathBuf {
         .map_or(path, |entry| entry.path())
 }
 
-type Version = [u16; 4];
-
 pub(super) fn check_setup(input: &SetupCheck<'_>) -> Option<Issue> {
     let extender = Extender::for_game(input.game)?;
     if extender.name == "FOSE" {
@@ -394,69 +393,6 @@ fn version_issue(extender: &Extender, game: Version, runtimes: &[Version]) -> Op
         &format!("{name} doesn't match your game version"),
         format!("The installed {name} files don’t match game version {major}.{minor}.{build}.{revision}, so mods that need it won’t run. Install the {name} release that matches your game version."),
     ).with_fix(extender.fix()))
-}
-
-#[cfg(windows)]
-fn file_version(path: &Path) -> Option<Version> {
-    use std::mem::size_of;
-    use std::os::windows::ffi::OsStrExt;
-    use std::ptr;
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-    };
-
-    let absolute = std::path::absolute(path).ok()?;
-    let mut name: Vec<_> = absolute.as_os_str().encode_wide().collect();
-    if name.contains(&0) {
-        return None;
-    }
-    name.push(0);
-    // The Win32 version APIs read the executable as data without running it.
-    // https://learn.microsoft.com/en-us/windows/win32/api/winver/nf-winver-verqueryvaluew
-    // SAFETY: the filename is a live NUL-terminated UTF-16 buffer.
-    let size = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), ptr::null_mut()) };
-    if size == 0 || size > 4 * 1024 * 1024 {
-        return None;
-    }
-    let mut data = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
-    // SAFETY: data is aligned and writable for at least size bytes.
-    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, size, data.as_mut_ptr().cast()) } == 0 {
-        return None;
-    }
-    let mut fixed_info = ptr::null_mut();
-    let mut length = 0;
-    // SAFETY: data contains the version resource and both output pointers are
-    // writable. The NUL-terminated backslash requests the fixed root block.
-    if unsafe {
-        VerQueryValueW(
-            data.as_ptr().cast(),
-            [u16::from(b'\\'), 0].as_ptr(),
-            &mut fixed_info,
-            &mut length,
-        )
-    } == 0
-        || fixed_info.is_null()
-        || (length as usize) < size_of::<VS_FIXEDFILEINFO>()
-    {
-        return None;
-    }
-    // SAFETY: on success the API returned a pointer into data, which is still
-    // live, to at least one complete fixed info structure.
-    let info = unsafe { fixed_info.cast::<VS_FIXEDFILEINFO>().read_unaligned() };
-    if info.dwSignature != 0xFEEF04BD {
-        return None;
-    }
-    Some([
-        (info.dwFileVersionMS >> 16) as u16,
-        info.dwFileVersionMS as u16,
-        (info.dwFileVersionLS >> 16) as u16,
-        info.dwFileVersionLS as u16,
-    ])
-}
-
-#[cfg(not(windows))]
-fn file_version(_path: &Path) -> Option<Version> {
-    None
 }
 
 #[cfg(test)]

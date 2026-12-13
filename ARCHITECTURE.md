@@ -201,10 +201,11 @@ pub struct InstallPlan { pub files: Vec<PlannedFile>, pub target: DeployTarget }
 pub fn plan_from_root(extracted: &Path, root: &Path, game: &GameDef) -> InstallPlan;
 pub mod fomod {
   pub fn parse(base: &Path) -> Result<ModuleConfig, InstallError>;  // ModuleConfig.xml (+ info.xml), UTF-16/UTF-8/BOM tolerant
-  pub struct FomodEnv { pub installed_files: HashSet<String>, pub active_plugins: HashSet<String>, pub game_version: Option<String> }
+  pub struct FomodEnv { pub installed_files: HashSet<String>, pub active_plugins: HashSet<String>,
+                        pub game_version: Option<String>, pub script_extender_version: Option<String> }
   pub fn visible_steps(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Vec<usize>;
   pub fn default_selections(cfg: &ModuleConfig, env: &FomodEnv) -> Selections;
-  pub fn validate(cfg: &ModuleConfig, sel: &Selections) -> Vec<String>;  // group-type violations; SelectAll needs only usable options
+  pub fn validate(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Vec<String>;  // same checks as resolve, visible steps only
   pub fn resolve(cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> Result<InstallPlan, InstallError>;
 }
 pub fn apply_plan(plan: &InstallPlan, staging_dir: &Path, progress: ProgressSink) -> Result<(), InstallError>;
@@ -271,6 +272,22 @@ referenced 7-Zip's restricted RAR decoder, and the available history did not
 establish independence for the decoder. Hearth uses only the repository's
 small Apache-2.0 solid-RAR fixture as test data.
 [Research history](https://github.com/bitplane/rar-research/commit/c8a280d28a466e13d05812a2415ab0359950c823)
+
+FOMOD wizard rules. `validate` walks the steps with the same visibility rules
+as `resolve`, so a hidden step's groups are never checked, even when the
+wizard sends an empty answer for them. The app fills `game_version` from the
+game executable's file version and `script_extender_version` from the
+extender loader's (`GameDef::script_extender`), both read with
+`hearth_core::file_version` (Windows only; `None` elsewhere). An unknown game
+version counts as 0, so `gameDependency` holds only when it asks for version
+0, as in Vortex's installer (unknown reads as 0.0.0.0). Script extender
+conditions deliberately differ: an unknown version passes, and Hearth
+compares only a version it actually read. Vortex fails them, but Hearth
+hasn't confirmed that every extender loader carries a version resource, and
+Linux can't read one, so failing would mark extender options unusable for
+players who have the extender installed. An installer with no visible step (only required files, or
+every step hidden) installs with its defaults without opening the wizard,
+as Vortex does.
 
 Data-root heuristics for Bethesda: the folder containing `*.esp|esm|esl|bsa|ba2`
 or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
@@ -417,7 +434,12 @@ direct; free: user clicks per mod on the site, each arriving as an `nxm://`
 link matched to the plan by mod/file id) → extract archive → `parse_manifest` →
 `plan` → per phase: download, install (FOMOD choices applied without UI;
 `bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
-order and plugin order/rules. Reference: `vortex/src/renderer/src/extensions/collections/`.
+order and plugin order/rules. An archive whose layout needs the player to pick
+the mod folder keeps its install session on the item, which waits with
+**Choose folder** (`collection_root_choice`, `collection_install_with_root`)
+and blocks its phase until the player installs or skips it. Closing the picker
+keeps the item waiting. Skipping the item, or cancelling, pausing or failing
+the collection, ends the session and removes its extraction folder. Reference: `vortex/src/renderer/src/extensions/collections/`.
 
 ### Authoring (prior art)
 
@@ -479,7 +501,10 @@ measures (`browser_show/set_bounds/hide/navigate/go`). The child webview's
 `on_navigation` hook intercepts `nxm://` URLs (Mod Manager Download, collection
 download buttons) and cancels the navigation, so downloads and collection
 previews start in-app without any system protocol handler. Remote pages get no
-IPC: capabilities target only the `main` webview. During a free-account
+IPC: capabilities target only the `main` webview. The interface calls the
+dialog plugin's `open` and `save` directly, so the capability must grant
+`dialog:allow-open` and `dialog:allow-save`; a test reads the imports and the
+capability file to keep them in step. During a free-account
 collection install the app navigates this browser to each pending mod's files
 page and emits `browser-guide` so the UI shows "download N of M"; the captured
 `nxm://` link is matched to the pending item by mod/file id. Native views draw

@@ -4,6 +4,8 @@ mod baldurs_gate_3;
 mod authoring;
 mod categories;
 mod browser;
+#[cfg(test)]
+mod capability_tests;
 mod collections;
 mod ctx;
 mod cyberpunk;
@@ -238,6 +240,8 @@ pub fn run() {
             collections::collection_resume,
             collections::collection_open_next,
             collections::collection_skip,
+            collections::collection_root_choice,
+            collections::collection_install_with_root,
             collections::collection_cancel,
             health::health_issues,
             health::health_fix,

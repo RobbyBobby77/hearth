@@ -188,11 +188,18 @@ pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
 struct ReservedDir {
     path: PathBuf,
     kept: bool,
+    /// Set once this install staged its files here. Until the mod record is
+    /// saved nothing else tracks them, so dropping removes them too.
+    filled: bool,
 }
 
 impl ReservedDir {
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn mark_filled(&mut self) {
+        self.filled = true;
     }
 
     fn keep(mut self) -> PathBuf {
@@ -203,8 +210,13 @@ impl ReservedDir {
 
 impl Drop for ReservedDir {
     fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        if self.filled {
+            cleanup(std::mem::take(&mut self.path));
         // remove_dir only removes an empty folder, so a published mod is never touched.
-        if !self.kept && let Err(error) = std::fs::remove_dir(&self.path) {
+        } else if let Err(error) = std::fs::remove_dir(&self.path) {
             tracing::warn!(path = %self.path.display(), %error, "couldn't remove an unused staging folder");
         }
     }
@@ -223,7 +235,7 @@ fn reserve_dir(root: &Path, name: &str) -> std::io::Result<ReservedDir> {
     let mut n = 2;
     loop {
         match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(ReservedDir { path: candidate, kept: false }),
+            Ok(()) => return Ok(ReservedDir { path: candidate, kept: false, filled: false }),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 candidate = root.join(format!("{base} ({n})"));
                 n += 1;
@@ -233,9 +245,19 @@ fn reserve_dir(root: &Path, name: &str) -> std::io::Result<ReservedDir> {
     }
 }
 
+/// Versions FOMOD conditions compare against, read from the game executable
+/// and the script extender loader like Vortex does. Unreadable means unknown.
+fn installed_versions(game_root: &Path, def: &hearth_core::GameDef) -> (Option<String>, Option<String>) {
+    let version = |rel: &str| {
+        hearth_core::file_version::file_version(&game_root.join(rel)).map(hearth_core::file_version::to_string)
+    };
+    (version(&def.executable), def.script_extender.as_deref().and_then(version))
+}
+
 /// Facts about the current setup that FOMOD conditions can test.
 fn fomod_env(ctx: &AppCtx, active: &ActiveGame) -> FomodEnv {
     let mut env = FomodEnv::default();
+    (env.game_version, env.script_extender_version) = installed_versions(&active.install.path, &active.def);
     let manifest = ctx.paths.deploy_manifests().join(format!("{}.json", active.def.id));
     if let Ok(m) = hearth_deploy::Manifest::load(&manifest) {
         let data_prefix = format!("{}/", active.def.mod_dir.to_ascii_lowercase());
@@ -392,7 +414,7 @@ async fn finalize(
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
-    let reserved = reserve_dir(&active.staging_root, &meta.name).map_err(staging_error)?;
+    let mut reserved = reserve_dir(&active.staging_root, &meta.name).map_err(staging_error)?;
     let sink = ctx.progress_sink();
     let target = plan.target;
     let dir2 = reserved.path().to_path_buf();
@@ -401,7 +423,7 @@ async fn finalize(
         Ok(crate::mods::measure(&dir2))
     })
     .await?;
-    let dir = reserved.keep();
+    reserved.mark_filled();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -415,25 +437,21 @@ async fn finalize(
     let store = ctx.store();
     if cancel.is_cancelled() {
         drop(store);
-        cleanup(dir);
+        drop(reserved);
         return Err(InstallError::Cancelled.into());
     }
-    let (record, row) = store.insert_mod_for_profiles(
-        &NewMod {
-            game: active.def.id.clone(),
-            name: meta.name.clone(),
-            version: meta.version.clone(),
-            author: meta.author.clone(),
-            source: meta.source.clone(),
-            staging_dir: dir,
-            target,
-            installed_at: now,
-            category_id,
-        },
-        active.profile,
-        meta.fomod_choices.as_ref(),
-        meta.collection.as_ref(),
-    )?;
+    let new = NewMod {
+        game: active.def.id.clone(),
+        name: meta.name.clone(),
+        version: meta.version.clone(),
+        author: meta.author.clone(),
+        source: meta.source.clone(),
+        staging_dir: reserved.path().to_path_buf(),
+        target,
+        installed_at: now,
+        category_id,
+    };
+    let (record, row) = record_staged(&store, reserved, &new, active.profile, &meta)?;
     let categories = store.categories(&active.def.id)?;
     drop(store);
     lock(&ctx.stats).insert(record.id, stats);
@@ -446,6 +464,21 @@ async fn finalize(
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
     Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
+}
+
+/// Saves the record for a staged mod. The folder stays reserved until the
+/// record is committed, so a database error removes the staged files instead
+/// of leaving them in the staging folder with nothing tracking them.
+fn record_staged(
+    store: &hearth_core::store::Store,
+    reserved: ReservedDir,
+    new: &NewMod,
+    profile: hearth_core::ProfileId,
+    meta: &InstallMeta,
+) -> hearth_core::Result<(hearth_core::ModRecord, hearth_core::ProfileMod)> {
+    let saved = store.insert_mod_for_profiles(new, profile, meta.fomod_choices.as_ref(), meta.collection.as_ref())?;
+    reserved.keep();
+    Ok(saved)
 }
 
 fn rewrite_placeholders(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
@@ -678,6 +711,13 @@ fn recorded_choices(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Opt
     Some(FomodChoices { steps })
 }
 
+/// Vortex installs straight away when an installer has no step to show (only
+/// required files, or every step hidden by its conditions): the wizard would
+/// be empty, with no way to finish.
+fn shows_no_steps(cfg: &ModuleConfig, defaults: &Selections, env: &FomodEnv) -> bool {
+    fomod::visible_steps(cfg, defaults, env).is_empty()
+}
+
 /// Full install pipeline used by manual installs, downloads and collections.
 pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
     let active = ctx.active()?;
@@ -752,6 +792,8 @@ pub(crate) async fn install_for_with_cancel(
             let mut meta = meta;
             meta.enrich_from_fomod(&config);
             let env = fomod_env(&ctx, &active);
+            let defaults = fomod::default_selections(&config, &env);
+            let no_steps = shows_no_steps(&config, &defaults, &env);
             let selections = match unattended {
                 Unattended::No => {
                     let saved: Option<FomodChoices> = if let Some(update) = &meta.replacement {
@@ -759,12 +801,14 @@ pub(crate) async fn install_for_with_cancel(
                     } else {
                         None
                     };
-                    saved.and_then(|saved| {
-                        let sel = selections_from_names(&config, &saved, &env);
-                        (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
-                    })
+                    saved
+                        .and_then(|saved| {
+                            let sel = selections_from_names(&config, &saved, &env);
+                            (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
+                        })
+                        .or_else(|| no_steps.then(|| defaults.clone()))
                 }
-                Unattended::Defaults => Some(fomod::default_selections(&config, &env)),
+                Unattended::Defaults => Some(defaults.clone()),
                 Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
             };
             if let Some(sel) = selections {
@@ -775,15 +819,15 @@ pub(crate) async fn install_for_with_cancel(
                         cleanup_work(&ctx, work_dir);
                         return Ok(InstallOutcome::Installed { r#mod: res? });
                     }
-                    Err(e) if meta.replacement.is_none() => {
+                    // An installer with no steps has nothing to ask, so a wizard can't help either.
+                    Err(e) if meta.replacement.is_none() || no_steps => {
                         cleanup_work(&ctx, work_dir);
                         return Err(e.into());
                     }
                     Err(_) => {}
                 }
             }
-            let sel = fomod::default_selections(&config, &env);
-            let view = fomod_view(&session, &meta, &config, &base, &sel, &env);
+            let view = fomod_view(&session, &meta, &config, &base, &defaults, &env);
             lock(&ctx.installs).insert(
                 session,
                 InstallSession {
@@ -846,7 +890,7 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         return Err(CmdError::user("Not a FOMOD install."));
     };
     let sel = to_selections(&selections);
-    let problems = fomod::validate(&config, &sel);
+    let problems = fomod::validate(&config, &sel, &env);
     if let Some(first) = problems.first() {
         // Put the session back so the user can fix their choices.
         let msg = first.clone();
@@ -871,26 +915,53 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
 #[tauri::command]
 pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: String) -> CmdResult<ModView> {
     let ctx = ctx.inner().clone();
-    let s = take_session(&ctx, &session)?;
     let active = ctx.active()?;
+    install_root(&ctx, &active, &session, &root, (&ctx.extraction_cancelled).into()).await
+}
+
+/// Installs a root-picker session from the chosen folder. A folder with
+/// nothing to install keeps the session, so the player can pick another one.
+pub(crate) async fn install_root(
+    ctx: &Ctx,
+    active: &ActiveGame,
+    session: &str,
+    root: &str,
+    cancel: ExtractCancel<'_>,
+) -> CmdResult<ModView> {
+    let s = take_session(ctx, session)?;
     if active.def.id != s.game {
-        cleanup_work(&ctx, s.work_dir);
+        cleanup_work(ctx, s.work_dir);
         return Err(CmdError::user("The active game changed during the install."));
     }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
-    let res = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
-        Ok(plan) => finalize(&ctx, &active, plan, s.meta, (&ctx.extraction_cancelled).into()).await,
-        Err(error) => Err(error.into()),
+    let plan = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
+        Ok(plan) => plan,
+        Err(error) => {
+            lock(&ctx.installs).insert(session.to_string(), s);
+            return Err(error.into());
+        }
     };
-    cleanup_work(&ctx, s.work_dir);
+    let res = finalize(ctx, active, plan, s.meta, cancel).await;
+    cleanup_work(ctx, s.work_dir);
     res
+}
+
+/// True while an install waits for the player's wizard or folder choice.
+pub(crate) fn session_waiting(ctx: &AppCtx, session: &str) -> bool {
+    lock(&ctx.installs).contains_key(session)
+}
+
+/// Ends a waiting install and removes its extraction folder.
+pub(crate) fn discard_session(ctx: &AppCtx, session: &str) {
+    let removed = lock(&ctx.installs).remove(session);
+    if let Some(s) = removed {
+        cleanup_work(ctx, s.work_dir);
+    }
 }
 
 #[tauri::command]
 pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
-    if let Some(s) = lock(&ctx.installs).remove(&session) {
-        cleanup_work(&ctx, s.work_dir);
-    }
+    discard_session(&ctx, &session);
     Ok(())
 }
 
@@ -1054,5 +1125,200 @@ mod folder_name_tests {
         let populated_path = populated.path().to_path_buf();
         drop(populated);
         assert!(populated_path.join("kept.txt").is_file());
+    }
+}
+
+#[cfg(test)]
+mod fomod_tests {
+    use super::*;
+
+    const HIDDEN_STEP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <moduleName>Hidden Step</moduleName>
+  <requiredInstallFiles><file source="Core.esp" /></requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Style">
+      <optionalFileGroups order="Explicit">
+        <group name="Style" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Plain">
+              <description />
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+            <plugin name="Fancy">
+              <description />
+              <conditionFlags><flag name="fancy">on</flag></conditionFlags>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Fancy options">
+      <visible><flagDependency flag="fancy" value="on" /></visible>
+      <optionalFileGroups order="Explicit">
+        <group name="Colour" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Red">
+              <description />
+              <files><file source="Red.esp" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Extras" type="SelectAtLeastOne">
+          <plugins order="Explicit">
+            <plugin name="Glow">
+              <description />
+              <files><file source="Glow.esp" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>"#;
+
+    fn package(config: &str) -> (tempfile::TempDir, ModuleConfig) {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("fomod")).unwrap();
+        std::fs::write(temp.path().join("fomod/ModuleConfig.xml"), config).unwrap();
+        for file in ["Core.esp", "Red.esp", "Glow.esp"] {
+            std::fs::write(temp.path().join(file), file).unwrap();
+        }
+        let cfg = fomod::parse(temp.path()).unwrap();
+        (temp, cfg)
+    }
+
+    fn planned(cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> Vec<String> {
+        let mut files: Vec<_> =
+            fomod::resolve(cfg, base, sel, env).unwrap().files.into_iter().map(|f| f.dst).collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn a_hidden_step_survives_the_wizard_round_trip() {
+        let (temp, cfg) = package(HIDDEN_STEP);
+        let env = FomodEnv::default();
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert_eq!(fomod::visible_steps(&cfg, &defaults, &env), [0]);
+
+        // The wizard answers every group, including the hidden step's, with a list.
+        let dense = to_dense(&cfg, &defaults);
+        assert_eq!(dense[1], vec![Vec::<usize>::new(), Vec::new()]);
+        let sel = to_selections(&dense);
+        assert_eq!(fomod::validate(&cfg, &sel, &env), Vec::<String>::new());
+        assert_eq!(planned(&cfg, temp.path(), &sel, &env), ["Core.esp"]);
+
+        // Once the step shows, its groups need answers again.
+        let mut fancy = dense.clone();
+        fancy[0][0] = vec![1];
+        let sel = to_selections(&fancy);
+        assert_eq!(fomod::visible_steps(&cfg, &sel, &env), [0, 1]);
+        assert_eq!(fomod::validate(&cfg, &sel, &env).len(), 2);
+        fancy[1] = vec![vec![0], vec![0]];
+        let sel = to_selections(&fancy);
+        assert!(fomod::validate(&cfg, &sel, &env).is_empty());
+        assert_eq!(planned(&cfg, temp.path(), &sel, &env), ["Core.esp", "Glow.esp", "Red.esp"]);
+    }
+
+    #[test]
+    fn installers_with_no_visible_step_skip_the_wizard() {
+        let env = FomodEnv::default();
+        let (_temp, cfg) = package(HIDDEN_STEP);
+        assert!(!shows_no_steps(&cfg, &fomod::default_selections(&cfg, &env), &env));
+
+        // Only required files.
+        let start = HIDDEN_STEP.find("<installSteps").unwrap();
+        let end = HIDDEN_STEP.find("</installSteps>").unwrap() + "</installSteps>".len();
+        let required_only = format!("{}{}", &HIDDEN_STEP[..start], &HIDDEN_STEP[end..]);
+        let (temp, cfg) = package(&required_only);
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert!(shows_no_steps(&cfg, &defaults, &env));
+        assert_eq!(planned(&cfg, temp.path(), &defaults, &env), ["Core.esp"]);
+
+        // Every step hidden by its conditions.
+        let all_hidden = HIDDEN_STEP.replace(
+            r#"<installStep name="Style">"#,
+            r#"<installStep name="Style"><visible><flagDependency flag="never" value="set" /></visible>"#,
+        );
+        let (temp, cfg) = package(&all_hidden);
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert!(shows_no_steps(&cfg, &defaults, &env));
+        assert_eq!(planned(&cfg, temp.path(), &defaults, &env), ["Core.esp"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn versions_come_from_the_game_and_extender_executables() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut def = hearth_games::find_game(&GameId::new("skyrimse")).unwrap();
+        assert_eq!(installed_versions(temp.path(), &def), (None, None));
+
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let exe = windows.join("System32/notepad.exe");
+        let game_exe = temp.path().join(&def.executable);
+        std::fs::copy(&exe, &game_exe).unwrap();
+        // Windows reports a different version for the System32 original, so read the copy.
+        let expected = hearth_core::file_version::file_version(&game_exe).map(hearth_core::file_version::to_string);
+        assert!(expected.is_some());
+        assert_eq!(installed_versions(temp.path(), &def), (expected.clone(), None));
+        let loader = def.script_extender.clone().unwrap();
+        std::fs::copy(&exe, temp.path().join(&loader)).unwrap();
+        assert_eq!(installed_versions(temp.path(), &def), (expected.clone(), expected));
+        def.script_extender = None;
+        assert_eq!(installed_versions(temp.path(), &def).1, None);
+    }
+
+    #[test]
+    fn a_failed_record_removes_the_staged_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let store = hearth_core::store::Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        store
+            .upsert_install(&hearth_core::store::GameInstall {
+                game: game.clone(),
+                path: temp.path().join("game"),
+                store: hearth_core::GameStore::Steam,
+                staging_dir: None,
+                active_profile: None,
+            })
+            .unwrap();
+        let stage = |name: &str| {
+            let mut reserved = reserve_dir(&root, name).unwrap();
+            std::fs::write(reserved.path().join("mod.esp"), b"plugin").unwrap();
+            reserved.mark_filled();
+            let new = NewMod {
+                game: game.clone(),
+                name: name.into(),
+                version: None,
+                author: None,
+                source: None,
+                staging_dir: reserved.path().to_path_buf(),
+                target: hearth_core::DeployTarget::ModDir,
+                installed_at: 1,
+                category_id: None,
+            };
+            (reserved, new)
+        };
+
+        // No such profile: the insert fails and rolls back.
+        let (reserved, new) = stage("Broken");
+        assert!(record_staged(&store, reserved, &new, 999_999, &InstallMeta::default()).is_err());
+        assert!(store.mods_for_game(&game).unwrap().is_empty());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while new.staging_dir.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!new.staging_dir.exists(), "the staged folder was left behind");
+
+        let profile = store.create_profile(&game, "Default").unwrap();
+        let (reserved, new) = stage("Saved");
+        let (record, _) = record_staged(&store, reserved, &new, profile.id, &InstallMeta::default()).unwrap();
+        assert_eq!(record.staging_dir, new.staging_dir);
+        assert!(new.staging_dir.join("mod.esp").is_file());
     }
 }

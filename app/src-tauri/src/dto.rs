@@ -521,6 +521,17 @@ pub struct CollectionItemProgress {
     pub total: Option<u64>,
     pub error: Option<String>,
     pub url: Option<String>,
+    /// The archive is waiting for the player to pick its mod folder.
+    pub needs_root: bool,
+}
+
+/// A waiting install whose archive needs the player to pick the mod folder.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootChoiceView {
+    pub session: String,
+    pub name: String,
+    pub tree: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]

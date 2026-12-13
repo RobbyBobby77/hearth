@@ -111,22 +111,24 @@ fn all_group_types_choose_defaults_and_validate_cardinality() {
     assert_eq!(selected.group(0, 2).unwrap(), &[0, 1].into());
     assert_eq!(selected.group(1, 0).unwrap(), &[1].into());
     assert!(selected.group(1, 1).unwrap().is_empty());
-    assert!(fomod::validate(&cfg, &selected).is_empty());
+    assert!(fomod::validate(&cfg, &selected, &env).is_empty());
     assert_eq!(
         serde_json::from_str::<Selections>(&serde_json::to_string(&selected).unwrap()).unwrap(),
         selected
     );
 
     let mut invalid = selected;
-    invalid.set(0, 0, []);
+    // Deluxe sets the flag that keeps the second step visible.
+    invalid.set(0, 0, [0, 1]);
     invalid.set(0, 1, [0, 1]);
     invalid.set(0, 2, [0]);
     invalid.set(1, 0, []);
     invalid.set(1, 1, [0]); // SelectAny has no minimum or maximum beyond valid indices.
-    let errors = fomod::validate(&cfg, &invalid);
-    assert_eq!(errors.len(), 4);
+    let errors = fomod::validate(&cfg, &invalid, &env);
+    assert_eq!(errors.len(), 5, "{errors:?}");
     assert!(errors.iter().any(|e| e.contains("exactly one")));
     assert!(errors.iter().any(|e| e.contains("at most one")));
+    assert!(errors.iter().any(|e| e.contains("\"Blocked\" is unusable")));
     assert!(errors.iter().any(|e| e.contains("at least one")));
     assert!(errors.iter().any(|e| e.contains("all options")));
     assert!(matches!(
@@ -191,6 +193,26 @@ fn visible_flags_conditional_priorities_and_unselected_file_rules() {
 }
 
 #[test]
+fn a_hidden_step_never_blocks_validation() {
+    let (_temp, base, env) = package();
+    let cfg = fomod::parse(&base).unwrap();
+    // Standard hides "A. Patches", whose SelectAtLeastOne group then has no answer.
+    let mut selected = fomod::default_selections(&cfg, &env);
+    selected.set(0, 0, [1]);
+    selected.set(1, 0, []);
+    selected.set(1, 1, []);
+    assert_eq!(fomod::visible_steps(&cfg, &selected, &env), [0]);
+    assert!(fomod::validate(&cfg, &selected, &env).is_empty());
+    fomod::resolve(&cfg, &base, &selected, &env).unwrap();
+
+    // The same empty answer on a visible step is still refused.
+    selected.set(0, 0, [0]);
+    let errors = fomod::validate(&cfg, &selected, &env);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("at least one"));
+}
+
+#[test]
 fn dependency_alternatives_and_required_plugin_validation() {
     let (_temp, base, mut env) = package();
     let cfg = fomod::parse(&base).unwrap();
@@ -214,7 +236,7 @@ fn dependency_alternatives_and_required_plugin_validation() {
 }
 
 #[test]
-fn extender_version_controls_plugin_usability_when_known() {
+fn extender_version_controls_plugin_usability() {
     let (_temp, base, mut env) = package();
     let config = std::str::from_utf8(CONFIG).unwrap().replace(
         "<gameDependency version=\"1.0\" />",
@@ -229,6 +251,7 @@ fn extender_version_controls_plugin_usability_when_known() {
         .patterns
         .remove(0);
     for (version, expected) in [
+        // Unknown passes: Hearth can't always read the loader's version.
         (None, PluginType::Optional),
         (Some("0.6.9"), PluginType::NotUsable),
         (Some(" 0.6.23 "), PluginType::Optional),
@@ -239,6 +262,70 @@ fn extender_version_controls_plugin_usability_when_known() {
             fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
             Some(expected),
             "{version:?}"
+        );
+    }
+}
+
+#[test]
+fn game_version_conditions_pick_files_for_the_installed_version() {
+    let (temp, base, mut env) = package();
+    // A next-gen patch over an old-gen fallback, as Fallout 4 installers ship.
+    let config = std::str::from_utf8(CONFIG)
+        .unwrap()
+        .replace("<gameDependency version=\"1.10\" />", "")
+        .replace(
+            "<flagDependency flag=\"Unset\" value=\"\" />",
+            "<gameDependency version=\"1.10.980\" />",
+        );
+    write(&base, "FoMoD/MODULECONFIG.XML", config.as_bytes());
+    let cfg = fomod::parse(&base).unwrap();
+    let theme = |env: &FomodEnv| {
+        let selected = fomod::default_selections(&cfg, env);
+        let plan = fomod::resolve(&cfg, &base, &selected, env).unwrap();
+        let file = plan.files.iter().find(|f| f.dst.eq_ignore_ascii_case("theme.esp")).unwrap();
+        fs::read(&file.src).unwrap()
+    };
+    for (version, expected) in [
+        (Some("1.10.984.0"), &b"Variants/Patched.esp"[..]),
+        (Some("1.10.980"), b"Variants/Patched.esp"),
+        (Some("1.10.163.0"), b"Variants/Deluxe.esp"),
+        (Some("not a version"), b"Variants/Deluxe.esp"),
+        (None, b"Variants/Deluxe.esp"),
+    ] {
+        env.game_version = version.map(str::to_owned);
+        assert_eq!(theme(&env), expected, "{version:?}");
+    }
+    drop(temp);
+}
+
+#[test]
+fn unknown_game_versions_fail_and_unknown_extender_versions_pass() {
+    let (_temp, base, mut env) = package();
+    let mut cfg = fomod::parse(&base).unwrap();
+    cfg.module_dependencies = None;
+    let current = &mut cfg.steps[1].groups[0].plugins[1].type_descriptor;
+    current.patterns.remove(0);
+    let selected = fomod::default_selections(&cfg, &env);
+    env.game_version = None;
+    env.script_extender_version = None;
+    for (dependency, expected) in [
+        (fomod::Dependency::Game { version: "1.0".into() }, PluginType::NotUsable),
+        (fomod::Dependency::Game { version: "0".into() }, PluginType::Optional),
+        (
+            fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.6.23".into() },
+            PluginType::Optional,
+        ),
+        (
+            fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.0".into() },
+            PluginType::Optional,
+        ),
+    ] {
+        cfg.steps[1].groups[0].plugins[1].type_descriptor.patterns[0].dependencies.conditions =
+            vec![dependency.clone()];
+        assert_eq!(
+            fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
+            Some(expected),
+            "{dependency:?}"
         );
     }
 }
@@ -351,20 +438,20 @@ fn select_all_group_requires_only_usable_options() {
     // The wizard shows the unusable option unticked because it won't be installed.
     let defaults = fomod::default_selections(&cfg, &env);
     assert_eq!(defaults.group(0, 0).unwrap(), &[0, 2].into());
-    assert!(fomod::validate(&cfg, &defaults).is_empty());
+    assert!(fomod::validate(&cfg, &defaults, &env).is_empty());
     let plan = fomod::resolve(&cfg, base, &defaults, &env).unwrap();
     assert_eq!(planned(&plan), ["Extras.esp", "Main.esp"]);
 
     // Vortex pre-selects every option in the group, so recorded choices may include it.
     let mut everything = Selections::default();
     everything.set(0, 0, [0, 1, 2]);
-    assert!(fomod::validate(&cfg, &everything).is_empty());
+    assert!(fomod::validate(&cfg, &everything, &env).is_empty());
     let plan = fomod::resolve(&cfg, base, &everything, &env).unwrap();
     assert_eq!(planned(&plan), ["Extras.esp", "Main.esp"]);
 
     let mut missing = Selections::default();
     missing.set(0, 0, [0, 1]);
-    assert!(fomod::validate(&cfg, &missing)[0].contains("all options"));
+    assert!(fomod::validate(&cfg, &missing, &env)[0].contains("all options"));
     assert!(matches!(
         fomod::resolve(&cfg, base, &missing, &env),
         Err(InstallError::InvalidSelections(message)) if message.contains("all options")

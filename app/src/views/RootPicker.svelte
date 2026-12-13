@@ -17,6 +17,15 @@
   async function confirm() {
     if (!r) return;
     const session = r.session;
+    const collection = r.collection;
+    if (collection) {
+      // The collection records the result on its item and deploys with its phase.
+      const ok = await app.guard("Install failed", () =>
+        api.collectionInstallWithRoot(collection.session, collection.key, chosen).then(() => true),
+      );
+      if (ok) await app.closeInstallDialog(session);
+      return;
+    }
     const mod = await app.guard("Install failed", () => api.installWithRoot(session, chosen));
     if (mod) await app.closeInstallDialog(session, mod);
   }
@@ -24,7 +33,8 @@
   async function cancel() {
     if (!r) return;
     const session = r.session;
-    await api.cancelInstall(session).catch(() => {});
+    // A collection item keeps waiting, so the player can reopen the choice or skip the mod.
+    if (!r.collection) await api.cancelInstall(session).catch(() => {});
     await app.closeInstallDialog(session);
   }
 </script>
