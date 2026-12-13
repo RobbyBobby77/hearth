@@ -1,7 +1,7 @@
 //! Deploying the active profile into the game folder.
 
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
-use crate::dto::DeploySummary;
+use crate::dto::{DeploySummary, PluginFailure};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::Store;
 use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord, oblivion_remastered as obr};
@@ -204,7 +204,7 @@ async fn run_locked_with(
     let started = Instant::now();
     let replacement = replacement.cloned();
 
-    let (summary, added, removed, conflicts) = blocking(move || {
+    let (mut summary, added, removed, deployed, conflicts) = blocking(move || {
         let mut now = HashSet::new();
         let mut before = HashSet::new();
         let mut conflict_count = 0;
@@ -291,8 +291,9 @@ async fn run_locked_with(
             conflicts: conflict_count,
             duration_ms: started.elapsed().as_millis() as u64,
             preserved,
+            plugin_failures: Vec::new(),
         };
-        Ok((summary, added, removed, conflicts))
+        Ok((summary, added, removed, now, conflicts))
     })
     .await?;
 
@@ -300,33 +301,11 @@ async fn run_locked_with(
 
     // Newly deployed plugins become active, like any mod manager users know.
     if active.def.family.uses_bethesda_plugins() {
-        let new_plugins = deployed_plugins(&active.def, added);
-        let removed_plugins = if family == GameFamily::OblivionRemastered {
-            deployed_plugins(&active.def, removed)
-        } else {
+        // The files are deployed; bookkeeping trouble here must not fail that.
+        summary.plugin_failures = activate_plugins(ctx, active, added, removed, deployed).await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "couldn't record plugin activation retries");
             Vec::new()
-        };
-        if !new_plugins.is_empty() || !removed_plugins.is_empty() {
-            let active2 = active.clone();
-            let ctx2 = ctx.clone();
-            let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
-                pm.prune_removed(&removed_plugins)?;
-                if !new_plugins.is_empty() {
-                    let listed = pm.load()?;
-                    for name in &new_plugins {
-                        if let Some(p) = listed.iter().find(|p| p.name.eq_ignore_ascii_case(name))
-                            && !p.active {
-                                pm.set_active(&p.name, true)?;
-                            }
-                    }
-                }
-                Ok(())
-            }))
-            .await;
-            if let Err(e) = res {
-                tracing::warn!(error = %e, "couldn't activate new plugins");
-            }
-        }
+        });
     }
 
     remember_deploy(&active.def.id, &summary);
@@ -339,6 +318,109 @@ async fn run_locked_with(
         tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
     }
     Ok(summary)
+}
+
+/// Settings key for plugins a deploy couldn't switch on in `profile`.
+pub(crate) fn pending_activation_key(profile: hearth_core::ProfileId) -> String {
+    format!("plugins.pending_activation.{profile}")
+}
+
+/// Switches on newly deployed plugins and retries earlier failures, one
+/// plugin at a time so one bad plugin doesn't block the rest. Failures are
+/// remembered per profile for the next deploy. The caller holds `deploy_lock`.
+async fn activate_plugins(
+    ctx: &Ctx, active: &ActiveGame, added: Vec<FileKey>, removed: Vec<FileKey>, deployed: HashSet<FileKey>,
+) -> CmdResult<Vec<PluginFailure>> {
+    let new_plugins = deployed_plugins(&active.def, added);
+    let removed_plugins = if active.def.family == GameFamily::OblivionRemastered {
+        deployed_plugins(&active.def, removed)
+    } else {
+        Vec::new()
+    };
+    let deployed: HashSet<String> = deployed_plugins(&active.def, deployed).into_iter().collect();
+    let key = pending_activation_key(active.profile);
+    let retry: Vec<String> = ctx.store().get_setting(&key)?.unwrap_or_default();
+    let targets = activation_targets(&new_plugins, &retry, &deployed);
+    let mut failures = Vec::new();
+    if !targets.is_empty() || !removed_plugins.is_empty() {
+        let (active2, ctx2, wanted) = (active.clone(), ctx.clone(), targets.clone());
+        let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
+            pm.prune_removed(&removed_plugins)?;
+            if wanted.is_empty() {
+                return Ok(Vec::new());
+            }
+            let listed = pm.load()?;
+            Ok(activate_each(&wanted, |name| {
+                match listed.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+                    Some(p) if !p.active => pm.set_active(&p.name, true).map_err(|e| activation_reason(&CmdError::from(e))),
+                    _ => Ok(()),
+                }
+            }))
+        }))
+        .await;
+        failures = match res {
+            Ok(failures) => failures,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't update the plugin list after deploying");
+                let reason = activation_reason(&e);
+                targets.iter().map(|name| PluginFailure { name: name.clone(), reason: reason.clone() }).collect()
+            }
+        };
+    }
+    for failure in &failures {
+        tracing::warn!(plugin = %failure.name, reason = %failure.reason, "couldn't activate plugin");
+    }
+    let pending: Vec<String> = failures.iter().map(|failure| failure.name.clone()).collect();
+    if pending != retry {
+        let store = ctx.store();
+        if pending.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &pending)? }
+    }
+    Ok(failures)
+}
+
+/// Plugins to switch on: newly deployed ones, then earlier failures that are
+/// still deployed. A retry for a plugin that is no longer deployed is dropped.
+fn activation_targets(new_plugins: &[String], retry: &[String], deployed: &HashSet<String>) -> Vec<String> {
+    let mut targets: Vec<String> = Vec::new();
+    for name in new_plugins.iter().chain(retry) {
+        let name = name.to_ascii_lowercase();
+        if deployed.contains(&name) && !targets.contains(&name) {
+            targets.push(name);
+        }
+    }
+    targets
+}
+
+fn activate_each(targets: &[String], mut activate: impl FnMut(&str) -> Result<(), String>) -> Vec<PluginFailure> {
+    targets
+        .iter()
+        .filter_map(|name| activate(name).err().map(|reason| PluginFailure { name: name.clone(), reason }))
+        .collect()
+}
+
+/// Drops `name` from the profile's retry list: the player switched it on or
+/// off themselves. The caller holds `deploy_lock`.
+pub(crate) fn forget_pending_activation(store: &Store, profile: hearth_core::ProfileId, name: &str) -> CmdResult<()> {
+    let key = pending_activation_key(profile);
+    let Some(mut pending) = store.get_setting::<Vec<String>>(&key)? else { return Ok(()) };
+    let before = pending.len();
+    pending.retain(|item| !item.eq_ignore_ascii_case(name));
+    if pending.len() != before {
+        if pending.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &pending)? }
+    }
+    Ok(())
+}
+
+fn activation_reason(error: &CmdError) -> String {
+    match error {
+        CmdError::Plugins(e) if e.is_plugin_limit() => {
+            "The game's plugin limit is reached. Turn some plugins off in Load order; Hearth tries again on the next deploy.".into()
+        }
+        CmdError::Plugins(e) if e.is_file_access() => {
+            "Hearth couldn't write the game's plugin list. Make sure plugins.txt isn't read-only or open in another program; Hearth tries again on the next deploy.".into()
+        }
+        other => format!("{other}. Hearth tries again on the next deploy, or turn it on in Load order."),
+    }
 }
 
 /// Removes everything Hearth deployed for the active game and restores originals.
@@ -531,6 +613,47 @@ mod tests {
         assert_eq!(Manifest::load(&manifest).unwrap().files().count(), 1);
         // Nothing pending: the root isn't even looked up.
         assert!(!recover_at(|| panic!("no lookup without a journal"), &backups, &manifest, noop_sink()).unwrap());
+    }
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn failed_plugin_activations_are_retried_until_they_succeed_or_leave() {
+        let deployed: HashSet<String> = names(&["armor.esp", "lighting.esm"]).into_iter().collect();
+        // First deploy: plugins.txt refuses one plugin; the other still turns on.
+        let targets = activation_targets(&names(&["armor.esp", "lighting.esm"]), &[], &deployed);
+        let failures = activate_each(&targets, |name| if name == "lighting.esm" { Err("locked".into()) } else { Ok(()) });
+        assert_eq!(failures, [PluginFailure { name: "lighting.esm".into(), reason: "locked".into() }]);
+        let pending: Vec<String> = failures.into_iter().map(|failure| failure.name).collect();
+
+        // The next deploy adds nothing new but retries the failure, once.
+        let targets = activation_targets(&[], &names(&["Lighting.esm", "lighting.esm"]), &deployed);
+        assert_eq!(targets, pending);
+        assert!(activate_each(&targets, |_| Ok(())).is_empty());
+
+        // A retry for a plugin whose mod was turned off is dropped.
+        let only_armor: HashSet<String> = names(&["armor.esp"]).into_iter().collect();
+        assert!(activation_targets(&[], &pending, &only_armor).is_empty());
+    }
+
+    #[test]
+    fn a_plugin_the_player_switches_is_no_longer_retried() {
+        let store = Store::open_in_memory().unwrap();
+        let key = pending_activation_key(7);
+        store.set_setting(&key, &names(&["armor.esp", "lighting.esm"])).unwrap();
+        forget_pending_activation(&store, 7, "Armor.esp").unwrap();
+        assert_eq!(store.get_setting::<Vec<String>>(&key).unwrap(), Some(names(&["lighting.esm"])));
+        forget_pending_activation(&store, 7, "Lighting.esm").unwrap();
+        assert_eq!(store.get_setting::<Vec<String>>(&key).unwrap(), None);
+        forget_pending_activation(&store, 8, "Other.esp").unwrap();
+    }
+
+    #[test]
+    fn activation_reasons_say_what_to_do() {
+        let other = activation_reason(&CmdError::user("Something odd happened"));
+        assert!(other.starts_with("Something odd happened.") && other.contains("next deploy"));
     }
 
     #[test]

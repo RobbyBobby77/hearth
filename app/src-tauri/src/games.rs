@@ -392,6 +392,7 @@ fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool)
         crate::kingdom_come::setting_key(profile),
         crate::elden_ring::setting_key(profile),
         crate::hogwarts::setting_key(profile),
+        crate::deploy::pending_activation_key(profile),
     ];
     if include_snapshot {
         keys.push(crate::mods::disabled_snapshot_key(profile));

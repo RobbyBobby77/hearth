@@ -41,6 +41,24 @@ pub enum PluginError {
     },
 }
 
+impl PluginError {
+    /// Switching a plugin on would pass the game's active-plugin limit.
+    pub fn is_plugin_limit(&self) -> bool {
+        matches!(self, Self::LoadOrder(loadorder::Error::TooManyActivePlugins { .. }))
+    }
+
+    /// A load-order file couldn't be read or written, for example a
+    /// read-only `plugins.txt` or one another program has open.
+    pub fn is_file_access(&self) -> bool {
+        match self {
+            Self::LoadOrder(loadorder::Error::IoError(..)) => true,
+            #[cfg(target_os = "linux")]
+            Self::ProtonPluginList { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginEntry {
     pub name: String,

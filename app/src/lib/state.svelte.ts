@@ -697,6 +697,17 @@ class App {
         "They were edited outside Hearth, so they weren't overwritten.",
       );
     }
+    const failed = result.pluginFailures ?? [];
+    if (failed.length) {
+      const names = failed.slice(0, 3).map((f) => f.name);
+      if (failed.length > 3) names.push(`${failed.length - 3} more`);
+      const reasons = [...new Set(failed.map((f) => f.reason))];
+      this.toast(
+        "error",
+        `${failed.length} plugin${failed.length === 1 ? "" : "s"} couldn't be switched on`,
+        `${names.join(", ")}. ${reasons.join(" ")}`,
+      );
+    }
   }
 
   async #runDeployment() {

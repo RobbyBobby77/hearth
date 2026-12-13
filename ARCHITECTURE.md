@@ -328,6 +328,7 @@ impl PluginManager {
   pub fn set_active(&mut self, name: &str, active: bool) -> Result<(), PluginError>;
   pub fn sort(&mut self, masterlist: Option<&Path>) -> Result<SortResult, PluginError>; // LOOT if available
 }
+impl PluginError { pub fn is_plugin_limit(&self) -> bool; pub fn is_file_access(&self) -> bool; }
 ```
 Uses Ortham's `loadorder` and `esplugin` crates and sorts with `libloot`.
 `load` resolves Wrye Bash's `.ghost` suffix read-only and never fails on one
@@ -335,6 +336,12 @@ plugin's header: that entry comes back with `unreadable` set.
 For timestamp-based games, load-order writes update the durable deploy
 manifest only for files whose contents and identity still match, so the next
 deploy or purge recognizes files Hearth redated.
+A deploy switches on newly deployed plugins one at a time. Each failure
+(plugin limit, read-only or locked `plugins.txt`, ...) comes back in
+`DeploySummary.pluginFailures` with a plain-language reason, and its name is
+kept per profile (`plugins.pending_activation.<profile>`) so the next deploy
+tries again. A name is dropped once it succeeds, its plugin is no longer
+deployed, or the player switches it on or off in Load order.
 Reference: `vortex/src/renderer/src/extensions/gamebryo_plugin_management`.
 
 ### hearth-saves

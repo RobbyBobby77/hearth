@@ -548,6 +548,7 @@ mod tests {
                 conflicts: 2,
                 duration_ms: 40,
                 preserved: vec![r"C:\Users\Casey Quinn\Documents\Skyrim\plugins.txt".into()],
+                plugin_failures: Vec::new(),
             }),
             settings: vec![
                 ("active_game".into(), r#""skyrimse""#.into()),

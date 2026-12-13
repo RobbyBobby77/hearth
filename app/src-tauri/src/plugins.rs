@@ -190,8 +190,11 @@ pub async fn set_plugin_active(
         crate::health::check_setup(ctx.inner()).await;
         return Ok(entries);
     }
+    let (ctx2, profile) = (ctx.inner().clone(), game.profile);
     with_mutation(ctx.inner().clone(), move |pm| {
         pm.set_active(&name, active)?;
+        // The player decided; a deploy no longer retries switching it on.
+        crate::deploy::forget_pending_activation(&ctx2.store(), profile, &name)?;
         Ok(views(pm.load()?))
     })
     .await

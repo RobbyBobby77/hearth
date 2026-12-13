@@ -397,6 +397,31 @@ await hearth(() => {
 await waitIdle();
 check(read(path.join(data, "textures", "lanterns", "glass.dds")) === "new frost glass", "the FOMOD update reuses the named choice after its position changes");
 
+// 9c. A plugin plugins.txt refuses is reported, then switched on by the next deploy.
+const armorEnabled = (on) => hearth((on) => {
+  const m = window.__hearth.mods.find((m) => m.name === "Better Armor");
+  return window.__hearth.setEnabled(m, on);
+}, on);
+await armorEnabled(false);
+await waitIdle();
+// Start from a plugins.txt that doesn't list the plugin at all.
+fs.writeFileSync(pluginsTxt, (read(pluginsTxt) ?? "").split(/\r?\n/).filter((line) => !/BetterArmor\.esp/i.test(line)).join("\r\n"));
+fs.chmodSync(pluginsTxt, 0o444);
+try {
+  await armorEnabled(true);
+  await waitIdle();
+  check(read(path.join(data, "BetterArmor.esp")) !== null, "the plugin deploys even when plugins.txt is read-only");
+  check(!/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "a read-only plugins.txt keeps the plugin off");
+  const toast = await page.getByText("1 plugin couldn't be switched on", { exact: true })
+    .waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check(toast, "a toast says which plugin couldn't be switched on");
+} finally {
+  fs.chmodSync(pluginsTxt, 0o644);
+}
+await hearth(() => window.__hearth.deploy());
+await waitIdle();
+check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "the next deploy switches the plugin on");
+
 // 10. Purge restores the original game folder even if the app never saved its manifest.
 await hearth(() => (window.__hearth.view = "settings"));
 await settle(300);

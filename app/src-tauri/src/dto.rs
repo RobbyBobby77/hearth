@@ -341,6 +341,16 @@ pub struct DeploySummary {
     pub conflicts: u64,
     pub duration_ms: u64,
     pub preserved: Vec<String>,
+    /// Plugins this deploy couldn't switch on. The next deploy tries again.
+    pub plugin_failures: Vec<PluginFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginFailure {
+    pub name: String,
+    /// Plain-language cause and what to do next.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
