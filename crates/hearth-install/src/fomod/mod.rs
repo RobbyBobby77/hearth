@@ -194,9 +194,12 @@ pub enum FileState {
 pub struct FomodEnv {
     pub installed_files: HashSet<String>,
     pub active_plugins: HashSet<String>,
+    /// The game executable's file version. `None` when it can't be read;
+    /// game version conditions then compare against version 0.
     pub game_version: Option<String>,
-    /// A missing version leaves extender dependencies satisfied so callers
-    /// without version detection can still offer those installation options.
+    /// The script extender loader's file version. `None` when the extender
+    /// isn't installed or its version can't be read, which, as in Vortex,
+    /// fails every extender version condition that asks for more than 0.
     pub script_extender_version: Option<String>,
 }
 

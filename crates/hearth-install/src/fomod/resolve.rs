@@ -60,19 +60,24 @@ fn matches(deps: &Dependencies, env: &Environment<'_>, flags: &BTreeMap<String, 
             actual == *state
         }
         Dependency::Flag { flag, value } => flags.get(flag).map_or("", String::as_str) == value,
-        Dependency::Game { version } => env
-            .game_version
-            .is_some_and(|game| version_at_least(game, version)),
+        Dependency::Game { version } => known_at_least(env.game_version, version),
         Dependency::Fomm { .. } => true,
-        Dependency::ScriptExtender { version, .. } => env
-            .script_extender_version
-            .is_none_or(|actual| version_at_least(actual, version)),
+        Dependency::ScriptExtender { version, .. } => {
+            known_at_least(env.script_extender_version, version)
+        }
         Dependency::Composite { dependencies } => matches(dependencies, env, flags),
     });
     match deps.operator {
         Operator::And => conditions.all(|matched| matched),
         Operator::Or => conditions.any(|matched| matched),
     }
+}
+
+/// Vortex's installer reads an unknown game version as 0.0.0.0, and an unknown
+/// or missing script extender never satisfies a minimum. Hearth reads both as
+/// version 0, so a version condition holds only when it asks for version 0.
+fn known_at_least(actual: Option<&str>, minimum: &str) -> bool {
+    version_at_least(actual.unwrap_or("0"), minimum)
 }
 
 fn version_at_least(actual: &str, minimum: &str) -> bool {

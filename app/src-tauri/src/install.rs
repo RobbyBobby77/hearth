@@ -233,9 +233,19 @@ fn reserve_dir(root: &Path, name: &str) -> std::io::Result<ReservedDir> {
     }
 }
 
+/// Versions FOMOD conditions compare against, read from the game executable
+/// and the script extender loader like Vortex does. Unreadable means unknown.
+fn installed_versions(game_root: &Path, def: &hearth_core::GameDef) -> (Option<String>, Option<String>) {
+    let version = |rel: &str| {
+        hearth_core::file_version::file_version(&game_root.join(rel)).map(hearth_core::file_version::to_string)
+    };
+    (version(&def.executable), def.script_extender.as_deref().and_then(version))
+}
+
 /// Facts about the current setup that FOMOD conditions can test.
 fn fomod_env(ctx: &AppCtx, active: &ActiveGame) -> FomodEnv {
     let mut env = FomodEnv::default();
+    (env.game_version, env.script_extender_version) = installed_versions(&active.install.path, &active.def);
     let manifest = ctx.paths.deploy_manifests().join(format!("{}.json", active.def.id));
     if let Ok(m) = hearth_deploy::Manifest::load(&manifest) {
         let data_prefix = format!("{}/", active.def.mod_dir.to_ascii_lowercase());
@@ -1188,5 +1198,27 @@ mod fomod_tests {
         let defaults = fomod::default_selections(&cfg, &env);
         assert!(shows_no_steps(&cfg, &defaults, &env));
         assert_eq!(planned(&cfg, temp.path(), &defaults, &env), ["Core.esp"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn versions_come_from_the_game_and_extender_executables() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut def = hearth_games::find_game(&GameId::new("skyrimse")).unwrap();
+        assert_eq!(installed_versions(temp.path(), &def), (None, None));
+
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let exe = windows.join("System32/notepad.exe");
+        let game_exe = temp.path().join(&def.executable);
+        std::fs::copy(&exe, &game_exe).unwrap();
+        // Windows reports a different version for the System32 original, so read the copy.
+        let expected = hearth_core::file_version::file_version(&game_exe).map(hearth_core::file_version::to_string);
+        assert!(expected.is_some());
+        assert_eq!(installed_versions(temp.path(), &def), (expected.clone(), None));
+        let loader = def.script_extender.clone().unwrap();
+        std::fs::copy(&exe, temp.path().join(&loader)).unwrap();
+        assert_eq!(installed_versions(temp.path(), &def), (expected.clone(), expected));
+        def.script_extender = None;
+        assert_eq!(installed_versions(temp.path(), &def).1, None);
     }
 }

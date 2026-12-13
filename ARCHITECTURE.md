@@ -269,6 +269,19 @@ establish independence for the decoder. Hearth uses only the repository's
 small Apache-2.0 solid-RAR fixture as test data.
 [Research history](https://github.com/bitplane/rar-research/commit/c8a280d28a466e13d05812a2415ab0359950c823)
 
+FOMOD wizard rules. `validate` walks the steps with the same visibility rules
+as `resolve`, so a hidden step's groups are never checked, even when the
+wizard sends an empty answer for them. The app fills `game_version` from the
+game executable's file version and `script_extender_version` from the
+extender loader's (`GameDef::script_extender`), both read with
+`hearth_core::file_version` (Windows only; `None` elsewhere). An unknown
+version counts as 0 for both `gameDependency` and the script extender
+dependencies, so they hold only when they ask for version 0. This matches
+Vortex's installer: an unknown game version reads as 0.0.0.0 and a missing
+extender fails. An installer with no visible step (only required files, or
+every step hidden) installs with its defaults without opening the wizard,
+as Vortex does.
+
 Data-root heuristics for Bethesda: the folder containing `*.esp|esm|esl|bsa|ba2`
 or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
 means "root is parent". Script extender / ENB / `*.dll` loaders target

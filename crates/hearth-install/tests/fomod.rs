@@ -236,7 +236,7 @@ fn dependency_alternatives_and_required_plugin_validation() {
 }
 
 #[test]
-fn extender_version_controls_plugin_usability_when_known() {
+fn extender_version_controls_plugin_usability() {
     let (_temp, base, mut env) = package();
     let config = std::str::from_utf8(CONFIG).unwrap().replace(
         "<gameDependency version=\"1.0\" />",
@@ -251,7 +251,8 @@ fn extender_version_controls_plugin_usability_when_known() {
         .patterns
         .remove(0);
     for (version, expected) in [
-        (None, PluginType::Optional),
+        // Unknown or not installed, as in Vortex.
+        (None, PluginType::NotUsable),
         (Some("0.6.9"), PluginType::NotUsable),
         (Some(" 0.6.23 "), PluginType::Optional),
         (Some("0.7"), PluginType::Optional),
@@ -261,6 +262,70 @@ fn extender_version_controls_plugin_usability_when_known() {
             fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
             Some(expected),
             "{version:?}"
+        );
+    }
+}
+
+#[test]
+fn game_version_conditions_pick_files_for_the_installed_version() {
+    let (temp, base, mut env) = package();
+    // A next-gen patch over an old-gen fallback, as Fallout 4 installers ship.
+    let config = std::str::from_utf8(CONFIG)
+        .unwrap()
+        .replace("<gameDependency version=\"1.10\" />", "")
+        .replace(
+            "<flagDependency flag=\"Unset\" value=\"\" />",
+            "<gameDependency version=\"1.10.980\" />",
+        );
+    write(&base, "FoMoD/MODULECONFIG.XML", config.as_bytes());
+    let cfg = fomod::parse(&base).unwrap();
+    let theme = |env: &FomodEnv| {
+        let selected = fomod::default_selections(&cfg, env);
+        let plan = fomod::resolve(&cfg, &base, &selected, env).unwrap();
+        let file = plan.files.iter().find(|f| f.dst.eq_ignore_ascii_case("theme.esp")).unwrap();
+        fs::read(&file.src).unwrap()
+    };
+    for (version, expected) in [
+        (Some("1.10.984.0"), &b"Variants/Patched.esp"[..]),
+        (Some("1.10.980"), b"Variants/Patched.esp"),
+        (Some("1.10.163.0"), b"Variants/Deluxe.esp"),
+        (Some("not a version"), b"Variants/Deluxe.esp"),
+        (None, b"Variants/Deluxe.esp"),
+    ] {
+        env.game_version = version.map(str::to_owned);
+        assert_eq!(theme(&env), expected, "{version:?}");
+    }
+    drop(temp);
+}
+
+#[test]
+fn unknown_versions_only_meet_a_minimum_of_zero() {
+    let (_temp, base, mut env) = package();
+    let mut cfg = fomod::parse(&base).unwrap();
+    cfg.module_dependencies = None;
+    let current = &mut cfg.steps[1].groups[0].plugins[1].type_descriptor;
+    current.patterns.remove(0);
+    let selected = fomod::default_selections(&cfg, &env);
+    env.game_version = None;
+    env.script_extender_version = None;
+    for (dependency, expected) in [
+        (fomod::Dependency::Game { version: "1.0".into() }, PluginType::NotUsable),
+        (fomod::Dependency::Game { version: "0".into() }, PluginType::Optional),
+        (
+            fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.6.23".into() },
+            PluginType::NotUsable,
+        ),
+        (
+            fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.0".into() },
+            PluginType::Optional,
+        ),
+    ] {
+        cfg.steps[1].groups[0].plugins[1].type_descriptor.patterns[0].dependencies.conditions =
+            vec![dependency.clone()];
+        assert_eq!(
+            fomod::plugin_type(&cfg, &selected, &env, 1, 0, 1),
+            Some(expected),
+            "{dependency:?}"
         );
     }
 }
