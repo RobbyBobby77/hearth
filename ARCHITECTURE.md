@@ -1261,7 +1261,9 @@ well as the main ini.
   until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
   OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
   so in a release build nothing in the environment can redirect a saved
-  login.
+  login. A release build started with `HEARTH_E2E_FIXTURE` set prints why and
+  exits with code 2 on every platform, rather than run a test against the
+  real keyring and API.
 
 ## Testing
 
@@ -1345,5 +1347,6 @@ that console session, so the app does not attach. Leave the suites manual.
   override the sandbox under
   `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Tauri embeds the Vite URL
   in the binary, so the default Cargo target is per checkout. `CARGO_TARGET_DIR`
-  overrides it and `-Exe` selects the app binary. Use distinct build targets and
-  sandboxes when running suites concurrently.
+  overrides it, and so does `-Exe`, which must name a `debug\hearth-app.exe`:
+  the runner always launches the debug build it just made. Use distinct build
+  targets and sandboxes when running suites concurrently.

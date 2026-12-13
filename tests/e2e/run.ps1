@@ -6,9 +6,10 @@
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk -Exe path\to\target\debug\hearth-app.exe
 #
-# -Exe does not skip the build. It picks the cargo target directory (two levels
-# above the exe), and the script still rebuilds debug\hearth-app.exe there,
-# because each run bakes its own devUrl and app identifier in per port base.
+# -Exe does not skip the build. It must name debug\hearth-app.exe and only picks
+# the cargo target directory (two levels above the exe). The script rebuilds and
+# launches debug\hearth-app.exe there, because each run bakes its own devUrl
+# and app identifier in per port base, and only debug builds honour the fixture.
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
@@ -208,12 +209,17 @@ try {
   New-Item -ItemType Directory -Force $Shots | Out-Null
   if ($Exe) {
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    # A release build ignores the fixture's Nexus redirect and test credentials.
+    if ((Split-Path $Exe -Leaf) -ne "hearth-app.exe" -or (Split-Path (Split-Path $Exe -Parent) -Leaf) -ne "debug") {
+      throw "-Exe must point at debug\hearth-app.exe in a Cargo target folder. The tests only run the debug build this script makes, because a release build would use your real Nexus Mods login."
+    }
     # debug\hearth-app.exe sits two levels under the cargo target directory.
     $Target = Split-Path (Split-Path $Exe -Parent) -Parent
   } else {
     $Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $BuildRoot "target-e2e-$checkoutKey" }
-    $Exe = Join-Path $Target "debug\hearth-app.exe"
   }
+  # Always launch the debug build made below, whatever -Exe named.
+  $Exe = Join-Path $Target "debug\hearth-app.exe"
   $previousEnv["Path"] = $env:Path
   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
   Build-App
