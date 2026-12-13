@@ -9,6 +9,9 @@
   let saved = $state("");
   let fault = $state<string | null>(null);
   let busy = $state(false);
+  // Bumped by every load and by a game change, so a late read can't land on
+  // the wrong file or game.
+  let request = 0;
 
   const gameId = $derived(app.iniGame);
 
@@ -16,21 +19,22 @@
     const id = gameId;
     if (!app.iniEditor || !id) return;
     let current = true;
+    const ticket = ++request;
     busy = true;
     fault = null;
     api.listGameInis(id).then((rows) => {
-      if (!current) return;
+      if (!current || ticket !== request) return;
+      const previous = storage;
       files = rows;
-      const next = rows.find((file) => file.storage === storage) ?? rows[0];
+      const next = rows.find((file) => file.storage === previous) ?? rows[0];
       if (next) void load(id, next.storage);
       else {
-        storage = "";
-        text = "";
-        saved = "";
+        clear();
         busy = false;
       }
     }).catch((error) => {
-      if (current) {
+      if (current && ticket === request) {
+        clear();
         fault = errorText(error);
         busy = false;
       }
@@ -40,18 +44,31 @@
     };
   });
 
+  function clear() {
+    storage = "";
+    text = "";
+    saved = "";
+  }
+
+  // The file, its text and the saved baseline change together, and only after
+  // a successful read. A failed read locks the editor so Save can't write one
+  // file's text into another.
   async function load(id: string, next: string) {
-    storage = next;
+    const ticket = ++request;
     fault = null;
     busy = true;
     try {
       const body = await api.readGameIni(id, next);
+      if (ticket !== request || id !== gameId) return;
+      storage = next;
       text = body;
       saved = body;
     } catch (error) {
+      if (ticket !== request) return;
+      clear();
       fault = errorText(error);
     } finally {
-      busy = false;
+      if (ticket === request) busy = false;
     }
   }
 
