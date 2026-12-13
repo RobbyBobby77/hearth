@@ -1207,3 +1207,25 @@ fn file_stamps_tell_a_replaced_file_from_the_recorded_one() {
     assert_eq!(file_stamp(temp.path()).unwrap(), None);
     assert_eq!(file_stamp(&temp.path().join("missing.zip")).unwrap(), None);
 }
+
+#[test]
+fn ownership_follows_deployed_files_not_preserved_ones() {
+    let f = Fixture::new();
+    let mut root = f.staged(1, &[("Starfield.ini", "[General]\nmod=1\n")]);
+    root.target = DeployTarget::GameRoot;
+    let data = f.staged(2, &[("Plugin.esp", "plugin")]);
+    let plan = f.plan(vec![root, data]);
+    let manifest = f.deploy(&plan, None);
+    assert!(manifest.owns(Path::new("Starfield.ini")));
+    assert!(manifest.owns(Path::new("starfield.INI")));
+    assert!(manifest.owns(Path::new("Data/Plugin.esp")));
+    assert!(!manifest.owns(Path::new("Plugin.esp")));
+    assert!(!manifest.owns(Path::new("StarfieldPrefs.ini")));
+
+    // An edited deployed file is the player's now, not the mod's.
+    let ini = f.root.join("Starfield.ini");
+    fs::remove_file(&ini).unwrap();
+    write(&ini, "[General]\nplayer=1\n");
+    let current = f.deploy(&plan, Some(&manifest));
+    assert!(!current.owns(Path::new("Starfield.ini")));
+}

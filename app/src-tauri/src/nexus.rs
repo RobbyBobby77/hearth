@@ -214,6 +214,17 @@ fn clear_previous_oauth(
     Err(CmdError::user(message))
 }
 
+/// Deletes the saved API key after Nexus rejected it. An OAuth login is a
+/// separate credential and is never touched here. Runs under the account lock.
+fn forget_rejected_key(client: &NexusClient, entry: impl FnOnce() -> Result<keyring::Entry, CmdError>) {
+    if !client.uses_api_key() {
+        return;
+    }
+    if let Err(error) = delete_credential(entry()) {
+        tracing::warn!(%error, "couldn't remove the rejected nexus api key");
+    }
+}
+
 fn oauth_entry() -> Result<keyring::Entry, CmdError> {
     credential_entry(KEYRING_OAUTH_USER)
         .map_err(|e| CmdError::user(format!("Couldn't open Windows Credential Manager: {e}")))
@@ -369,6 +380,8 @@ impl NexusState {
                 // Key revoked on the site: forget it so the UI asks again.
                 // OAuth tokens are a separate credential and stay put.
                 if let Some(client) = lock(&self.client).take() {
+                    // Without this the same rejected key is tried on every launch.
+                    forget_rejected_key(&client, keyring);
                     // Stops copies held by background work, too.
                     tauri::async_runtime::spawn(async move { client.end_session().await });
                 }
@@ -848,6 +861,37 @@ mod tests {
         .to_string();
         assert!(error.contains("OAuth cleanup fixture error"));
         assert!(error.contains("API key cleanup fixture error"));
+    }
+
+    #[test]
+    fn a_rejected_api_key_is_deleted_but_an_oauth_login_is_kept() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("api-key.test-secret");
+        let fixture = || keyring::Entry::new_with_credential(Box::new(FixtureCredential(path.clone())));
+        fixture().set_password("synthetic-rejected-key").unwrap();
+        // An unreachable base: nothing here makes a request.
+        let key_client = NexusClient::with_base_url("synthetic-rejected-key".into(), "Hearth", "0.0.0", "http://127.0.0.1:9").unwrap();
+        forget_rejected_key(&key_client, || Ok(fixture()));
+        assert!(matches!(fixture().get_password(), Err(keyring::Error::NoEntry)));
+
+        // A rejected OAuth login leaves the saved credential alone.
+        fixture().set_password("synthetic-saved-key").unwrap();
+        let tokens = OAuthTokens {
+            access_token: "synthetic-access".into(),
+            refresh_token: "synthetic-refresh".into(),
+            expires_at: 0,
+        };
+        let oauth_client = NexusClient::with_oauth_base(
+            tokens, "synthetic-client", "Hearth", "0.0.0", "http://127.0.0.1:9", "http://127.0.0.1:9",
+        )
+        .unwrap();
+        forget_rejected_key(&oauth_client, || Ok(fixture()));
+        assert_eq!(fixture().get_password().unwrap(), "synthetic-saved-key");
+
+        // Already gone and a failing store are both handled without a panic.
+        fixture().delete_credential().unwrap();
+        forget_rejected_key(&key_client, || Ok(fixture()));
+        forget_rejected_key(&key_client, || Err(CmdError::user("store fixture error")));
     }
 
     #[test]

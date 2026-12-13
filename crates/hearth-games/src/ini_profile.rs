@@ -41,6 +41,8 @@ pub struct IniListing {
     pub name: String,
 }
 
+type DeployOwned = dyn Fn(&Path) -> bool + Send + Sync;
+
 pub struct ProfileFiles {
     storage: PathBuf,
     my_games: PathBuf,
@@ -51,6 +53,12 @@ pub struct ProfileFiles {
     save_path: Vec<String>,
     default_saves: &'static str,
     local_saves: bool,
+    /// Where an earlier Hearth build recorded this game's live INIs, when that
+    /// location was wrong. A state file with this layout is migrated, not refused.
+    legacy_layout: Option<Vec<String>>,
+    /// Says whether a deployed mod owns a game-root-relative path. Hearth never
+    /// replaces a mod's file in the game folder; only the deploy engine may.
+    deploy_owned: Option<Box<DeployOwned>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -120,17 +128,43 @@ impl ProfileFiles {
             save_path: game.save_path,
             default_saves: game.default_saves,
             local_saves: game.local_saves,
+            legacy_layout: None,
+            deploy_owned: None,
         };
-        files.live_layout = files.specs.iter().map(|spec| crate::util::path_key(&files.live_path(spec))).collect();
+        // The layout keeps the catalog spelling, so a case-only difference in
+        // a Proton prefix never reads as a moved settings folder.
+        files.live_layout = files.specs.iter().map(|spec| crate::util::path_key(&files.layout_path(spec))).collect();
+        // Builds up to 0.2.19 treated the Oblivion Remastered install as its
+        // settings folder. The game reads Documents\My Games\Oblivion Remastered.
+        if game_id == "oblivionremastered" {
+            files.legacy_layout = Some(
+                files.specs.iter().map(|spec| crate::util::path_key(&join(&files.game_root, &spec.relative))).collect(),
+            );
+        }
         Some(files)
+    }
+
+    /// Refuse to replace a game-folder INI while a deployed mod owns it.
+    /// `owned` gets the path relative to the game folder.
+    #[must_use]
+    pub fn with_deploy_owner(mut self, owned: impl Fn(&Path) -> bool + Send + Sync + 'static) -> Self {
+        self.deploy_owned = Some(Box::new(owned));
+        self
     }
 
     pub fn listings(&self) -> Vec<IniListing> {
         self.specs
             .iter()
-            .map(|spec| IniListing {
-                name: spec.storage.rsplit(['/', '\\']).next().unwrap_or(&spec.storage).to_string(),
-                storage: spec.storage.clone(),
+            .map(|spec| {
+                let name = spec.storage.rsplit(['/', '\\']).next().unwrap_or(&spec.storage);
+                IniListing {
+                    // Starfield has a Starfield.ini in Documents and one in the game folder.
+                    name: match spec.place {
+                        IniPlace::MyGames => name.to_string(),
+                        IniPlace::GameRoot => format!("{name} (game folder)"),
+                    },
+                    storage: spec.storage.clone(),
+                }
             })
             .collect()
     }
@@ -300,12 +334,16 @@ impl ProfileFiles {
         };
         let original = read_optional(&source)?;
         let bytes = ini_encoding(original.as_deref().unwrap_or_default()).encode(text);
+        let writes_live = !separate || state.live_owner == Some(profile) || state.live_owner.is_none();
+        if writes_live {
+            self.guard_game_root(&spec, Some(&bytes))?;
+        }
         if separate {
             let dest = self.stored(profile, &spec);
             replace_file(&dest, &bytes)?;
             let _ = fs::remove_file(marker(&dest));
         }
-        if !separate || state.live_owner == Some(profile) || state.live_owner.is_none() {
+        if writes_live {
             replace_file(&self.live_path(&spec), &bytes)?;
         }
         Ok(())
@@ -408,7 +446,7 @@ impl ProfileFiles {
         if let Ok(PathMem::Value { text }) = self.current_save_path(profile, separate) {
             return resolve_save_path(&self.my_games, &text);
         }
-        join(&self.my_games, self.default_saves)
+        live_join(&self.my_games, self.default_saves)
     }
 
     fn activate(&self, profile: i64) -> Result<()> {
@@ -527,6 +565,7 @@ impl ProfileFiles {
     fn install_one(&self, profile: i64, spec: &IniSpec, saved_owner: Option<i64>) -> Result<()> {
         let live = self.live_path(spec);
         let incoming = self.incoming_ini(Some(profile), spec)?;
+        self.guard_game_root(spec, incoming.as_deref())?;
         self.keep_divergent(spec, incoming.as_deref(), saved_owner)?;
         match incoming {
             Some(bytes) => replace_file(&live, &bytes),
@@ -553,8 +592,25 @@ impl ProfileFiles {
             {
                 return Err(error);
             }
+            self.guard_game_root(spec, self.incoming_ini(profile, spec)?.as_deref())?;
         }
         Ok(())
+    }
+
+    fn owned_by_deploy(&self, spec: &IniSpec) -> bool {
+        spec.place == IniPlace::GameRoot
+            && self.deploy_owned.as_ref().is_some_and(|owned| owned(&join(Path::new(""), &spec.relative)))
+    }
+
+    /// A game-folder INI that a deployed mod owns may only stay as it is.
+    fn guard_game_root(&self, spec: &IniSpec, incoming: Option<&[u8]>) -> Result<()> {
+        if !self.owned_by_deploy(spec) || read_optional(&self.live_path(spec))?.as_deref() == incoming {
+            return Ok(());
+        }
+        Err(Error::Other(format!(
+            "{} in the game folder belongs to a deployed mod, so Hearth won't change it. Disable that mod, let Hearth deploy, then try again.",
+            spec.relative
+        )))
     }
 
     fn restore_from(&self, state: &mut DiskState, start: usize) -> Result<()> {
@@ -578,9 +634,11 @@ impl ProfileFiles {
         let live = self.live_path(spec);
         if orig.is_file() {
             let bytes = fs::read(&orig).map_err(|e| Error::io(&orig, e))?;
+            self.guard_game_root(spec, Some(&bytes))?;
             self.keep_divergent(spec, Some(&bytes), saved_owner)?;
             replace_file(&live, &bytes)
         } else {
+            self.guard_game_root(spec, None)?;
             self.keep_divergent(spec, None, saved_owner)?;
             remove_file(&live)
         }
@@ -663,7 +721,7 @@ impl ProfileFiles {
                 }
             }
         }
-        Ok(())
+        self.retire_stale_save_keys()
     }
 
     fn current_save_path(&self, profile: i64, separate: bool) -> Result<PathMem> {
@@ -736,7 +794,17 @@ impl ProfileFiles {
         })
     }
 
+    /// The file the game reads. Under Proton an existing file keeps its own
+    /// case, so a lower-case `skyrimcustom.ini` is used, not shadowed.
     fn live_path(&self, spec: &IniSpec) -> PathBuf {
+        match spec.place {
+            IniPlace::MyGames => live_join(&self.my_games, &spec.relative),
+            IniPlace::GameRoot => live_join(&self.game_root, &spec.relative),
+        }
+    }
+
+    /// The catalog spelling of [`Self::live_path`], for the recorded layout.
+    fn layout_path(&self, spec: &IniSpec) -> PathBuf {
         match spec.place {
             IniPlace::MyGames => join(&self.my_games, &spec.relative),
             IniPlace::GameRoot => join(&self.game_root, &spec.relative),
@@ -767,12 +835,108 @@ impl ProfileFiles {
         };
         if state.live_layout.is_empty() {
             state.live_layout.clone_from(&self.live_layout);
+        } else if state.live_layout != self.live_layout && self.legacy_layout.as_ref() == Some(&state.live_layout) {
+            return self.migrate_legacy_layout(state);
         } else if state.live_layout != self.live_layout {
             return Err(Error::Other(
                 "The game settings folder changed. Restore the previous location before changing profiles or playing through Hearth.".into(),
             ));
         }
         Ok(state)
+    }
+
+    /// The recorded files were in the wrong folder, which the game never read.
+    /// Set aside the backup of that folder so it is never restored over the
+    /// real files, and drop "file was absent" markers that described it.
+    /// Profile copies with contents stay. Nothing in the game folder changes.
+    /// The next profile switch or Play secures the real files and re-engages.
+    fn migrate_legacy_layout(&self, old: DiskState) -> Result<DiskState> {
+        let aside = self.storage.join(format!("install-folder-layout-{}", stamp()));
+        let originals = self.storage.join("originals");
+        if originals.exists() {
+            fs::create_dir_all(&aside).map_err(|e| Error::io(&aside, e))?;
+            fs::rename(&originals, aside.join("originals")).map_err(|e| Error::io(&originals, e))?;
+        }
+        if let Ok(entries) = fs::read_dir(self.storage.join("profiles")) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                for spec in &self.specs {
+                    let absent = marker(&join(&dir, &spec.storage));
+                    if !absent.is_file() {
+                        continue;
+                    }
+                    let kept = marker(&join(&aside.join("profiles").join(entry.file_name()), &spec.storage));
+                    if let Some(parent) = kept.parent() {
+                        fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+                    }
+                    fs::rename(&absent, &kept).map_err(|e| Error::io(&absent, e))?;
+                }
+            }
+        }
+        let state = DiskState {
+            live_layout: self.live_layout.clone(),
+            originals_secured: false,
+            live_owner: None,
+            previous_save_paths: old.previous_save_paths,
+            save_path_overlays: old.save_path_overlays,
+            journal: None,
+        };
+        self.store(&state)?;
+        tracing::info!(
+            set_aside = %aside.display(),
+            "Game settings now use the Documents folder the game reads. Hearth set aside its earlier copies from the game folder; profile edits are kept and apply at the next profile switch or Play."
+        );
+        Ok(state)
+    }
+
+    /// Builds up to 0.2.19 also wrote Hearth's save folder into Starfield.ini
+    /// in the game folder. Take back only that key, where it is still Hearth's
+    /// value. A file a deployed mod owns waits until the mod is gone.
+    fn retire_stale_save_keys(&self) -> Result<()> {
+        let mut state = self.load()?;
+        let live_owner = state.live_owner;
+        let mut changed = false;
+        for (owner_key, overlay) in &mut state.save_path_overlays {
+            let Ok(owner) = owner_key.parse::<i64>() else { continue };
+            let stale: Vec<String> = overlay
+                .originals
+                .keys()
+                .filter(|key| key.split_once('/').is_some_and(|(_, storage)| !self.save_path.iter().any(|path| path == storage)))
+                .cloned()
+                .collect();
+            for key in stale {
+                let Some((prefix, storage)) = key.split_once('/') else { continue };
+                let live = prefix == "live";
+                let path = match self.spec(storage) {
+                    Ok(spec) if live && self.owned_by_deploy(spec) => {
+                        tracing::warn!(file = %spec.relative, "a deployed mod owns this game-folder INI; Hearth will remove its save folder setting later");
+                        continue;
+                    }
+                    // Only while this overlay's profile is the one whose files are live.
+                    Ok(spec) if live && (!overlay.separate || live_owner.is_none() || live_owner == Some(owner)) => Some(self.live_path(spec)),
+                    Ok(spec) if !live => Some(self.stored(owner, spec)),
+                    _ => None,
+                };
+                if let Some(path) = path
+                    && let Some(current) = read_optional(&path)?
+                    && ini_get(&decode_ini(&current), "General", "SLocalSavePath")
+                        .is_some_and(|value| value.eq_ignore_ascii_case(&overlay.value))
+                    && let Some(restored) = without_save_overlay(&current, &overlay.originals[&key], false, &overlay.value)
+                    && restored != current
+                {
+                    replace_file(&path, &restored)?;
+                }
+                overlay.originals.remove(&key);
+                changed = true;
+            }
+        }
+        if changed {
+            self.store(&state)?;
+        }
+        Ok(())
     }
 
     fn store(&self, state: &DiskState) -> Result<()> {
@@ -859,11 +1023,10 @@ fn catalog(game_id: &str, xbox: bool) -> Option<GameCatalog> {
             });
             GameCatalog {
                 specs,
-                save_path: vec![
-                    "StarfieldCustom.ini".into(),
-                    "Starfield.ini".into(),
-                    "game-root/Starfield.ini".into(),
-                ],
+                // The game-folder Starfield.ini is swapped per profile but never
+                // gets the save folder: StarfieldCustom.ini in Documents wins
+                // over it, and the game folder belongs to the deploy engine.
+                save_path: vec!["StarfieldCustom.ini".into(), "Starfield.ini".into()],
                 default_saves: "Saves",
                 local_saves: true,
             }
@@ -1111,7 +1274,7 @@ fn resolve_save_path_for(my_games: &Path, value: &str, proton: bool) -> PathBuf 
     let trimmed = value.trim().trim_matches('"').trim();
     let bare = trimmed.trim_end_matches(['\\', '/']);
     if bare.is_empty() {
-        return my_games.join("Saves");
+        return live_join(my_games, "Saves");
     }
     let bytes = bare.as_bytes();
     let drive = (bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/'))
@@ -1137,7 +1300,7 @@ fn resolve_save_path_for(my_games: &Path, value: &str, proton: bool) -> PathBuf 
     if absolute {
         PathBuf::from(bare)
     } else {
-        join(my_games, bare)
+        live_join(my_games, bare)
     }
 }
 
@@ -1179,6 +1342,11 @@ fn join(base: &Path, rel: &str) -> PathBuf {
         path.push(part);
     }
     path
+}
+
+/// [`join`], then match the case of existing entries on Linux.
+fn live_join(base: &Path, rel: &str) -> PathBuf {
+    hearth_core::paths::game_path(base, join(Path::new(""), rel))
 }
 
 fn marker(path: &Path) -> PathBuf {
@@ -1742,6 +1910,206 @@ mod tests {
         assert!(steam.listings().iter().any(|f| f.storage.contains("Windows")));
         let starfield = ProfileFiles::open("starfield", false, PathBuf::from("s"), PathBuf::from("m"), PathBuf::from("g")).unwrap();
         assert!(starfield.listings().iter().any(|f| f.storage == "game-root/Starfield.ini"));
+    }
+
+    const OBR_ENGINE: &str = "Saved/Config/Windows/Engine.ini";
+    const OBR_USER: &str = "Saved/Config/Windows/GameUserSettings.ini";
+
+    fn obr_sandbox(dir: &tempfile::TempDir) -> (PathBuf, PathBuf, ProfileFiles) {
+        let docs = dir.path().join("docs").join("My Games").join("Oblivion Remastered");
+        let install = dir.path().join("game").join("Oblivion Remastered");
+        fs::create_dir_all(docs.join("Saved/Config/Windows")).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        fs::write(docs.join(OBR_ENGINE), "[Core.System]\r\nreal=engine\r\n").unwrap();
+        fs::write(docs.join(OBR_USER), "[ScalabilityGroups]\r\nsg.ShadowQuality=3\r\n").unwrap();
+        let files = ProfileFiles::open("oblivionremastered", false, dir.path().join("settings"), docs.clone(), install.clone()).unwrap();
+        (docs, install, files)
+    }
+
+    #[test]
+    fn oblivion_remastered_settings_and_saves_live_under_documents_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install, files) = obr_sandbox(&dir);
+        assert!(files.read_ini(1, false, OBR_ENGINE).unwrap().contains("real=engine"));
+        assert_eq!(files.saves_directory(1, false, None), docs.join("Saved").join("SaveGames"));
+        files.engage(1).unwrap();
+        files.write_ini(1, true, OBR_ENGINE, "[Core.System]\nprofile=one\n").unwrap();
+        assert!(fs::read_to_string(docs.join(OBR_ENGINE)).unwrap().contains("profile=one"));
+        assert!(!install.join("Saved").exists(), "nothing is written into the install");
+        let xbox = ProfileFiles::open("oblivionremastered", true, dir.path().join("x"), docs.clone(), install).unwrap();
+        assert_eq!(xbox.live_path(xbox.spec("Saved/Config/WinGDK/Engine.ini").unwrap()), docs.join("Saved/Config/WinGDK/Engine.ini"));
+    }
+
+    #[test]
+    fn oblivion_remastered_state_from_the_install_folder_is_migrated_not_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install, files) = obr_sandbox(&dir);
+        // What 0.2.19 left behind: the layout of <install>/Saved, a backup of
+        // that empty folder, and profile copies seeded from it.
+        let stray = install.join(OBR_ENGINE);
+        fs::create_dir_all(stray.parent().unwrap()).unwrap();
+        fs::write(&stray, "[Core.System]\r\nedited=in-hearth\r\n").unwrap();
+        let storage = dir.path().join("settings");
+        for spec in &files.specs {
+            write_bytes(&marker(&join(&storage.join("originals"), &spec.storage)), b"absent").unwrap();
+            write_bytes(&marker(&join(&storage.join("profiles/2"), &spec.storage)), b"absent").unwrap();
+            if spec.storage != OBR_ENGINE {
+                write_bytes(&marker(&join(&storage.join("profiles/1"), &spec.storage)), b"absent").unwrap();
+            }
+        }
+        fs::write(join(&storage.join("profiles/1"), OBR_ENGINE), "[Core.System]\r\nedited=in-hearth\r\n").unwrap();
+        let old = DiskState {
+            live_layout: files.specs.iter().map(|spec| crate::util::path_key(&join(&install, &spec.relative))).collect(),
+            originals_secured: true,
+            live_owner: Some(1),
+            ..DiskState::default()
+        };
+        fs::write(storage.join("state.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+        let real_user = fs::read(docs.join(OBR_USER)).unwrap();
+        let real_engine = fs::read(docs.join(OBR_ENGINE)).unwrap();
+
+        files.engage(1).unwrap();
+        assert_eq!(files.owner().unwrap(), Some(1));
+        assert_eq!(fs::read(docs.join(OBR_USER)).unwrap(), real_user, "an absent install file must not delete the real one");
+        assert!(fs::read_to_string(docs.join(OBR_ENGINE)).unwrap().contains("edited=in-hearth"), "the profile's own edit applies");
+        assert_eq!(fs::read(&stray).unwrap(), b"[Core.System]\r\nedited=in-hearth\r\n", "the install folder is left alone");
+        let set_aside = fs::read_dir(&storage).unwrap().flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("install-folder-layout-"));
+        assert!(set_aside, "the old backup is kept, not deleted");
+
+        files.engage(2).unwrap();
+        assert_eq!(fs::read(docs.join(OBR_ENGINE)).unwrap(), real_engine, "another profile starts from the real files");
+        files.disarm().unwrap();
+        assert_eq!(fs::read(docs.join(OBR_ENGINE)).unwrap(), real_engine);
+        assert_eq!(fs::read(docs.join(OBR_USER)).unwrap(), real_user);
+
+        // A layout that is neither the current nor the old one is still refused.
+        let moved = ProfileFiles::open("oblivionremastered", false, storage, dir.path().join("elsewhere"), install).unwrap();
+        assert!(moved.engage(1).is_err());
+    }
+
+    fn starfield_sandbox(dir: &tempfile::TempDir) -> (PathBuf, PathBuf) {
+        let docs = dir.path().join("docs").join("My Games").join("Starfield");
+        let install = dir.path().join("game").join("Starfield");
+        fs::create_dir_all(&docs).unwrap();
+        fs::create_dir_all(&install).unwrap();
+        fs::write(docs.join("StarfieldPrefs.ini"), "[Display]\r\niSize W=1920\r\n").unwrap();
+        fs::write(install.join("Starfield.ini"), "[General]\r\nsLanguage=en\r\n").unwrap();
+        (docs, install)
+    }
+
+    fn starfield(dir: &tempfile::TempDir, docs: &Path, install: &Path) -> ProfileFiles {
+        ProfileFiles::open("starfield", false, dir.path().join("settings"), docs.to_path_buf(), install.to_path_buf()).unwrap()
+    }
+
+    #[test]
+    fn starfield_local_saves_leave_the_game_folder_ini_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install) = starfield_sandbox(&dir);
+        let files = starfield(&dir, &docs, &install);
+        let saves = dir.path().join("saves").join("1");
+        files.set_local_saves(1, false, true, &saves).unwrap();
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), b"[General]\r\nsLanguage=en\r\n");
+        let custom = fs::read_to_string(docs.join("StarfieldCustom.ini")).unwrap();
+        assert_eq!(ini_get(&custom, "General", "SLocalSavePath"), Some(windows_dir(&saves)));
+        files.set_local_saves(1, false, false, &saves).unwrap();
+        assert!(!docs.join("StarfieldCustom.ini").exists());
+    }
+
+    #[test]
+    fn starfield_takes_back_the_save_folder_an_older_build_wrote_into_the_game_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install) = starfield_sandbox(&dir);
+        let files = starfield(&dir, &docs, &install);
+        let saves = dir.path().join("saves").join("1");
+        let value = windows_dir(&saves);
+        let original = fs::read(install.join("Starfield.ini")).unwrap();
+        // 0.2.19 wrote the key into both files and recorded both originals.
+        let mut originals = BTreeMap::new();
+        originals.insert("live/StarfieldCustom.ini".to_string(), None);
+        originals.insert("live/Starfield.ini".to_string(), None);
+        originals.insert("live/game-root/Starfield.ini".to_string(), Some(original.clone()));
+        let mut state = files.load().unwrap();
+        state.save_path_overlays.insert("1".into(), SavePathOverlay { separate: false, value: value.clone(), originals });
+        files.store(&state).unwrap();
+        files.write_save_key(1, false, Some(&value)).unwrap();
+        let with_key = edit_save_key(Some(&original), false, Some(&value)).unwrap();
+        fs::write(install.join("Starfield.ini"), &with_key).unwrap();
+
+        files.prepare_local_saves(1, false).unwrap();
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), original);
+        let custom = fs::read_to_string(docs.join("StarfieldCustom.ini")).unwrap();
+        assert_eq!(ini_get(&custom, "General", "SLocalSavePath"), Some(value.clone()), "the Documents override stays on");
+        assert!(!files.load().unwrap().save_path_overlays["1"].originals.contains_key("live/game-root/Starfield.ini"));
+        files.set_local_saves(1, false, false, &saves).unwrap();
+        assert!(!docs.join("StarfieldCustom.ini").exists());
+
+        // A value the player set since then is theirs.
+        let mut state = files.load().unwrap();
+        let mut originals = BTreeMap::new();
+        originals.insert("live/game-root/Starfield.ini".to_string(), Some(original.clone()));
+        state.save_path_overlays.insert("1".into(), SavePathOverlay { separate: false, value, originals });
+        files.store(&state).unwrap();
+        let theirs = edit_save_key(Some(&original), false, Some(r"D:\Mine\")).unwrap();
+        fs::write(install.join("Starfield.ini"), &theirs).unwrap();
+        files.prepare_local_saves(1, false).unwrap();
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), theirs);
+    }
+
+    #[test]
+    fn a_game_folder_ini_owned_by_a_deployed_mod_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install) = starfield_sandbox(&dir);
+        let files = starfield(&dir, &docs, &install)
+            .with_deploy_owner(|relative| relative == Path::new("Starfield.ini"));
+        let deployed = fs::read(install.join("Starfield.ini")).unwrap();
+        let error = files.write_ini(1, false, "game-root/Starfield.ini", "[General]\nsLanguage=fr\n").unwrap_err();
+        assert!(error.to_string().contains("belongs to a deployed mod"), "{error}");
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), deployed);
+        files.write_ini(1, false, "StarfieldPrefs.ini", "[Display]\niSize W=800\n").unwrap();
+
+        // Swapping in a profile whose copy matches the mod's file is fine.
+        files.engage(1).unwrap();
+        write_bytes(&files.stored(2, files.spec("game-root/Starfield.ini").unwrap()), b"[General]\r\nsLanguage=de\r\n").unwrap();
+        assert!(files.engage(2).is_err());
+        assert_eq!(files.owner().unwrap(), Some(1));
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), deployed);
+        assert!(files.load().unwrap().journal.is_none());
+    }
+
+    #[test]
+    fn the_game_folder_copy_of_starfield_ini_has_its_own_name() {
+        let starfield = ProfileFiles::open("starfield", false, PathBuf::from("s"), PathBuf::from("m"), PathBuf::from("g")).unwrap();
+        let names: Vec<_> = starfield.listings().into_iter().map(|file| file.name).collect();
+        assert!(names.contains(&"Starfield.ini".to_string()));
+        assert!(names.contains(&"Starfield.ini (game folder)".to_string()));
+    }
+
+    #[test]
+    fn an_existing_ini_in_another_case_is_used_not_shadowed() {
+        let (dir, files) = sandbox();
+        let lower = files.my_games.join("skyrimcustom.ini");
+        fs::write(&lower, "[General]\r\nSLocalSavePath=Elsewhere\\\r\n").unwrap();
+        fs::create_dir(files.my_games.join("elsewhere")).unwrap();
+        let expected = files.my_games.join(if cfg!(target_os = "linux") { "elsewhere" } else { "Elsewhere" });
+        assert_eq!(files.saves_directory(1, false, None), expected);
+
+        let saves = dir.path().join("saves").join("1");
+        files.set_local_saves(1, false, true, &saves).unwrap();
+        let customs: Vec<_> = fs::read_dir(&files.my_games).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case("SkyrimCustom.ini"))
+            .collect();
+        assert_eq!(customs.len(), 1, "no second, differently cased file");
+        let text = fs::read_to_string(&lower).unwrap();
+        assert_eq!(ini_get(&text, "General", "SLocalSavePath"), Some(windows_dir(&saves)));
+    }
+
+    #[test]
+    fn the_default_saves_folder_keeps_its_case_on_disk() {
+        let (_dir, files) = sandbox();
+        fs::create_dir(files.my_games.join("saves")).unwrap();
+        let expected = files.my_games.join(if cfg!(target_os = "linux") { "saves" } else { "Saves" });
+        assert_eq!(files.saves_directory(1, false, None), expected);
     }
 
     #[test]

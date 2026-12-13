@@ -293,6 +293,7 @@ pub fn has_pending(backup: &Path) -> bool;                    // an interrupted 
 pub fn recover(game_root: &Path, backup_dir: &Path, progress: ProgressSink) -> Result<(), DeployError>; // finish it, plan nothing new
 pub fn checkpoint(backup: &Path) -> Result<Option<Manifest>, DeployError>;
 pub struct Manifest { /* serde; per file: rel path, target, mod id, size, file index/inode */ }
+impl Manifest { pub fn owns(&self, game_relative: &Path) -> bool; } // a deployed, unedited mod file is there
 ```
 Hardlinks by default, copy fallback across volumes, case-insensitive paths.
 Incremental: only add/remove the diff vs `previous`. Never delete a file it
@@ -354,7 +355,9 @@ Reads Bethesda save headers and says which of a save's plugins are missing or
 turned off. It never panics on corrupt input: a bad file is one unreadable
 row. The Windows app sends a confirmed delete through the Shell's
 `ITransferSource::RecycleItem` method. This crate only
-returns the paths.
+returns the paths. The save and its co-save must be regular files inside the
+saves folder; a link is never followed, so a co-save link that points at
+another save can't take that save with it.
 
 ```rust
 pub enum SaveKind { SkyrimLe, SkyrimSe, Fallout4, Fallout3, FalloutNv, Oblivion, Starfield, OblivionRemastered }
@@ -1181,6 +1184,35 @@ unrelated edits made while the override was in use. It removes an unchanged
 override file that it created. Oblivion Remastered has no such key, so the
 toggle is hidden. The desktop harness sets `HEARTH_DOCUMENTS_DIR` on every
 launch and restart and skips store install discovery.
+
+Oblivion Remastered keeps its INIs in `Documents\My Games\Oblivion
+Remastered\Saved\Config\Windows` (`WinGDK` for the Xbox app) and its saves in
+`Saved\SaveGames` beside them, like
+[Vortex's game settings support](https://github.com/Nexus-Mods/Vortex/blob/master/extensions/local-gamesettings/src/util/gameSupport.ts).
+Builds up to 0.2.19 used `Saved` inside the install instead, which the game
+never reads. A `state.json` recorded with that layout is migrated rather than
+refused: Hearth sets the backup of the install folder aside under
+`game-settings/oblivionremastered/install-folder-layout-*`, drops the
+"file was absent" markers that described it, keeps profile copies with
+contents, and marks no profile as live. The next profile switch or Play backs
+up the real Documents files and installs the profile's copies. Files left in
+the install folder stay where they are.
+
+Starfield also reads a `Starfield.ini` in the game folder, so the swap includes
+it (shown as "Starfield.ini (game folder)"). This is the one INI outside
+Documents and an exception to game folders changing only through the deploy
+engine. To keep that exception small, the save folder setting goes only into
+the Documents files (`StarfieldCustom.ini` wins, and Hearth creates it when
+missing). The key that builds up to 0.2.19 also wrote into the game-folder
+file is taken back the next time the settings are touched, only where it
+still has Hearth's value. The app passes in the deploy manifest
+(`Manifest::owns`), and the editor and the swap refuse to change the
+game-folder file while a deployed mod owns it.
+
+Below the Documents game folder, INI names, `Saves` and a relative
+`SLocalSavePath` resolve with `hearth_core::paths::game_path`, so under Proton
+an existing `skyrimcustom.ini` is edited instead of a second file being
+created. The recorded layout keeps the catalog spelling.
 
 Copying a profile copies its two INI and save settings flags and its stored
 INIs, including live edits if the source owns the live files. Hearth strips

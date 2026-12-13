@@ -303,6 +303,11 @@ impl NexusClient {
         }
     }
 
+    /// True for a personal API key login, false for OAuth.
+    pub fn uses_api_key(&self) -> bool {
+        matches!(self.auth, Auth::ApiKey(_))
+    }
+
     /// True when both values are copies of the same login.
     pub fn same_session(&self, other: &NexusClient) -> bool {
         Arc::ptr_eq(&self.ended, &other.ended)

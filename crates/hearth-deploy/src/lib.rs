@@ -249,6 +249,17 @@ impl Manifest {
             .filter_map(|slot| slot.file.as_ref())
     }
 
+    /// True when a deployed mod file sits at this game-root-relative path.
+    /// Callers that keep their own copy of a game-folder file use this to
+    /// leave a mod's file alone. Case-insensitive, like the rest of deploy.
+    pub fn owns(&self, relative: &Path) -> bool {
+        let wanted = filesystem::key(relative);
+        self.slots
+            .iter()
+            .filter(|slot| !slot.protected && slot.file.is_some())
+            .any(|slot| filesystem::key(&slot.path) == wanted)
+    }
+
     /// Game-root-relative paths protected from deployment and purge.
     pub fn preserved(&self) -> impl Iterator<Item = &Path> {
         self.slots

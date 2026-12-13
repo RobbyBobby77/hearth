@@ -180,6 +180,32 @@ check((read(liveIni) ?? "").includes("sTest=alpha"), "a valid edit is written to
 check((read(profileIni) ?? "").includes("sTest=alpha"), "the same edit is stored with the profile");
 check(read(originalIni)?.includes("sTest=shared") && !read(originalIni)?.includes("sTest=alpha"), "the shared backup stays the original");
 await shot("ini-editor");
+
+// A read that fails while the game runs must not leave Skyrim.ini's unsaved
+// text attached to SkyrimPrefs.ini, where Save would write it later.
+const prefsIni = path.join(docs, "SkyrimPrefs.ini");
+const prefsBefore = read(prefsIni);
+await textbox.fill("[General]\nsTest=unsaved\n");
+const runningGame = spawn(fakeProcess, ["/d", "/q"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+const runningExit = once(runningGame, "exit");
+try {
+  await once(runningGame.stdout, "data");
+  await editor.getByRole("tab", { name: "SkyrimPrefs.ini" }).click();
+  await editor.getByRole("alert").filter({ hasText: "Close Skyrim" }).waitFor();
+  check(await editor.getByRole("button", { name: "Save", exact: true }).isDisabled()
+    && await textbox.isDisabled(), "a failed INI read locks the editor so Save can't write the previous file's text");
+} finally {
+  runningGame.stdin.end("exit\r\n");
+  await runningExit;
+}
+check(read(prefsIni) === prefsBefore && !(read(liveIni) ?? "").includes("sTest=unsaved"), "a failed read changes no INI");
+await editor.getByRole("tab", { name: "Skyrim.ini", exact: true }).click();
+let reloaded = false;
+for (let i = 0; i < 50 && !reloaded; i++) {
+  reloaded = await textbox.isEnabled() && (await textbox.inputValue()).includes("sTest=alpha");
+  if (!reloaded) await settle(100);
+}
+check(reloaded, "after the game closes the editor loads the file again");
 await editor.getByRole("button", { name: "Close", exact: true }).click();
 
 await call(() => window.__hearth.createProfile("Second"));
