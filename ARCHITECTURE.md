@@ -1342,7 +1342,8 @@ that console session, so the app does not attach. Leave the suites manual.
   and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Under the
   fixture a debug build also refuses requests to public servers that have no
   test override (today the LOOT masterlist download; it logs `refused a
-  network request`). Dev builds
+  network request`), and "Paste & connect" reads `clipboard.txt` in the
+  fixture instead of the system clipboard. Dev builds
   expose UI state as `window.__hearth` for the driver. The runner reserves
   three consecutive ports for WebView2, mock Nexus and Vite. It starts from
   a hash of the checkout path and tries nearby blocks if needed. Set

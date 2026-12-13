@@ -48,6 +48,18 @@ fn refuses_network_in(fixture: Option<PathBuf>, what: &str) -> bool {
     refused
 }
 
+/// Stands in for the system clipboard under the harness, so a test run never
+/// reads or replaces what the person running it copied. `None` means there is
+/// no harness; `Some(None)` means the test left the clipboard empty.
+pub fn clipboard_text() -> Option<Option<String>> {
+    clipboard_text_in(dir())
+}
+
+fn clipboard_text_in(fixture: Option<PathBuf>) -> Option<Option<String>> {
+    let fixture = fixture?;
+    Some(std::fs::read_to_string(fixture.join("clipboard.txt")).ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +88,17 @@ mod tests {
     fn network_is_refused_only_under_the_fixture() {
         assert!(refuses_network_in(Some(PathBuf::from("sandbox")), "test"));
         assert!(!refuses_network_in(None, "test"));
+    }
+
+    #[test]
+    fn fixture_clipboard_reads_the_sandbox_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(clipboard_text_in(None), None);
+        assert_eq!(clipboard_text_in(Some(dir.path().to_owned())), Some(None));
+        std::fs::write(dir.path().join("clipboard.txt"), "copied").unwrap();
+        assert_eq!(
+            clipboard_text_in(Some(dir.path().to_owned())),
+            Some(Some("copied".into()))
+        );
     }
 }

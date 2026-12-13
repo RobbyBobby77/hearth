@@ -100,23 +100,22 @@ await settle();
 
 // ---------- Connecting: the guided "copy on Nexus, Paste & connect" flow ----------
 await fetch(`${MOCK}/__set?premium=1`);
-const ps = (cmd, input) => execFileSync("powershell", ["-NoProfile", "-Command", cmd], { encoding: "utf8", input });
-const clipboard = ps("[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Write([string](Get-Clipboard -Raw))");
-try {
-  await hearth(() => window.__hearth.connectNexus());
-  await settle(400);
-  check(await hearth(() => window.__hearth.view === "browse" && window.__hearth.nexusGuide), "Connect opens the key page with instructions");
-  await shot("c00-connect-guide");
-  ps("Set-Clipboard -Value 'just some copied text'");
-  await hearth(() => window.__hearth.pasteNexusKey());
-  check(!(await hearth(() => window.__hearth.state.nexus)), "random clipboard text is rejected, not sent to Nexus");
-  ps("Set-Clipboard -Value 'e2eTestKey0123456789abcdefABCDEF==--e2eIv==--e2eTag=='");
-  await hearth(() => window.__hearth.pasteNexusKey());
-  await settle(300);
-} finally {
-  // Put the user's clipboard back (empty stays empty).
-  ps("[Console]::InputEncoding = [Text.Encoding]::UTF8; $text = [Console]::In.ReadToEnd(); if ($text) { Set-Clipboard -Value $text } else { Set-Clipboard -Value ' ' }", clipboard);
-}
+// Debug builds read "the clipboard" from the sandbox under HEARTH_E2E_FIXTURE,
+// so the suite never reads or replaces the real one.
+const clipboardFile = path.join(fixture, "clipboard.txt");
+const copy = (text) => fs.writeFileSync(clipboardFile, text);
+await hearth(() => window.__hearth.connectNexus());
+await settle(400);
+check(await hearth(() => window.__hearth.view === "browse" && window.__hearth.nexusGuide), "Connect opens the key page with instructions");
+await shot("c00-connect-guide");
+await hearth(() => window.__hearth.pasteNexusKey());
+check(!(await hearth(() => window.__hearth.state.nexus)), "an empty clipboard is rejected");
+copy("just some copied text");
+await hearth(() => window.__hearth.pasteNexusKey());
+check(!(await hearth(() => window.__hearth.state.nexus)), "random clipboard text is rejected, not sent to Nexus");
+copy("e2eTestKey0123456789abcdefABCDEF==--e2eIv==--e2eTag==");
+await hearth(() => window.__hearth.pasteNexusKey());
+await settle(300);
 let st = await hearth(() => window.__hearth.state);
 check(st.nexus?.isPremium === true, "Paste & connect signs in (premium account)");
 check(await hearth(() => !window.__hearth.nexusGuide), "the guide closes after connecting");

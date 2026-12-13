@@ -237,23 +237,11 @@ try {
     Reset-Sandbox
     $mock = $null
     $app = $null
-    $clipboardLock = $null
-    $clipboardOwned = $false
     try {
       $mock = Start-Process node -ArgumentList "`"$Here\mock-nexus.mjs`"", "`"$Fixture\nexusfiles`"" -WindowStyle Hidden -PassThru
       if ($name -eq "e2e-oauth") { $app = Start-App -OAuth }
       else { $app = Start-App }
       Wait-Debugger
-      if ($name -eq "e2e-collections") {
-        # This suite temporarily replaces the Windows clipboard.
-        $clipboardLock = [Threading.Mutex]::new($false, "Hearth-E2E-Clipboard")
-        try {
-          if (-not $clipboardLock.WaitOne([TimeSpan]::FromMinutes(5))) { throw "Timed out waiting for the e2e clipboard." }
-        } catch [Threading.AbandonedMutexException] {
-          # Ownership was transferred to this run when the previous owner exited.
-        }
-        $clipboardOwned = $true
-      }
       # Node writes progress to stderr. Under Stop, PowerShell 5.1 treats that as terminating.
       $savedPreference = $ErrorActionPreference
       try {
@@ -265,10 +253,6 @@ try {
       }
       if ($suiteCode -ne 0) { $failed++ }
     } finally {
-      if ($clipboardLock) {
-        if ($clipboardOwned) { $clipboardLock.ReleaseMutex() }
-        $clipboardLock.Dispose()
-      }
       Stop-Tree $app
       Stop-Tree $mock
     }
