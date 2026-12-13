@@ -1092,3 +1092,25 @@ fn deploy_refuses_two_winners_for_one_path() {
     fixture.deploy(&planned, None);
     assert_eq!(read(&fixture.root.join("Data/Meshes/A.nif")), "one");
 }
+
+#[test]
+fn ownership_follows_deployed_files_not_preserved_ones() {
+    let f = Fixture::new();
+    let mut root = f.staged(1, &[("Starfield.ini", "[General]\nmod=1\n")]);
+    root.target = DeployTarget::GameRoot;
+    let data = f.staged(2, &[("Plugin.esp", "plugin")]);
+    let plan = f.plan(vec![root, data]);
+    let manifest = f.deploy(&plan, None);
+    assert!(manifest.owns(Path::new("Starfield.ini")));
+    assert!(manifest.owns(Path::new("starfield.INI")));
+    assert!(manifest.owns(Path::new("Data/Plugin.esp")));
+    assert!(!manifest.owns(Path::new("Plugin.esp")));
+    assert!(!manifest.owns(Path::new("StarfieldPrefs.ini")));
+
+    // An edited deployed file is the player's now, not the mod's.
+    let ini = f.root.join("Starfield.ini");
+    fs::remove_file(&ini).unwrap();
+    write(&ini, "[General]\nplayer=1\n");
+    let current = f.deploy(&plan, Some(&manifest));
+    assert!(!current.owns(Path::new("Starfield.ini")));
+}
