@@ -198,8 +198,10 @@ pub struct FomodEnv {
     /// game version conditions then compare against version 0.
     pub game_version: Option<String>,
     /// The script extender loader's file version. `None` when the extender
-    /// isn't installed or its version can't be read, which, as in Vortex,
-    /// fails every extender version condition that asks for more than 0.
+    /// isn't installed or its version can't be read. Unlike Vortex, an unknown
+    /// version satisfies extender conditions: the loader's version resource
+    /// isn't confirmed for every extender and can't be read on Linux, so
+    /// failing them would hide options from players who have the extender.
     pub script_extender_version: Option<String>,
 }
 

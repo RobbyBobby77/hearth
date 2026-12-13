@@ -251,8 +251,8 @@ fn extender_version_controls_plugin_usability() {
         .patterns
         .remove(0);
     for (version, expected) in [
-        // Unknown or not installed, as in Vortex.
-        (None, PluginType::NotUsable),
+        // Unknown passes: Hearth can't always read the loader's version.
+        (None, PluginType::Optional),
         (Some("0.6.9"), PluginType::NotUsable),
         (Some(" 0.6.23 "), PluginType::Optional),
         (Some("0.7"), PluginType::Optional),
@@ -299,7 +299,7 @@ fn game_version_conditions_pick_files_for_the_installed_version() {
 }
 
 #[test]
-fn unknown_versions_only_meet_a_minimum_of_zero() {
+fn unknown_game_versions_fail_and_unknown_extender_versions_pass() {
     let (_temp, base, mut env) = package();
     let mut cfg = fomod::parse(&base).unwrap();
     cfg.module_dependencies = None;
@@ -313,7 +313,7 @@ fn unknown_versions_only_meet_a_minimum_of_zero() {
         (fomod::Dependency::Game { version: "0".into() }, PluginType::Optional),
         (
             fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.6.23".into() },
-            PluginType::NotUsable,
+            PluginType::Optional,
         ),
         (
             fomod::Dependency::ScriptExtender { extender: "f4se".into(), version: "0.0".into() },

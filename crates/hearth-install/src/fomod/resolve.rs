@@ -62,9 +62,14 @@ fn matches(deps: &Dependencies, env: &Environment<'_>, flags: &BTreeMap<String, 
         Dependency::Flag { flag, value } => flags.get(flag).map_or("", String::as_str) == value,
         Dependency::Game { version } => known_at_least(env.game_version, version),
         Dependency::Fomm { .. } => true,
-        Dependency::ScriptExtender { version, .. } => {
-            known_at_least(env.script_extender_version, version)
-        }
+        // Unlike the game version, an unknown extender version passes. Hearth
+        // reads it from the loader's version resource, which isn't confirmed for
+        // every extender and is never available on Linux. Failing unknown
+        // versions, as Vortex does, would mark extender options unusable for
+        // players who have the extender installed.
+        Dependency::ScriptExtender { version, .. } => env
+            .script_extender_version
+            .is_none_or(|actual| version_at_least(actual, version)),
         Dependency::Composite { dependencies } => matches(dependencies, env, flags),
     });
     match deps.operator {
@@ -73,9 +78,8 @@ fn matches(deps: &Dependencies, env: &Environment<'_>, flags: &BTreeMap<String, 
     }
 }
 
-/// Vortex's installer reads an unknown game version as 0.0.0.0, and an unknown
-/// or missing script extender never satisfies a minimum. Hearth reads both as
-/// version 0, so a version condition holds only when it asks for version 0.
+/// Vortex's installer reads an unknown game version as 0.0.0.0, so a game
+/// version condition holds only when it asks for version 0.
 fn known_at_least(actual: Option<&str>, minimum: &str) -> bool {
     version_at_least(actual.unwrap_or("0"), minimum)
 }

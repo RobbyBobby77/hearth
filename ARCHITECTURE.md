@@ -274,11 +274,14 @@ as `resolve`, so a hidden step's groups are never checked, even when the
 wizard sends an empty answer for them. The app fills `game_version` from the
 game executable's file version and `script_extender_version` from the
 extender loader's (`GameDef::script_extender`), both read with
-`hearth_core::file_version` (Windows only; `None` elsewhere). An unknown
-version counts as 0 for both `gameDependency` and the script extender
-dependencies, so they hold only when they ask for version 0. This matches
-Vortex's installer: an unknown game version reads as 0.0.0.0 and a missing
-extender fails. An installer with no visible step (only required files, or
+`hearth_core::file_version` (Windows only; `None` elsewhere). An unknown game
+version counts as 0, so `gameDependency` holds only when it asks for version
+0, as in Vortex's installer (unknown reads as 0.0.0.0). Script extender
+conditions deliberately differ: an unknown version passes, and Hearth
+compares only a version it actually read. Vortex fails them, but Hearth
+hasn't confirmed that every extender loader carries a version resource, and
+Linux can't read one, so failing would mark extender options unusable for
+players who have the extender installed. An installer with no visible step (only required files, or
 every step hidden) installs with its defaults without opening the wizard,
 as Vortex does.
 
