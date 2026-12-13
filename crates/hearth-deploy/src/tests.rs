@@ -808,6 +808,61 @@ fn retries_a_version_two_journal_with_prepared_files() {
 }
 
 #[test]
+fn purge_restores_an_original_whose_folder_was_deleted() {
+    let f = Fixture::new();
+    let original = f.root.join("Data/Textures/a.dds");
+    write(&original, "game content");
+    let plan = f.plan(vec![f.staged(1, &[("Textures/a.dds", "mod")])]);
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(read(&original), "mod");
+    // A game repair or update removes the whole folder.
+    fs::remove_dir_all(f.root.join("Data/Textures")).unwrap();
+
+    let report = f.purge(&manifest);
+    assert_eq!(read(&original), "game content");
+    assert_eq!(
+        report.restored,
+        [PathBuf::from("Data").join("Textures").join("a.dds")]
+    );
+    assert!(!f.backup.join("pending.json").exists());
+    assert!(!f.backup.join("originals/Data/Textures/a.dds").exists());
+    let again = f.deploy(&plan, None);
+    assert_eq!(read(&original), "mod");
+    f.purge(&again);
+    assert_eq!(read(&original), "game content");
+}
+
+#[test]
+fn replaying_a_restore_into_a_deleted_folder_keeps_the_backup_and_finishes() {
+    let f = Fixture::new();
+    let original = f.root.join("Data/Textures/a.dds");
+    write(&original, "game content");
+    let manifest = f.deploy(&f.plan(vec![f.staged(1, &[("Textures/a.dds", "mod")])]), None);
+    // The purge journals its restore while the folder still exists, as every
+    // journal written before restores planned their folders did.
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = purge(
+            &manifest,
+            &f.backup,
+            Arc::new(|event| {
+                if event.stage == "Updating game files" && event.done == 0 {
+                    panic!("simulated process interruption");
+                }
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    let pending = f.backup.join("pending.json");
+    assert!(pending.exists());
+    fs::remove_dir_all(f.root.join("Data/Textures")).unwrap();
+
+    f.purge(&manifest);
+    assert_eq!(read(&original), "game content");
+    assert!(!pending.exists());
+    assert!(!f.backup.join("originals/Data/Textures/a.dds").exists());
+}
+
+#[test]
 fn disabling_a_winner_restores_the_original() {
     let f = Fixture::new();
     write(&f.root.join("Data/original"), "base");

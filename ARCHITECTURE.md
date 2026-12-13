@@ -292,6 +292,9 @@ Incremental: only add/remove the diff vs `previous`. Never delete a file it
 didn't create: verify a deployed file is still our link (same file index)
 before removing; anything a user/game changed is left and reported. Original
 game files that get overwritten are moved to `backup_dir` and restored on purge.
+A restore recreates its folder (as an owned directory) when a game repair or
+update deleted it. Replaying an older journal whose restore folder is gone
+keeps the backup, and the next plan restores it.
 Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activator`,
 `mod_management/util/deploy*`.
 
