@@ -404,7 +404,12 @@ direct; free: user clicks per mod on the site, each arriving as an `nxm://`
 link matched to the plan by mod/file id) → extract archive → `parse_manifest` →
 `plan` → per phase: download, install (FOMOD choices applied without UI;
 `bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
-order and plugin order/rules. Reference: `vortex/src/renderer/src/extensions/collections/`.
+order and plugin order/rules. An archive whose layout needs the player to pick
+the mod folder keeps its install session on the item, which waits with
+**Choose folder** (`collection_root_choice`, `collection_install_with_root`)
+and blocks its phase until the player installs or skips it. Closing the picker
+keeps the item waiting. Skipping the item, or cancelling, pausing or failing
+the collection, ends the session and removes its extraction folder. Reference: `vortex/src/renderer/src/extensions/collections/`.
 
 ### Authoring (prior art)
 

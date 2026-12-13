@@ -33,6 +33,7 @@ fn session(id: &str) -> Session {
                 url: None,
                 download: None,
                 installed_mod: None,
+                root: None,
             })
         })
         .collect();
@@ -255,4 +256,33 @@ fn resumes_with_present_mods_and_rewinds_for_missing_ones() {
     assert_eq!(s.items[4].state, CollectionItemState::Pending);
     assert_eq!(s.items[4].download, None);
     assert_eq!(s.items[4].received, 0);
+}
+
+#[test]
+fn folder_choices_end_when_nothing_can_finish_them() {
+    let root = |session: &str| {
+        Some(crate::dto::RootChoiceView {
+            session: session.into(),
+            name: "Bundle".into(),
+            tree: vec!["Data/".into()],
+        })
+    };
+    let mut s = session("roots");
+    s.items[0].state = CollectionItemState::WaitingUser;
+    s.items[0].root = root("waiting");
+    s.items[1].state = CollectionItemState::Skipped;
+    s.items[1].root = root("skipped");
+    assert_eq!(take_abandoned_roots(&mut s), ["skipped"]);
+    assert!(s.items[0].root.is_some());
+    assert!(progress(&s).items[0].needs_root);
+
+    s.stage = CollectionStage::Cancelled;
+    assert_eq!(take_abandoned_roots(&mut s), ["waiting"]);
+    assert!(s.items.iter().all(|i| i.root.is_none()));
+
+    let mut paused = session("paused");
+    paused.items[0].state = CollectionItemState::WaitingUser;
+    paused.items[0].root = root("paused");
+    paused.paused = true;
+    assert_eq!(take_abandoned_roots(&mut paused), ["paused"]);
 }

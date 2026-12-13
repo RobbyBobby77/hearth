@@ -605,6 +605,22 @@ def make_collection(out: Path, arch: Path):
     tmp.unlink()
     write_zip(files / "collection.zip", {"collection.json": json.dumps(manifest, indent=2).encode("utf-8"), **bundled})
 
+    # A local collection whose bundled archive has two candidate mod folders,
+    # so the player has to pick one.
+    choices = out / "choices.zip"
+    write_zip(choices, {"Option A/textures/choice/choice.dds": b"option a",
+                        "Option B/textures/choice/choice.dds": b"option b"})
+    root_manifest = {
+        "info": {"author": "Tester", "authorUrl": "", "name": "Folder Pick", "description": "",
+                 "installInstructions": "", "domainName": "skyrimspecialedition", "gameVersions": []},
+        "mods": [{"name": "Choice Pack", "version": "1", "optional": False, "domainName": "skyrimspecialedition",
+                  "source": {"type": "bundle", "fileExpression": "Choices.zip"}, "phase": 0}],
+        "modRules": [], "plugins": [], "pluginRules": {"plugins": [], "groups": []},
+    }
+    write_zip(out / "root-collection.zip", {"collection.json": json.dumps(root_manifest, indent=2).encode("utf-8"),
+                                            "bundled/Choices.zip": choices.read_bytes()})
+    choices.unlink()
+
 
 if __name__ == "__main__":
     main()

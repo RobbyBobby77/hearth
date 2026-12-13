@@ -128,7 +128,7 @@
   };
 
   function waiting(c: CollectionProgress): CollectionItemProgress[] {
-    return c.items.filter((i) => i.state === "waitingUser");
+    return c.items.filter((i) => i.state === "waitingUser" && !i.needsRoot);
   }
 </script>
 
@@ -230,6 +230,11 @@
                 <span class="w-40"><Progress value={item.received} total={item.total} size="xs" /></span>
               {:else if live && item.state === "waitingUser"}
                 {#if item.error}<span class="max-w-[40%] truncate text-mute" title={item.error}>{item.error}</span>{/if}
+                {#if item.needsRoot}
+                  <button class="flex shrink-0 items-center gap-1 text-info hover:underline" onclick={() => app.chooseCollectionRoot(c.session, item.key)}>
+                    Choose folder
+                  </button>
+                {/if}
                 {#if item.url}
                   <button class="flex shrink-0 items-center gap-1 text-info hover:underline" onclick={() => openItemPage(item.url!)}>
                     Open page <ExternalLink size={12} />

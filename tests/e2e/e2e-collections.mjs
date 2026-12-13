@@ -293,6 +293,32 @@ await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileI
   && !window.__hearth.modUpdateRunning);
 check(read(path.join(data, "textures", "armor", "iron.dds")) === "updated iron", "Update anyway replaces the collection mod");
 
+// ---------- A bundled archive whose mod folder the player picks ----------
+await hearth(() => (window.__hearth.view = "collections"));
+await hearth((p) => window.__hearth.openCollectionFile(p), path.join(fixture, "root-collection.zip"));
+await page.waitForFunction(() => window.__hearth.collectionPreview?.name === "Folder Pick");
+await hearth(() => window.__hearth.installCollection([]));
+s = await waitFor((s) => s.name === "Folder Pick" && s.items[0]?.needsRoot, "the bundled item to ask for its folder");
+check(state(s, "Choice Pack") === "waitingUser" && !/Downloads/.test(s.items[0].error ?? ""),
+  "a bundled archive with an unclear layout waits for a folder choice instead of pointing at Downloads");
+const chooseFolder = page.getByRole("button", { name: "Choose folder", exact: true });
+const picker = page.getByRole("dialog", { name: "Choose mod folder" });
+await chooseFolder.click();
+await picker.waitFor();
+await shot("c08-collection-root");
+await picker.getByRole("button", { name: "Cancel", exact: true }).click();
+await picker.waitFor({ state: "hidden" });
+s = await session();
+check(s.items[0].needsRoot && state(s, "Choice Pack") === "waitingUser", "closing the folder choice keeps the item waiting");
+await chooseFolder.click();
+await picker.waitFor();
+await picker.getByText("Option B", { exact: true }).click();
+await picker.getByRole("button", { name: "Install", exact: true }).click();
+s = await waitFor((s) => s.name === "Folder Pick" && ["done", "failed"].includes(s.stage), "the folder-pick collection to finish");
+check(state(s, "Choice Pack") === "installed" && s.stage === "done", "the picked folder installs the collection item and the collection finishes");
+check(read(path.join(data, "textures", "choice", "choice.dds")) === "option b", "the picked folder's files are deployed");
+check(await hearth(() => window.__hearth.rootPick === null), "the folder choice closes after installing");
+
 await invoke("nexus_logout", {}); // removes the test key from the credential store
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
 await browser.close();

@@ -41,6 +41,7 @@ const pausedCollection: CollectionProgress = {
     total: null,
     error: null,
     url: null,
+    needsRoot: false,
   })),
 };
 

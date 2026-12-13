@@ -85,7 +85,13 @@ struct Item {
     url: Option<String>,
     download: Option<u64>,
     installed_mod: Option<ModId>,
+    /// The waiting install when the archive needs the player to pick its mod
+    /// folder. Install sessions don't survive a restart, so neither does this.
+    #[serde(skip)]
+    root: Option<crate::dto::RootChoiceView>,
 }
+
+const ROOT_NOTE: &str = "Hearth couldn't tell which folder holds this mod. Click Choose folder to pick it, or Skip.";
 
 #[derive(Serialize, Deserialize)]
 struct Session {
@@ -223,9 +229,22 @@ fn progress(s: &Session) -> CollectionProgress {
                 total: i.total,
                 error: i.error.clone(),
                 url: i.url.clone(),
+                needs_root: i.root.is_some(),
             })
             .collect(),
     }
+}
+
+/// An item keeps its folder-choice install only while it waits for the player
+/// in a running session. Returns the installs nothing can finish any more.
+fn take_abandoned_roots(s: &mut Session) -> Vec<String> {
+    let running = s.running();
+    s.items
+        .iter_mut()
+        .filter(|i| !running || i.state != CollectionItemState::WaitingUser)
+        .filter_map(|i| i.root.take())
+        .map(|root| root.session)
+        .collect()
 }
 
 /// Runs `f` on a session and pushes the new state to the UI.
@@ -234,6 +253,9 @@ fn with_session<R>(ctx: &Ctx, id: &str, f: impl FnOnce(&mut Session) -> R) -> Op
     let mut sessions = lock(&cols.sessions);
     let s = sessions.get_mut(id)?;
     let r = f(s);
+    for install in take_abandoned_roots(s) {
+        crate::install::discard_session(ctx, &install);
+    }
     s.updated_at = persistence::now();
     let p = progress(s);
     s.notify.notify_waiters();
@@ -529,6 +551,7 @@ pub async fn collection_install(
                 url: None,
                 download: None,
                 installed_mod: installed,
+                root: None,
             }
         })
         .collect();
@@ -782,11 +805,31 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
                 }
             });
         }
-        Ok(_) => fail(
-            ctx,
-            tag,
-            "Needs a manual install: open Downloads and click Install.".into(),
-        ),
+        Ok(crate::dto::InstallOutcome::NeedsRoot { session, name, tree }) => {
+            let waiting = with_session(ctx, &tag.session, |s| {
+                let item = s
+                    .items
+                    .iter_mut()
+                    .find(|i| i.key == tag.key && i.state == CollectionItemState::Installing)?;
+                item.state = CollectionItemState::WaitingUser;
+                item.error = Some(ROOT_NOTE.into());
+                item.root = Some(crate::dto::RootChoiceView { session: session.clone(), name, tree });
+                Some(())
+            })
+            .flatten();
+            if waiting.is_none() {
+                crate::install::discard_session(ctx, &session);
+            }
+        }
+        Ok(crate::dto::InstallOutcome::Fomod { fomod }) => {
+            // Collections always pass the installer's choices, so this is unexpected.
+            crate::install::discard_session(ctx, &fomod.session);
+            fail(
+                ctx,
+                tag,
+                "This mod's installer needs choices the collection didn't record. Skip it here, then install it from Mods.".into(),
+            );
+        }
         Err(e) => fail(ctx, tag, e.to_string()),
     }
 }
@@ -1318,6 +1361,73 @@ pub fn collection_skip(ctx: State<'_, Ctx>, session: String, key: String) -> Cmd
         }
     });
     Ok(())
+}
+
+/// The folder choice a collection item is waiting on.
+#[tauri::command]
+pub fn collection_root_choice(
+    cols: State<'_, Collections>,
+    session: String,
+    key: String,
+) -> CmdResult<crate::dto::RootChoiceView> {
+    lock(&cols.sessions)
+        .get(&session)
+        .filter(|s| s.running())
+        .and_then(|s| s.items.iter().find(|i| i.key == key))
+        .and_then(|i| i.root.clone())
+        .ok_or_else(|| CmdError::user("This mod no longer needs a folder choice. Check the collection's progress."))
+}
+
+/// Installs a collection item from the folder the player picked.
+#[tauri::command]
+pub async fn collection_install_with_root(
+    ctx: State<'_, Ctx>,
+    session: String,
+    key: String,
+    root: String,
+) -> CmdResult<()> {
+    let ctx = ctx.inner().clone();
+    let tag = CollectionTag { session, key };
+    let claimed = with_running(&ctx, &tag.session, |s| {
+        let active = s.active.clone()?;
+        let item = s.items.iter_mut().find(|i| {
+            i.key == tag.key && i.state == CollectionItemState::WaitingUser && i.root.is_some()
+        })?;
+        let choice = item.root.take()?;
+        item.state = CollectionItemState::Installing;
+        item.error = None;
+        Some((active, choice, s.cancel.flag.clone()))
+    })
+    .flatten();
+    let Some((active, choice, flag)) = claimed else {
+        return Err(CmdError::user("This mod no longer needs a folder choice. Check the collection's progress."));
+    };
+    let cancel = hearth_install::ExtractCancel::new(&ctx.extraction_cancelled, Some(&flag));
+    let res = crate::install::install_root(&ctx, &active, &choice.session, &root, cancel).await;
+    let error = match res {
+        // Nothing to install in that folder: the install still waits, so let the player pick again.
+        Err(error) if crate::install::session_waiting(&ctx, &choice.session) => error,
+        res => {
+            finish_install(&ctx, &tag, res.map(|m| crate::dto::InstallOutcome::Installed { r#mod: m }));
+            return Ok(());
+        }
+    };
+    let install = choice.session.clone();
+    let restored = with_session(&ctx, &tag.session, |s| {
+        let item = s
+            .items
+            .iter_mut()
+            .find(|i| i.key == tag.key && i.state == CollectionItemState::Installing)?;
+        item.state = CollectionItemState::WaitingUser;
+        item.error = Some(ROOT_NOTE.into());
+        item.root = Some(choice);
+        Some(())
+    })
+    .flatten();
+    if restored.is_none() {
+        crate::install::discard_session(&ctx, &install);
+    }
+    Err(error)
 }
 
 #[tauri::command]

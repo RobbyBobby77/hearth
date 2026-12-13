@@ -915,26 +915,53 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
 #[tauri::command]
 pub async fn install_with_root(ctx: State<'_, Ctx>, session: String, root: String) -> CmdResult<ModView> {
     let ctx = ctx.inner().clone();
-    let s = take_session(&ctx, &session)?;
     let active = ctx.active()?;
+    install_root(&ctx, &active, &session, &root, (&ctx.extraction_cancelled).into()).await
+}
+
+/// Installs a root-picker session from the chosen folder. A folder with
+/// nothing to install keeps the session, so the player can pick another one.
+pub(crate) async fn install_root(
+    ctx: &Ctx,
+    active: &ActiveGame,
+    session: &str,
+    root: &str,
+    cancel: ExtractCancel<'_>,
+) -> CmdResult<ModView> {
+    let s = take_session(ctx, session)?;
     if active.def.id != s.game {
-        cleanup_work(&ctx, s.work_dir);
+        cleanup_work(ctx, s.work_dir);
         return Err(CmdError::user("The active game changed during the install."));
     }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
-    let res = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
-        Ok(plan) => finalize(&ctx, &active, plan, s.meta, (&ctx.extraction_cancelled).into()).await,
-        Err(error) => Err(error.into()),
+    let plan = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
+        Ok(plan) => plan,
+        Err(error) => {
+            lock(&ctx.installs).insert(session.to_string(), s);
+            return Err(error.into());
+        }
     };
-    cleanup_work(&ctx, s.work_dir);
+    let res = finalize(ctx, active, plan, s.meta, cancel).await;
+    cleanup_work(ctx, s.work_dir);
     res
+}
+
+/// True while an install waits for the player's wizard or folder choice.
+pub(crate) fn session_waiting(ctx: &AppCtx, session: &str) -> bool {
+    lock(&ctx.installs).contains_key(session)
+}
+
+/// Ends a waiting install and removes its extraction folder.
+pub(crate) fn discard_session(ctx: &AppCtx, session: &str) {
+    let removed = lock(&ctx.installs).remove(session);
+    if let Some(s) = removed {
+        cleanup_work(ctx, s.work_dir);
+    }
 }
 
 #[tauri::command]
 pub fn cancel_install(ctx: State<'_, Ctx>, session: String) -> CmdResult<()> {
-    if let Some(s) = lock(&ctx.installs).remove(&session) {
-        cleanup_work(&ctx, s.work_dir);
-    }
+    discard_session(&ctx, &session);
     Ok(())
 }
 

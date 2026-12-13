@@ -37,8 +37,11 @@ export interface Toast {
   body?: string;
 }
 
-type RootPick = { session: string; name: string; tree: string[] };
-type InstallDialog = Exclude<InstallOutcome, { kind: "installed" }>;
+/** `collection` is set when the archive belongs to a collection item. */
+type RootPick = { session: string; name: string; tree: string[]; collection?: { session: string; key: string } };
+type InstallDialog =
+  | Exclude<InstallOutcome, { kind: "installed" }>
+  | { kind: "collectionRoot"; pick: RootPick };
 
 const WELCOME_SKIPPED = "hearth.welcome.skipped";
 
@@ -681,10 +684,25 @@ class App {
     if (dialog.kind === "fomod") {
       this.#updateInstallSession = update ? dialog.fomod.session : null;
       this.fomod = dialog.fomod;
+    } else if (dialog.kind === "collectionRoot") {
+      this.#updateInstallSession = null;
+      this.rootPick = dialog.pick;
     } else {
       this.#updateInstallSession = update ? dialog.session : null;
       this.rootPick = { session: dialog.session, name: dialog.name, tree: dialog.tree };
     }
+  }
+
+  /** Opens the folder picker for a collection item whose archive needs one. */
+  async chooseCollectionRoot(collection: string, key: string) {
+    if (this.rootPick?.collection?.session === collection && this.rootPick.collection.key === key) return;
+    const choice = await this.guard("Couldn't open the folder choice", () => api.collectionRootChoice(collection, key));
+    if (!choice) return;
+    this.#installDialogs.push({
+      dialog: { kind: "collectionRoot", pick: { ...choice, collection: { session: collection, key } } },
+      update: false,
+    });
+    this.#showInstallDialog();
   }
 
   async closeInstallDialog(session: string, mod?: ModView) {
