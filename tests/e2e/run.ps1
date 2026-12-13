@@ -11,6 +11,9 @@
 # launches debug\hearth-app.exe there, because each run bakes its own devUrl
 # and app identifier in per port base, and only debug builds honour the fixture.
 #
+# The runner deletes and recreates <sandbox>\e2e before each suite. It deletes
+# only a folder that holds its .hearth-e2e-sandbox marker.
+#
 # First run: `npm ci` in app and tests/e2e.
 param(
   [string[]]$Suites = @("e2e", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-monster-hunter-wilds", "e2e-elden-ring", "e2e-hogwarts-legacy", "e2e-basic", "e2e-oauth", "e2e-saves"),
@@ -96,6 +99,12 @@ function Reset-Sandbox {
     if ($resolvedFixture -ne (Join-Path $Root "e2e") -or (Get-Item -LiteralPath $resolvedFixture).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
       throw "Unexpected fixture directory."
     }
+    # Only delete a folder this runner made. Sandboxes from before the marker
+    # existed are accepted only at the default, runner-named location.
+    $marked = Test-Path -LiteralPath (Join-Path $resolvedFixture $SandboxMarker) -PathType Leaf
+    if (-not $marked -and -not $DefaultRoot) {
+      throw "$resolvedFixture already exists and wasn't created by the e2e runner (it has no $SandboxMarker file), so the runner won't delete it. Point HEARTH_E2E_DIR at an empty or new folder."
+    }
     # WebView2 can briefly keep profile files open after the app stops.
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while (Test-Path -LiteralPath $resolvedFixture) {
@@ -107,7 +116,8 @@ function Reset-Sandbox {
       }
     }
   }
-  New-Item -ItemType Directory -Force $Fixture | Out-Null
+  New-Item -ItemType Directory $Fixture | Out-Null
+  New-Item -ItemType File (Join-Path $Fixture $SandboxMarker) | Out-Null
   python -I "$Here\make_fixture.py" $Fixture | Out-Null
 }
 
@@ -202,7 +212,9 @@ try {
   Write-Host "Hearth e2e ports $Base-$($Base + 2)"
 
   $BuildRoot = Join-Path $env:LOCALAPPDATA "hearth-build"
-  $Root = if ($env:HEARTH_E2E_DIR) { $env:HEARTH_E2E_DIR } else { Join-Path $BuildRoot "e2e-sandbox-$Base" }
+  $DefaultRoot = -not $env:HEARTH_E2E_DIR
+  $SandboxMarker = ".hearth-e2e-sandbox"
+  $Root = if ($DefaultRoot) { Join-Path $BuildRoot "e2e-sandbox-$Base" } else { $env:HEARTH_E2E_DIR }
   $Root = (New-Item -ItemType Directory -Force $Root).FullName
   $Fixture = Join-Path $Root "e2e"
   $Shots = Join-Path $Root "shots"

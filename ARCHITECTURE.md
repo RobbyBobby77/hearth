@@ -1349,7 +1349,11 @@ that console session, so the app does not attach. Leave the suites manual.
   a hash of the checkout path and tries nearby blocks if needed. Set
   `HEARTH_E2E_PORT_BASE` to choose a specific block, or `HEARTH_E2E_DIR` to
   override the sandbox under
-  `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Tauri embeds the Vite URL
+  `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Before each suite the
+  runner deletes and recreates the sandbox's `e2e` folder. It writes a
+  `.hearth-e2e-sandbox` marker there and refuses to delete an `e2e` folder
+  without one (older unmarked sandboxes are accepted only at the default
+  location). Tauri embeds the Vite URL
   in the binary, so the default Cargo target is per checkout. `CARGO_TARGET_DIR`
   overrides it, and so does `-Exe`, which must name a `debug\hearth-app.exe`:
   the runner always launches the debug build it just made. Use distinct build
