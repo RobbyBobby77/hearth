@@ -29,6 +29,20 @@
     const r = await app.guard("Couldn't clear downloads", () => api.clearInstalledDownloads());
     await app.refreshDownloads();
     if (r?.count) app.toast("ok", `Cleared ${r.count} download${r.count === 1 ? "" : "s"}`, r.bytes ? `Freed ${formatBytes(r.bytes)}. Your installed mods are untouched.` : undefined);
+    if (r?.kept) {
+      const many = r.kept !== 1;
+      app.toast(
+        "info",
+        `Kept ${r.kept} older download${many ? "s" : ""}`,
+        `Hearth can't confirm ${many ? "these files are" : "this file is"} unchanged without checking ${many ? "them" : "it"}. Use Remove on ${many ? "each one" : "it"} to check and delete ${many ? "them" : "it"}.`,
+      );
+    }
+  }
+
+  async function remove(d: DownloadView) {
+    const note = await app.guard("Couldn't remove download", () => api.removeDownload(d.id));
+    await app.refreshDownloads();
+    if (note) app.toast("info", `Removed ${d.name} from Downloads`, note);
   }
 </script>
 
@@ -104,7 +118,7 @@
                 {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
                   <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {d.name}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
                 {:else}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => act(() => api.removeDownload(d.id))}><Trash2 size={15} /></button>
+                  <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => remove(d)}><Trash2 size={15} /></button>
                 {/if}
               </div>
             </div>

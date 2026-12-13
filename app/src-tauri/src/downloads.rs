@@ -1162,33 +1162,57 @@ fn path_in_use(items: &BTreeMap<u64, Record>, path: &Path) -> bool {
     items.values().any(|r| r.path.as_deref() == Some(path))
 }
 
+/// What happened to a forgotten record's archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Disposal {
+    /// Deleted, freeing this many bytes.
+    Freed(u64),
+    /// Left alone: missing, still used by another record, or not Hearth's.
+    Kept,
+    /// Looks like the archive, but an older record can't prove it is: kept,
+    /// and the record should stay so the player still sees the file.
+    Unproven,
+}
+
 /// Deletes a forgotten record's archive unless a remaining record still uses
-/// it. Returns the bytes freed.
-fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> u64 {
+/// it or it can't be shown to be the file Hearth downloaded.
+fn dispose_archive(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> Disposal {
     let Some(path) = rec.path.as_deref().filter(|path| !path_in_use(items, path)) else {
-        return 0;
+        return Disposal::Kept;
     };
-    match owned_archive(path, download_dir, rec).and_then(|owned| {
-        if !owned {
-            tracing::warn!(path = %path.display(), "kept a file that no longer matches its download record");
-            return Ok(0);
+    match owned_archive(path, download_dir, rec).and_then(|owned| match owned {
+        Ownership::Owned => {
+            std::fs::remove_file(path)?;
+            Ok(Disposal::Freed(rec.received))
         }
-        std::fs::remove_file(path)?;
-        Ok(rec.received)
+        Ownership::NotOwned => {
+            tracing::warn!(path = %path.display(), "kept a file that no longer matches its download record");
+            Ok(Disposal::Kept)
+        }
+        Ownership::Unproven => Ok(Disposal::Unproven),
     }) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+        Ok(disposal) => disposal,
+        Err(e) if e.kind() == ErrorKind::NotFound => Disposal::Kept,
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "couldn't verify or delete archive");
-            0
+            Disposal::Kept
         }
     }
 }
 
-fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+enum Ownership {
+    Owned,
+    NotOwned,
+    /// Everything cheap matches, but the record has no identity to compare
+    /// and the archive is too large to hash under the downloads lock.
+    Unproven,
+}
+
+fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::Result<Ownership> {
     const HASH_LIMIT: u64 = 1024 * 1024;
-    let Some(dir) = download_dir else { return Ok(false) };
-    let Some(parent) = dir.parent() else { return Ok(false) };
+    let Some(dir) = download_dir else { return Ok(Ownership::NotOwned) };
+    let Some(parent) = dir.parent() else { return Ok(Ownership::NotOwned) };
     let metadata = path.symlink_metadata()?;
     if rec.state != RecState::Completed
         || !metadata.is_file()
@@ -1198,27 +1222,43 @@ fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::
         || redirected(&parent.symlink_metadata()?)
         || path.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
     {
-        return Ok(false);
+        return Ok(Ownership::NotOwned);
     }
     match rec.stamp {
         // Same name and size is not enough: the file must be the one published.
         Some(recorded) => {
             if hearth_deploy::file_stamp(path)? != Some(recorded) {
-                return Ok(false);
+                return Ok(Ownership::NotOwned);
             }
         }
         // Older records kept no identity, and hashing a large archive here
-        // would hold the downloads lock, so the file is kept.
-        None if rec.received > HASH_LIMIT => return Ok(false),
+        // would hold the downloads lock.
+        None if rec.received > HASH_LIMIT => return Ok(Ownership::Unproven),
         None => {}
     }
     if let Some(hash) = &rec.md5 && rec.received <= HASH_LIMIT {
         let mut data = Vec::new();
         std::fs::File::open(path)?.take(HASH_LIMIT + 1).read_to_end(&mut data)?;
-        return Ok(data.len() as u64 == rec.received
-            && hash.eq_ignore_ascii_case(&format!("{:x}", Md5::digest(data))));
+        let same = data.len() as u64 == rec.received
+            && hash.eq_ignore_ascii_case(&format!("{:x}", Md5::digest(data)));
+        return Ok(if same { Ownership::Owned } else { Ownership::NotOwned });
     }
-    Ok(true)
+    Ok(Ownership::Owned)
+}
+
+/// Proves an older record's archive by hashing it (slow: run it outside the
+/// downloads lock). Returns the file's stamp when the recorded MD5 matches and
+/// the file didn't change while it was read, so the normal ownership check
+/// can then delete it.
+fn prove_by_hash(rec: &Record) -> io::Result<Option<hearth_deploy::FileStamp>> {
+    let (Some(path), Some(hash)) = (rec.path.as_deref(), rec.md5.as_ref()) else {
+        return Ok(None);
+    };
+    let Some(before) = hearth_deploy::file_stamp(path)? else { return Ok(None) };
+    if !archive_unchanged(path, rec.received, None, std::slice::from_ref(hash))? {
+        return Ok(None);
+    }
+    Ok((hearth_deploy::file_stamp(path)? == Some(before)).then_some(before))
 }
 
 #[cfg(windows)]
@@ -1233,42 +1273,114 @@ fn redirected(metadata: &std::fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-fn forget_download(ctx: &Ctx, dl: &Downloads, book: &mut Book, rec: &Record) -> u64 {
-    if let Some(job) = book.untrack(rec.id) {
-        dl.manager.cancel(job);
+fn download_dir(games: &[GameDef], paths: &hearth_core::AppPaths, rec: &Record) -> Option<PathBuf> {
+    rec.meta.as_ref()
+        .filter(|meta| games.iter().any(|game| game.id == meta.game))
+        .map(|meta| paths.downloads(&meta.game))
+}
+
+/// Removes a record and disposes of its archive. A record whose archive is
+/// [`Disposal::Unproven`] is put back.
+fn forget_record(
+    book: &mut Book,
+    id: u64,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> Option<(Disposal, Option<DownloadId>)> {
+    let rec = book.items.remove(&id)?;
+    let disposal = dispose_archive(&book.items, &rec, dir_for(&rec).as_deref());
+    if disposal == Disposal::Unproven {
+        book.items.insert(id, rec);
+        return Some((disposal, None));
     }
-    let dir = rec.meta.as_ref()
-        .filter(|meta| ctx.games.iter().any(|game| game.id == meta.game))
-        .map(|meta| ctx.paths.downloads(&meta.game));
-    delete_unused_archive(&book.items, rec, dir.as_deref())
+    Some((disposal, book.untrack(id)))
+}
+
+/// Shown when Remove leaves an older download's file in place.
+fn kept_file_note(path: &Path) -> String {
+    format!(
+        "Hearth couldn't confirm that {} is still the file it downloaded, so it left the file in place. \
+         Delete it yourself if you don't need it.",
+        path.display()
+    )
 }
 
 /// Forgets a finished download and deletes its archive (installed mods stay).
+/// An older record's large archive is hashed first, outside the lock. If it
+/// can't be confirmed, the entry goes but the file stays, and the returned
+/// note says where it is.
 #[tauri::command]
-pub fn remove_download(ctx: State<'_, Ctx>, dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
-    let mut book = lock(&dl.book);
-    if let Some(rec) = book.items.remove(&id) {
-        forget_download(&ctx, &dl, &mut book, &rec);
+pub async fn remove_download(ctx: State<'_, Ctx>, id: u64) -> CmdResult<Option<String>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || {
+        let dl = ctx.app.state::<Downloads>();
+        let dir_for = |rec: &Record| download_dir(&ctx.games, &ctx.paths, rec);
+        let unproven = {
+            let mut book = lock(&dl.book);
+            match forget_record(&mut book, id, &dir_for) {
+                Some((Disposal::Unproven, _)) => book.items.get(&id).cloned(),
+                Some((_, job)) => {
+                    if let Some(job) = job {
+                        dl.manager.cancel(job);
+                    }
+                    dl.save(&book);
+                    dl.changed.notify_waiters();
+                    None
+                }
+                None => None,
+            }
+        };
+        let Some(rec) = unproven else { return Ok(None) };
+        let proven = prove_by_hash(&rec)?;
+        let mut book = lock(&dl.book);
+        let note = remove_proven(&mut book, id, &rec, proven, &dir_for);
+        dl.save(&book);
+        dl.changed.notify_waiters();
+        Ok(note)
+    })
+    .await
+}
+
+/// Second half of removing an older record: deletes the archive only when
+/// hashing proved it, otherwise forgets the entry and names the kept file.
+fn remove_proven(
+    book: &mut Book,
+    id: u64,
+    hashed: &Record,
+    proven: Option<hearth_deploy::FileStamp>,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> Option<String> {
+    let current = book.items.remove(&id)?;
+    let path = current.path.clone()?;
+    let disposal = match proven {
+        Some(stamp) if current.path == hashed.path && current.received == hashed.received => {
+            let proven = Record { stamp: Some(stamp), ..current };
+            dispose_archive(&book.items, &proven, dir_for(&proven).as_deref())
+        }
+        _ => Disposal::Kept,
+    };
+    match disposal {
+        Disposal::Freed(_) => None,
+        _ if !path.exists() => None,
+        _ => Some(kept_file_note(&path)),
     }
-    dl.save(&book);
-    dl.changed.notify_waiters();
-    Ok(())
 }
 
 /// What "Clear installed" removed.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClearedDownloads {
     pub count: u32,
     pub bytes: u64,
+    /// Older downloads kept because their files can't be confirmed cheaply.
+    pub kept: u32,
 }
 
 /// Forgets every download whose mod is installed (deleting its archive to
-/// free space) plus failed and cancelled ones, in one save. Downloads that
-/// are still waiting to be installed or running are kept.
-#[tauri::command]
-pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
-    let mut book = lock(&dl.book);
+/// free space) plus failed and cancelled ones. Returns the jobs to cancel.
+fn clear_book(
+    book: &mut Book,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> (ClearedDownloads, Vec<DownloadId>) {
     let gone: Vec<u64> = book
         .items
         .values()
@@ -1279,13 +1391,34 @@ pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) 
         })
         .map(|r| r.id)
         .collect();
-    let mut cleared = ClearedDownloads { count: 0, bytes: 0 };
+    let mut cleared = ClearedDownloads::default();
+    let mut jobs = Vec::new();
     for id in gone {
-        let Some(rec) = book.items.remove(&id) else {
-            continue;
-        };
-        cleared.count += 1;
-        cleared.bytes += forget_download(&ctx, &dl, &mut book, &rec);
+        match forget_record(book, id, dir_for) {
+            Some((Disposal::Unproven, _)) => cleared.kept += 1,
+            Some((disposal, job)) => {
+                cleared.count += 1;
+                if let Disposal::Freed(bytes) = disposal {
+                    cleared.bytes += bytes;
+                }
+                jobs.extend(job);
+            }
+            None => {}
+        }
+    }
+    (cleared, jobs)
+}
+
+/// Clears installed, failed and cancelled downloads in one save. Downloads
+/// that are still waiting to be installed or running are kept, and so are
+/// older ones whose large archives can't be confirmed without hashing: they
+/// stay listed so Remove can check and delete them one at a time.
+#[tauri::command]
+pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
+    let mut book = lock(&dl.book);
+    let (cleared, jobs) = clear_book(&mut book, &|rec| download_dir(&ctx.games, &ctx.paths, rec));
+    for job in jobs {
+        dl.manager.cancel(job);
     }
     dl.save(&book);
     dl.changed.notify_waiters();
@@ -1427,6 +1560,13 @@ mod tests {
             untagged,
         ] {
             assert!(store.collection_membership(id).unwrap().is_none());
+        }
+    }
+
+    fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record, dir: Option<&Path>) -> u64 {
+        match dispose_archive(items, rec, dir) {
+            Disposal::Freed(bytes) => bytes,
+            Disposal::Kept | Disposal::Unproven => 0,
         }
     }
 
@@ -1627,6 +1767,43 @@ mod tests {
         let owned = large_record(&path, &replacement);
         assert_eq!(delete_unused_archive(&BTreeMap::new(), &owned, Some(&downloads)), replacement.len() as u64);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn clear_keeps_older_downloads_it_cannot_confirm_and_remove_checks_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let path = downloads.join("large.zip");
+        let bytes = vec![3_u8; 2 * 1024 * 1024];
+        std::fs::write(&path, &bytes).unwrap();
+        let legacy = Record { stamp: None, ..large_record(&path, &bytes) };
+        let dir_for = |_: &Record| Some(downloads.clone());
+        let mut book = Book::default();
+        book.items.insert(1, legacy.clone());
+
+        // Clear leaves both the file and its entry, and says so.
+        let (cleared, _) = clear_book(&mut book, &dir_for);
+        assert_eq!((cleared.count, cleared.bytes, cleared.kept), (0, 0, 1));
+        assert!(book.items.contains_key(&1));
+        assert!(path.is_file());
+
+        // Remove hashes it; a match proves it and the file is deleted.
+        let proven = prove_by_hash(&legacy).unwrap();
+        assert!(proven.is_some());
+        assert_eq!(remove_proven(&mut book, 1, &legacy, proven, &dir_for), None);
+        assert!(book.items.is_empty());
+        assert!(!path.exists());
+
+        // A same-size file that isn't the download stays, and the note names it.
+        std::fs::write(&path, vec![4_u8; bytes.len()]).unwrap();
+        book.items.insert(1, legacy.clone());
+        let proven = prove_by_hash(&legacy).unwrap();
+        assert_eq!(proven, None);
+        let note = remove_proven(&mut book, 1, &legacy, proven, &dir_for).unwrap();
+        assert!(note.contains(&path.display().to_string()), "{note}");
+        assert!(book.items.is_empty());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes.len() as u64);
     }
 
     #[test]

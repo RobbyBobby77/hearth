@@ -1219,8 +1219,13 @@ well as the main ini.
   installs remember the active profile and wait for a manual install if it
   changed. A finished download records its archive's identity, size and
   write time (`hearth_deploy::file_stamp`). "Clear installed" deletes an
-  archive only while that stamp still matches. It keeps large archives from
-  older records that have no stamp. Before a collection reuses a finished
+  archive only while that stamp still matches. Large archives from older
+  records that have no stamp can't be confirmed under the downloads lock, so
+  Clear keeps both the file and its entry and says how many it kept. Remove
+  on such an entry hashes the file on a worker thread. It deletes the file
+  only if the recorded MD5 matches and the file didn't change during the
+  check. Otherwise it removes the entry, leaves the file, and tells the
+  player where it is. Before a collection reuses a finished
   download, Hearth checks its size and hashes it again on a worker thread.
   If it changed, Hearth downloads it again.
 - **Health**: per-mod checks run after each install; after every deploy the
