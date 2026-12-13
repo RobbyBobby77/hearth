@@ -192,6 +192,8 @@ export interface DownloadView {
   nexus: NexusLink | null;
   installed: boolean;
   modUpdate: boolean;
+  /** The game it installs into ("A or B" when Hearth had to guess). */
+  game: string | null;
 }
 
 export interface ModUpdate {

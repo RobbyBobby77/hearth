@@ -72,7 +72,10 @@
                 {#if d.state === "completed"}<CircleCheck size={17} />{:else if d.state === "failed"}<CircleAlert size={17} />{:else}<Download size={17} />{/if}
               </div>
               <div class="min-w-0 flex-1">
-                <div class="truncate font-medium">{d.name}</div>
+                <div class="flex min-w-0 items-baseline gap-2">
+                  <span class="truncate font-medium">{d.name}</span>
+                  {#if d.game}<span class="shrink-0 text-[11.5px] text-mute">for {d.game}</span>{/if}
+                </div>
                 <div class="text-[12px] text-mute tabular">
                   {#if d.state === "downloading"}
                     {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}

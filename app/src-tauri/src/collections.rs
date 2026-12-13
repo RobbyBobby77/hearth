@@ -288,13 +288,6 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
         .await
         .map_err(|error| crate::nexus::map_nexus(ctx, error))?;
     let revision = rev.revision_number.or(revision).unwrap_or(0);
-    let cols = ctx.app.state::<Collections>();
-    let _guard = cols.prepare_lock.lock().await;
-    if let Some(p) = lock(&cols.prepared).get(&(slug.to_string(), revision))
-        && find_manifest(&p.extracted).is_some()
-    {
-        return Ok(p.clone());
-    }
     let domain = rev
         .collection
         .game
@@ -302,16 +295,17 @@ async fn prepare(ctx: &Ctx, slug: &str, revision: Option<u64>) -> CmdResult<Arc<
         .and_then(|g| g.domain_name.clone())
         .unwrap_or_default()
         .to_lowercase();
-    let game = ctx
-        .games
-        .iter()
-        .find(|g| g.nexus_domain.eq_ignore_ascii_case(&domain))
-        .cloned()
-        .ok_or_else(|| {
-            CmdError::user(format!(
-                "Hearth doesn't support this collection's game ({domain}) yet."
-            ))
-        })?;
+    let game = collection_game(ctx, &domain)?;
+    let cols = ctx.app.state::<Collections>();
+    let _guard = cols.prepare_lock.lock().await;
+    // The cached preview is for one game; switching to another game that
+    // shares the domain prepares again (the extracted archive is reused).
+    if let Some(p) = lock(&cols.prepared).get(&(slug.to_string(), revision))
+        && p.game.id == game.id
+        && find_manifest(&p.extracted).is_some()
+    {
+        return Ok(p.clone());
+    }
 
     // Download the collection archive itself (manifest + bundled files).
     let dir = ctx
@@ -434,11 +428,7 @@ pub async fn collection_open_file(ctx: State<'_, Ctx>, path: String) -> CmdResul
     let game = if domain.is_empty() {
         ctx.active()?.def
     } else {
-        ctx.games
-            .iter()
-            .find(|game| game.nexus_domain.eq_ignore_ascii_case(&domain))
-            .cloned()
-            .ok_or_else(|| CmdError::user(format!("Hearth doesn't support this collection's game ({domain}) yet.")))?
+        collection_game(&ctx, &domain)?
     };
     if ctx.store().install(&game.id)?.is_none() {
         return Err(CmdError::user(format!("Set up {} before installing this collection.", game.name)));
@@ -1214,6 +1204,27 @@ pub fn download_progress(ctx: &Ctx, tag: &CollectionTag, received: u64, total: O
         i.received = received;
         i.total = total.or(i.total);
     });
+}
+
+/// The game a collection session installs into.
+pub fn session_game(ctx: &Ctx, session: &str) -> Option<hearth_core::GameDef> {
+    lock(&ctx.app.state::<Collections>().sessions)
+        .get(session)
+        .map(|s| s.prepared.game.clone())
+}
+
+/// The game a collection for `domain` installs into: the active or only
+/// set-up game using that domain (Skyrim VR shares Skyrim Special Edition's),
+/// or, when none is set up, the first so the preview can say what to set up.
+fn collection_game(ctx: &Ctx, domain: &str) -> CmdResult<hearth_core::GameDef> {
+    use crate::downloads::DomainGame;
+    match crate::downloads::domain_game(ctx, domain)? {
+        DomainGame::Chosen { game, .. } => Ok(game.clone()),
+        DomainGame::NotSetUp(games) => Ok(games[0].clone()),
+        DomainGame::Unsupported => Err(CmdError::user(format!(
+            "Hearth doesn't support this collection's game ({domain}) yet."
+        ))),
+    }
 }
 
 /// If an nxm link is for a file a collection is waiting on, claim it so the

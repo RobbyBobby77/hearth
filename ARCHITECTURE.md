@@ -1207,6 +1207,15 @@ well as the main ini.
   a hardlink pass), then: simple → staged; FOMOD → wizard (or, for
   collections, the author's choices mapped by name); unclear → folder picker.
   When the mod name was only guessed from the file name, FOMOD info wins.
+- **Downloads** (`app/src-tauri/src/downloads.rs`) record the game they're
+  for when they start. Skyrim VR and Fallout 4 VR share their flat editions'
+  Nexus domains, so the domain alone doesn't decide. A collection's files go
+  to the collection's game. Otherwise the active game wins if it uses the
+  domain, then the only set-up game that does. If several are set up and none
+  is active, the first in the supported-games list is recorded as a guess,
+  which either edition may install. Installing a download into any other game
+  is refused with a message naming the right one, and each Downloads row shows
+  its game. Collection previews pick their game the same way.
 - **Health**: per-mod checks run after each install; after every deploy the
   setup check runs and per-mod checks re-run for enabled mods, so framework
   warnings clear or appear as mods change. Per-mod results are stamped, so an

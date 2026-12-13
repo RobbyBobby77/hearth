@@ -7,7 +7,7 @@ use crate::dto::{DownloadStateView, DownloadView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
 use hearth_core::store::{CollectionMembership, Store};
-use hearth_core::{GameId, ModSource, NexusRef};
+use hearth_core::{GameDef, GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
 use hearth_nexus::NxmLink;
 use md5::{Digest, Md5};
@@ -46,6 +46,111 @@ pub struct DlMeta {
     /// Nexus category id from mod info, when that request succeeded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nexus_category_id: Option<u64>,
+    /// `game` was a default pick: several set-up games share this Nexus
+    /// domain and none of them was active, so any of them may install it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_guessed: bool,
+}
+
+/// Which game a Nexus file belongs to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DomainGame<'a> {
+    /// No supported game uses this Nexus domain.
+    Unsupported,
+    /// Games that use the domain, none of them set up.
+    NotSetUp(Vec<&'a GameDef>),
+    /// `guessed` when several set-up games share the domain and none is active.
+    Chosen { game: &'a GameDef, guessed: bool },
+}
+
+/// Several games share one Nexus domain (Skyrim VR uses Skyrim Special
+/// Edition's pages, Fallout 4 VR uses Fallout 4's), so the domain alone
+/// doesn't name the game. The active game wins when it uses the domain, then
+/// the only set-up game that does. With several set up and none active, the
+/// first in the supported-games list is picked and marked as a guess.
+pub(crate) fn resolve_domain_game<'a>(
+    games: &'a [GameDef],
+    domain: &str,
+    active: Option<&GameId>,
+    managed: &HashSet<GameId>,
+) -> DomainGame<'a> {
+    let candidates: Vec<&GameDef> = games
+        .iter()
+        .filter(|game| game.nexus_domain.eq_ignore_ascii_case(domain))
+        .collect();
+    if candidates.is_empty() {
+        return DomainGame::Unsupported;
+    }
+    if let Some(game) = candidates
+        .iter()
+        .find(|game| Some(&game.id) == active && managed.contains(&game.id))
+    {
+        return DomainGame::Chosen { game, guessed: false };
+    }
+    let set_up: Vec<&GameDef> = candidates
+        .iter()
+        .copied()
+        .filter(|game| managed.contains(&game.id))
+        .collect();
+    match set_up.as_slice() {
+        [] => DomainGame::NotSetUp(candidates),
+        [game] => DomainGame::Chosen { game, guessed: false },
+        [game, ..] => DomainGame::Chosen { game, guessed: true },
+    }
+}
+
+/// [`resolve_domain_game`] with the app's active game and set-up games.
+pub(crate) fn domain_game<'a>(ctx: &'a Ctx, domain: &str) -> CmdResult<DomainGame<'a>> {
+    let active = ctx.active_game_id()?;
+    let managed: HashSet<GameId> = ctx.store().installs()?.into_iter().map(|i| i.game).collect();
+    Ok(resolve_domain_game(&ctx.games, domain, active.as_ref(), &managed))
+}
+
+/// "Skyrim Special Edition or Skyrim VR".
+pub(crate) fn either_name(games: &[&GameDef]) -> String {
+    games.iter().map(|game| game.name.as_str()).collect::<Vec<_>>().join(" or ")
+}
+
+/// Names for the Downloads page, which shows records from every game.
+fn builtin_games() -> &'static [GameDef] {
+    static GAMES: std::sync::LazyLock<Vec<GameDef>> =
+        std::sync::LazyLock::new(hearth_games::builtin_games);
+    &GAMES
+}
+
+/// The game, or games when the pick was a guess, a download is for.
+fn download_game_label(meta: &DlMeta) -> String {
+    let games = builtin_games();
+    let Some(game) = games.iter().find(|game| game.id == meta.game) else {
+        return meta.game.to_string();
+    };
+    if !meta.game_guessed {
+        return game.name.clone();
+    }
+    let sharing: Vec<&GameDef> = games
+        .iter()
+        .filter(|other| other.nexus_domain.eq_ignore_ascii_case(&game.nexus_domain))
+        .collect();
+    either_name(&sharing)
+}
+
+/// Refuses to install a download into a game it wasn't downloaded for. A
+/// guessed game also accepts the other games that share its Nexus domain.
+fn check_download_game(meta: &DlMeta, active: &GameDef, games: &[GameDef]) -> CmdResult<()> {
+    if meta.game == active.id {
+        return Ok(());
+    }
+    let intended = games.iter().find(|game| game.id == meta.game);
+    if meta.game_guessed
+        && intended.is_some_and(|game| game.nexus_domain.eq_ignore_ascii_case(&active.nexus_domain))
+    {
+        return Ok(());
+    }
+    let label = download_game_label(meta);
+    let target = if meta.game_guessed { "one of them" } else { label.as_str() };
+    Err(CmdError::user(format!(
+        "This download is for {label}. Switch to {target} to install it."
+    )))
 }
 
 pub enum DownloadPurpose {
@@ -235,6 +340,7 @@ fn view(r: &Record) -> DownloadView {
         }),
         installed: r.installed,
         mod_update: r.meta.as_ref().is_some_and(|m| m.mod_update),
+        game: r.meta.as_ref().map(download_game_label),
     }
 }
 
@@ -587,15 +693,24 @@ async fn after_complete(ctx: Ctx, rec: Record) {
         return;
     }
     let Ok(active) = ctx.active() else { return };
-    if active.def.id != meta.game
-        || meta
-            .install_profile
-            .is_some_and(|profile| active.profile != profile)
+    if active.def.id != meta.game {
+        let game = download_game_label(&meta);
+        let target = if meta.game_guessed { "the game you want" } else { game.as_str() };
+        ctx.toast(
+            "info",
+            format!("Downloaded {}", rec.name),
+            Some(format!("It's for {game}. Switch to {target}, then install it from Downloads.")),
+        );
+        return;
+    }
+    if meta
+        .install_profile
+        .is_some_and(|profile| active.profile != profile)
     {
         ctx.toast(
             "info",
             format!("Downloaded {}", rec.name),
-            Some("Open Downloads to install it in the intended game and profile.".into()),
+            Some("Open Downloads to install it in the intended profile.".into()),
         );
         return;
     }
@@ -680,6 +795,9 @@ pub fn archive_for_install(
         .clone()
         .filter(|_| rec.state == RecState::Completed)
         .ok_or_else(|| CmdError::user("That download hasn't finished."))?;
+    if let Some(meta) = &rec.meta {
+        check_download_game(meta, &active.def, &ctx.games)?;
+    }
     let mut meta = match &rec.meta {
         Some(m) => install_meta(m, &rec.name, rec.id),
         None => {
@@ -762,16 +880,33 @@ pub async fn start_nexus_file(
     key: Option<&hearth_nexus::NxmKey>,
     purpose: DownloadPurpose,
 ) -> CmdResult<u64> {
-    let game = match &purpose {
-        DownloadPurpose::Update(game) => ctx.game_def(game)?,
-        _ => ctx
-            .games
-            .iter()
-            .find(|g| g.nexus_domain.eq_ignore_ascii_case(domain))
-            .ok_or_else(|| {
-                CmdError::user(format!("Hearth doesn't support the game \"{domain}\" yet."))
-            })?
-            .clone(),
+    let session_game = match &purpose {
+        DownloadPurpose::Collection(tag) => crate::collections::session_game(ctx, &tag.session),
+        _ => None,
+    };
+    let (game, game_guessed) = match (&purpose, session_game) {
+        (DownloadPurpose::Update(game), _) => (ctx.game_def(game)?, false),
+        // A collection's files go to the game the collection installs into.
+        (_, Some(game)) => (game, false),
+        _ => match domain_game(ctx, domain)? {
+            DomainGame::Chosen { game, guessed } => {
+                if guessed {
+                    tracing::info!(domain, game = %game.id, "several set-up games share this Nexus domain; picked the first");
+                }
+                (game.clone(), guessed)
+            }
+            DomainGame::NotSetUp(games) => {
+                return Err(CmdError::user(format!(
+                    "Set up {} in Settings before downloading its mods.",
+                    either_name(&games)
+                )));
+            }
+            DomainGame::Unsupported => {
+                return Err(CmdError::user(format!(
+                    "Hearth doesn't support the game \"{domain}\" yet."
+                )));
+            }
+        },
     };
     if ctx.store().install(&game.id)?.is_none() {
         return Err(CmdError::user(format!(
@@ -815,6 +950,7 @@ pub async fn start_nexus_file(
             DownloadPurpose::Collection(tag) => Some(tag),
             _ => None,
         },
+        game_guessed,
     };
     let dest = ctx.paths.downloads(&game.id);
     std::fs::create_dir_all(&dest)?;
@@ -1119,6 +1255,7 @@ mod tests {
                         install_profile: None,
                         mod_update: false,
                          nexus_category_id: None,
+                        game_guessed: false,
                     }),
                     installed: false,
                     speed: 0.0,
@@ -1164,6 +1301,75 @@ mod tests {
         ] {
             assert!(store.collection_membership(id).unwrap().is_none());
         }
+    }
+
+    fn game(id: &str) -> GameDef {
+        hearth_games::find_game(&GameId::new(id)).unwrap()
+    }
+
+    fn meta_for(game: &str, guessed: bool) -> DlMeta {
+        DlMeta {
+            game: GameId::new(game),
+            domain: "skyrimspecialedition".into(),
+            mod_id: 1,
+            file_id: 2,
+            mod_name: None,
+            version: None,
+            author: None,
+            collection: None,
+            auto_install: true,
+            install_profile: None,
+            mod_update: false,
+            nexus_category_id: None,
+            game_guessed: guessed,
+        }
+    }
+
+    #[test]
+    fn games_sharing_a_nexus_domain_resolve_to_the_one_the_player_uses() {
+        let games = vec![game("skyrimse"), game("fallout4"), game("skyrimvr"), game("fallout4vr")];
+        let ids = |ids: &[&str]| ids.iter().map(|id| GameId::new(*id)).collect::<HashSet<_>>();
+        let chosen = |domain, active: Option<&str>, managed: &[&str]| {
+            match resolve_domain_game(&games, domain, active.map(GameId::new).as_ref(), &ids(managed)) {
+                DomainGame::Chosen { game, guessed } => Some((game.id.to_string(), guessed)),
+                _ => None,
+            }
+        };
+        let pick = |id: &str, guessed| Some((id.to_string(), guessed));
+
+        // VR-only players get VR, not a request to set up the flat edition.
+        assert_eq!(chosen("skyrimspecialedition", None, &["skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("FALLOUT4", Some("fallout4vr"), &["fallout4vr"]), pick("fallout4vr", false));
+        // The active game wins when both editions are set up.
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimvr"), &["skyrimse", "skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimse"), &["skyrimse", "skyrimvr"]), pick("skyrimse", false));
+        // Another game is active: the only set-up edition, or a marked guess.
+        assert_eq!(chosen("skyrimspecialedition", Some("fallout4"), &["fallout4", "skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("skyrimspecialedition", Some("fallout4"), &["fallout4", "skyrimvr", "skyrimse"]), pick("skyrimse", true));
+        // An active game that isn't set up doesn't count.
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimvr"), &["skyrimse"]), pick("skyrimse", false));
+
+        let not_set_up = resolve_domain_game(&games, "skyrimspecialedition", None, &ids(&["fallout4"]));
+        let DomainGame::NotSetUp(candidates) = not_set_up else { panic!("{not_set_up:?}") };
+        assert_eq!(either_name(&candidates), "Skyrim Special Edition or Skyrim VR");
+        assert_eq!(resolve_domain_game(&games, "witcher3", None, &ids(&["fallout4"])), DomainGame::Unsupported);
+    }
+
+    #[test]
+    fn a_download_installs_only_into_the_game_it_was_downloaded_for() {
+        let games = vec![game("skyrimse"), game("fallout4"), game("skyrimvr")];
+        assert!(check_download_game(&meta_for("skyrimvr", false), &game("skyrimvr"), &games).is_ok());
+        for active in ["fallout4", "skyrimse"] {
+            let error = check_download_game(&meta_for("skyrimvr", false), &game(active), &games).unwrap_err();
+            assert_eq!(error.to_string(), "This download is for Skyrim VR. Switch to Skyrim VR to install it.");
+        }
+        // A guessed edition can go to either edition, never another game.
+        let guessed = meta_for("skyrimse", true);
+        assert!(check_download_game(&guessed, &game("skyrimvr"), &games).is_ok());
+        assert_eq!(
+            check_download_game(&guessed, &game("fallout4"), &games).unwrap_err().to_string(),
+            "This download is for Skyrim Special Edition or Skyrim VR. Switch to one of them to install it."
+        );
     }
 
     #[test]
