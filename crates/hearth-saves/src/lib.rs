@@ -276,21 +276,31 @@ pub fn gap_sentence(count: usize) -> Option<String> {
 
 /// Paths that a confirmed delete should hand to the Recycle Bin.
 /// The save and its co-save must both sit inside `saves_dir` after canonicalization.
+/// Both must be regular files, not links: canonicalizing a co-save link would
+/// otherwise name its target, which can be another save.
 pub fn deletion_paths(saves_dir: &Path, save: &Path, kind: SaveKind, confirm: bool) -> Result<Vec<PathBuf>, SaveError> {
     if !confirm {
         return Err(SaveError::NotConfirmed);
     }
+    if !is_regular_file(save) {
+        return Err(SaveError::Bad("Choose a save file.".into()));
+    }
     let save = confine(saves_dir, save)?;
-    if !save.is_file() || !extension_is(&save, kind.extension()) {
+    if !is_regular_file(&save) || !extension_is(&save, kind.extension()) {
         return Err(SaveError::Bad("Choose a save file.".into()));
     }
     let mut paths = vec![save.clone()];
     if let Some(extra) = companion(&save, kind)
-        && extra.is_file()
+        && is_regular_file(&extra)
     {
         paths.push(confine(saves_dir, &extra)?);
     }
     Ok(paths)
+}
+
+/// A file that is not a symlink. Unlike `Path::is_file`, links are not followed.
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
 
 /// Recycle `save` and its co-save through `deleter`. `deleter` is the Recycle Bin;
@@ -1118,6 +1128,36 @@ mod tests {
         assert_eq!(calls, 1);
         assert!(save.is_file());
         assert!(extra.is_file());
+    }
+
+    fn file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+        #[cfg(windows)]
+        return std::os::windows::fs::symlink_file(target, link);
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, link);
+    }
+
+    #[test]
+    fn a_cosave_link_to_another_save_is_not_recycled_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("A.ess");
+        let other = dir.path().join("B.ess");
+        std::fs::write(&first, b"save A").unwrap();
+        std::fs::write(&other, b"save B").unwrap();
+        if let Err(error) = file_symlink(&other, &first.with_extension("skse")) {
+            // Windows needs Developer Mode or an elevated token to create links.
+            eprintln!("skipped: can't create a symlink here ({error})");
+            return;
+        }
+        let paths = deletion_paths(dir.path(), &first, SaveKind::SkyrimSe, true).unwrap();
+        assert_eq!(paths, vec![std::fs::canonicalize(&first).unwrap()]);
+
+        // A save that is itself a link is refused, wherever it points.
+        let linked = dir.path().join("C.ess");
+        file_symlink(&other, &linked).unwrap();
+        let result = recycle_save(dir.path(), &linked, SaveKind::SkyrimSe, true, |_| panic!("a link reached the recycler"));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&other).unwrap(), b"save B");
     }
 
     #[test]

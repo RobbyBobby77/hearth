@@ -331,7 +331,9 @@ Reads Bethesda save headers and says which of a save's plugins are missing or
 turned off. It never panics on corrupt input: a bad file is one unreadable
 row. The Windows app sends a confirmed delete through the Shell's
 `ITransferSource::RecycleItem` method. This crate only
-returns the paths.
+returns the paths. The save and its co-save must be regular files inside the
+saves folder; a link is never followed, so a co-save link that points at
+another save can't take that save with it.
 
 ```rust
 pub enum SaveKind { SkyrimLe, SkyrimSe, Fallout4, Fallout3, FalloutNv, Oblivion, Starfield, OblivionRemastered }
