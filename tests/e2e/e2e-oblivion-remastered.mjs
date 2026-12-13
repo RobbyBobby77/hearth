@@ -7,6 +7,7 @@ const steam = path.join(fixture, "game", "Oblivion Remastered");
 const xboxParent = path.join(fixture, "game", "Xbox Oblivion Remastered");
 const xbox = path.join(xboxParent, "Content");
 const archives = path.join(fixture, "archives", "oblivionremastered");
+const documents = path.join(fixture, "documents", "My Games", "Oblivion Remastered", "Saved");
 const data = "OblivionRemastered/Content/Dev/ObvData/Data";
 const paks = "OblivionRemastered/Content/Paks";
 const win64 = "OblivionRemastered/Binaries/Win64";
@@ -44,6 +45,18 @@ try {
   check(await page.getByRole("navigation").getByText("Load order", { exact: true }).isVisible(), "Load order tab is available");
   check(game?.managesInis === true && game?.managesLocalSaves === false, "remaster has separate INIs and one shared save folder");
   check(await page.getByRole("navigation").getByText("Saves", { exact: true }).isVisible(), "Saves tab is available for Oblivion Remastered");
+  const engine = await invoke("read_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini" });
+  check(engine.includes("fixture=documents"), "INI editor reads Engine.ini from Documents\\My Games\\Oblivion Remastered\\Saved");
+  const saves = await invoke("list_saves");
+  check(saves.length === 1 && saves[0].character === "Casey" && saves[0].path.includes(path.join("documents", "My Games", "Oblivion Remastered", "Saved", "SaveGames")),
+    "saves are listed from Documents\\My Games\\Oblivion Remastered\\Saved\\SaveGames");
+  await invoke("set_profile_separate_inis", { enabled: true });
+  await invoke("write_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini", text: "[Core.System]\nfixture=profile\n" });
+  check(fs.readFileSync(path.join(documents, "Config", "Windows", "Engine.ini"), "utf8").includes("fixture=profile")
+    && !exists(steam, "Saved"), "per-profile INIs change the Documents file and nothing in the install");
+  await invoke("set_profile_separate_inis", { enabled: false });
+  check(fs.readFileSync(path.join(documents, "Config", "Windows", "Engine.ini"), "utf8").includes("fixture=documents"),
+    "turning per-profile INIs off restores the Documents file");
   await install("Hybrid.zip");
   check(exists(steam, `${data}/Trails.esp`) && exists(steam, `${data}/Trails.bsa`), "ESP and BSA deploy to the buried Data directory");
   check(["pak", "utoc", "ucas"].every((ext) => exists(steam, `${paks}/~mods/Trails.${ext}`)), "Unreal container files deploy together under ~mods");

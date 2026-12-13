@@ -27,7 +27,23 @@ fn open_files(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Option<ProfileFile
     ) else {
         return Ok(None);
     };
-    Ok(Some(files))
+    Ok(Some(files.with_deploy_owner(deploy_owner(ctx, &active.def.id))))
+}
+
+/// Which game-folder paths belong to a deployed mod. A manifest that exists
+/// but can't be read owns everything, so Hearth never writes over a mod file.
+fn deploy_owner(ctx: &AppCtx, game: &GameId) -> impl Fn(&Path) -> bool + Send + Sync + 'static {
+    let path = ctx.paths.deploy_manifests().join(format!("{game}.json"));
+    let manifest = path.is_file().then(|| {
+        hearth_deploy::Manifest::load(&path)
+            .map_err(|error| tracing::warn!(%error, "couldn't read the deploy manifest; game-folder INIs stay as they are"))
+            .ok()
+    });
+    move |relative| match &manifest {
+        None => false,
+        Some(Some(manifest)) => manifest.owns(relative),
+        Some(None) => true,
+    }
 }
 
 fn xbox_config(active: &ActiveGame) -> bool {
@@ -43,12 +59,9 @@ pub fn local_save_dir(ctx: &AppCtx, game: &GameId, profile: i64) -> PathBuf {
     ctx.paths.root.join("saves").join(game.as_str()).join(profile.to_string())
 }
 
-/// Documents\My Games\<game>, or the install itself for Oblivion Remastered,
-/// whose INIs and saves live under `Saved/`.
+/// Documents\My Games\<game>. Oblivion Remastered keeps its INIs and saves
+/// under `Saved/` there, like other Unreal games, not in the install.
 fn my_games_folder(active: &ActiveGame) -> CmdResult<PathBuf> {
-    if active.def.id.as_str() == "oblivionremastered" {
-        return Ok(active.install.path.clone());
-    }
     if hearth_games::my_games_dir(&active.def, active.install.store).is_none() {
         return Err(CmdError::user("This game has no settings folder."));
     }

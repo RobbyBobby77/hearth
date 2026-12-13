@@ -488,6 +488,12 @@ def make_oblivion_remastered(out: Path):
     (steam / "OblivionRemastered.exe").write_bytes(b"MZ fixture")
     (xbox / "gamelaunchhelper.exe").write_bytes(b"MZ fixture")
     (steam / "OblivionRemastered" / "Content" / "Paks" / "Misplaced.pak").write_bytes(b"external mod")
+    # The game keeps its INIs and saves under Documents, not the install.
+    docs = out / "documents" / "My Games" / "Oblivion Remastered" / "Saved"
+    (docs / "Config" / "Windows").mkdir(parents=True)
+    (docs / "Config" / "Windows" / "Engine.ini").write_text("[Core.System]\nfixture=documents\n", encoding="utf-8")
+    (docs / "SaveGames").mkdir()
+    (docs / "SaveGames" / "Save 3, Playing Time 0.42.07 - Casey - Weye, Level 4.sav").write_bytes(b"GVAS fixture")
     arch = out / "archives" / "oblivionremastered"
     arch.mkdir()
     write_zip(arch / "Hybrid.zip", {
