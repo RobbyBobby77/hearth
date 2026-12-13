@@ -151,6 +151,15 @@ fn recover(root: &Path, root_id: FileIdentity, backup: &Path, progress: &Progres
     finish(&journal, backup, &journal_path)
 }
 
+/// Finishes an interrupted batch without planning a new deployment, so a
+/// purge the player chose stays purged.
+pub(crate) fn recover_only(root: &Path, backup_dir: &Path, progress: ProgressSink) -> Result<()> {
+    let root_id = disk::directory_id(root)?;
+    let backup = backup_root(backup_dir, root)?;
+    let _lock = lock_deployment(&backup)?;
+    recover(root, root_id, &backup, &progress)
+}
+
 fn lock_deployment(backup: &Path) -> Result<File> {
     let path = backup.join("deployment.lock");
     if disk::metadata(&path)?.is_some_and(|info| disk::reparse(&info) || !info.is_file()) {

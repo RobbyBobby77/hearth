@@ -285,6 +285,9 @@ pub fn plan(input: &DeployInput) -> Result<DeployPlan, DeployError>;   // winner
 pub fn deploy(plan: &DeployPlan, previous: Option<&Manifest>, backup_dir: &Path, progress: ProgressSink) -> Result<Manifest, DeployError>;
 pub fn purge(manifest: &Manifest, backup_dir: &Path, progress: ProgressSink) -> Result<PurgeReport, DeployError>;
 pub fn check_same_volume(a: &Path, b: &Path) -> bool;
+pub fn has_pending(backup: &Path) -> bool;                    // an interrupted batch waits in pending.json
+pub fn recover(game_root: &Path, backup_dir: &Path, progress: ProgressSink) -> Result<(), DeployError>; // finish it, plan nothing new
+pub fn checkpoint(backup: &Path) -> Result<Option<Manifest>, DeployError>;
 pub struct Manifest { /* serde; per file: rel path, target, mod id, size, file index/inode */ }
 ```
 Hardlinks by default, copy fallback across volumes, case-insensitive paths.
@@ -295,6 +298,13 @@ game files that get overwritten are moved to `backup_dir` and restored on purge.
 A restore recreates its folder (as an owned directory) when a game repair or
 update deleted it. Replaying an older journal whose restore folder is gone
 keeps the backup, and the next plan restores it.
+
+Play takes the app's deploy lock and, when `has_pending` says a batch was
+interrupted, runs `recover` only (never a fresh deploy, which would undo a
+purge) before launching. If recovery fails, the game does not start and the
+player sees what to do. Closing the window first runs a scheduled deploy and
+waits for a running one ("Finishing deployment…"); if that deploy fails, the
+window stays open once with an error, and a second close quits.
 Parallel (rayon). Reference: `vortex/src/renderer/src/extensions/hardlink_activator`,
 `mod_management/util/deploy*`.
 

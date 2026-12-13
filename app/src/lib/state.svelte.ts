@@ -80,6 +80,8 @@ class App {
   launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
+  /** Set while closing Hearth waits for a deployment to reach the game folder. */
+  closing = $state(false);
   /** Mods "Restore" would turn back on after "Disable all", or null. */
   restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
@@ -120,7 +122,7 @@ class App {
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.oauthPending || this.reauthPrompt ||
-    this.iniEditor || this.savePrompt,
+    this.iniEditor || this.savePrompt || this.closing,
   );
 
   game: GameView | null = $derived(
@@ -136,11 +138,18 @@ class App {
   #removal: Promise<RemoveModsResult | undefined> | null = null;
   #installDialogs: { dialog: InstallDialog; update: boolean }[] = [];
   #updateInstallSession: string | null = null;
+  #closeFailed = false;
 
   async init() {
     const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
     if (previewView) this.view = previewView;
     try {
+      if (isTauri) {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().onCloseRequested(async (event) => {
+          if (!(await this.beforeClose())) event.preventDefault();
+        });
+      }
       this.state = await api.appState();
       if ((globalThis as { __HEARTH_INI?: boolean }).__HEARTH_INI) {
         this.iniGame = this.game?.id ?? "skyrimse";
@@ -617,6 +626,29 @@ class App {
       if (this.deploying) this.scheduleDeploy();
       else void this.deploy();
     }, delay);
+  }
+
+  /**
+   * Runs before the window closes. A scheduled deploy runs now and a running
+   * one is awaited, so closing never drops a change the database already has.
+   * Returns false to keep the window open after a failed deploy; closing
+   * again quits anyway.
+   */
+  async beforeClose() {
+    if (this.#closeFailed || (!this.deployDirty && !this.deploying && !this.#removal)) return true;
+    this.closing = true;
+    try {
+      if (await this.#finishDeployment()) return true;
+      this.#closeFailed = true;
+      this.toast(
+        "error",
+        "Hearth stayed open because deployment failed",
+        "Your latest mod changes aren't in the game folder yet. Fix the problem and press Deploy now in Settings, or close Hearth again to quit anyway.",
+      );
+      return false;
+    } finally {
+      this.closing = false;
+    }
   }
 
   async #finishDeployment() {

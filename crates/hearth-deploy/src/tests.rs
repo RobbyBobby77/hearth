@@ -594,6 +594,47 @@ fn retry_recovers_a_batch_interrupted_before_manifest_commit() {
 }
 
 #[test]
+fn recover_finishes_an_interrupted_batch_without_deploying_anything_new() {
+    let f = Fixture::new();
+    write(&f.root.join("Data/original"), "original");
+    let plan = f.plan(vec![f.staged(1, &[("original", "override"), ("new/extra", "new")])]);
+    assert!(!has_pending(&f.backup));
+    recover(&f.root, &f.backup, noop_sink()).unwrap();
+    assert!(checkpoint(&f.backup).unwrap().is_none());
+
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy(
+            &plan,
+            None,
+            &f.backup,
+            Arc::new(|event| {
+                assert!(
+                    event.stage != "Updating game files" || event.done != 0,
+                    "simulated process interruption"
+                );
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    assert!(has_pending(&f.backup));
+    let wrong_root = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        recover(wrong_root.path(), &f.backup, noop_sink()),
+        Err(DeployError::WrongGame(_))
+    ));
+    assert!(has_pending(&f.backup));
+
+    recover(&f.root, &f.backup, noop_sink()).unwrap();
+    assert!(!has_pending(&f.backup));
+    assert_eq!(read(&f.root.join("Data/original")), "override");
+    assert_eq!(read(&f.root.join("Data/new/extra")), "new");
+    let checkpoint = checkpoint(&f.backup).unwrap().unwrap();
+    assert_eq!(checkpoint.files().count(), 2);
+    f.purge(&checkpoint);
+    assert_eq!(read(&f.root.join("Data/original")), "original");
+}
+
+#[test]
 fn purge_recovers_first_deploy_without_a_caller_manifest() {
     for interrupted in [false, true] {
         let f = Fixture::new();

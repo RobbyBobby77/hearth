@@ -381,6 +381,62 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     Ok(())
 }
 
+pub(crate) const INTERRUPTED_DEPLOY: &str = "Hearth's last change to the game folder was interrupted and couldn't be finished, so the game wasn't started. Close anything that's using the game folder, then press Play again. If it keeps happening, press Report.";
+
+/// Finishes a deployment an earlier run left half done, so the game never
+/// starts on a half-written folder. Recovery only: a fresh deploy here would
+/// undo a purge the player chose. The caller holds `deploy_lock`.
+pub(crate) async fn recover_interrupted(ctx: &Ctx, active: &ActiveGame) -> CmdResult<()> {
+    let backups = ctx.paths.backups(&active.def.id);
+    let mut targets: Vec<(PathBuf, PathBuf, Option<ActiveGame>)> =
+        vec![(backups.clone(), manifest_path(ctx, &active.def.id, false), None)];
+    if matches!(active.def.family, GameFamily::BaldursGate3 | GameFamily::Sims4) {
+        targets.push((backups.join("external-mods"), manifest_path(ctx, &active.def.id, true), Some(active.clone())));
+    }
+    let install = active.install.path.clone();
+    let sink = ctx.progress_sink();
+    blocking(move || {
+        for (backups, manifest, external) in targets {
+            let root = || match &external {
+                None => Ok(install.clone()),
+                Some(active) => hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)?
+                    .ok_or_else(|| CmdError::user(INTERRUPTED_DEPLOY)),
+            };
+            recover_at(root, &backups, &manifest, sink.clone())?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Recovers one deployment root. Returns whether a batch was waiting. The
+/// root is only looked up when one was, so a missing Mods folder never blocks
+/// a launch with nothing to recover.
+fn recover_at(
+    root: impl FnOnce() -> CmdResult<PathBuf>, backups: &Path, manifest: &Path, progress: hearth_core::ProgressSink,
+) -> CmdResult<bool> {
+    if !hearth_deploy::has_pending(backups) {
+        return Ok(false);
+    }
+    let recovered = root().and_then(|root| {
+        hearth_deploy::recover(&root, backups, progress)?;
+        // Keep the app's copy in step with the game folder for the next
+        // deploy's added/removed plugin bookkeeping.
+        if manifest.is_file()
+            && let Some(current) = hearth_deploy::checkpoint(backups)?
+        {
+            current.save(manifest)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = recovered {
+        tracing::warn!(%error, backups = %backups.display(), "couldn't recover an interrupted deployment");
+        return Err(CmdError::user(INTERRUPTED_DEPLOY));
+    }
+    tracing::info!(backups = %backups.display(), "recovered an interrupted deployment");
+    Ok(true)
+}
+
 /// Computes conflict counts without touching the game folder (used at startup).
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
@@ -408,4 +464,71 @@ pub async fn deploy(ctx: State<'_, Ctx>) -> CmdResult<DeploySummary> {
 #[tauri::command]
 pub async fn purge(ctx: State<'_, Ctx>) -> CmdResult<()> {
     purge_all(ctx.inner().clone()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_core::noop_sink;
+    use std::sync::Arc;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A deploy that stops after journaling, like Hearth closing mid-deploy.
+    fn interrupted_deploy(root: &Path, staging: &Path, backups: &Path) -> Manifest {
+        write(&staging.join("Example.esp"), "mod");
+        let input = DeployInput {
+            game_root: root.into(),
+            mod_dir: "Data".into(),
+            mods: vec![DeployMod { id: 1, name: "Example".into(), staging_dir: staging.into(), target: DeployTarget::ModDir }],
+            generated: Vec::new(),
+        };
+        let plan = hearth_deploy::plan(&input).unwrap();
+        let first = hearth_deploy::deploy(&hearth_deploy::plan(&DeployInput { mods: Vec::new(), ..input }).unwrap(), None, backups, noop_sink()).unwrap();
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = hearth_deploy::deploy(&plan, Some(&first), backups, Arc::new(|event| {
+                assert!(event.stage != "Updating game files", "simulated process interruption");
+            }));
+        }));
+        assert!(run.is_err());
+        first
+    }
+
+    #[test]
+    fn launch_recovery_finishes_an_interrupted_deploy_and_syncs_the_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Game");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        let backups = temp.path().join("backups");
+        let manifest = temp.path().join("manifest.json");
+        interrupted_deploy(&root, &temp.path().join("staging"), &backups).save(&manifest).unwrap();
+        assert!(hearth_deploy::has_pending(&backups));
+
+        assert!(recover_at(|| Ok(root.clone()), &backups, &manifest, noop_sink()).unwrap());
+        assert!(!hearth_deploy::has_pending(&backups));
+        assert_eq!(std::fs::read_to_string(root.join("Data/Example.esp")).unwrap(), "mod");
+        assert_eq!(Manifest::load(&manifest).unwrap().files().count(), 1);
+        // Nothing pending: the root isn't even looked up.
+        assert!(!recover_at(|| panic!("no lookup without a journal"), &backups, &manifest, noop_sink()).unwrap());
+    }
+
+    #[test]
+    fn launch_recovery_failure_refuses_with_a_plain_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Game");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        let backups = temp.path().join("backups");
+        let manifest = temp.path().join("manifest.json");
+        interrupted_deploy(&root, &temp.path().join("staging"), &backups);
+        let elsewhere = temp.path().join("Other");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+
+        let error = recover_at(|| Ok(elsewhere), &backups, &manifest, noop_sink()).unwrap_err();
+        assert_eq!(error.to_string(), INTERRUPTED_DEPLOY);
+        assert!(hearth_deploy::has_pending(&backups));
+        assert!(!manifest.exists());
+    }
 }
