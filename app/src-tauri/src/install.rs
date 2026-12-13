@@ -188,11 +188,18 @@ pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
 struct ReservedDir {
     path: PathBuf,
     kept: bool,
+    /// Set once this install staged its files here. Until the mod record is
+    /// saved nothing else tracks them, so dropping removes them too.
+    filled: bool,
 }
 
 impl ReservedDir {
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn mark_filled(&mut self) {
+        self.filled = true;
     }
 
     fn keep(mut self) -> PathBuf {
@@ -203,8 +210,13 @@ impl ReservedDir {
 
 impl Drop for ReservedDir {
     fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        if self.filled {
+            cleanup(std::mem::take(&mut self.path));
         // remove_dir only removes an empty folder, so a published mod is never touched.
-        if !self.kept && let Err(error) = std::fs::remove_dir(&self.path) {
+        } else if let Err(error) = std::fs::remove_dir(&self.path) {
             tracing::warn!(path = %self.path.display(), %error, "couldn't remove an unused staging folder");
         }
     }
@@ -223,7 +235,7 @@ fn reserve_dir(root: &Path, name: &str) -> std::io::Result<ReservedDir> {
     let mut n = 2;
     loop {
         match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(ReservedDir { path: candidate, kept: false }),
+            Ok(()) => return Ok(ReservedDir { path: candidate, kept: false, filled: false }),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 candidate = root.join(format!("{base} ({n})"));
                 n += 1;
@@ -402,7 +414,7 @@ async fn finalize(
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
-    let reserved = reserve_dir(&active.staging_root, &meta.name).map_err(staging_error)?;
+    let mut reserved = reserve_dir(&active.staging_root, &meta.name).map_err(staging_error)?;
     let sink = ctx.progress_sink();
     let target = plan.target;
     let dir2 = reserved.path().to_path_buf();
@@ -411,7 +423,7 @@ async fn finalize(
         Ok(crate::mods::measure(&dir2))
     })
     .await?;
-    let dir = reserved.keep();
+    reserved.mark_filled();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -425,25 +437,21 @@ async fn finalize(
     let store = ctx.store();
     if cancel.is_cancelled() {
         drop(store);
-        cleanup(dir);
+        drop(reserved);
         return Err(InstallError::Cancelled.into());
     }
-    let (record, row) = store.insert_mod_for_profiles(
-        &NewMod {
-            game: active.def.id.clone(),
-            name: meta.name.clone(),
-            version: meta.version.clone(),
-            author: meta.author.clone(),
-            source: meta.source.clone(),
-            staging_dir: dir,
-            target,
-            installed_at: now,
-            category_id,
-        },
-        active.profile,
-        meta.fomod_choices.as_ref(),
-        meta.collection.as_ref(),
-    )?;
+    let new = NewMod {
+        game: active.def.id.clone(),
+        name: meta.name.clone(),
+        version: meta.version.clone(),
+        author: meta.author.clone(),
+        source: meta.source.clone(),
+        staging_dir: reserved.path().to_path_buf(),
+        target,
+        installed_at: now,
+        category_id,
+    };
+    let (record, row) = record_staged(&store, reserved, &new, active.profile, &meta)?;
     let categories = store.categories(&active.def.id)?;
     drop(store);
     lock(&ctx.stats).insert(record.id, stats);
@@ -456,6 +464,21 @@ async fn finalize(
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
     Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
+}
+
+/// Saves the record for a staged mod. The folder stays reserved until the
+/// record is committed, so a database error removes the staged files instead
+/// of leaving them in the staging folder with nothing tracking them.
+fn record_staged(
+    store: &hearth_core::store::Store,
+    reserved: ReservedDir,
+    new: &NewMod,
+    profile: hearth_core::ProfileId,
+    meta: &InstallMeta,
+) -> hearth_core::Result<(hearth_core::ModRecord, hearth_core::ProfileMod)> {
+    let saved = store.insert_mod_for_profiles(new, profile, meta.fomod_choices.as_ref(), meta.collection.as_ref())?;
+    reserved.keep();
+    Ok(saved)
 }
 
 fn rewrite_placeholders(active: &ActiveGame, plan: &mut InstallPlan, name: &str) {
@@ -1220,5 +1243,55 @@ mod fomod_tests {
         assert_eq!(installed_versions(temp.path(), &def), (expected.clone(), expected));
         def.script_extender = None;
         assert_eq!(installed_versions(temp.path(), &def).1, None);
+    }
+
+    #[test]
+    fn a_failed_record_removes_the_staged_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("mods");
+        let store = hearth_core::store::Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        store
+            .upsert_install(&hearth_core::store::GameInstall {
+                game: game.clone(),
+                path: temp.path().join("game"),
+                store: hearth_core::GameStore::Steam,
+                staging_dir: None,
+                active_profile: None,
+            })
+            .unwrap();
+        let stage = |name: &str| {
+            let mut reserved = reserve_dir(&root, name).unwrap();
+            std::fs::write(reserved.path().join("mod.esp"), b"plugin").unwrap();
+            reserved.mark_filled();
+            let new = NewMod {
+                game: game.clone(),
+                name: name.into(),
+                version: None,
+                author: None,
+                source: None,
+                staging_dir: reserved.path().to_path_buf(),
+                target: hearth_core::DeployTarget::ModDir,
+                installed_at: 1,
+                category_id: None,
+            };
+            (reserved, new)
+        };
+
+        // No such profile: the insert fails and rolls back.
+        let (reserved, new) = stage("Broken");
+        assert!(record_staged(&store, reserved, &new, 999_999, &InstallMeta::default()).is_err());
+        assert!(store.mods_for_game(&game).unwrap().is_empty());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while new.staging_dir.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!new.staging_dir.exists(), "the staged folder was left behind");
+
+        let profile = store.create_profile(&game, "Default").unwrap();
+        let (reserved, new) = stage("Saved");
+        let (record, _) = record_staged(&store, reserved, &new, profile.id, &InstallMeta::default()).unwrap();
+        assert_eq!(record.staging_dir, new.staging_dir);
+        assert!(new.staging_dir.join("mod.esp").is_file());
     }
 }
