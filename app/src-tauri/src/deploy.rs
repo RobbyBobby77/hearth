@@ -3,6 +3,7 @@
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
 use crate::dto::DeploySummary;
 use crate::error::{CmdError, CmdResult};
+use hearth_core::store::Store;
 use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord, oblivion_remastered as obr};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
@@ -46,20 +47,32 @@ pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
         .map(|age| age.as_secs())
 }
 
+/// The game's mods by id. An update deploys its new version before the
+/// database has it, so `replacement` takes the place of the row with its id.
+pub(crate) fn mods_by_id(
+    store: &Store, game: &GameId, replacement: Option<&ModRecord>,
+) -> CmdResult<HashMap<ModId, ModRecord>> {
+    let mut mods: HashMap<ModId, _> = store.mods_for_game(game)?.into_iter().map(|m| (m.id, m)).collect();
+    if let Some(replacement) = replacement
+        && let Some(current) = mods.get_mut(&replacement.id)
+    {
+        *current = replacement.clone();
+    }
+    Ok(mods)
+}
+
 /// Enabled mods of the active profile, lowest priority first.
 fn deploy_input(
     ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: &HashSet<ModId>,
 ) -> CmdResult<DeployInput> {
     let store = ctx.store();
-    let mods: HashMap<ModId, _> =
-        store.mods_for_game(&active.def.id)?.into_iter().map(|m| (m.id, m)).collect();
+    let mods = mods_by_id(&store, &active.def.id, replacement)?;
     let mut rows = store.profile_mods(active.profile)?;
     rows.sort_by_key(|r| r.priority);
     let deploy_mods = rows
         .iter()
         .filter(|r| r.enabled && !excluded.contains(&r.mod_id))
         .filter_map(|r| mods.get(&r.mod_id))
-        .map(|m| replacement.filter(|replacement| replacement.id == m.id).unwrap_or(m))
         .filter(|m| m.staging_dir.is_dir())
         .map(|m| DeployMod {
             id: m.id,
@@ -189,6 +202,7 @@ async fn run_locked_with(
     let active_game = active.clone();
     let modlist_dir = ctx.paths.temp().join(active.def.id.as_str());
     let started = Instant::now();
+    let replacement = replacement.cloned();
 
     let (summary, added, removed, conflicts) = blocking(move || {
         let mut now = HashSet::new();
@@ -214,19 +228,23 @@ async fn run_locked_with(
                 generated_source = Some(source);
             }
             if family == GameFamily::KingdomCome && !location.external
-                && let Some(file) = crate::kingdom_come::order_file(&ctx2, &active_game, &modlist_dir, &excluded)?
+                && let Some(file) = crate::kingdom_come::order_file(
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(),
+                )?
             {
                 location.input.generated.push(file);
             }
             if family == GameFamily::EldenRing && !location.external
                 && let Some(file) = crate::elden_ring::order_file(
-                    &ctx2, &active_game, &modlist_dir, &excluded, previous.as_ref(),
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(), previous.as_ref(),
                 )?
             {
                 location.input.generated.push(file);
             }
             let pak_prefixes = if family == GameFamily::HogwartsLegacy && !location.external {
-                let order = crate::hogwarts::deploy_order(&ctx2, &active_game, &modlist_dir, &excluded)?;
+                let order = crate::hogwarts::deploy_order(
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(),
+                )?;
                 location.input.generated.extend(order.generated);
                 Some(order.prefixes)
             } else {

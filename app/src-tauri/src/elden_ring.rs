@@ -9,7 +9,7 @@ use crate::ctx::{ActiveGame, AppCtx};
 use crate::dto::{ArchiveOverrideView, PluginView};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::elden;
-use hearth_core::{DeployTarget, ModId, ProfileId};
+use hearth_core::{DeployTarget, ModId, ModRecord, ProfileId};
 use hearth_deploy::{GeneratedFile, Manifest};
 use hearth_health::Issue;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -42,7 +42,7 @@ struct Arranged {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None, previous_manifest(ctx, active).as_ref())?;
     let loaded: Vec<(String, BTreeSet<String>)> = arranged
         .rows
         .iter()
@@ -80,7 +80,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None, previous_manifest(ctx, active).as_ref())?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.clone()).collect();
     let want: Vec<String> = names.iter().filter_map(|name| folder_id(name)).collect();
     let mut want_sorted = want.clone();
@@ -102,9 +102,10 @@ pub(crate) fn order_file(
     active: &ActiveGame,
     dir: &Path,
     excluded: &HashSet<ModId>,
+    replacement: Option<&ModRecord>,
     previous: Option<&Manifest>,
 ) -> CmdResult<Option<GeneratedFile>> {
-    let arranged = arrange(ctx, active, excluded, previous)?;
+    let arranged = arrange(ctx, active, excluded, replacement, previous)?;
     let dlls = staged_dlls(&arranged.staged);
     let seamless_mod = arranged.staged.iter().any(|item| {
         item.rels.iter().any(|rel| is_seamless_file(rel))
@@ -133,7 +134,7 @@ pub(crate) fn order_file(
 }
 
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active, &HashSet::new(), previous_manifest(ctx, active).as_ref())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None, previous_manifest(ctx, active).as_ref())?;
     let loaded: Vec<(String, BTreeSet<String>)> = arranged
         .rows
         .iter()
@@ -152,9 +153,10 @@ pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<I
 }
 
 fn arrange(
-    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, previous: Option<&Manifest>,
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+    previous: Option<&Manifest>,
 ) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active, excluded)?;
+    let staged = staged_mods(ctx, active, excluded, replacement)?;
     let (owned_folders, _, _) = owned(previous);
     let mut by_id: HashMap<String, Row> = HashMap::new();
     let mut present = Vec::new();
@@ -222,9 +224,11 @@ fn arrange(
     Ok(Arranged { rows, staged })
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
+fn staged_mods(
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+) -> CmdResult<Vec<Staged>> {
     let store = ctx.store();
-    let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
+    let mods = crate::deploy::mods_by_id(&store, &active.def.id, replacement)?;
     let mut rows = store.profile_mods(active.profile)?;
     rows.sort_by_key(|row| std::cmp::Reverse(row.priority));
     Ok(rows

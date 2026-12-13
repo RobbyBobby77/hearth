@@ -9,7 +9,8 @@
 use crate::ctx::{ActiveGame, AppCtx};
 use crate::dto::{ArchiveOverrideView, PluginView};
 use crate::error::{CmdError, CmdResult};
-use hearth_core::{DeployTarget, ModId, ProfileId};
+use hearth_core::store::Store;
+use hearth_core::{DeployTarget, GameId, ModId, ModRecord, ProfileId};
 use hearth_core::kcd;
 use hearth_deploy::{GeneratedFile, Manifest};
 use hearth_health::{ArchiveOverride, Issue};
@@ -37,10 +38,11 @@ struct Staged {
     enabled: bool,
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
-    let store = ctx.store();
-    let mods: HashMap<ModId, _> = store.mods_for_game(&active.def.id)?.into_iter().map(|item| (item.id, item)).collect();
-    let mut rows = store.profile_mods(active.profile)?;
+fn staged_mods(
+    store: &Store, game: &GameId, profile: ProfileId, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+) -> CmdResult<Vec<Staged>> {
+    let mods = crate::deploy::mods_by_id(store, game, replacement)?;
+    let mut rows = store.profile_mods(profile)?;
     rows.sort_by_key(|row| row.priority);
     Ok(rows
         .into_iter()
@@ -180,14 +182,20 @@ struct Arranged {
     staged: Vec<Staged>,
 }
 
-fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active, excluded)?;
-    let previous = previous_manifest(ctx, active);
-    let owned = owned_folders(previous.as_ref());
+fn arrange(
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+) -> CmdResult<Arranged> {
+    let staged = staged_mods(&ctx.store(), &active.def.id, active.profile, excluded, replacement)?;
+    let saved = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))?;
+    Ok(arrange_staged(&active.install.path, staged, previous_manifest(ctx, active).as_ref(), saved.as_deref()))
+}
+
+fn arrange_staged(install: &Path, staged: Vec<Staged>, previous: Option<&Manifest>, saved: Option<&[String]>) -> Arranged {
+    let owned = owned_folders(previous);
     let mut by_id: HashMap<String, Row> = HashMap::new();
     let mut present = Vec::new();
 
-    if let Some(root) = workshop_dir(&active.install.path)
+    if let Some(root) = workshop_dir(install)
         && root.is_dir()
         && let Ok(entries) = std::fs::read_dir(&root)
     {
@@ -205,7 +213,7 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdR
         }
     }
 
-    let mods_dir = active.install.path.join("Mods");
+    let mods_dir = install.join("Mods");
     if mods_dir.is_dir()
         && let Ok(entries) = std::fs::read_dir(&mods_dir)
     {
@@ -245,12 +253,11 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdR
         }
     }
 
-    let saved = ctx.store().get_setting::<Vec<String>>(&setting_key(active.profile))?;
-    let on_disk = std::fs::read_to_string(active.install.path.join("Mods").join("mod_order.txt")).unwrap_or_default();
+    let on_disk = std::fs::read_to_string(install.join("Mods").join("mod_order.txt")).unwrap_or_default();
     let ids = kcd::merge_load_order(
-        saved.as_deref(),
+        saved,
         &on_disk,
-        hearth_owns_unedited_order(previous.as_ref()),
+        hearth_owns_unedited_order(previous),
         &present,
         &managed,
         &disabled,
@@ -259,7 +266,7 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdR
         .into_iter()
         .map(|id| by_id.remove(&id).unwrap_or(Row { id: id.clone(), group: EXTERNAL.into(), dir: None }))
         .collect();
-    Ok(Arranged { rows, staged })
+    Arranged { rows, staged }
 }
 
 fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
@@ -267,7 +274,7 @@ fn label<'a>(rows: &'a [Row], id: &'a str) -> &'a str {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     let loaded: Vec<(String, BTreeMap<String, u64>, bool)> = arranged
         .rows
         .iter()
@@ -306,7 +313,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.clone()).collect();
     let want: Vec<String> = names.iter().map(|name| kcd::sanitize_mod_id(name)).filter(|id| !id.is_empty()).collect();
     let mut want_sorted = want.clone();
@@ -326,14 +333,10 @@ pub(crate) fn order_file(
     active: &ActiveGame,
     dir: &Path,
     excluded: &HashSet<ModId>,
+    replacement: Option<&ModRecord>,
 ) -> CmdResult<Option<GeneratedFile>> {
-    let arranged = arrange(ctx, active, excluded)?;
-    let managed = arranged.staged.iter().filter(|item| item.enabled).any(|item| !mods_in(&item.staging_dir, &item.name).is_empty());
-    if !managed {
-        return Ok(None);
-    }
-    let ids: Vec<String> = arranged.rows.iter().map(|row| row.id.clone()).collect();
-    let Some(text) = kcd::order_text(&ids) else { return Ok(None) };
+    let arranged = arrange(ctx, active, excluded, replacement)?;
+    let Some(text) = order_text(&arranged) else { return Ok(None) };
     std::fs::create_dir_all(dir)?;
     let source = dir.join("mod_order.txt");
     // Drop our directory entry first. Rewriting a hardlinked source would
@@ -349,8 +352,17 @@ pub(crate) fn order_file(
     }))
 }
 
+fn order_text(arranged: &Arranged) -> Option<String> {
+    let managed = arranged.staged.iter().filter(|item| item.enabled).any(|item| !mods_in(&item.staging_dir, &item.name).is_empty());
+    if !managed {
+        return None;
+    }
+    let ids: Vec<String> = arranged.rows.iter().map(|row| row.id.clone()).collect();
+    kcd::order_text(&ids)
+}
+
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     let mut ids: HashMap<String, Vec<String>> = HashMap::new();
     let mut cfg_names = Vec::new();
     for item in arranged.staged.iter().filter(|item| item.enabled) {
@@ -387,4 +399,55 @@ pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<I
     let cfg: Vec<&str> = cfg_names.iter().map(String::as_str).collect();
     issues.extend(hearth_health::user_cfg_issues(&cfg));
     Ok(issues)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_core::store::NewMod;
+    use hearth_core::ProfileMod;
+
+    fn stage(dir: &Path, id: &str) {
+        let folder = dir.join("Mods").join("example");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("mod.manifest"),
+            format!("<?xml version=\"1.0\"?><kcd_mod><info><name>Example</name><modid>{id}</modid></info></kcd_mod>"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_update_writes_the_new_versions_mod_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let install = temp.path().join("Game");
+        std::fs::create_dir_all(&install).unwrap();
+        let (old_dir, new_dir) = (temp.path().join("old"), temp.path().join("new"));
+        stage(&old_dir, "example_v1");
+        stage(&new_dir, "example_v2");
+        let game = GameId::new("kingdomcomedeliverance2");
+        let store = Store::open_in_memory().unwrap();
+        let profile = store.create_profile(&game, "Default").unwrap().id;
+        let old = store.insert_mod(&NewMod {
+            game: game.clone(),
+            name: "Example".into(),
+            version: Some("1.0".into()),
+            author: None,
+            source: None,
+            staging_dir: old_dir,
+            target: DeployTarget::GameRoot,
+            installed_at: 1,
+            category_id: None,
+        }).unwrap();
+        store.set_profile_mod(&ProfileMod { profile, mod_id: old.id, enabled: true, priority: 0 }).unwrap();
+        // The update deploys before the database has the new version.
+        let new = ModRecord { staging_dir: new_dir, version: Some("2.0".into()), ..old };
+
+        let text = |replacement: Option<&ModRecord>| {
+            let staged = staged_mods(&store, &game, profile, &HashSet::new(), replacement).unwrap();
+            order_text(&arrange_staged(&install, staged, None, None)).unwrap()
+        };
+        assert_eq!(text(None), "example_v1");
+        assert_eq!(text(Some(&new)), "example_v2");
+    }
 }
