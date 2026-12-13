@@ -678,6 +678,13 @@ fn recorded_choices(cfg: &ModuleConfig, sel: &Selections, env: &FomodEnv) -> Opt
     Some(FomodChoices { steps })
 }
 
+/// Vortex installs straight away when an installer has no step to show (only
+/// required files, or every step hidden by its conditions): the wizard would
+/// be empty, with no way to finish.
+fn shows_no_steps(cfg: &ModuleConfig, defaults: &Selections, env: &FomodEnv) -> bool {
+    fomod::visible_steps(cfg, defaults, env).is_empty()
+}
+
 /// Full install pipeline used by manual installs, downloads and collections.
 pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
     let active = ctx.active()?;
@@ -752,6 +759,8 @@ pub(crate) async fn install_for_with_cancel(
             let mut meta = meta;
             meta.enrich_from_fomod(&config);
             let env = fomod_env(&ctx, &active);
+            let defaults = fomod::default_selections(&config, &env);
+            let no_steps = shows_no_steps(&config, &defaults, &env);
             let selections = match unattended {
                 Unattended::No => {
                     let saved: Option<FomodChoices> = if let Some(update) = &meta.replacement {
@@ -759,12 +768,14 @@ pub(crate) async fn install_for_with_cancel(
                     } else {
                         None
                     };
-                    saved.and_then(|saved| {
-                        let sel = selections_from_names(&config, &saved, &env);
-                        (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
-                    })
+                    saved
+                        .and_then(|saved| {
+                            let sel = selections_from_names(&config, &saved, &env);
+                            (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
+                        })
+                        .or_else(|| no_steps.then(|| defaults.clone()))
                 }
-                Unattended::Defaults => Some(fomod::default_selections(&config, &env)),
+                Unattended::Defaults => Some(defaults.clone()),
                 Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
             };
             if let Some(sel) = selections {
@@ -775,15 +786,15 @@ pub(crate) async fn install_for_with_cancel(
                         cleanup_work(&ctx, work_dir);
                         return Ok(InstallOutcome::Installed { r#mod: res? });
                     }
-                    Err(e) if meta.replacement.is_none() => {
+                    // An installer with no steps has nothing to ask, so a wizard can't help either.
+                    Err(e) if meta.replacement.is_none() || no_steps => {
                         cleanup_work(&ctx, work_dir);
                         return Err(e.into());
                     }
                     Err(_) => {}
                 }
             }
-            let sel = fomod::default_selections(&config, &env);
-            let view = fomod_view(&session, &meta, &config, &base, &sel, &env);
+            let view = fomod_view(&session, &meta, &config, &base, &defaults, &env);
             lock(&ctx.installs).insert(
                 session,
                 InstallSession {
@@ -1151,5 +1162,31 @@ mod fomod_tests {
         let sel = to_selections(&fancy);
         assert!(fomod::validate(&cfg, &sel, &env).is_empty());
         assert_eq!(planned(&cfg, temp.path(), &sel, &env), ["Core.esp", "Glow.esp", "Red.esp"]);
+    }
+
+    #[test]
+    fn installers_with_no_visible_step_skip_the_wizard() {
+        let env = FomodEnv::default();
+        let (_temp, cfg) = package(HIDDEN_STEP);
+        assert!(!shows_no_steps(&cfg, &fomod::default_selections(&cfg, &env), &env));
+
+        // Only required files.
+        let start = HIDDEN_STEP.find("<installSteps").unwrap();
+        let end = HIDDEN_STEP.find("</installSteps>").unwrap() + "</installSteps>".len();
+        let required_only = format!("{}{}", &HIDDEN_STEP[..start], &HIDDEN_STEP[end..]);
+        let (temp, cfg) = package(&required_only);
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert!(shows_no_steps(&cfg, &defaults, &env));
+        assert_eq!(planned(&cfg, temp.path(), &defaults, &env), ["Core.esp"]);
+
+        // Every step hidden by its conditions.
+        let all_hidden = HIDDEN_STEP.replace(
+            r#"<installStep name="Style">"#,
+            r#"<installStep name="Style"><visible><flagDependency flag="never" value="set" /></visible>"#,
+        );
+        let (temp, cfg) = package(&all_hidden);
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert!(shows_no_steps(&cfg, &defaults, &env));
+        assert_eq!(planned(&cfg, temp.path(), &defaults, &env), ["Core.esp"]);
     }
 }
