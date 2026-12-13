@@ -860,7 +860,7 @@ pub async fn find_completed(
     file_id: u64,
     md5: Option<&str>,
 ) -> Option<u64> {
-    let candidates: Vec<(u64, PathBuf, u64, Option<hearth_deploy::FileStamp>, Vec<String>)> = {
+    let candidates: Vec<Reusable> = {
         let dl = ctx.app.state::<Downloads>();
         let book = lock(&dl.book);
         book.items
@@ -878,12 +878,16 @@ pub async fn find_completed(
             })
             .filter_map(|r| {
                 let hashes = [r.md5.as_deref(), md5].into_iter().flatten().map(str::to_owned).collect();
-                Some((r.id, r.path.clone()?, r.received, r.stamp, hashes))
+                Some(Reusable { id: r.id, path: r.path.clone()?, received: r.received, stamp: r.stamp, hashes })
             })
             .collect()
     };
-    for (id, path, received, stamp, hashes) in candidates {
-        let checked = blocking(move || Ok(archive_unchanged(&path, received, stamp, &hashes)?)).await;
+    for archive in candidates {
+        let id = archive.id;
+        let checked = blocking(move || {
+            Ok(archive_unchanged(&archive.path, archive.received, archive.stamp, &archive.hashes)?)
+        })
+        .await;
         match checked {
             Ok(true) => return Some(id),
             Ok(false) => tracing::warn!(download = id, "a finished download changed on disk; it will be downloaded again"),
@@ -891,6 +895,15 @@ pub async fn find_completed(
         }
     }
     None
+}
+
+/// A finished download a collection might reuse, checked outside the lock.
+struct Reusable {
+    id: u64,
+    path: PathBuf,
+    received: u64,
+    stamp: Option<hearth_deploy::FileStamp>,
+    hashes: Vec<String>,
 }
 
 /// Whether `path` still holds the archive Hearth downloaded: a regular file
