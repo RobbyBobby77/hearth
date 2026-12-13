@@ -210,6 +210,8 @@ export interface DeploySummary {
   conflicts: number;
   durationMs: number;
   preserved: string[];
+  /** Plugins this deploy couldn't switch on; the next deploy retries them. */
+  pluginFailures: { name: string; reason: string }[];
 }
 
 export interface ReportItem {

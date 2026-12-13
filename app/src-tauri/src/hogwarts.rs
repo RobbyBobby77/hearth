@@ -10,7 +10,7 @@ use crate::ctx::{ActiveGame, AppCtx};
 use crate::dto::{ArchiveOverrideView, PluginView};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::hogwarts::{self, ModsTxtLine};
-use hearth_core::{DeployTarget, ModId, ProfileId};
+use hearth_core::{DeployTarget, ModId, ModRecord, ProfileId};
 use hearth_deploy::GeneratedFile;
 use hearth_health::{ArchiveOverride, Issue};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -55,7 +55,7 @@ struct Arranged {
 }
 
 pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginView>> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     let named = named_pairs(&arranged.rows);
     Ok(arranged
         .rows
@@ -84,7 +84,7 @@ pub(crate) fn list(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<PluginVie
 }
 
 pub(crate) fn store_user_order(ctx: &AppCtx, active: &ActiveGame, names: &[String]) -> CmdResult<()> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     let mut have: Vec<_> = arranged.rows.iter().map(|row| row.id.to_ascii_lowercase()).collect();
     let mut want: Vec<_> = names.iter().map(|name| name.to_ascii_lowercase()).collect();
     have.sort();
@@ -108,8 +108,9 @@ pub(crate) fn deploy_order(
     active: &ActiveGame,
     dir: &Path,
     excluded: &HashSet<ModId>,
+    replacement: Option<&ModRecord>,
 ) -> CmdResult<DeployOrder> {
-    let arranged = arrange(ctx, active, excluded)?;
+    let arranged = arrange(ctx, active, excluded, replacement)?;
     let prefixes = prefix_map(&arranged.rows);
     let enabled = lua_sequence(&arranged.rows);
     // Without enabled Lua mods, a framework's own copy becomes the file again.
@@ -126,7 +127,7 @@ pub(crate) fn deploy_order(
 }
 
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
-    let arranged = arrange(ctx, active, &HashSet::new())?;
+    let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     Ok(hearth_health::hogwarts_pak_override_issues(&named_pairs(&arranged.rows)))
 }
 
@@ -179,8 +180,10 @@ fn lua_sequence(rows: &[Row]) -> Vec<String> {
     out
 }
 
-fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Arranged> {
-    let staged = staged_mods(ctx, active, excluded)?;
+fn arrange(
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+) -> CmdResult<Arranged> {
+    let staged = staged_mods(ctx, active, excluded, replacement)?;
     let mut managed_lua = Vec::new();
     let mut present = Vec::new();
     let mut pending = Vec::new();
@@ -232,13 +235,11 @@ fn arrange(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdR
     Ok(Arranged { rows, staged, managed_lua })
 }
 
-fn staged_mods(ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>) -> CmdResult<Vec<Staged>> {
+fn staged_mods(
+    ctx: &AppCtx, active: &ActiveGame, excluded: &HashSet<ModId>, replacement: Option<&ModRecord>,
+) -> CmdResult<Vec<Staged>> {
     let store = ctx.store();
-    let mods: HashMap<ModId, _> = store
-        .mods_for_game(&active.def.id)?
-        .into_iter()
-        .map(|item| (item.id, item))
-        .collect();
+    let mods = crate::deploy::mods_by_id(&store, &active.def.id, replacement)?;
     let mut rows = store.profile_mods(active.profile)?;
     rows.sort_by_key(|row| (row.priority, row.mod_id));
     let mut staged = Vec::new();

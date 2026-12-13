@@ -80,6 +80,8 @@ class App {
   launchingGame = $state<string | null>(null);
   lastDeploy = $state<DeploySummary | null>(null);
   deployDirty = $state(false);
+  /** Set while closing Hearth waits for a deployment to reach the game folder. */
+  closing = $state(false);
   /** Mods "Restore" would turn back on after "Disable all", or null. */
   restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
@@ -120,7 +122,7 @@ class App {
     this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.oauthPending || this.reauthPrompt ||
-    this.iniEditor || this.savePrompt,
+    this.iniEditor || this.savePrompt || this.closing,
   );
 
   game: GameView | null = $derived(
@@ -136,11 +138,18 @@ class App {
   #removal: Promise<RemoveModsResult | undefined> | null = null;
   #installDialogs: { dialog: InstallDialog; update: boolean }[] = [];
   #updateInstallSession: string | null = null;
+  #closeFailed = false;
 
   async init() {
     const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
     if (previewView) this.view = previewView;
     try {
+      if (isTauri) {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().onCloseRequested(async (event) => {
+          if (!(await this.beforeClose())) event.preventDefault();
+        });
+      }
       this.state = await api.appState();
       if ((globalThis as { __HEARTH_INI?: boolean }).__HEARTH_INI) {
         this.iniGame = this.game?.id ?? "skyrimse";
@@ -619,6 +628,29 @@ class App {
     }, delay);
   }
 
+  /**
+   * Runs before the window closes. A scheduled deploy runs now and a running
+   * one is awaited, so closing never drops a change the database already has.
+   * Returns false to keep the window open after a failed deploy; closing
+   * again quits anyway.
+   */
+  async beforeClose() {
+    if (this.#closeFailed || (!this.deployDirty && !this.deploying && !this.#removal)) return true;
+    this.closing = true;
+    try {
+      if (await this.#finishDeployment()) return true;
+      this.#closeFailed = true;
+      this.toast(
+        "error",
+        "Hearth stayed open because deployment failed",
+        "Your latest mod changes aren't in the game folder yet. Fix the problem and press Deploy now in Settings, or close Hearth again to quit anyway.",
+      );
+      return false;
+    } finally {
+      this.closing = false;
+    }
+  }
+
   async #finishDeployment() {
     if (this.#removal) await this.#removal;
     while (this.deployDirty || this.deploying) {
@@ -631,6 +663,31 @@ class App {
     return (this.#deployment ??= this.#runDeployment());
   }
 
+  /**
+   * Removes everything Hearth deployed. A scheduled or failed deploy is
+   * dropped first, so the next Play doesn't quietly put the mods back.
+   * Returns true when the purge succeeded.
+   */
+  async purge() {
+    clearTimeout(this.#deployTimer);
+    if (this.#removal) await this.#removal;
+    while (this.#deployment) await this.#deployment;
+    clearTimeout(this.#deployTimer);
+    // A change made while the purge runs sets this again and deploys as usual.
+    const dirty = this.deployDirty;
+    this.deployDirty = false;
+    try {
+      await api.purge();
+    } catch (e) {
+      this.deployDirty ||= dirty;
+      this.toast("error", "Purge failed", errorText(e));
+      return false;
+    }
+    this.lastDeploy = null;
+    await this.guard("Couldn't refresh mods", () => Promise.all([this.refreshMods(), this.refreshPlugins()]));
+    return true;
+  }
+
   #recordDeployment(result: DeploySummary) {
     this.lastDeploy = result;
     if (result.preserved.length) {
@@ -638,6 +695,17 @@ class App {
         "info",
         `${result.preserved.length} changed file(s) left in place`,
         "They were edited outside Hearth, so they weren't overwritten.",
+      );
+    }
+    const failed = result.pluginFailures ?? [];
+    if (failed.length) {
+      const names = failed.slice(0, 3).map((f) => f.name);
+      if (failed.length > 3) names.push(`${failed.length - 3} more`);
+      const reasons = [...new Set(failed.map((f) => f.reason))];
+      this.toast(
+        "error",
+        `${failed.length} plugin${failed.length === 1 ? "" : "s"} couldn't be switched on`,
+        `${names.join(", ")}. ${reasons.join(" ")}`,
       );
     }
   }

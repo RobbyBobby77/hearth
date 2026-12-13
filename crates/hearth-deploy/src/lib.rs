@@ -578,6 +578,25 @@ pub fn has_state(backup: &Path) -> bool {
     backup.join("manifest.json").exists() || backup.join("pending.json").exists()
 }
 
+/// Whether an interrupted batch is waiting in `pending.json`. Cheap: checks
+/// one file, so callers can ask before every game launch.
+pub fn has_pending(backup: &Path) -> bool {
+    backup.join("pending.json").exists()
+}
+
+/// Finish an interrupted batch, if any, without deploying anything new.
+/// Afterwards the engine checkpoint (`manifest.json` in `backup_dir`)
+/// matches the game folder.
+pub fn recover(game_root: &Path, backup_dir: &Path, progress: ProgressSink) -> Result<()> {
+    let root = fs::canonicalize(game_root).map_err(|error| io(game_root, error))?;
+    transaction::recover_only(&root, backup_dir, progress)
+}
+
+/// The engine checkpoint for a deployment root, if one exists.
+pub fn checkpoint(backup: &Path) -> Result<Option<Manifest>> {
+    load_optional(&backup.join("manifest.json"))
+}
+
 fn io(path: &Path, source: std::io::Error) -> DeployError {
     DeployError::Io {
         path: path.to_path_buf(),

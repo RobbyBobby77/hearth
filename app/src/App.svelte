@@ -187,3 +187,15 @@
 <ReportDialog />
 <IniEditor />
 <Toasts />
+
+{#if app.closing}
+  <div class="fixed inset-0 z-[60] grid place-items-center bg-black/40" role="alertdialog" aria-modal="true" aria-labelledby="closing-title">
+    <div class="flex items-center gap-3 rounded-[12px] border border-line bg-raised px-5 py-4 shadow-[var(--shadow-pop)]">
+      <LoaderCircle size={18} class="animate-spin text-mute" />
+      <div>
+        <div id="closing-title" class="font-medium">Finishing deployment…</div>
+        <div class="text-[12.5px] text-dim">Hearth closes when your game folder is up to date.</div>
+      </div>
+    </div>
+  </div>
+{/if}

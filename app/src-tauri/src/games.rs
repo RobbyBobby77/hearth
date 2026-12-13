@@ -392,6 +392,7 @@ fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool)
         crate::kingdom_come::setting_key(profile),
         crate::elden_ring::setting_key(profile),
         crate::hogwarts::setting_key(profile),
+        crate::deploy::pending_activation_key(profile),
     ];
     if include_snapshot {
         keys.push(crate::mods::disabled_snapshot_key(profile));
@@ -530,7 +531,12 @@ fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
 #[tauri::command]
 pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdResult<()> {
     let app = ctx.inner().clone();
+    // Held through the launch, so no deploy starts between recovery and Play.
+    let _deploy = app.deploy_lock.lock().await;
+    crate::deploy::recover_interrupted(&app, &app.active()?).await?;
+    let launcher = app.clone();
     let pid = blocking(move || {
+        let app = launcher;
         let _files = lock(&app.profile_files_lock);
         let active = app.active()?;
         // Save the owning profile's INIs back before the game can edit them.

@@ -861,7 +861,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         await wait(40);
       }
       if (state.activeGame) lastDeploy.set(state.activeGame, Math.floor(Date.now() / 1000));
-      return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [] };
+      return { files: 4182, added: 37, removed: 2, copied: 0, conflicts: 6, durationMs: 412, preserved: [], pluginFailures: [] };
     }
     case "list_plugins":
       if (state.activeGame === "cyberpunk2077") return structuredClone(cyberpunkArchives);

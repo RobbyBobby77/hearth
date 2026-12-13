@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
-const [fixture, shots, appExe] = process.argv.slice(2);
+const [fixture, shots, appExe, appPid] = process.argv.slice(2);
 const game = path.join(fixture, "game", "Skyrim Special Edition");
 const data = path.join(game, "Data");
 const archives = path.join(fixture, "archives");
@@ -397,15 +397,42 @@ await hearth(() => {
 await waitIdle();
 check(read(path.join(data, "textures", "lanterns", "glass.dds")) === "new frost glass", "the FOMOD update reuses the named choice after its position changes");
 
+// 9c. A plugin plugins.txt refuses is reported, then switched on by the next deploy.
+const armorEnabled = (on) => hearth((on) => {
+  const m = window.__hearth.mods.find((m) => m.name === "Better Armor");
+  return window.__hearth.setEnabled(m, on);
+}, on);
+await armorEnabled(false);
+await waitIdle();
+// Start from a plugins.txt that doesn't list the plugin at all.
+fs.writeFileSync(pluginsTxt, (read(pluginsTxt) ?? "").split(/\r?\n/).filter((line) => !/BetterArmor\.esp/i.test(line)).join("\r\n"));
+fs.chmodSync(pluginsTxt, 0o444);
+try {
+  await armorEnabled(true);
+  await waitIdle();
+  check(read(path.join(data, "BetterArmor.esp")) !== null, "the plugin deploys even when plugins.txt is read-only");
+  check(!/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "a read-only plugins.txt keeps the plugin off");
+  const toast = await page.getByText("1 plugin couldn't be switched on", { exact: true })
+    .waitFor({ timeout: 5000 }).then(() => true, () => false);
+  check(toast, "a toast says which plugin couldn't be switched on");
+} finally {
+  fs.chmodSync(pluginsTxt, 0o644);
+}
+await hearth(() => window.__hearth.deploy());
+await waitIdle();
+check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "the next deploy switches the plugin on");
+
 // 10. Purge restores the original game folder even if the app never saved its manifest.
 await hearth(() => (window.__hearth.view = "settings"));
 await settle(300);
 fs.unlinkSync(path.join(fixture, "hearth-data", "deployments", "skyrimse.json"));
-await page.evaluate(async () => {
-  const core = window.__TAURI_INTERNALS__;
-  await core.invoke("purge");
+// A deploy scheduled just before the purge must not put the mods back.
+await hearth(async () => {
+  window.__hearth.scheduleDeploy();
+  await window.__hearth.purge();
 });
-await settle(600);
+await settle(1500);
+check(await hearth(() => !window.__hearth.deployDirty && !window.__hearth.deploying), "purge drops the scheduled deploy");
 check(read(path.join(data, "textures", "sky", "cloud.dds")) === "ORIGINAL CLOUD TEXTURE", "purge restored the original file");
 check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed plugins");
 const leftovers = fs.readdirSync(data).sort();
@@ -491,6 +518,18 @@ for (const [name, value] of Object.entries(process.env)) {
 
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_logout"));
 
+// 12. Closing Hearth right after a change finishes the deployment first.
+check(read(path.join(data, "BetterArmor.esp")) === null, "the game folder is still purged before closing");
+await hearth(() => {
+  window.__hearth.scheduleDeploy();
+  // The window goes away, so this call may never answer.
+  void window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: "main" }).catch(() => {});
+});
+const alive = () => { try { process.kill(Number(appPid), 0); return true; } catch { return false; } };
+for (let i = 0; i < 300 && alive(); i++) await new Promise((r) => setTimeout(r, 200));
+check(!alive(), "Hearth closes after the window is closed");
+check(read(path.join(data, "BetterArmor.esp")) !== null, "closing during the deploy delay still deploys the change");
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
-await browser.close();
+await browser.close().catch(() => {});
 process.exit(failures ? 1 : 0);

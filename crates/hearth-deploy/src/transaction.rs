@@ -151,6 +151,15 @@ fn recover(root: &Path, root_id: FileIdentity, backup: &Path, progress: &Progres
     finish(&journal, backup, &journal_path)
 }
 
+/// Finishes an interrupted batch without planning a new deployment, so a
+/// purge the player chose stays purged.
+pub(crate) fn recover_only(root: &Path, backup_dir: &Path, progress: ProgressSink) -> Result<()> {
+    let root_id = disk::directory_id(root)?;
+    let backup = backup_root(backup_dir, root)?;
+    let _lock = lock_deployment(&backup)?;
+    recover(root, root_id, &backup, &progress)
+}
+
 fn lock_deployment(backup: &Path) -> Result<File> {
     let path = backup.join("deployment.lock");
     if disk::metadata(&path)?.is_some_and(|info| disk::reparse(&info) || !info.is_file()) {
@@ -446,7 +455,10 @@ fn prepare(
     }
     let mut entries = Vec::with_capacity(all.len());
     for (_, (mut slot, wanted)) in all {
-        let resolved = paths.resolve(root, &slot.path, wanted.is_some(), &guards.game);
+        // A restore needs its folder as much as a new file does: a game
+        // repair or update can delete a folder that held a replaced original.
+        let need_parents = wanted.is_some() || slot.backup.is_some();
+        let resolved = paths.resolve(root, &slot.path, need_parents, &guards.game);
         match resolved {
             Ok(path) => {
                 slot.path = path;
@@ -1051,6 +1063,12 @@ fn execute_job(paths: JobPaths<'_>, job: &Job) -> Result<(Slot, bool, bool)> {
             slot.protected = !matches!(disk::observe(&path)?, Observed::Missing);
         }
     } else if let Some(restore) = change.restore {
+        // Journals written before restores planned their folders can name a
+        // folder that is gone. Keep the backup: the next plan recreates the
+        // folder through `new_dirs` and restores the original then.
+        if slot.backup.is_some() && parent_missing(&path)? {
+            return Ok((slot, removed, false));
+        }
         if publish_file(&paths.game_artifact("restore"), &path, restore)? {
             return finish_restore(paths, slot, &backup_relative, removed);
         }
@@ -1081,6 +1099,13 @@ fn finish_restore(
     slot.backup = None;
     slot.protected = false;
     Ok((slot, removed, true))
+}
+
+fn parent_missing(path: &Path) -> Result<bool> {
+    Ok(match path.parent() {
+        Some(parent) => disk::metadata(parent)?.is_none(),
+        None => false,
+    })
 }
 
 fn publish_file(from: &Path, to: &Path, expected: Stamp) -> Result<bool> {

@@ -594,6 +594,47 @@ fn retry_recovers_a_batch_interrupted_before_manifest_commit() {
 }
 
 #[test]
+fn recover_finishes_an_interrupted_batch_without_deploying_anything_new() {
+    let f = Fixture::new();
+    write(&f.root.join("Data/original"), "original");
+    let plan = f.plan(vec![f.staged(1, &[("original", "override"), ("new/extra", "new")])]);
+    assert!(!has_pending(&f.backup));
+    recover(&f.root, &f.backup, noop_sink()).unwrap();
+    assert!(checkpoint(&f.backup).unwrap().is_none());
+
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = deploy(
+            &plan,
+            None,
+            &f.backup,
+            Arc::new(|event| {
+                assert!(
+                    event.stage != "Updating game files" || event.done != 0,
+                    "simulated process interruption"
+                );
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    assert!(has_pending(&f.backup));
+    let wrong_root = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        recover(wrong_root.path(), &f.backup, noop_sink()),
+        Err(DeployError::WrongGame(_))
+    ));
+    assert!(has_pending(&f.backup));
+
+    recover(&f.root, &f.backup, noop_sink()).unwrap();
+    assert!(!has_pending(&f.backup));
+    assert_eq!(read(&f.root.join("Data/original")), "override");
+    assert_eq!(read(&f.root.join("Data/new/extra")), "new");
+    let checkpoint = checkpoint(&f.backup).unwrap().unwrap();
+    assert_eq!(checkpoint.files().count(), 2);
+    f.purge(&checkpoint);
+    assert_eq!(read(&f.root.join("Data/original")), "original");
+}
+
+#[test]
 fn purge_recovers_first_deploy_without_a_caller_manifest() {
     for interrupted in [false, true] {
         let f = Fixture::new();
@@ -805,6 +846,61 @@ fn retries_a_version_two_journal_with_prepared_files() {
     assert_eq!(manifest.files().next().unwrap().method, DeployMethod::Copy);
     assert_eq!(read(&f.root.join("Data/file")), "mod");
     assert!(!pending.exists());
+}
+
+#[test]
+fn purge_restores_an_original_whose_folder_was_deleted() {
+    let f = Fixture::new();
+    let original = f.root.join("Data/Textures/a.dds");
+    write(&original, "game content");
+    let plan = f.plan(vec![f.staged(1, &[("Textures/a.dds", "mod")])]);
+    let manifest = f.deploy(&plan, None);
+    assert_eq!(read(&original), "mod");
+    // A game repair or update removes the whole folder.
+    fs::remove_dir_all(f.root.join("Data/Textures")).unwrap();
+
+    let report = f.purge(&manifest);
+    assert_eq!(read(&original), "game content");
+    assert_eq!(
+        report.restored,
+        [PathBuf::from("Data").join("Textures").join("a.dds")]
+    );
+    assert!(!f.backup.join("pending.json").exists());
+    assert!(!f.backup.join("originals/Data/Textures/a.dds").exists());
+    let again = f.deploy(&plan, None);
+    assert_eq!(read(&original), "mod");
+    f.purge(&again);
+    assert_eq!(read(&original), "game content");
+}
+
+#[test]
+fn replaying_a_restore_into_a_deleted_folder_keeps_the_backup_and_finishes() {
+    let f = Fixture::new();
+    let original = f.root.join("Data/Textures/a.dds");
+    write(&original, "game content");
+    let manifest = f.deploy(&f.plan(vec![f.staged(1, &[("Textures/a.dds", "mod")])]), None);
+    // The purge journals its restore while the folder still exists, as every
+    // journal written before restores planned their folders did.
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = purge(
+            &manifest,
+            &f.backup,
+            Arc::new(|event| {
+                if event.stage == "Updating game files" && event.done == 0 {
+                    panic!("simulated process interruption");
+                }
+            }),
+        );
+    }));
+    assert!(interrupted.is_err());
+    let pending = f.backup.join("pending.json");
+    assert!(pending.exists());
+    fs::remove_dir_all(f.root.join("Data/Textures")).unwrap();
+
+    f.purge(&manifest);
+    assert_eq!(read(&original), "game content");
+    assert!(!pending.exists());
+    assert!(!f.backup.join("originals/Data/Textures/a.dds").exists());
 }
 
 #[test]

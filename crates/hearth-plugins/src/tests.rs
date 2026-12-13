@@ -440,3 +440,20 @@ fn an_unreadable_plugin_header_is_flagged_instead_of_failing() {
     assert!(entry.masters.is_empty() && entry.missing_masters.is_empty());
     assert!(!entry.is_master && !entry.is_light && !entry.is_medium);
 }
+
+#[test]
+fn activation_errors_say_whether_the_limit_or_the_file_is_the_problem() {
+    let limit = PluginError::LoadOrder(loadorder::Error::TooManyActivePlugins {
+        light_count: 0,
+        medium_count: 0,
+        full_count: 255,
+    });
+    let locked = PluginError::LoadOrder(loadorder::Error::IoError(
+        PathBuf::from("plugins.txt"),
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+    ));
+    let other = PluginError::UnknownPlugin("Example.esp".into());
+    assert!(limit.is_plugin_limit() && !limit.is_file_access());
+    assert!(locked.is_file_access() && !locked.is_plugin_limit());
+    assert!(!other.is_file_access() && !other.is_plugin_limit());
+}

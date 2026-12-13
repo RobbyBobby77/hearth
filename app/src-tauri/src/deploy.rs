@@ -1,8 +1,9 @@
 //! Deploying the active profile into the game folder.
 
 use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
-use crate::dto::DeploySummary;
+use crate::dto::{DeploySummary, PluginFailure};
 use crate::error::{CmdError, CmdResult};
+use hearth_core::store::Store;
 use hearth_core::{DeployTarget, GameDef, GameFamily, GameId, ModId, ModRecord, oblivion_remastered as obr};
 use hearth_deploy::{DeployInput, DeployMod, Manifest};
 use std::collections::{HashMap, HashSet};
@@ -46,20 +47,32 @@ pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
         .map(|age| age.as_secs())
 }
 
+/// The game's mods by id. An update deploys its new version before the
+/// database has it, so `replacement` takes the place of the row with its id.
+pub(crate) fn mods_by_id(
+    store: &Store, game: &GameId, replacement: Option<&ModRecord>,
+) -> CmdResult<HashMap<ModId, ModRecord>> {
+    let mut mods: HashMap<ModId, _> = store.mods_for_game(game)?.into_iter().map(|m| (m.id, m)).collect();
+    if let Some(replacement) = replacement
+        && let Some(current) = mods.get_mut(&replacement.id)
+    {
+        *current = replacement.clone();
+    }
+    Ok(mods)
+}
+
 /// Enabled mods of the active profile, lowest priority first.
 fn deploy_input(
     ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: &HashSet<ModId>,
 ) -> CmdResult<DeployInput> {
     let store = ctx.store();
-    let mods: HashMap<ModId, _> =
-        store.mods_for_game(&active.def.id)?.into_iter().map(|m| (m.id, m)).collect();
+    let mods = mods_by_id(&store, &active.def.id, replacement)?;
     let mut rows = store.profile_mods(active.profile)?;
     rows.sort_by_key(|r| r.priority);
     let deploy_mods = rows
         .iter()
         .filter(|r| r.enabled && !excluded.contains(&r.mod_id))
         .filter_map(|r| mods.get(&r.mod_id))
-        .map(|m| replacement.filter(|replacement| replacement.id == m.id).unwrap_or(m))
         .filter(|m| m.staging_dir.is_dir())
         .map(|m| DeployMod {
             id: m.id,
@@ -189,8 +202,9 @@ async fn run_locked_with(
     let active_game = active.clone();
     let modlist_dir = ctx.paths.temp().join(active.def.id.as_str());
     let started = Instant::now();
+    let replacement = replacement.cloned();
 
-    let (summary, added, removed, conflicts) = blocking(move || {
+    let (mut summary, added, removed, deployed, conflicts) = blocking(move || {
         let mut now = HashSet::new();
         let mut before = HashSet::new();
         let mut conflict_count = 0;
@@ -214,19 +228,23 @@ async fn run_locked_with(
                 generated_source = Some(source);
             }
             if family == GameFamily::KingdomCome && !location.external
-                && let Some(file) = crate::kingdom_come::order_file(&ctx2, &active_game, &modlist_dir, &excluded)?
+                && let Some(file) = crate::kingdom_come::order_file(
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(),
+                )?
             {
                 location.input.generated.push(file);
             }
             if family == GameFamily::EldenRing && !location.external
                 && let Some(file) = crate::elden_ring::order_file(
-                    &ctx2, &active_game, &modlist_dir, &excluded, previous.as_ref(),
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(), previous.as_ref(),
                 )?
             {
                 location.input.generated.push(file);
             }
             let pak_prefixes = if family == GameFamily::HogwartsLegacy && !location.external {
-                let order = crate::hogwarts::deploy_order(&ctx2, &active_game, &modlist_dir, &excluded)?;
+                let order = crate::hogwarts::deploy_order(
+                    &ctx2, &active_game, &modlist_dir, &excluded, replacement.as_ref(),
+                )?;
                 location.input.generated.extend(order.generated);
                 Some(order.prefixes)
             } else {
@@ -273,8 +291,9 @@ async fn run_locked_with(
             conflicts: conflict_count,
             duration_ms: started.elapsed().as_millis() as u64,
             preserved,
+            plugin_failures: Vec::new(),
         };
-        Ok((summary, added, removed, conflicts))
+        Ok((summary, added, removed, now, conflicts))
     })
     .await?;
 
@@ -282,33 +301,11 @@ async fn run_locked_with(
 
     // Newly deployed plugins become active, like any mod manager users know.
     if active.def.family.uses_bethesda_plugins() {
-        let new_plugins = deployed_plugins(&active.def, added);
-        let removed_plugins = if family == GameFamily::OblivionRemastered {
-            deployed_plugins(&active.def, removed)
-        } else {
+        // The files are deployed; bookkeeping trouble here must not fail that.
+        summary.plugin_failures = activate_plugins(ctx, active, added, removed, deployed).await.unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "couldn't record plugin activation retries");
             Vec::new()
-        };
-        if !new_plugins.is_empty() || !removed_plugins.is_empty() {
-            let active2 = active.clone();
-            let ctx2 = ctx.clone();
-            let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
-                pm.prune_removed(&removed_plugins)?;
-                if !new_plugins.is_empty() {
-                    let listed = pm.load()?;
-                    for name in &new_plugins {
-                        if let Some(p) = listed.iter().find(|p| p.name.eq_ignore_ascii_case(name))
-                            && !p.active {
-                                pm.set_active(&p.name, true)?;
-                            }
-                    }
-                }
-                Ok(())
-            }))
-            .await;
-            if let Err(e) = res {
-                tracing::warn!(error = %e, "couldn't activate new plugins");
-            }
-        }
+        });
     }
 
     remember_deploy(&active.def.id, &summary);
@@ -321,6 +318,109 @@ async fn run_locked_with(
         tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
     }
     Ok(summary)
+}
+
+/// Settings key for plugins a deploy couldn't switch on in `profile`.
+pub(crate) fn pending_activation_key(profile: hearth_core::ProfileId) -> String {
+    format!("plugins.pending_activation.{profile}")
+}
+
+/// Switches on newly deployed plugins and retries earlier failures, one
+/// plugin at a time so one bad plugin doesn't block the rest. Failures are
+/// remembered per profile for the next deploy. The caller holds `deploy_lock`.
+async fn activate_plugins(
+    ctx: &Ctx, active: &ActiveGame, added: Vec<FileKey>, removed: Vec<FileKey>, deployed: HashSet<FileKey>,
+) -> CmdResult<Vec<PluginFailure>> {
+    let new_plugins = deployed_plugins(&active.def, added);
+    let removed_plugins = if active.def.family == GameFamily::OblivionRemastered {
+        deployed_plugins(&active.def, removed)
+    } else {
+        Vec::new()
+    };
+    let deployed: HashSet<String> = deployed_plugins(&active.def, deployed).into_iter().collect();
+    let key = pending_activation_key(active.profile);
+    let retry: Vec<String> = ctx.store().get_setting(&key)?.unwrap_or_default();
+    let targets = activation_targets(&new_plugins, &retry, &deployed);
+    let mut failures = Vec::new();
+    if !targets.is_empty() || !removed_plugins.is_empty() {
+        let (active2, ctx2, wanted) = (active.clone(), ctx.clone(), targets.clone());
+        let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
+            pm.prune_removed(&removed_plugins)?;
+            if wanted.is_empty() {
+                return Ok(Vec::new());
+            }
+            let listed = pm.load()?;
+            Ok(activate_each(&wanted, |name| {
+                match listed.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
+                    Some(p) if !p.active => pm.set_active(&p.name, true).map_err(|e| activation_reason(&CmdError::from(e))),
+                    _ => Ok(()),
+                }
+            }))
+        }))
+        .await;
+        failures = match res {
+            Ok(failures) => failures,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't update the plugin list after deploying");
+                let reason = activation_reason(&e);
+                targets.iter().map(|name| PluginFailure { name: name.clone(), reason: reason.clone() }).collect()
+            }
+        };
+    }
+    for failure in &failures {
+        tracing::warn!(plugin = %failure.name, reason = %failure.reason, "couldn't activate plugin");
+    }
+    let pending: Vec<String> = failures.iter().map(|failure| failure.name.clone()).collect();
+    if pending != retry {
+        let store = ctx.store();
+        if pending.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &pending)? }
+    }
+    Ok(failures)
+}
+
+/// Plugins to switch on: newly deployed ones, then earlier failures that are
+/// still deployed. A retry for a plugin that is no longer deployed is dropped.
+fn activation_targets(new_plugins: &[String], retry: &[String], deployed: &HashSet<String>) -> Vec<String> {
+    let mut targets: Vec<String> = Vec::new();
+    for name in new_plugins.iter().chain(retry) {
+        let name = name.to_ascii_lowercase();
+        if deployed.contains(&name) && !targets.contains(&name) {
+            targets.push(name);
+        }
+    }
+    targets
+}
+
+fn activate_each(targets: &[String], mut activate: impl FnMut(&str) -> Result<(), String>) -> Vec<PluginFailure> {
+    targets
+        .iter()
+        .filter_map(|name| activate(name).err().map(|reason| PluginFailure { name: name.clone(), reason }))
+        .collect()
+}
+
+/// Drops `name` from the profile's retry list: the player switched it on or
+/// off themselves. The caller holds `deploy_lock`.
+pub(crate) fn forget_pending_activation(store: &Store, profile: hearth_core::ProfileId, name: &str) -> CmdResult<()> {
+    let key = pending_activation_key(profile);
+    let Some(mut pending) = store.get_setting::<Vec<String>>(&key)? else { return Ok(()) };
+    let before = pending.len();
+    pending.retain(|item| !item.eq_ignore_ascii_case(name));
+    if pending.len() != before {
+        if pending.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &pending)? }
+    }
+    Ok(())
+}
+
+fn activation_reason(error: &CmdError) -> String {
+    match error {
+        CmdError::Plugins(e) if e.is_plugin_limit() => {
+            "The game's plugin limit is reached. Turn some plugins off in Load order; Hearth tries again on the next deploy.".into()
+        }
+        CmdError::Plugins(e) if e.is_file_access() => {
+            "Hearth couldn't write the game's plugin list. Make sure plugins.txt isn't read-only or open in another program; Hearth tries again on the next deploy.".into()
+        }
+        other => format!("{other}. Hearth tries again on the next deploy, or turn it on in Load order."),
+    }
 }
 
 /// Removes everything Hearth deployed for the active game and restores originals.
@@ -381,6 +481,62 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     Ok(())
 }
 
+pub(crate) const INTERRUPTED_DEPLOY: &str = "Hearth's last change to the game folder was interrupted and couldn't be finished, so the game wasn't started. Close anything that's using the game folder, then press Play again. If it keeps happening, press Report.";
+
+/// Finishes a deployment an earlier run left half done, so the game never
+/// starts on a half-written folder. Recovery only: a fresh deploy here would
+/// undo a purge the player chose. The caller holds `deploy_lock`.
+pub(crate) async fn recover_interrupted(ctx: &Ctx, active: &ActiveGame) -> CmdResult<()> {
+    let backups = ctx.paths.backups(&active.def.id);
+    let mut targets: Vec<(PathBuf, PathBuf, Option<ActiveGame>)> =
+        vec![(backups.clone(), manifest_path(ctx, &active.def.id, false), None)];
+    if matches!(active.def.family, GameFamily::BaldursGate3 | GameFamily::Sims4) {
+        targets.push((backups.join("external-mods"), manifest_path(ctx, &active.def.id, true), Some(active.clone())));
+    }
+    let install = active.install.path.clone();
+    let sink = ctx.progress_sink();
+    blocking(move || {
+        for (backups, manifest, external) in targets {
+            let root = || match &external {
+                None => Ok(install.clone()),
+                Some(active) => hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)?
+                    .ok_or_else(|| CmdError::user(INTERRUPTED_DEPLOY)),
+            };
+            recover_at(root, &backups, &manifest, sink.clone())?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Recovers one deployment root. Returns whether a batch was waiting. The
+/// root is only looked up when one was, so a missing Mods folder never blocks
+/// a launch with nothing to recover.
+fn recover_at(
+    root: impl FnOnce() -> CmdResult<PathBuf>, backups: &Path, manifest: &Path, progress: hearth_core::ProgressSink,
+) -> CmdResult<bool> {
+    if !hearth_deploy::has_pending(backups) {
+        return Ok(false);
+    }
+    let recovered = root().and_then(|root| {
+        hearth_deploy::recover(&root, backups, progress)?;
+        // Keep the app's copy in step with the game folder for the next
+        // deploy's added/removed plugin bookkeeping.
+        if manifest.is_file()
+            && let Some(current) = hearth_deploy::checkpoint(backups)?
+        {
+            current.save(manifest)?;
+        }
+        Ok(())
+    });
+    if let Err(error) = recovered {
+        tracing::warn!(%error, backups = %backups.display(), "couldn't recover an interrupted deployment");
+        return Err(CmdError::user(INTERRUPTED_DEPLOY));
+    }
+    tracing::info!(backups = %backups.display(), "recovered an interrupted deployment");
+    Ok(true)
+}
+
 /// Computes conflict counts without touching the game folder (used at startup).
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
@@ -408,4 +564,112 @@ pub async fn deploy(ctx: State<'_, Ctx>) -> CmdResult<DeploySummary> {
 #[tauri::command]
 pub async fn purge(ctx: State<'_, Ctx>) -> CmdResult<()> {
     purge_all(ctx.inner().clone()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_core::noop_sink;
+    use std::sync::Arc;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// A deploy that stops after journaling, like Hearth closing mid-deploy.
+    fn interrupted_deploy(root: &Path, staging: &Path, backups: &Path) -> Manifest {
+        write(&staging.join("Example.esp"), "mod");
+        let input = DeployInput {
+            game_root: root.into(),
+            mod_dir: "Data".into(),
+            mods: vec![DeployMod { id: 1, name: "Example".into(), staging_dir: staging.into(), target: DeployTarget::ModDir }],
+            generated: Vec::new(),
+        };
+        let plan = hearth_deploy::plan(&input).unwrap();
+        let first = hearth_deploy::deploy(&hearth_deploy::plan(&DeployInput { mods: Vec::new(), ..input }).unwrap(), None, backups, noop_sink()).unwrap();
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = hearth_deploy::deploy(&plan, Some(&first), backups, Arc::new(|event| {
+                assert!(event.stage != "Updating game files", "simulated process interruption");
+            }));
+        }));
+        assert!(run.is_err());
+        first
+    }
+
+    #[test]
+    fn launch_recovery_finishes_an_interrupted_deploy_and_syncs_the_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Game");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        let backups = temp.path().join("backups");
+        let manifest = temp.path().join("manifest.json");
+        interrupted_deploy(&root, &temp.path().join("staging"), &backups).save(&manifest).unwrap();
+        assert!(hearth_deploy::has_pending(&backups));
+
+        assert!(recover_at(|| Ok(root.clone()), &backups, &manifest, noop_sink()).unwrap());
+        assert!(!hearth_deploy::has_pending(&backups));
+        assert_eq!(std::fs::read_to_string(root.join("Data/Example.esp")).unwrap(), "mod");
+        assert_eq!(Manifest::load(&manifest).unwrap().files().count(), 1);
+        // Nothing pending: the root isn't even looked up.
+        assert!(!recover_at(|| panic!("no lookup without a journal"), &backups, &manifest, noop_sink()).unwrap());
+    }
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn failed_plugin_activations_are_retried_until_they_succeed_or_leave() {
+        let deployed: HashSet<String> = names(&["armor.esp", "lighting.esm"]).into_iter().collect();
+        // First deploy: plugins.txt refuses one plugin; the other still turns on.
+        let targets = activation_targets(&names(&["armor.esp", "lighting.esm"]), &[], &deployed);
+        let failures = activate_each(&targets, |name| if name == "lighting.esm" { Err("locked".into()) } else { Ok(()) });
+        assert_eq!(failures, [PluginFailure { name: "lighting.esm".into(), reason: "locked".into() }]);
+        let pending: Vec<String> = failures.into_iter().map(|failure| failure.name).collect();
+
+        // The next deploy adds nothing new but retries the failure, once.
+        let targets = activation_targets(&[], &names(&["Lighting.esm", "lighting.esm"]), &deployed);
+        assert_eq!(targets, pending);
+        assert!(activate_each(&targets, |_| Ok(())).is_empty());
+
+        // A retry for a plugin whose mod was turned off is dropped.
+        let only_armor: HashSet<String> = names(&["armor.esp"]).into_iter().collect();
+        assert!(activation_targets(&[], &pending, &only_armor).is_empty());
+    }
+
+    #[test]
+    fn a_plugin_the_player_switches_is_no_longer_retried() {
+        let store = Store::open_in_memory().unwrap();
+        let key = pending_activation_key(7);
+        store.set_setting(&key, &names(&["armor.esp", "lighting.esm"])).unwrap();
+        forget_pending_activation(&store, 7, "Armor.esp").unwrap();
+        assert_eq!(store.get_setting::<Vec<String>>(&key).unwrap(), Some(names(&["lighting.esm"])));
+        forget_pending_activation(&store, 7, "Lighting.esm").unwrap();
+        assert_eq!(store.get_setting::<Vec<String>>(&key).unwrap(), None);
+        forget_pending_activation(&store, 8, "Other.esp").unwrap();
+    }
+
+    #[test]
+    fn activation_reasons_say_what_to_do() {
+        let other = activation_reason(&CmdError::user("Something odd happened"));
+        assert!(other.starts_with("Something odd happened.") && other.contains("next deploy"));
+    }
+
+    #[test]
+    fn launch_recovery_failure_refuses_with_a_plain_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Game");
+        std::fs::create_dir_all(root.join("Data")).unwrap();
+        let backups = temp.path().join("backups");
+        let manifest = temp.path().join("manifest.json");
+        interrupted_deploy(&root, &temp.path().join("staging"), &backups);
+        let elsewhere = temp.path().join("Other");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+
+        let error = recover_at(|| Ok(elsewhere), &backups, &manifest, noop_sink()).unwrap_err();
+        assert_eq!(error.to_string(), INTERRUPTED_DEPLOY);
+        assert!(hearth_deploy::has_pending(&backups));
+        assert!(!manifest.exists());
+    }
 }
