@@ -192,6 +192,8 @@ export interface DownloadView {
   nexus: NexusLink | null;
   installed: boolean;
   modUpdate: boolean;
+  /** The game it installs into ("A or B" when Hearth had to guess). */
+  game: string | null;
 }
 
 export interface ModUpdate {
@@ -520,8 +522,8 @@ export const api = {
   pauseDownload: (id: number) => call<void>("pause_download", { id }),
   resumeDownload: (id: number) => call<void>("resume_download", { id }),
   cancelDownload: (id: number) => call<void>("cancel_download", { id }),
-  removeDownload: (id: number) => call<void>("remove_download", { id }),
-  clearInstalledDownloads: () => call<{ count: number; bytes: number }>("clear_installed_downloads"),
+  removeDownload: (id: number) => call<string | null>("remove_download", { id }),
+  clearInstalledDownloads: () => call<{ count: number; bytes: number; kept: number }>("clear_installed_downloads"),
   installDownload: (id: number) => call<InstallOutcome>("install_download", { id }),
 
   collectionPreview: (input: string) => call<CollectionPreview>("collection_preview", { input }),

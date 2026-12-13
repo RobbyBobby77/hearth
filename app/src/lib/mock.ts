@@ -491,6 +491,7 @@ const downloads: DownloadView[] = [
     nexus: { domain: "skyrimspecialedition", modId: 3011, fileId: 1 },
     installed: false,
     modUpdate: false,
+    game: "Skyrim Special Edition",
   },
   {
     id: 2,
@@ -504,6 +505,7 @@ const downloads: DownloadView[] = [
     nexus: { domain: "skyrimspecialedition", modId: 1250, fileId: 2 },
     installed: false,
     modUpdate: false,
+    game: "Skyrim Special Edition",
   },
   {
     id: 3,
@@ -517,6 +519,7 @@ const downloads: DownloadView[] = [
     nexus: { domain: "skyrimspecialedition", modId: 12125, fileId: 3 },
     installed: false,
     modUpdate: false,
+    game: "Skyrim Special Edition",
   },
 ];
 

@@ -7,7 +7,7 @@ use crate::dto::{DownloadStateView, DownloadView, NexusLinkView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{InstallMeta, Unattended};
 use hearth_core::store::{CollectionMembership, Store};
-use hearth_core::{GameId, ModSource, NexusRef};
+use hearth_core::{GameDef, GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
 use hearth_nexus::NxmLink;
 use md5::{Digest, Md5};
@@ -46,6 +46,111 @@ pub struct DlMeta {
     /// Nexus category id from mod info, when that request succeeded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nexus_category_id: Option<u64>,
+    /// `game` was a default pick: several set-up games share this Nexus
+    /// domain and none of them was active, so any of them may install it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub game_guessed: bool,
+}
+
+/// Which game a Nexus file belongs to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum DomainGame<'a> {
+    /// No supported game uses this Nexus domain.
+    Unsupported,
+    /// Games that use the domain, none of them set up.
+    NotSetUp(Vec<&'a GameDef>),
+    /// `guessed` when several set-up games share the domain and none is active.
+    Chosen { game: &'a GameDef, guessed: bool },
+}
+
+/// Several games share one Nexus domain (Skyrim VR uses Skyrim Special
+/// Edition's pages, Fallout 4 VR uses Fallout 4's), so the domain alone
+/// doesn't name the game. The active game wins when it uses the domain, then
+/// the only set-up game that does. With several set up and none active, the
+/// first in the supported-games list is picked and marked as a guess.
+pub(crate) fn resolve_domain_game<'a>(
+    games: &'a [GameDef],
+    domain: &str,
+    active: Option<&GameId>,
+    managed: &HashSet<GameId>,
+) -> DomainGame<'a> {
+    let candidates: Vec<&GameDef> = games
+        .iter()
+        .filter(|game| game.nexus_domain.eq_ignore_ascii_case(domain))
+        .collect();
+    if candidates.is_empty() {
+        return DomainGame::Unsupported;
+    }
+    if let Some(game) = candidates
+        .iter()
+        .find(|game| Some(&game.id) == active && managed.contains(&game.id))
+    {
+        return DomainGame::Chosen { game, guessed: false };
+    }
+    let set_up: Vec<&GameDef> = candidates
+        .iter()
+        .copied()
+        .filter(|game| managed.contains(&game.id))
+        .collect();
+    match set_up.as_slice() {
+        [] => DomainGame::NotSetUp(candidates),
+        [game] => DomainGame::Chosen { game, guessed: false },
+        [game, ..] => DomainGame::Chosen { game, guessed: true },
+    }
+}
+
+/// [`resolve_domain_game`] with the app's active game and set-up games.
+pub(crate) fn domain_game<'a>(ctx: &'a Ctx, domain: &str) -> CmdResult<DomainGame<'a>> {
+    let active = ctx.active_game_id()?;
+    let managed: HashSet<GameId> = ctx.store().installs()?.into_iter().map(|i| i.game).collect();
+    Ok(resolve_domain_game(&ctx.games, domain, active.as_ref(), &managed))
+}
+
+/// "Skyrim Special Edition or Skyrim VR".
+pub(crate) fn either_name(games: &[&GameDef]) -> String {
+    games.iter().map(|game| game.name.as_str()).collect::<Vec<_>>().join(" or ")
+}
+
+/// Names for the Downloads page, which shows records from every game.
+fn builtin_games() -> &'static [GameDef] {
+    static GAMES: std::sync::LazyLock<Vec<GameDef>> =
+        std::sync::LazyLock::new(hearth_games::builtin_games);
+    &GAMES
+}
+
+/// The game, or games when the pick was a guess, a download is for.
+fn download_game_label(meta: &DlMeta) -> String {
+    let games = builtin_games();
+    let Some(game) = games.iter().find(|game| game.id == meta.game) else {
+        return meta.game.to_string();
+    };
+    if !meta.game_guessed {
+        return game.name.clone();
+    }
+    let sharing: Vec<&GameDef> = games
+        .iter()
+        .filter(|other| other.nexus_domain.eq_ignore_ascii_case(&game.nexus_domain))
+        .collect();
+    either_name(&sharing)
+}
+
+/// Refuses to install a download into a game it wasn't downloaded for. A
+/// guessed game also accepts the other games that share its Nexus domain.
+fn check_download_game(meta: &DlMeta, active: &GameDef, games: &[GameDef]) -> CmdResult<()> {
+    if meta.game == active.id {
+        return Ok(());
+    }
+    let intended = games.iter().find(|game| game.id == meta.game);
+    if meta.game_guessed
+        && intended.is_some_and(|game| game.nexus_domain.eq_ignore_ascii_case(&active.nexus_domain))
+    {
+        return Ok(());
+    }
+    let label = download_game_label(meta);
+    let target = if meta.game_guessed { "one of them" } else { label.as_str() };
+    Err(CmdError::user(format!(
+        "This download is for {label}. Switch to {target} to install it."
+    )))
 }
 
 pub enum DownloadPurpose {
@@ -79,6 +184,10 @@ struct Record {
     md5: Option<String>,
     meta: Option<DlMeta>,
     installed: bool,
+    /// The published archive's identity, size and write time, so a file put
+    /// in its place later is never taken for it. Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<hearth_deploy::FileStamp>,
     #[serde(skip)]
     speed: f64,
 }
@@ -235,6 +344,7 @@ fn view(r: &Record) -> DownloadView {
         }),
         installed: r.installed,
         mod_update: r.meta.as_ref().is_some_and(|m| m.mod_update),
+        game: r.meta.as_ref().map(download_game_label),
     }
 }
 
@@ -367,6 +477,7 @@ impl Downloads {
             md5: None,
             meta: Some(meta),
             installed: false,
+            stamp: None,
             speed: 0.0,
         };
         book.items.insert(id, rec.clone());
@@ -524,6 +635,13 @@ impl Downloads {
                 if lock(&self.book).untrack(id).is_none() {
                     return;
                 }
+                let stamp = match hearth_deploy::file_stamp(&path) {
+                    Ok(stamp) => stamp.filter(|_| path.metadata().is_ok_and(|m| m.len() == bytes)),
+                    Err(error) => {
+                        tracing::warn!(%error, "couldn't record the downloaded archive's identity");
+                        None
+                    }
+                };
                 let rec = self.update(ctx, id, true, |r| {
                     r.state = RecState::Completed;
                     r.error = None;
@@ -536,6 +654,7 @@ impl Downloads {
                     r.path = Some(path);
                     r.partial_path = None;
                     r.md5 = Some(md5);
+                    r.stamp = stamp;
                     r.speed = 0.0;
                 });
                 if let Some(rec) = rec {
@@ -587,16 +706,26 @@ async fn after_complete(ctx: Ctx, rec: Record) {
         return;
     }
     let Ok(active) = ctx.active() else { return };
-    if active.def.id != meta.game
-        || meta
-            .install_profile
-            .is_some_and(|profile| active.profile != profile)
-    {
-        ctx.toast(
-            "info",
-            format!("Downloaded {}", rec.name),
-            Some("Open Downloads to install it in the intended game and profile.".into()),
-        );
+    let note = match auto_install_decision(&meta, &active.def.id, active.profile) {
+        AutoInstall::Install => None,
+        AutoInstall::OtherGame => {
+            let game = download_game_label(&meta);
+            let target = if meta.game_guessed { "the game you want" } else { game.as_str() };
+            Some(format!("It's for {game}. Switch to {target}, then install it from Downloads."))
+        }
+        AutoInstall::OtherProfile(intended) => {
+            let profiles = ctx.store().profiles(&active.def.id).unwrap_or_default();
+            let name = |id| profiles.iter().find(|p| p.id == id).map(|p| format!("\"{}\"", p.name));
+            let started = name(intended).unwrap_or_else(|| "another profile".into());
+            let current = name(active.profile).unwrap_or_else(|| "the current profile".into());
+            Some(format!(
+                "It was started in profile {started}, so Hearth didn't install it into {current}. \
+                 Install it from Downloads in the profile you want."
+            ))
+        }
+    };
+    if let Some(note) = note {
+        ctx.toast("info", format!("Downloaded {}", rec.name), Some(note));
         return;
     }
     match install_record_for(&ctx, active, rec.id, Unattended::No).await {
@@ -606,6 +735,30 @@ async fn after_complete(ctx: Ctx, rec: Record) {
             format!("Couldn't install {}", rec.name),
             Some(e.to_string()),
         ),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutoInstall {
+    Install,
+    OtherGame,
+    /// Started in this profile; the player has switched since.
+    OtherProfile(hearth_core::ProfileId),
+}
+
+/// Whether a finished download installs on its own. It waits for a manual
+/// install when the player has switched game or profile since it started.
+fn auto_install_decision(
+    meta: &DlMeta,
+    active_game: &GameId,
+    active_profile: hearth_core::ProfileId,
+) -> AutoInstall {
+    if &meta.game != active_game {
+        return AutoInstall::OtherGame;
+    }
+    match meta.install_profile {
+        Some(intended) if intended != active_profile => AutoInstall::OtherProfile(intended),
+        _ => AutoInstall::Install,
     }
 }
 
@@ -680,6 +833,9 @@ pub fn archive_for_install(
         .clone()
         .filter(|_| rec.state == RecState::Completed)
         .ok_or_else(|| CmdError::user("That download hasn't finished."))?;
+    if let Some(meta) = &rec.meta {
+        check_download_game(meta, &active.def, &ctx.games)?;
+    }
     let mut meta = match &rec.meta {
         Some(m) => install_meta(m, &rec.name, rec.id),
         None => {
@@ -693,32 +849,100 @@ pub fn archive_for_install(
 }
 
 /// The newest finished download of exactly this Nexus file whose archive is
-/// still on disk (and matches `md5` when both are known). Lets a collection
-/// reuse what was already downloaded instead of fetching it again.
-pub fn find_completed(
+/// still the file Hearth downloaded (and matches `md5` when both are known).
+/// Lets a collection reuse what was already downloaded instead of fetching
+/// it again. The archive is hashed again on a worker thread, outside the
+/// downloads lock, so a file replaced since is downloaded again instead.
+pub async fn find_completed(
     ctx: &Ctx,
     game: &GameId,
     mod_id: u64,
     file_id: u64,
     md5: Option<&str>,
 ) -> Option<u64> {
-    let dl = ctx.app.state::<Downloads>();
-    let book = lock(&dl.book);
-    book.items
-        .values()
-        .rev()
-        .find(|r| {
-            r.state == RecState::Completed
-                && r.meta
-                    .as_ref()
-                    .is_some_and(|m| &m.game == game && m.mod_id == mod_id && m.file_id == file_id)
-                && r.path.as_ref().is_some_and(|p| p.is_file())
-                && match (md5, r.md5.as_deref()) {
-                    (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
-                    _ => true,
-                }
+    let candidates: Vec<Reusable> = {
+        let dl = ctx.app.state::<Downloads>();
+        let book = lock(&dl.book);
+        book.items
+            .values()
+            .rev()
+            .filter(|r| {
+                r.state == RecState::Completed
+                    && r.meta
+                        .as_ref()
+                        .is_some_and(|m| &m.game == game && m.mod_id == mod_id && m.file_id == file_id)
+                    && match (md5, r.md5.as_deref()) {
+                        (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
+                        _ => true,
+                    }
+            })
+            .filter_map(|r| {
+                let hashes = [r.md5.as_deref(), md5].into_iter().flatten().map(str::to_owned).collect();
+                Some(Reusable { id: r.id, path: r.path.clone()?, received: r.received, stamp: r.stamp, hashes })
+            })
+            .collect()
+    };
+    for archive in candidates {
+        let id = archive.id;
+        let checked = blocking(move || {
+            Ok(archive_unchanged(&archive.path, archive.received, archive.stamp, &archive.hashes)?)
         })
-        .map(|r| r.id)
+        .await;
+        match checked {
+            Ok(true) => return Some(id),
+            Ok(false) => tracing::warn!(download = id, "a finished download changed on disk; it will be downloaded again"),
+            Err(error) => tracing::warn!(download = id, %error, "couldn't check a finished download; it will be downloaded again"),
+        }
+    }
+    None
+}
+
+/// A finished download a collection might reuse, checked outside the lock.
+struct Reusable {
+    id: u64,
+    path: PathBuf,
+    received: u64,
+    stamp: Option<hearth_deploy::FileStamp>,
+    hashes: Vec<String>,
+}
+
+/// Whether `path` still holds the archive Hearth downloaded: a regular file
+/// of the recorded size whose MD5 matches every known hash. With no hash to
+/// compare, the recorded identity and write time must match instead.
+fn archive_unchanged(
+    path: &Path,
+    received: u64,
+    stamp: Option<hearth_deploy::FileStamp>,
+    hashes: &[String],
+) -> io::Result<bool> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || redirected(&metadata) || metadata.len() != received {
+        return Ok(false);
+    }
+    if hashes.is_empty() {
+        return Ok(match stamp {
+            Some(stamp) => hearth_deploy::file_stamp(path)? == Some(stamp),
+            None => true,
+        });
+    }
+    let actual = md5_file(path)?;
+    Ok(hashes.iter().all(|hash| hash.eq_ignore_ascii_case(&actual)))
+}
+
+fn md5_file(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Md5::new();
+    let mut buf = vec![0; 1024 * 1024];
+    loop {
+        match file.read(&mut buf)? {
+            0 => return Ok(format!("{:x}", hasher.finalize())),
+            read => hasher.update(&buf[..read]),
+        }
+    }
 }
 
 /// Points an existing download at a collection item (so the Downloads page
@@ -762,16 +986,33 @@ pub async fn start_nexus_file(
     key: Option<&hearth_nexus::NxmKey>,
     purpose: DownloadPurpose,
 ) -> CmdResult<u64> {
-    let game = match &purpose {
-        DownloadPurpose::Update(game) => ctx.game_def(game)?,
-        _ => ctx
-            .games
-            .iter()
-            .find(|g| g.nexus_domain.eq_ignore_ascii_case(domain))
-            .ok_or_else(|| {
-                CmdError::user(format!("Hearth doesn't support the game \"{domain}\" yet."))
-            })?
-            .clone(),
+    let session_game = match &purpose {
+        DownloadPurpose::Collection(tag) => crate::collections::session_game(ctx, &tag.session),
+        _ => None,
+    };
+    let (game, game_guessed) = match (&purpose, session_game) {
+        (DownloadPurpose::Update(game), _) => (ctx.game_def(game)?, false),
+        // A collection's files go to the game the collection installs into.
+        (_, Some(game)) => (game, false),
+        _ => match domain_game(ctx, domain)? {
+            DomainGame::Chosen { game, guessed } => {
+                if guessed {
+                    tracing::info!(domain, game = %game.id, "several set-up games share this Nexus domain; picked the first");
+                }
+                (game.clone(), guessed)
+            }
+            DomainGame::NotSetUp(games) => {
+                return Err(CmdError::user(format!(
+                    "Set up {} in Settings before downloading its mods.",
+                    either_name(&games)
+                )));
+            }
+            DomainGame::Unsupported => {
+                return Err(CmdError::user(format!(
+                    "Hearth doesn't support the game \"{domain}\" yet."
+                )));
+            }
+        },
     };
     if ctx.store().install(&game.id)?.is_none() {
         return Err(CmdError::user(format!(
@@ -779,6 +1020,14 @@ pub async fn start_nexus_file(
             game.name
         )));
     }
+    // An automatic install for the active game goes into the profile that
+    // was active when the download started, or waits for a manual install.
+    let install_profile = match &purpose {
+        DownloadPurpose::Install if ctx.active_game_id()?.as_ref() == Some(&game.id) => {
+            Some(ctx.active_for(&game.id)?.profile)
+        }
+        _ => None,
+    };
     let client = ctx.app.state::<crate::nexus::NexusState>().client()?;
     // Links first (they expire), details in parallel; details are optional.
     let (links, info, files) = tokio::join!(
@@ -809,12 +1058,13 @@ pub async fn start_nexus_file(
         author: info.as_ref().and_then(|i| i.author.clone()),
         nexus_category_id: info.as_ref().and_then(|i| i.category_id).filter(|id| *id > 0),
         auto_install: matches!(purpose, DownloadPurpose::Install),
-        install_profile: None,
+        install_profile,
         mod_update: matches!(purpose, DownloadPurpose::Update(_)),
         collection: match purpose {
             DownloadPurpose::Collection(tag) => Some(tag),
             _ => None,
         },
+        game_guessed,
     };
     let dest = ctx.paths.downloads(&game.id);
     std::fs::create_dir_all(&dest)?;
@@ -912,33 +1162,57 @@ fn path_in_use(items: &BTreeMap<u64, Record>, path: &Path) -> bool {
     items.values().any(|r| r.path.as_deref() == Some(path))
 }
 
+/// What happened to a forgotten record's archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Disposal {
+    /// Deleted, freeing this many bytes.
+    Freed(u64),
+    /// Left alone: missing, still used by another record, or not Hearth's.
+    Kept,
+    /// Looks like the archive, but an older record can't prove it is: kept,
+    /// and the record should stay so the player still sees the file.
+    Unproven,
+}
+
 /// Deletes a forgotten record's archive unless a remaining record still uses
-/// it. Returns the bytes freed.
-fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> u64 {
+/// it or it can't be shown to be the file Hearth downloaded.
+fn dispose_archive(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> Disposal {
     let Some(path) = rec.path.as_deref().filter(|path| !path_in_use(items, path)) else {
-        return 0;
+        return Disposal::Kept;
     };
-    match owned_archive(path, download_dir, rec).and_then(|owned| {
-        if !owned {
-            tracing::warn!(path = %path.display(), "kept a file that no longer matches its download record");
-            return Ok(0);
+    match owned_archive(path, download_dir, rec).and_then(|owned| match owned {
+        Ownership::Owned => {
+            std::fs::remove_file(path)?;
+            Ok(Disposal::Freed(rec.received))
         }
-        std::fs::remove_file(path)?;
-        Ok(rec.received)
+        Ownership::NotOwned => {
+            tracing::warn!(path = %path.display(), "kept a file that no longer matches its download record");
+            Ok(Disposal::Kept)
+        }
+        Ownership::Unproven => Ok(Disposal::Unproven),
     }) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+        Ok(disposal) => disposal,
+        Err(e) if e.kind() == ErrorKind::NotFound => Disposal::Kept,
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "couldn't verify or delete archive");
-            0
+            Disposal::Kept
         }
     }
 }
 
-fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::Result<bool> {
+#[derive(Debug, PartialEq, Eq)]
+enum Ownership {
+    Owned,
+    NotOwned,
+    /// Everything cheap matches, but the record has no identity to compare
+    /// and the archive is too large to hash under the downloads lock.
+    Unproven,
+}
+
+fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::Result<Ownership> {
     const HASH_LIMIT: u64 = 1024 * 1024;
-    let Some(dir) = download_dir else { return Ok(false) };
-    let Some(parent) = dir.parent() else { return Ok(false) };
+    let Some(dir) = download_dir else { return Ok(Ownership::NotOwned) };
+    let Some(parent) = dir.parent() else { return Ok(Ownership::NotOwned) };
     let metadata = path.symlink_metadata()?;
     if rec.state != RecState::Completed
         || !metadata.is_file()
@@ -948,15 +1222,43 @@ fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::
         || redirected(&parent.symlink_metadata()?)
         || path.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
     {
-        return Ok(false);
+        return Ok(Ownership::NotOwned);
+    }
+    match rec.stamp {
+        // Same name and size is not enough: the file must be the one published.
+        Some(recorded) => {
+            if hearth_deploy::file_stamp(path)? != Some(recorded) {
+                return Ok(Ownership::NotOwned);
+            }
+        }
+        // Older records kept no identity, and hashing a large archive here
+        // would hold the downloads lock.
+        None if rec.received > HASH_LIMIT => return Ok(Ownership::Unproven),
+        None => {}
     }
     if let Some(hash) = &rec.md5 && rec.received <= HASH_LIMIT {
         let mut data = Vec::new();
         std::fs::File::open(path)?.take(HASH_LIMIT + 1).read_to_end(&mut data)?;
-        return Ok(data.len() as u64 == rec.received
-            && hash.eq_ignore_ascii_case(&format!("{:x}", Md5::digest(data))));
+        let same = data.len() as u64 == rec.received
+            && hash.eq_ignore_ascii_case(&format!("{:x}", Md5::digest(data)));
+        return Ok(if same { Ownership::Owned } else { Ownership::NotOwned });
     }
-    Ok(true)
+    Ok(Ownership::Owned)
+}
+
+/// Proves an older record's archive by hashing it (slow: run it outside the
+/// downloads lock). Returns the file's stamp when the recorded MD5 matches and
+/// the file didn't change while it was read, so the normal ownership check
+/// can then delete it.
+fn prove_by_hash(rec: &Record) -> io::Result<Option<hearth_deploy::FileStamp>> {
+    let (Some(path), Some(hash)) = (rec.path.as_deref(), rec.md5.as_ref()) else {
+        return Ok(None);
+    };
+    let Some(before) = hearth_deploy::file_stamp(path)? else { return Ok(None) };
+    if !archive_unchanged(path, rec.received, None, std::slice::from_ref(hash))? {
+        return Ok(None);
+    }
+    Ok((hearth_deploy::file_stamp(path)? == Some(before)).then_some(before))
 }
 
 #[cfg(windows)]
@@ -971,42 +1273,114 @@ fn redirected(metadata: &std::fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
-fn forget_download(ctx: &Ctx, dl: &Downloads, book: &mut Book, rec: &Record) -> u64 {
-    if let Some(job) = book.untrack(rec.id) {
-        dl.manager.cancel(job);
+fn download_dir(games: &[GameDef], paths: &hearth_core::AppPaths, rec: &Record) -> Option<PathBuf> {
+    rec.meta.as_ref()
+        .filter(|meta| games.iter().any(|game| game.id == meta.game))
+        .map(|meta| paths.downloads(&meta.game))
+}
+
+/// Removes a record and disposes of its archive. A record whose archive is
+/// [`Disposal::Unproven`] is put back.
+fn forget_record(
+    book: &mut Book,
+    id: u64,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> Option<(Disposal, Option<DownloadId>)> {
+    let rec = book.items.remove(&id)?;
+    let disposal = dispose_archive(&book.items, &rec, dir_for(&rec).as_deref());
+    if disposal == Disposal::Unproven {
+        book.items.insert(id, rec);
+        return Some((disposal, None));
     }
-    let dir = rec.meta.as_ref()
-        .filter(|meta| ctx.games.iter().any(|game| game.id == meta.game))
-        .map(|meta| ctx.paths.downloads(&meta.game));
-    delete_unused_archive(&book.items, rec, dir.as_deref())
+    Some((disposal, book.untrack(id)))
+}
+
+/// Shown when Remove leaves an older download's file in place.
+fn kept_file_note(path: &Path) -> String {
+    format!(
+        "Hearth couldn't confirm that {} is still the file it downloaded, so it left the file in place. \
+         Delete it yourself if you don't need it.",
+        path.display()
+    )
 }
 
 /// Forgets a finished download and deletes its archive (installed mods stay).
+/// An older record's large archive is hashed first, outside the lock. If it
+/// can't be confirmed, the entry goes but the file stays, and the returned
+/// note says where it is.
 #[tauri::command]
-pub fn remove_download(ctx: State<'_, Ctx>, dl: State<'_, Downloads>, id: u64) -> CmdResult<()> {
-    let mut book = lock(&dl.book);
-    if let Some(rec) = book.items.remove(&id) {
-        forget_download(&ctx, &dl, &mut book, &rec);
+pub async fn remove_download(ctx: State<'_, Ctx>, id: u64) -> CmdResult<Option<String>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || {
+        let dl = ctx.app.state::<Downloads>();
+        let dir_for = |rec: &Record| download_dir(&ctx.games, &ctx.paths, rec);
+        let unproven = {
+            let mut book = lock(&dl.book);
+            match forget_record(&mut book, id, &dir_for) {
+                Some((Disposal::Unproven, _)) => book.items.get(&id).cloned(),
+                Some((_, job)) => {
+                    if let Some(job) = job {
+                        dl.manager.cancel(job);
+                    }
+                    dl.save(&book);
+                    dl.changed.notify_waiters();
+                    None
+                }
+                None => None,
+            }
+        };
+        let Some(rec) = unproven else { return Ok(None) };
+        let proven = prove_by_hash(&rec)?;
+        let mut book = lock(&dl.book);
+        let note = remove_proven(&mut book, id, &rec, proven, &dir_for);
+        dl.save(&book);
+        dl.changed.notify_waiters();
+        Ok(note)
+    })
+    .await
+}
+
+/// Second half of removing an older record: deletes the archive only when
+/// hashing proved it, otherwise forgets the entry and names the kept file.
+fn remove_proven(
+    book: &mut Book,
+    id: u64,
+    hashed: &Record,
+    proven: Option<hearth_deploy::FileStamp>,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> Option<String> {
+    let current = book.items.remove(&id)?;
+    let path = current.path.clone()?;
+    let disposal = match proven {
+        Some(stamp) if current.path == hashed.path && current.received == hashed.received => {
+            let proven = Record { stamp: Some(stamp), ..current };
+            dispose_archive(&book.items, &proven, dir_for(&proven).as_deref())
+        }
+        _ => Disposal::Kept,
+    };
+    match disposal {
+        Disposal::Freed(_) => None,
+        _ if !path.exists() => None,
+        _ => Some(kept_file_note(&path)),
     }
-    dl.save(&book);
-    dl.changed.notify_waiters();
-    Ok(())
 }
 
 /// What "Clear installed" removed.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClearedDownloads {
     pub count: u32,
     pub bytes: u64,
+    /// Older downloads kept because their files can't be confirmed cheaply.
+    pub kept: u32,
 }
 
 /// Forgets every download whose mod is installed (deleting its archive to
-/// free space) plus failed and cancelled ones, in one save. Downloads that
-/// are still waiting to be installed or running are kept.
-#[tauri::command]
-pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
-    let mut book = lock(&dl.book);
+/// free space) plus failed and cancelled ones. Returns the jobs to cancel.
+fn clear_book(
+    book: &mut Book,
+    dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
+) -> (ClearedDownloads, Vec<DownloadId>) {
     let gone: Vec<u64> = book
         .items
         .values()
@@ -1017,13 +1391,34 @@ pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) 
         })
         .map(|r| r.id)
         .collect();
-    let mut cleared = ClearedDownloads { count: 0, bytes: 0 };
+    let mut cleared = ClearedDownloads::default();
+    let mut jobs = Vec::new();
     for id in gone {
-        let Some(rec) = book.items.remove(&id) else {
-            continue;
-        };
-        cleared.count += 1;
-        cleared.bytes += forget_download(&ctx, &dl, &mut book, &rec);
+        match forget_record(book, id, dir_for) {
+            Some((Disposal::Unproven, _)) => cleared.kept += 1,
+            Some((disposal, job)) => {
+                cleared.count += 1;
+                if let Disposal::Freed(bytes) = disposal {
+                    cleared.bytes += bytes;
+                }
+                jobs.extend(job);
+            }
+            None => {}
+        }
+    }
+    (cleared, jobs)
+}
+
+/// Clears installed, failed and cancelled downloads in one save. Downloads
+/// that are still waiting to be installed or running are kept, and so are
+/// older ones whose large archives can't be confirmed without hashing: they
+/// stay listed so Remove can check and delete them one at a time.
+#[tauri::command]
+pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
+    let mut book = lock(&dl.book);
+    let (cleared, jobs) = clear_book(&mut book, &|rec| download_dir(&ctx.games, &ctx.paths, rec));
+    for job in jobs {
+        dl.manager.cancel(job);
     }
     dl.save(&book);
     dl.changed.notify_waiters();
@@ -1119,8 +1514,10 @@ mod tests {
                         install_profile: None,
                         mod_update: false,
                          nexus_category_id: None,
+                        game_guessed: false,
                     }),
                     installed: false,
+                    stamp: None,
                     speed: 0.0,
                 },
             );
@@ -1166,6 +1563,95 @@ mod tests {
         }
     }
 
+    fn delete_unused_archive(items: &BTreeMap<u64, Record>, rec: &Record, dir: Option<&Path>) -> u64 {
+        match dispose_archive(items, rec, dir) {
+            Disposal::Freed(bytes) => bytes,
+            Disposal::Kept | Disposal::Unproven => 0,
+        }
+    }
+
+    fn game(id: &str) -> GameDef {
+        hearth_games::find_game(&GameId::new(id)).unwrap()
+    }
+
+    fn meta_for(game: &str, guessed: bool) -> DlMeta {
+        DlMeta {
+            game: GameId::new(game),
+            domain: "skyrimspecialedition".into(),
+            mod_id: 1,
+            file_id: 2,
+            mod_name: None,
+            version: None,
+            author: None,
+            collection: None,
+            auto_install: true,
+            install_profile: None,
+            mod_update: false,
+            nexus_category_id: None,
+            game_guessed: guessed,
+        }
+    }
+
+    #[test]
+    fn games_sharing_a_nexus_domain_resolve_to_the_one_the_player_uses() {
+        let games = vec![game("skyrimse"), game("fallout4"), game("skyrimvr"), game("fallout4vr")];
+        let ids = |ids: &[&str]| ids.iter().map(|id| GameId::new(*id)).collect::<HashSet<_>>();
+        let chosen = |domain, active: Option<&str>, managed: &[&str]| {
+            match resolve_domain_game(&games, domain, active.map(GameId::new).as_ref(), &ids(managed)) {
+                DomainGame::Chosen { game, guessed } => Some((game.id.to_string(), guessed)),
+                _ => None,
+            }
+        };
+        let pick = |id: &str, guessed| Some((id.to_string(), guessed));
+
+        // VR-only players get VR, not a request to set up the flat edition.
+        assert_eq!(chosen("skyrimspecialedition", None, &["skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("FALLOUT4", Some("fallout4vr"), &["fallout4vr"]), pick("fallout4vr", false));
+        // The active game wins when both editions are set up.
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimvr"), &["skyrimse", "skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimse"), &["skyrimse", "skyrimvr"]), pick("skyrimse", false));
+        // Another game is active: the only set-up edition, or a marked guess.
+        assert_eq!(chosen("skyrimspecialedition", Some("fallout4"), &["fallout4", "skyrimvr"]), pick("skyrimvr", false));
+        assert_eq!(chosen("skyrimspecialedition", Some("fallout4"), &["fallout4", "skyrimvr", "skyrimse"]), pick("skyrimse", true));
+        // An active game that isn't set up doesn't count.
+        assert_eq!(chosen("skyrimspecialedition", Some("skyrimvr"), &["skyrimse"]), pick("skyrimse", false));
+
+        let not_set_up = resolve_domain_game(&games, "skyrimspecialedition", None, &ids(&["fallout4"]));
+        let DomainGame::NotSetUp(candidates) = not_set_up else { panic!("{not_set_up:?}") };
+        assert_eq!(either_name(&candidates), "Skyrim Special Edition or Skyrim VR");
+        assert_eq!(resolve_domain_game(&games, "witcher3", None, &ids(&["fallout4"])), DomainGame::Unsupported);
+    }
+
+    #[test]
+    fn a_download_installs_only_into_the_game_it_was_downloaded_for() {
+        let games = vec![game("skyrimse"), game("fallout4"), game("skyrimvr")];
+        assert!(check_download_game(&meta_for("skyrimvr", false), &game("skyrimvr"), &games).is_ok());
+        for active in ["fallout4", "skyrimse"] {
+            let error = check_download_game(&meta_for("skyrimvr", false), &game(active), &games).unwrap_err();
+            assert_eq!(error.to_string(), "This download is for Skyrim VR. Switch to Skyrim VR to install it.");
+        }
+        // A guessed edition can go to either edition, never another game.
+        let guessed = meta_for("skyrimse", true);
+        assert!(check_download_game(&guessed, &game("skyrimvr"), &games).is_ok());
+        assert_eq!(
+            check_download_game(&guessed, &game("fallout4"), &games).unwrap_err().to_string(),
+            "This download is for Skyrim Special Edition or Skyrim VR. Switch to one of them to install it."
+        );
+    }
+
+    #[test]
+    fn automatic_installs_wait_when_the_game_or_profile_changed() {
+        let skyrim = GameId::new("skyrimse");
+        let mut meta = meta_for("skyrimse", false);
+        meta.install_profile = Some(3);
+        assert_eq!(auto_install_decision(&meta, &skyrim, 3), AutoInstall::Install);
+        assert_eq!(auto_install_decision(&meta, &skyrim, 4), AutoInstall::OtherProfile(3));
+        assert_eq!(auto_install_decision(&meta, &GameId::new("skyrimvr"), 3), AutoInstall::OtherGame);
+        // Started while another game was active: no profile was captured.
+        meta.install_profile = None;
+        assert_eq!(auto_install_decision(&meta, &skyrim, 4), AutoInstall::Install);
+    }
+
     #[test]
     fn a_shared_archive_is_deleted_only_with_its_last_record() {
         // Version 0.2.15 could publish two same-named downloads to one path.
@@ -1184,6 +1670,7 @@ mod tests {
             md5: None,
             meta: None,
             installed: id == 1,
+            stamp: None,
             speed: 0.0,
         };
         let mut items = BTreeMap::from([(1, record(1)), (2, record(2))]);
@@ -1215,6 +1702,7 @@ mod tests {
             md5: Some(format!("{:x}", Md5::digest(b"mod"))),
             meta: None,
             installed: true,
+            stamp: None,
             speed: 0.0,
         };
         let remaining = BTreeMap::new();
@@ -1232,6 +1720,117 @@ mod tests {
         record.path = Some(path.clone());
         assert_eq!(delete_unused_archive(&remaining, &record, Some(&downloads)), 3);
         assert!(!path.exists());
+    }
+
+    fn large_record(path: &Path, bytes: &[u8]) -> Record {
+        Record {
+            id: 1,
+            name: "large.zip".into(),
+            state: RecState::Completed,
+            received: bytes.len() as u64,
+            total: Some(bytes.len() as u64),
+            error: None,
+            path: Some(path.to_path_buf()),
+            partial_path: None,
+            md5: Some(format!("{:x}", Md5::digest(bytes))),
+            meta: None,
+            installed: true,
+            stamp: hearth_deploy::file_stamp(path).unwrap(),
+            speed: 0.0,
+        }
+    }
+
+    #[test]
+    fn clearing_keeps_a_large_same_size_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let path = downloads.join("large.zip");
+        let original = vec![1_u8; 2 * 1024 * 1024];
+        std::fs::write(&path, &original).unwrap();
+        let record = large_record(&path, &original);
+        assert!(record.stamp.is_some());
+
+        // Another file of the same size takes the archive's name.
+        std::fs::rename(&path, dir.path().join("moved.zip")).unwrap();
+        let replacement = vec![2_u8; original.len()];
+        std::fs::write(&path, &replacement).unwrap();
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &record, Some(&downloads)), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+
+        // Records from before identities were kept can't prove ownership.
+        let legacy = Record { stamp: None, ..large_record(&path, &replacement) };
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &legacy, Some(&downloads)), 0);
+        assert!(path.is_file());
+
+        // The archive Hearth published is still deleted.
+        let owned = large_record(&path, &replacement);
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &owned, Some(&downloads)), replacement.len() as u64);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn clear_keeps_older_downloads_it_cannot_confirm_and_remove_checks_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let path = downloads.join("large.zip");
+        let bytes = vec![3_u8; 2 * 1024 * 1024];
+        std::fs::write(&path, &bytes).unwrap();
+        let legacy = Record { stamp: None, ..large_record(&path, &bytes) };
+        let dir_for = |_: &Record| Some(downloads.clone());
+        let mut book = Book::default();
+        book.items.insert(1, legacy.clone());
+
+        // Clear leaves both the file and its entry, and says so.
+        let (cleared, _) = clear_book(&mut book, &dir_for);
+        assert_eq!((cleared.count, cleared.bytes, cleared.kept), (0, 0, 1));
+        assert!(book.items.contains_key(&1));
+        assert!(path.is_file());
+
+        // Remove hashes it; a match proves it and the file is deleted.
+        let proven = prove_by_hash(&legacy).unwrap();
+        assert!(proven.is_some());
+        assert_eq!(remove_proven(&mut book, 1, &legacy, proven, &dir_for), None);
+        assert!(book.items.is_empty());
+        assert!(!path.exists());
+
+        // A same-size file that isn't the download stays, and the note names it.
+        std::fs::write(&path, vec![4_u8; bytes.len()]).unwrap();
+        book.items.insert(1, legacy.clone());
+        let proven = prove_by_hash(&legacy).unwrap();
+        assert_eq!(proven, None);
+        let note = remove_proven(&mut book, 1, &legacy, proven, &dir_for).unwrap();
+        assert!(note.contains(&path.display().to_string()), "{note}");
+        assert!(book.items.is_empty());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes.len() as u64);
+    }
+
+    #[test]
+    fn a_changed_archive_is_not_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.zip");
+        std::fs::write(&path, b"original").unwrap();
+        let record = large_record(&path, b"original");
+        let hashes = vec![record.md5.clone().unwrap()];
+        let unchanged = |stamp, hashes: &[String]| archive_unchanged(&path, 8, stamp, hashes).unwrap();
+        assert!(unchanged(record.stamp, &hashes));
+
+        // Same size, different bytes.
+        std::fs::write(&path, b"replaced").unwrap();
+        assert!(!unchanged(record.stamp, &hashes));
+        // Without a hash, a different file in its place doesn't count either.
+        // (The old file stays alive so its identity can't be reused.)
+        std::fs::rename(&path, dir.path().join("kept.zip")).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        assert!(!unchanged(record.stamp, &[]));
+        assert!(unchanged(record.stamp, &hashes));
+        // A collection expecting other bytes, or a truncated file, downloads again.
+        assert!(!unchanged(record.stamp, &[hashes[0].clone(), format!("{:x}", Md5::digest(b"other"))]));
+        std::fs::write(&path, b"orig").unwrap();
+        assert!(!unchanged(None, &hashes));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!unchanged(None, &hashes));
     }
 
     #[test]

@@ -167,6 +167,33 @@ async fn handle(mut sock: TcpStream, cfg: Arc<Cfg>) -> std::io::Result<()> {
         return Ok(());
     }
 
+    if path.starts_with("/open206/") && range.is_none() {
+        // The first kilobyte of a larger file, with its length left unknown.
+        let head = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-9/*\r\nContent-Length: 10\r\nConnection: close\r\n\r\n";
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(&cfg.body[..10]).await?;
+        return Ok(());
+    }
+
+    if path.starts_with("/nolength/") && range.is_none() {
+        // A whole file with no Content-Length, so its size is never known.
+        sock.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").await?;
+        let stall = cfg.stall_after.load(Ordering::SeqCst).min(cfg.body.len());
+        sock.write_all(&cfg.body[..stall]).await?;
+        sock.flush().await?;
+        if stall < cfg.body.len() {
+            let mut shutdown = cfg.shutdown.subscribe();
+            let mut buf = [0_u8; 8];
+            tokio::select! {
+                _ = sock.read(&mut buf) => {}
+                _ = shutdown.changed() => {}
+            }
+            return Ok(());
+        }
+        let _ = sock.shutdown().await;
+        return Ok(());
+    }
+
     if path.contains("/fail") {
         let body = b"nope";
         let head = format!(
@@ -454,6 +481,71 @@ async fn a_plain_request_accepts_a_206_without_a_range() {
     assert_eq!(info.md5.as_deref(), Some(BODY_MD5));
     assert_eq!(std::fs::read(dir.join("mod.zip")).unwrap(), BODY);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_request_rejects_a_partial_range_of_unknown_length() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(
+        vec![server.url("/open206/mod.zip"), server.url("/files/mod.zip")],
+        dir.path(),
+    ));
+    let info = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Failed | DownloadState::Completed)
+    })
+    .await;
+    assert_eq!(info.state, DownloadState::Completed);
+    assert_eq!(info.md5.as_deref(), Some(BODY_MD5));
+    assert_eq!(std::fs::read(dir.path().join("mod.zip")).unwrap(), BODY);
+    let paths: Vec<_> = server.hits().into_iter().map(|hit| hit.path).collect();
+    assert_eq!(paths, ["/open206/mod.zip", "/files/mod.zip"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lone_partial_range_of_unknown_length_is_never_published() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/open206/mod.zip")], dir.path()));
+    let info = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Failed | DownloadState::Completed)
+    })
+    .await;
+    assert_eq!(info.state, DownloadState::Failed);
+    assert!(!dir.path().join("mod.zip").exists());
+}
+
+#[tokio::test]
+async fn resume_without_a_known_total_restarts_on_an_open_ended_range() {
+    let server = TestServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = manager();
+    server.cfg.stall_after.store(10, Ordering::SeqCst);
+    let id = mgr.enqueue(DownloadRequest::new(vec![server.url("/nolength/resume.bin")], dir.path()));
+    let running = wait_info(&mgr, id, |info| info.bytes_downloaded == 10).await;
+    assert_eq!(running.total_bytes, None);
+    mgr.pause(id);
+    wait_info(&mgr, id, |info| info.state == DownloadState::Paused).await;
+    server.cfg.stall_after.store(usize::MAX, Ordering::SeqCst);
+    // Ten more bytes, but nothing says whether the file ends there.
+    *server.cfg.range_reply.lock().unwrap() = Some(RangeReply {
+        content_range: Some("bytes 10-19/*"),
+        body: &BODY[10..20],
+        chunked: false,
+    });
+
+    mgr.resume(id);
+    let done = wait_info(&mgr, id, |info| {
+        matches!(info.state, DownloadState::Failed | DownloadState::Completed)
+    })
+    .await;
+    assert_eq!(done.state, DownloadState::Completed);
+    let ranges: Vec<_> = server.hits().iter().map(|hit| hit.range.clone()).collect();
+    assert_eq!(ranges, [None, Some("bytes=10-".into()), None]);
+    assert_eq!(std::fs::read(dir.path().join("resume.bin")).unwrap(), BODY);
+    assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

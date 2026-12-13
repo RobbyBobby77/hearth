@@ -34,8 +34,10 @@ impl From<SystemTime> for FileTime {
     }
 }
 
+/// A regular file's identity (volume and file index), size and write time.
+/// Equal stamps mean the path still names the same, unmodified file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Stamp {
+pub struct Stamp {
     pub(crate) identity: FileIdentity,
     pub(crate) size: u64,
     pub(crate) modified: FileTime,
@@ -283,6 +285,26 @@ pub(crate) enum Observed {
 impl Observed {
     pub(crate) fn matches(&self, stamp: Stamp) -> bool {
         matches!(self, Self::File(actual) if *actual == stamp)
+    }
+}
+
+/// Reads the stamp of the regular file at `path` without following links.
+/// `None` when nothing is there or it is not a regular file. Read-only: other
+/// components use it to check that a file they recorded hasn't been replaced.
+pub fn file_stamp(path: &Path) -> std_io::Result<Option<Stamp>> {
+    #[cfg(windows)]
+    {
+        match open_metadata(path) {
+            Ok(file) => Stamp::read(&file),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    #[cfg(unix)]
+    match fs::symlink_metadata(path) {
+        Ok(info) => stamp_from_metadata(&info),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

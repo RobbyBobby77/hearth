@@ -329,6 +329,8 @@ pub struct DownloadView {
     pub nexus: Option<NexusLinkView>,
     pub installed: bool,
     pub mod_update: bool,
+    /// The game it will install into ("A or B" when Hearth had to guess).
+    pub game: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

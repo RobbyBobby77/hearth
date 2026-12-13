@@ -169,7 +169,11 @@ mirror fallback within the session. A range that fails these checks or a
 partial longer than the recorded size starts again from byte zero.
 Requests ask for `Accept-Encoding: identity`, so lengths and ranges count file
 bytes. A `206` without `Content-Range` to a request without `Range` is read as
-the whole file.
+the whole file. A `206` with a range is used only when the full length is
+known, from `Content-Range` or remembered from an earlier response. To a
+request without `Range` it must cover the whole file. A plain request that
+gets `bytes 0-1023/*` fails that mirror. A resume with no known total starts
+again from byte zero.
 Each download is capped at 128 GiB, matching the expanded mod archive limit.
 Hearth checks declared lengths, existing partial files and each body write.
 A mirror that exceeds the limit loses its partial file. The next mirror starts
@@ -1223,6 +1227,27 @@ well as the main ini.
   a hardlink pass), then: simple → staged; FOMOD → wizard (or, for
   collections, the author's choices mapped by name); unclear → folder picker.
   When the mod name was only guessed from the file name, FOMOD info wins.
+- **Downloads** (`app/src-tauri/src/downloads.rs`) record the game they're
+  for when they start. Skyrim VR and Fallout 4 VR share their flat editions'
+  Nexus domains, so the domain alone doesn't decide. A collection's files go
+  to the collection's game. Otherwise the active game wins if it uses the
+  domain, then the only set-up game that does. If several are set up and none
+  is active, the first in the supported-games list is recorded as a guess,
+  which either edition may install. Installing a download into any other game
+  is refused with a message naming the right one, and each Downloads row shows
+  its game. Collection previews pick their game the same way. Automatic
+  installs remember the active profile and wait for a manual install if it
+  changed. A finished download records its archive's identity, size and
+  write time (`hearth_deploy::file_stamp`). "Clear installed" deletes an
+  archive only while that stamp still matches. Large archives from older
+  records that have no stamp can't be confirmed under the downloads lock, so
+  Clear keeps both the file and its entry and says how many it kept. Remove
+  on such an entry hashes the file on a worker thread. It deletes the file
+  only if the recorded MD5 matches and the file didn't change during the
+  check. Otherwise it removes the entry, leaves the file, and tells the
+  player where it is. Before a collection reuses a finished
+  download, Hearth checks its size and hashes it again on a worker thread.
+  If it changed, Hearth downloads it again.
 - **Health**: per-mod checks run after each install; after every deploy the
   setup check runs and per-mod checks re-run for enabled mods, so framework
   warnings clear or appear as mods change. Per-mod results are stamped, so an

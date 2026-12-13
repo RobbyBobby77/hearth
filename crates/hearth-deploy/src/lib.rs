@@ -4,7 +4,7 @@ mod case_paths;
 mod filesystem;
 mod transaction;
 
-pub use filesystem::FileIdentity;
+pub use filesystem::{FileIdentity, Stamp as FileStamp, file_stamp};
 use filesystem::{key, validate_relative};
 use hearth_core::{ConflictWinner, DeployTarget, ModId, ProgressSink};
 use rayon::prelude::*;
