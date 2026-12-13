@@ -693,25 +693,26 @@ async fn after_complete(ctx: Ctx, rec: Record) {
         return;
     }
     let Ok(active) = ctx.active() else { return };
-    if active.def.id != meta.game {
-        let game = download_game_label(&meta);
-        let target = if meta.game_guessed { "the game you want" } else { game.as_str() };
-        ctx.toast(
-            "info",
-            format!("Downloaded {}", rec.name),
-            Some(format!("It's for {game}. Switch to {target}, then install it from Downloads.")),
-        );
-        return;
-    }
-    if meta
-        .install_profile
-        .is_some_and(|profile| active.profile != profile)
-    {
-        ctx.toast(
-            "info",
-            format!("Downloaded {}", rec.name),
-            Some("Open Downloads to install it in the intended profile.".into()),
-        );
+    let note = match auto_install_decision(&meta, &active.def.id, active.profile) {
+        AutoInstall::Install => None,
+        AutoInstall::OtherGame => {
+            let game = download_game_label(&meta);
+            let target = if meta.game_guessed { "the game you want" } else { game.as_str() };
+            Some(format!("It's for {game}. Switch to {target}, then install it from Downloads."))
+        }
+        AutoInstall::OtherProfile(intended) => {
+            let profiles = ctx.store().profiles(&active.def.id).unwrap_or_default();
+            let name = |id| profiles.iter().find(|p| p.id == id).map(|p| format!("\"{}\"", p.name));
+            let started = name(intended).unwrap_or_else(|| "another profile".into());
+            let current = name(active.profile).unwrap_or_else(|| "the current profile".into());
+            Some(format!(
+                "It was started in profile {started}, so Hearth didn't install it into {current}. \
+                 Install it from Downloads in the profile you want."
+            ))
+        }
+    };
+    if let Some(note) = note {
+        ctx.toast("info", format!("Downloaded {}", rec.name), Some(note));
         return;
     }
     match install_record_for(&ctx, active, rec.id, Unattended::No).await {
@@ -721,6 +722,30 @@ async fn after_complete(ctx: Ctx, rec: Record) {
             format!("Couldn't install {}", rec.name),
             Some(e.to_string()),
         ),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutoInstall {
+    Install,
+    OtherGame,
+    /// Started in this profile; the player has switched since.
+    OtherProfile(hearth_core::ProfileId),
+}
+
+/// Whether a finished download installs on its own. It waits for a manual
+/// install when the player has switched game or profile since it started.
+fn auto_install_decision(
+    meta: &DlMeta,
+    active_game: &GameId,
+    active_profile: hearth_core::ProfileId,
+) -> AutoInstall {
+    if &meta.game != active_game {
+        return AutoInstall::OtherGame;
+    }
+    match meta.install_profile {
+        Some(intended) if intended != active_profile => AutoInstall::OtherProfile(intended),
+        _ => AutoInstall::Install,
     }
 }
 
@@ -914,6 +939,14 @@ pub async fn start_nexus_file(
             game.name
         )));
     }
+    // An automatic install for the active game goes into the profile that
+    // was active when the download started, or waits for a manual install.
+    let install_profile = match &purpose {
+        DownloadPurpose::Install if ctx.active_game_id()?.as_ref() == Some(&game.id) => {
+            Some(ctx.active_for(&game.id)?.profile)
+        }
+        _ => None,
+    };
     let client = ctx.app.state::<crate::nexus::NexusState>().client()?;
     // Links first (they expire), details in parallel; details are optional.
     let (links, info, files) = tokio::join!(
@@ -944,7 +977,7 @@ pub async fn start_nexus_file(
         author: info.as_ref().and_then(|i| i.author.clone()),
         nexus_category_id: info.as_ref().and_then(|i| i.category_id).filter(|id| *id > 0),
         auto_install: matches!(purpose, DownloadPurpose::Install),
-        install_profile: None,
+        install_profile,
         mod_update: matches!(purpose, DownloadPurpose::Update(_)),
         collection: match purpose {
             DownloadPurpose::Collection(tag) => Some(tag),
@@ -1370,6 +1403,19 @@ mod tests {
             check_download_game(&guessed, &game("fallout4"), &games).unwrap_err().to_string(),
             "This download is for Skyrim Special Edition or Skyrim VR. Switch to one of them to install it."
         );
+    }
+
+    #[test]
+    fn automatic_installs_wait_when_the_game_or_profile_changed() {
+        let skyrim = GameId::new("skyrimse");
+        let mut meta = meta_for("skyrimse", false);
+        meta.install_profile = Some(3);
+        assert_eq!(auto_install_decision(&meta, &skyrim, 3), AutoInstall::Install);
+        assert_eq!(auto_install_decision(&meta, &skyrim, 4), AutoInstall::OtherProfile(3));
+        assert_eq!(auto_install_decision(&meta, &GameId::new("skyrimvr"), 3), AutoInstall::OtherGame);
+        // Started while another game was active: no profile was captured.
+        meta.install_profile = None;
+        assert_eq!(auto_install_decision(&meta, &skyrim, 4), AutoInstall::Install);
     }
 
     #[test]
