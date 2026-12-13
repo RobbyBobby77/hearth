@@ -1092,3 +1092,22 @@ fn deploy_refuses_two_winners_for_one_path() {
     fixture.deploy(&planned, None);
     assert_eq!(read(&fixture.root.join("Data/Meshes/A.nif")), "one");
 }
+
+#[test]
+fn file_stamps_tell_a_replaced_file_from_the_recorded_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("archive.zip");
+    fs::write(&path, b"archive").unwrap();
+    let recorded = file_stamp(&path).unwrap().unwrap();
+    assert_eq!(file_stamp(&path).unwrap(), Some(recorded));
+
+    // Same name, same size, different file.
+    let moved = temp.path().join("kept.zip");
+    fs::rename(&path, &moved).unwrap();
+    fs::write(&path, b"another").unwrap();
+    assert_ne!(file_stamp(&path).unwrap(), Some(recorded));
+    assert_eq!(file_stamp(&moved).unwrap(), Some(recorded));
+
+    assert_eq!(file_stamp(temp.path()).unwrap(), None);
+    assert_eq!(file_stamp(&temp.path().join("missing.zip")).unwrap(), None);
+}

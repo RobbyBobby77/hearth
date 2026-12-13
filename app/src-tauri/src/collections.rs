@@ -623,6 +623,7 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                 *file_id,
                 md5.as_deref().or(m.md5.as_deref()),
             )
+            .await
         {
             tracing::info!(mod_name = %m.name, download = dl, "collection reuses an existing download");
             crate::downloads::tag_for_collection(ctx, dl, &tag);

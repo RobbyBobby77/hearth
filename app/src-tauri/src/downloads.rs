@@ -184,6 +184,10 @@ struct Record {
     md5: Option<String>,
     meta: Option<DlMeta>,
     installed: bool,
+    /// The published archive's identity, size and write time, so a file put
+    /// in its place later is never taken for it. Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<hearth_deploy::FileStamp>,
     #[serde(skip)]
     speed: f64,
 }
@@ -473,6 +477,7 @@ impl Downloads {
             md5: None,
             meta: Some(meta),
             installed: false,
+            stamp: None,
             speed: 0.0,
         };
         book.items.insert(id, rec.clone());
@@ -630,6 +635,13 @@ impl Downloads {
                 if lock(&self.book).untrack(id).is_none() {
                     return;
                 }
+                let stamp = match hearth_deploy::file_stamp(&path) {
+                    Ok(stamp) => stamp.filter(|_| path.metadata().is_ok_and(|m| m.len() == bytes)),
+                    Err(error) => {
+                        tracing::warn!(%error, "couldn't record the downloaded archive's identity");
+                        None
+                    }
+                };
                 let rec = self.update(ctx, id, true, |r| {
                     r.state = RecState::Completed;
                     r.error = None;
@@ -642,6 +654,7 @@ impl Downloads {
                     r.path = Some(path);
                     r.partial_path = None;
                     r.md5 = Some(md5);
+                    r.stamp = stamp;
                     r.speed = 0.0;
                 });
                 if let Some(rec) = rec {
@@ -836,32 +849,87 @@ pub fn archive_for_install(
 }
 
 /// The newest finished download of exactly this Nexus file whose archive is
-/// still on disk (and matches `md5` when both are known). Lets a collection
-/// reuse what was already downloaded instead of fetching it again.
-pub fn find_completed(
+/// still the file Hearth downloaded (and matches `md5` when both are known).
+/// Lets a collection reuse what was already downloaded instead of fetching
+/// it again. The archive is hashed again on a worker thread, outside the
+/// downloads lock, so a file replaced since is downloaded again instead.
+pub async fn find_completed(
     ctx: &Ctx,
     game: &GameId,
     mod_id: u64,
     file_id: u64,
     md5: Option<&str>,
 ) -> Option<u64> {
-    let dl = ctx.app.state::<Downloads>();
-    let book = lock(&dl.book);
-    book.items
-        .values()
-        .rev()
-        .find(|r| {
-            r.state == RecState::Completed
-                && r.meta
-                    .as_ref()
-                    .is_some_and(|m| &m.game == game && m.mod_id == mod_id && m.file_id == file_id)
-                && r.path.as_ref().is_some_and(|p| p.is_file())
-                && match (md5, r.md5.as_deref()) {
-                    (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
-                    _ => true,
-                }
-        })
-        .map(|r| r.id)
+    let candidates: Vec<(u64, PathBuf, u64, Option<hearth_deploy::FileStamp>, Vec<String>)> = {
+        let dl = ctx.app.state::<Downloads>();
+        let book = lock(&dl.book);
+        book.items
+            .values()
+            .rev()
+            .filter(|r| {
+                r.state == RecState::Completed
+                    && r.meta
+                        .as_ref()
+                        .is_some_and(|m| &m.game == game && m.mod_id == mod_id && m.file_id == file_id)
+                    && match (md5, r.md5.as_deref()) {
+                        (Some(want), Some(have)) => want.eq_ignore_ascii_case(have),
+                        _ => true,
+                    }
+            })
+            .filter_map(|r| {
+                let hashes = [r.md5.as_deref(), md5].into_iter().flatten().map(str::to_owned).collect();
+                Some((r.id, r.path.clone()?, r.received, r.stamp, hashes))
+            })
+            .collect()
+    };
+    for (id, path, received, stamp, hashes) in candidates {
+        let checked = blocking(move || Ok(archive_unchanged(&path, received, stamp, &hashes)?)).await;
+        match checked {
+            Ok(true) => return Some(id),
+            Ok(false) => tracing::warn!(download = id, "a finished download changed on disk; it will be downloaded again"),
+            Err(error) => tracing::warn!(download = id, %error, "couldn't check a finished download; it will be downloaded again"),
+        }
+    }
+    None
+}
+
+/// Whether `path` still holds the archive Hearth downloaded: a regular file
+/// of the recorded size whose MD5 matches every known hash. With no hash to
+/// compare, the recorded identity and write time must match instead.
+fn archive_unchanged(
+    path: &Path,
+    received: u64,
+    stamp: Option<hearth_deploy::FileStamp>,
+    hashes: &[String],
+) -> io::Result<bool> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || redirected(&metadata) || metadata.len() != received {
+        return Ok(false);
+    }
+    if hashes.is_empty() {
+        return Ok(match stamp {
+            Some(stamp) => hearth_deploy::file_stamp(path)? == Some(stamp),
+            None => true,
+        });
+    }
+    let actual = md5_file(path)?;
+    Ok(hashes.iter().all(|hash| hash.eq_ignore_ascii_case(&actual)))
+}
+
+fn md5_file(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Md5::new();
+    let mut buf = vec![0; 1024 * 1024];
+    loop {
+        match file.read(&mut buf)? {
+            0 => return Ok(format!("{:x}", hasher.finalize())),
+            read => hasher.update(&buf[..read]),
+        }
+    }
 }
 
 /// Points an existing download at a collection item (so the Downloads page
@@ -1119,6 +1187,18 @@ fn owned_archive(path: &Path, download_dir: Option<&Path>, rec: &Record) -> io::
     {
         return Ok(false);
     }
+    match rec.stamp {
+        // Same name and size is not enough: the file must be the one published.
+        Some(recorded) => {
+            if hearth_deploy::file_stamp(path)? != Some(recorded) {
+                return Ok(false);
+            }
+        }
+        // Older records kept no identity, and hashing a large archive here
+        // would hold the downloads lock, so the file is kept.
+        None if rec.received > HASH_LIMIT => return Ok(false),
+        None => {}
+    }
     if let Some(hash) = &rec.md5 && rec.received <= HASH_LIMIT {
         let mut data = Vec::new();
         std::fs::File::open(path)?.take(HASH_LIMIT + 1).read_to_end(&mut data)?;
@@ -1291,6 +1371,7 @@ mod tests {
                         game_guessed: false,
                     }),
                     installed: false,
+                    stamp: None,
                     speed: 0.0,
                 },
             );
@@ -1436,6 +1517,7 @@ mod tests {
             md5: None,
             meta: None,
             installed: id == 1,
+            stamp: None,
             speed: 0.0,
         };
         let mut items = BTreeMap::from([(1, record(1)), (2, record(2))]);
@@ -1467,6 +1549,7 @@ mod tests {
             md5: Some(format!("{:x}", Md5::digest(b"mod"))),
             meta: None,
             installed: true,
+            stamp: None,
             speed: 0.0,
         };
         let remaining = BTreeMap::new();
@@ -1484,6 +1567,80 @@ mod tests {
         record.path = Some(path.clone());
         assert_eq!(delete_unused_archive(&remaining, &record, Some(&downloads)), 3);
         assert!(!path.exists());
+    }
+
+    fn large_record(path: &Path, bytes: &[u8]) -> Record {
+        Record {
+            id: 1,
+            name: "large.zip".into(),
+            state: RecState::Completed,
+            received: bytes.len() as u64,
+            total: Some(bytes.len() as u64),
+            error: None,
+            path: Some(path.to_path_buf()),
+            partial_path: None,
+            md5: Some(format!("{:x}", Md5::digest(bytes))),
+            meta: None,
+            installed: true,
+            stamp: hearth_deploy::file_stamp(path).unwrap(),
+            speed: 0.0,
+        }
+    }
+
+    #[test]
+    fn clearing_keeps_a_large_same_size_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let path = downloads.join("large.zip");
+        let original = vec![1_u8; 2 * 1024 * 1024];
+        std::fs::write(&path, &original).unwrap();
+        let record = large_record(&path, &original);
+        assert!(record.stamp.is_some());
+
+        // Another file of the same size takes the archive's name.
+        std::fs::rename(&path, dir.path().join("moved.zip")).unwrap();
+        let replacement = vec![2_u8; original.len()];
+        std::fs::write(&path, &replacement).unwrap();
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &record, Some(&downloads)), 0);
+        assert_eq!(std::fs::read(&path).unwrap(), replacement);
+
+        // Records from before identities were kept can't prove ownership.
+        let legacy = Record { stamp: None, ..large_record(&path, &replacement) };
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &legacy, Some(&downloads)), 0);
+        assert!(path.is_file());
+
+        // The archive Hearth published is still deleted.
+        let owned = large_record(&path, &replacement);
+        assert_eq!(delete_unused_archive(&BTreeMap::new(), &owned, Some(&downloads)), replacement.len() as u64);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_changed_archive_is_not_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mod.zip");
+        std::fs::write(&path, b"original").unwrap();
+        let record = large_record(&path, b"original");
+        let hashes = vec![record.md5.clone().unwrap()];
+        let unchanged = |stamp, hashes: &[String]| archive_unchanged(&path, 8, stamp, hashes).unwrap();
+        assert!(unchanged(record.stamp, &hashes));
+
+        // Same size, different bytes.
+        std::fs::write(&path, b"replaced").unwrap();
+        assert!(!unchanged(record.stamp, &hashes));
+        // Without a hash, a different file in its place doesn't count either.
+        // (The old file stays alive so its identity can't be reused.)
+        std::fs::rename(&path, dir.path().join("kept.zip")).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        assert!(!unchanged(record.stamp, &[]));
+        assert!(unchanged(record.stamp, &hashes));
+        // A collection expecting other bytes, or a truncated file, downloads again.
+        assert!(!unchanged(record.stamp, &[hashes[0].clone(), format!("{:x}", Md5::digest(b"other"))]));
+        std::fs::write(&path, b"orig").unwrap();
+        assert!(!unchanged(None, &hashes));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!unchanged(None, &hashes));
     }
 
     #[test]

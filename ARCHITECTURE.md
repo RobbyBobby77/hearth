@@ -1215,7 +1215,14 @@ well as the main ini.
   is active, the first in the supported-games list is recorded as a guess,
   which either edition may install. Installing a download into any other game
   is refused with a message naming the right one, and each Downloads row shows
-  its game. Collection previews pick their game the same way.
+  its game. Collection previews pick their game the same way. Automatic
+  installs remember the active profile and wait for a manual install if it
+  changed. A finished download records its archive's identity, size and
+  write time (`hearth_deploy::file_stamp`). "Clear installed" deletes an
+  archive only while that stamp still matches. It keeps large archives from
+  older records that have no stamp. Before a collection reuses a finished
+  download, Hearth checks its size and hashes it again on a worker thread.
+  If it changed, Hearth downloads it again.
 - **Health**: per-mod checks run after each install; after every deploy the
   setup check runs and per-mod checks re-run for enabled mods, so framework
   warnings clear or appear as mods change. Per-mod results are stamped, so an
