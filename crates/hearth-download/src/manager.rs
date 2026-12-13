@@ -167,7 +167,8 @@ struct Inner {
 /// `enqueue` returns immediately and runs on the current tokio runtime.
 /// Each job owns a unique `.part` file, published when the body is complete.
 /// Pause keeps the partial file. Resume sends `Range` and checks the returned
-/// range and any remembered total before appending.
+/// range and any remembered total before appending. A `206` is accepted only
+/// when the file's full length is known (from `Content-Range` or remembered).
 /// A server that answers `200` instead of `206` is treated as ignoring
 /// `Range`: the partial file is discarded and the body is written from the
 /// start. Cancel deletes the partial file. The MD5 is hashed as bytes are
@@ -784,15 +785,20 @@ async fn consume_response(
                 break (None, len);
             }
             StatusCode::PARTIAL_CONTENT => {
+                // A partial body is only usable when the file's full length
+                // is known: otherwise the end of this range would be taken
+                // for the end of the file and a truncated archive published.
+                // A plain request must get the whole file in one range.
                 if let Some(range) = content_range(header_str(&response, "content-range").as_deref())
                     && let Some(span) = range.span
                     && span.start == existing
                     && len.is_none_or(|len| len == span.end - span.start)
-                    && remembered.is_none_or(|size| {
-                        span.end <= size && range.total.is_none_or(|total| total == size)
-                    })
+                    && let Some(total) = range.total.or(remembered)
+                    && remembered.is_none_or(|size| size == total)
+                    && span.end <= total
+                    && (existing > 0 || span.end == total)
                 {
-                    break (Some(span.end), range.total.or(remembered));
+                    break (Some(span.end), Some(total));
                 }
                 if existing == 0 {
                     return Step::MirrorFailed(DownloadError::InvalidContentRange.to_string());
