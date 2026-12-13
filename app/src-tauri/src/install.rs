@@ -846,7 +846,7 @@ pub async fn fomod_finish(ctx: State<'_, Ctx>, session: String, selections: Sele
         return Err(CmdError::user("Not a FOMOD install."));
     };
     let sel = to_selections(&selections);
-    let problems = fomod::validate(&config, &sel);
+    let problems = fomod::validate(&config, &sel, &env);
     if let Some(first) = problems.first() {
         // Put the session back so the user can fix their choices.
         let msg = first.clone();
@@ -1054,5 +1054,102 @@ mod folder_name_tests {
         let populated_path = populated.path().to_path_buf();
         drop(populated);
         assert!(populated_path.join("kept.txt").is_file());
+    }
+}
+
+#[cfg(test)]
+mod fomod_tests {
+    use super::*;
+
+    const HIDDEN_STEP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <moduleName>Hidden Step</moduleName>
+  <requiredInstallFiles><file source="Core.esp" /></requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Style">
+      <optionalFileGroups order="Explicit">
+        <group name="Style" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Plain">
+              <description />
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+            <plugin name="Fancy">
+              <description />
+              <conditionFlags><flag name="fancy">on</flag></conditionFlags>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Fancy options">
+      <visible><flagDependency flag="fancy" value="on" /></visible>
+      <optionalFileGroups order="Explicit">
+        <group name="Colour" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="Red">
+              <description />
+              <files><file source="Red.esp" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Extras" type="SelectAtLeastOne">
+          <plugins order="Explicit">
+            <plugin name="Glow">
+              <description />
+              <files><file source="Glow.esp" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>"#;
+
+    fn package(config: &str) -> (tempfile::TempDir, ModuleConfig) {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("fomod")).unwrap();
+        std::fs::write(temp.path().join("fomod/ModuleConfig.xml"), config).unwrap();
+        for file in ["Core.esp", "Red.esp", "Glow.esp"] {
+            std::fs::write(temp.path().join(file), file).unwrap();
+        }
+        let cfg = fomod::parse(temp.path()).unwrap();
+        (temp, cfg)
+    }
+
+    fn planned(cfg: &ModuleConfig, base: &Path, sel: &Selections, env: &FomodEnv) -> Vec<String> {
+        let mut files: Vec<_> =
+            fomod::resolve(cfg, base, sel, env).unwrap().files.into_iter().map(|f| f.dst).collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn a_hidden_step_survives_the_wizard_round_trip() {
+        let (temp, cfg) = package(HIDDEN_STEP);
+        let env = FomodEnv::default();
+        let defaults = fomod::default_selections(&cfg, &env);
+        assert_eq!(fomod::visible_steps(&cfg, &defaults, &env), [0]);
+
+        // The wizard answers every group, including the hidden step's, with a list.
+        let dense = to_dense(&cfg, &defaults);
+        assert_eq!(dense[1], vec![Vec::<usize>::new(), Vec::new()]);
+        let sel = to_selections(&dense);
+        assert_eq!(fomod::validate(&cfg, &sel, &env), Vec::<String>::new());
+        assert_eq!(planned(&cfg, temp.path(), &sel, &env), ["Core.esp"]);
+
+        // Once the step shows, its groups need answers again.
+        let mut fancy = dense.clone();
+        fancy[0][0] = vec![1];
+        let sel = to_selections(&fancy);
+        assert_eq!(fomod::visible_steps(&cfg, &sel, &env), [0, 1]);
+        assert_eq!(fomod::validate(&cfg, &sel, &env).len(), 2);
+        fancy[1] = vec![vec![0], vec![0]];
+        let sel = to_selections(&fancy);
+        assert!(fomod::validate(&cfg, &sel, &env).is_empty());
+        assert_eq!(planned(&cfg, temp.path(), &sel, &env), ["Core.esp", "Glow.esp", "Red.esp"]);
     }
 }
