@@ -471,7 +471,10 @@ measures (`browser_show/set_bounds/hide/navigate/go`). The child webview's
 `on_navigation` hook intercepts `nxm://` URLs (Mod Manager Download, collection
 download buttons) and cancels the navigation, so downloads and collection
 previews start in-app without any system protocol handler. Remote pages get no
-IPC: capabilities target only the `main` webview. During a free-account
+IPC: capabilities target only the `main` webview. The interface calls the
+dialog plugin's `open` and `save` directly, so the capability must grant
+`dialog:allow-open` and `dialog:allow-save`; a test reads the imports and the
+capability file to keep them in step. During a free-account
 collection install the app navigates this browser to each pending mod's files
 page and emits `browser-guide` so the UI shows "download N of M"; the captured
 `nxm://` link is matched to the pending item by mod/file id. Native views draw

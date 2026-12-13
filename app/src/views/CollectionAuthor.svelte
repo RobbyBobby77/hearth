@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, isTauri, type AuthoredExportView, type DraftModView, type DraftPluginView } from "../lib/api";
+  import { api, errorText, isTauri, type AuthoredExportView, type DraftModView, type DraftPluginView } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -141,6 +141,9 @@
         onsaved();
         onclose();
       }
+    } catch (e) {
+      // The native save dialog can fail (for example without its permission); say so instead of doing nothing.
+      app.toast("error", "Couldn't choose where to save the collection", `${errorText(e)} Try again, or restart Hearth if this keeps happening.`);
     } finally {
       saving = false;
     }

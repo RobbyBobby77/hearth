@@ -4,6 +4,8 @@ mod baldurs_gate_3;
 mod authoring;
 mod categories;
 mod browser;
+#[cfg(test)]
+mod capability_tests;
 mod collections;
 mod ctx;
 mod cyberpunk;
