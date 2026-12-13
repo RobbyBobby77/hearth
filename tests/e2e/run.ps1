@@ -6,9 +6,13 @@
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk -Exe path\to\target\debug\hearth-app.exe
 #
-# -Exe does not skip the build. It picks the cargo target directory (two levels
-# above the exe), and the script still rebuilds debug\hearth-app.exe there,
-# because each run bakes its own devUrl and app identifier in per port base.
+# -Exe does not skip the build. It must name debug\hearth-app.exe and only picks
+# the cargo target directory (two levels above the exe). The script rebuilds and
+# launches debug\hearth-app.exe there, because each run bakes its own devUrl
+# and app identifier in per port base, and only debug builds honour the fixture.
+#
+# The runner deletes and recreates <sandbox>\e2e before each suite. It deletes
+# only a folder that holds its .hearth-e2e-sandbox marker.
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
@@ -95,6 +99,12 @@ function Reset-Sandbox {
     if ($resolvedFixture -ne (Join-Path $Root "e2e") -or (Get-Item -LiteralPath $resolvedFixture).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
       throw "Unexpected fixture directory."
     }
+    # Only delete a folder this runner made. Sandboxes from before the marker
+    # existed are accepted only at the default, runner-named location.
+    $marked = Test-Path -LiteralPath (Join-Path $resolvedFixture $SandboxMarker) -PathType Leaf
+    if (-not $marked -and -not $DefaultRoot) {
+      throw "$resolvedFixture already exists and wasn't created by the e2e runner (it has no $SandboxMarker file), so the runner won't delete it. Point HEARTH_E2E_DIR at an empty or new folder."
+    }
     # WebView2 can briefly keep profile files open after the app stops.
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     while (Test-Path -LiteralPath $resolvedFixture) {
@@ -106,7 +116,8 @@ function Reset-Sandbox {
       }
     }
   }
-  New-Item -ItemType Directory -Force $Fixture | Out-Null
+  New-Item -ItemType Directory $Fixture | Out-Null
+  New-Item -ItemType File (Join-Path $Fixture $SandboxMarker) | Out-Null
   python -I "$Here\make_fixture.py" $Fixture | Out-Null
 }
 
@@ -201,19 +212,26 @@ try {
   Write-Host "Hearth e2e ports $Base-$($Base + 2)"
 
   $BuildRoot = Join-Path $env:LOCALAPPDATA "hearth-build"
-  $Root = if ($env:HEARTH_E2E_DIR) { $env:HEARTH_E2E_DIR } else { Join-Path $BuildRoot "e2e-sandbox-$Base" }
+  $DefaultRoot = -not $env:HEARTH_E2E_DIR
+  $SandboxMarker = ".hearth-e2e-sandbox"
+  $Root = if ($DefaultRoot) { Join-Path $BuildRoot "e2e-sandbox-$Base" } else { $env:HEARTH_E2E_DIR }
   $Root = (New-Item -ItemType Directory -Force $Root).FullName
   $Fixture = Join-Path $Root "e2e"
   $Shots = Join-Path $Root "shots"
   New-Item -ItemType Directory -Force $Shots | Out-Null
   if ($Exe) {
     $Exe = (Resolve-Path -LiteralPath $Exe).Path
+    # A release build ignores the fixture's Nexus redirect and test credentials.
+    if ((Split-Path $Exe -Leaf) -ne "hearth-app.exe" -or (Split-Path (Split-Path $Exe -Parent) -Leaf) -ne "debug") {
+      throw "-Exe must point at debug\hearth-app.exe in a Cargo target folder. The tests only run the debug build this script makes, because a release build would use your real Nexus Mods login."
+    }
     # debug\hearth-app.exe sits two levels under the cargo target directory.
     $Target = Split-Path (Split-Path $Exe -Parent) -Parent
   } else {
     $Target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $BuildRoot "target-e2e-$checkoutKey" }
-    $Exe = Join-Path $Target "debug\hearth-app.exe"
   }
+  # Always launch the debug build made below, whatever -Exe named.
+  $Exe = Join-Path $Target "debug\hearth-app.exe"
   $previousEnv["Path"] = $env:Path
   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
   Build-App
@@ -231,23 +249,11 @@ try {
     Reset-Sandbox
     $mock = $null
     $app = $null
-    $clipboardLock = $null
-    $clipboardOwned = $false
     try {
       $mock = Start-Process node -ArgumentList "`"$Here\mock-nexus.mjs`"", "`"$Fixture\nexusfiles`"" -WindowStyle Hidden -PassThru
       if ($name -eq "e2e-oauth") { $app = Start-App -OAuth }
       else { $app = Start-App }
       Wait-Debugger
-      if ($name -eq "e2e-collections") {
-        # This suite temporarily replaces the Windows clipboard.
-        $clipboardLock = [Threading.Mutex]::new($false, "Hearth-E2E-Clipboard")
-        try {
-          if (-not $clipboardLock.WaitOne([TimeSpan]::FromMinutes(5))) { throw "Timed out waiting for the e2e clipboard." }
-        } catch [Threading.AbandonedMutexException] {
-          # Ownership was transferred to this run when the previous owner exited.
-        }
-        $clipboardOwned = $true
-      }
       # Node writes progress to stderr. Under Stop, PowerShell 5.1 treats that as terminating.
       $savedPreference = $ErrorActionPreference
       try {
@@ -259,10 +265,6 @@ try {
       }
       if ($suiteCode -ne 0) { $failed++ }
     } finally {
-      if ($clipboardLock) {
-        if ($clipboardOwned) { $clipboardLock.ReleaseMutex() }
-        $clipboardLock.Dispose()
-      }
       Stop-Tree $app
       Stop-Tree $mock
     }

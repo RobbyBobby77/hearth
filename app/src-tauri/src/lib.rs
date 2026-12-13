@@ -13,6 +13,7 @@ mod downloads;
 mod elden_ring;
 mod dto;
 mod error;
+mod fixture;
 mod games;
 mod health;
 mod hogwarts;
@@ -59,10 +60,10 @@ fn nxm_args(argv: &[String]) -> Vec<String> {
 }
 
 pub fn run() {
-    #[cfg(all(target_os = "linux", not(debug_assertions)))]
-    if std::env::var_os("HEARTH_E2E_FIXTURE").is_some() {
-        eprintln!("The end-to-end fixture requires a debug build of Hearth.");
-        return;
+    // Before anything reads the keyring or the data folder.
+    if let Some(message) = fixture::release_build_refusal() {
+        eprintln!("{message}");
+        std::process::exit(2);
     }
     // HEARTH_DATA_DIR points Hearth at a separate data folder (tests, portable use).
     let paths = match std::env::var_os("HEARTH_DATA_DIR").filter(|v| !v.is_empty()) {

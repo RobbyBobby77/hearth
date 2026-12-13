@@ -286,6 +286,9 @@ async fn masterlist(ctx: &AppCtx, game: &str) -> Option<PathBuf> {
     if fresh {
         return Some(path);
     }
+    if crate::fixture::refuses_network("LOOT masterlist") {
+        return path.exists().then_some(path);
+    }
     let client = reqwest::Client::builder()
         .user_agent(concat!("Hearth/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))

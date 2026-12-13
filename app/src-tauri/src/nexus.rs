@@ -494,9 +494,9 @@ pub async fn nexus_connect_from_clipboard(
     ctx: State<'_, Ctx>,
     nexus: State<'_, NexusState>,
 ) -> CmdResult<AppStateView> {
-    let text = arboard::Clipboard::new()
-        .and_then(|mut c| c.get_text())
-        .map_err(|_| {
+    let text = crate::fixture::clipboard_text()
+        .unwrap_or_else(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok())
+        .ok_or_else(|| {
             CmdError::user(
                 "The clipboard is empty. Click Copy next to your Personal API Key first.",
             )

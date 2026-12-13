@@ -1261,7 +1261,9 @@ well as the main ini.
   until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
   OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
   so in a release build nothing in the environment can redirect a saved
-  login.
+  login. A release build started with `HEARTH_E2E_FIXTURE` set prints why and
+  exits with code 2 on every platform, rather than run a test against the
+  real keyring and API.
 
 ## Testing
 
@@ -1337,13 +1339,22 @@ that console session, so the app does not attach. Leave the suites manual.
   with `HEARTH_DATA_DIR`, redirects Documents with `HEARTH_DOCUMENTS_DIR`,
   skips game discovery with
   `HEARTH_SKIP_INSTALL_DISCOVERY`, points `HEARTH_NEXUS_API_BASE` at the mock,
-  and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Dev builds
+  and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Under the
+  fixture a debug build also refuses requests to public servers that have no
+  test override (today the LOOT masterlist download; it logs `refused a
+  network request`), and "Paste & connect" reads `clipboard.txt` in the
+  fixture instead of the system clipboard. Dev builds
   expose UI state as `window.__hearth` for the driver. The runner reserves
   three consecutive ports for WebView2, mock Nexus and Vite. It starts from
   a hash of the checkout path and tries nearby blocks if needed. Set
   `HEARTH_E2E_PORT_BASE` to choose a specific block, or `HEARTH_E2E_DIR` to
   override the sandbox under
-  `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Tauri embeds the Vite URL
+  `%LOCALAPPDATA%\hearth-build\e2e-sandbox-<base>`. Before each suite the
+  runner deletes and recreates the sandbox's `e2e` folder. It writes a
+  `.hearth-e2e-sandbox` marker there and refuses to delete an `e2e` folder
+  without one (older unmarked sandboxes are accepted only at the default
+  location). Tauri embeds the Vite URL
   in the binary, so the default Cargo target is per checkout. `CARGO_TARGET_DIR`
-  overrides it and `-Exe` selects the app binary. Use distinct build targets and
-  sandboxes when running suites concurrently.
+  overrides it, and so does `-Exe`, which must name a `debug\hearth-app.exe`:
+  the runner always launches the debug build it just made. Use distinct build
+  targets and sandboxes when running suites concurrently.
