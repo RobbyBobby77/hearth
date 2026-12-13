@@ -175,6 +175,13 @@ check(prio("Better Armor") > prio("Lighting Overhaul"), "mod order follows the c
 const ptxt = read(pluginsTxt) ?? "";
 check(/^\*BetterArmor\.esp$/im.test(ptxt), "author-enabled plugin is active");
 check(/^Lighting\.esp$/im.test(ptxt), "author-disabled plugin is inactive");
+// The LOOT sort after the install must not download the masterlist: tests stay offline.
+const logs = path.join(fixture, "hearth-data", "logs");
+const refusedMasterlist = () => fs.readdirSync(logs)
+  .some((f) => /refused a network request request="LOOT masterlist"/.test(read(path.join(logs, f)) ?? ""));
+await waitUntil(refusedMasterlist, "the masterlist refusal in the log").catch(() => {});
+check(refusedMasterlist() && !fs.existsSync(path.join(fixture, "hearth-data", "loot", "skyrimse", "masterlist.yaml")),
+  "LOOT sort after the collection refuses the masterlist download");
 
 // ---------- Free account: guided clicks, caught as nxm links ----------
 await fetch(`${MOCK}/__set?premium=0`);

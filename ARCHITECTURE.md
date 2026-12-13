@@ -1339,7 +1339,10 @@ that console session, so the app does not attach. Leave the suites manual.
   with `HEARTH_DATA_DIR`, redirects Documents with `HEARTH_DOCUMENTS_DIR`,
   skips game discovery with
   `HEARTH_SKIP_INSTALL_DISCOVERY`, points `HEARTH_NEXUS_API_BASE` at the mock,
-  and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Dev builds
+  and stores synthetic credentials under `HEARTH_E2E_FIXTURE`. Under the
+  fixture a debug build also refuses requests to public servers that have no
+  test override (today the LOOT masterlist download; it logs `refused a
+  network request`). Dev builds
   expose UI state as `window.__hearth` for the driver. The runner reserves
   three consecutive ports for WebView2, mock Nexus and Vite. It starts from
   a hash of the checkout path and tries nearby blocks if needed. Set
