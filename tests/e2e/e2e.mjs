@@ -386,6 +386,39 @@ for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await page.waitForFunction((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id), fileId);
   await waitIdle();
 }
+// 9a. Downloads list what needs the player first: failed, paused, ready to
+// install, then running and finished ones, newest first within each group.
+// Sample rows join the real (installed) downloads in the page's list only;
+// nothing is downloaded and no button on them is pressed.
+await nav.getByRole("button", { name: /^Downloads\b/ }).click();
+await page.getByRole("heading", { name: "Downloads", exact: true }).waitFor();
+await hearth(() => {
+  const base = { received: 1_000_000, total: 4_000_000, speed: 0, error: null, path: null, nexus: null, installed: false, modUpdate: false, game: "Skyrim Special Edition" };
+  window.__hearth.downloads = [
+    ...window.__hearth.downloads,
+    { ...base, id: 90001, name: "Sample Ready Older.zip", state: "completed" },
+    { ...base, id: 90002, name: "Sample Running.zip", state: "downloading", speed: 250_000 },
+    { ...base, id: 90003, name: "Sample Paused.zip", state: "paused" },
+    { ...base, id: 90004, name: "Sample Failed.zip", state: "failed", error: "Link expired. Click \"Mod Manager Download\" on the Nexus page again." },
+    { ...base, id: 90005, name: "Sample Ready Newer.zip", state: "completed" },
+  ];
+});
+await page.getByText("Sample Failed.zip", { exact: true }).waitFor();
+const downloadGroups = await page.locator("[data-download-group]").evaluateAll((sections) => sections.map((section) => section.dataset.downloadGroup));
+const installedDownloads = await hearth(() => window.__hearth.downloads.filter((d) => d.state === "completed" && d.installed).length);
+const expectedGroups = ["failed", "paused", "ready", "active", ...(installedDownloads ? ["done"] : [])];
+check(JSON.stringify(downloadGroups) === JSON.stringify(expectedGroups),
+  `Downloads groups failed, paused, ready to install, running, then finished (${downloadGroups})`);
+const groupNames = (key) => page.locator(`[data-download-group="${key}"] span.truncate.font-medium`).allTextContents();
+const readySamples = (await groupNames("ready")).filter((name) => name.startsWith("Sample "));
+check(JSON.stringify(readySamples) === JSON.stringify(["Sample Ready Newer.zip", "Sample Ready Older.zip"]),
+  "ready-to-install downloads stay newest first");
+check(await page.getByRole("region", { name: "Failed" }).getByRole("button", { name: "Retry Sample Failed.zip" }).isVisible(),
+  "a failed download keeps its Retry button at the top");
+await shot("10-downloads-needs-you");
+await hearth(() => window.__hearth.refreshDownloads());
+check(!(await page.getByText("Sample Failed.zip", { exact: true }).isVisible()), "the sample rows leave with the next refresh");
+
 const updateMods = () => hearth(() => window.__hearth.mods
   .filter((m) => [4444, 5555].includes(m.nexus?.modId))
   .map(({ id, enabled, priority, version, nexus }) => ({ id, enabled, priority, version, fileId: nexus.fileId })));

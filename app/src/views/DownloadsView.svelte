@@ -12,11 +12,28 @@
     return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m left`;
   }
 
-  // Anything that needs the user comes first: running, then ready to install,
-  // then failed; installed ones sink to the bottom.
-  const rank = (d: DownloadView) =>
-    ({ downloading: 0, queued: 1, paused: 2, completed: d.installed ? 5 : 3, failed: 4, cancelled: 6 })[d.state];
-  const sorted = $derived([...app.downloads].sort((a, b) => rank(a) - rank(b) || b.id - a.id));
+  // What needs the player comes first: failed, then paused, then ready to
+  // install. Running downloads follow, and finished ones sink to the bottom.
+  // Newest first within each group.
+  const groups = [
+    { key: "failed", label: "Failed" },
+    { key: "paused", label: "Paused" },
+    { key: "ready", label: "Ready to install" },
+    { key: "active", label: "Downloading" },
+    { key: "done", label: "Finished" },
+  ] as const;
+  type GroupKey = (typeof groups)[number]["key"];
+  const groupOf = (d: DownloadView): GroupKey => {
+    if (d.state === "failed" || d.state === "paused") return d.state;
+    if (d.state === "completed" && !d.installed && !d.modUpdate) return "ready";
+    return d.state === "downloading" || d.state === "queued" ? "active" : "done";
+  };
+  // Within a group: downloading before queued, installed before cancelled.
+  const within = (d: DownloadView) => ({ queued: 1, cancelled: 1 } as Partial<Record<DownloadView["state"], number>>)[d.state] ?? 0;
+  const sorted = $derived([...app.downloads].sort((a, b) => within(a) - within(b) || b.id - a.id));
+  const sections = $derived(groups
+    .map((group) => ({ ...group, items: sorted.filter((d) => groupOf(d) === group.key) }))
+    .filter((group) => group.items.length));
   const clearable = $derived(app.downloads.filter((d) => (d.state === "completed" && d.installed) || d.state === "cancelled" || d.state === "failed"));
   const ready = $derived(app.downloads.filter((d) => d.state === "completed" && !d.installed && !d.modUpdate).length);
 
@@ -52,7 +69,7 @@
       <h1 class="font-display text-[22px] leading-tight font-semibold">Downloads</h1>
       <p class="mt-0.5 text-[12.5px] text-mute">
         {#if ready}
-          <b class="text-dim">{ready} ready to install</b> · they're at the top.
+          <b class="text-dim">{ready} ready to install</b> · anything that needs you is listed first.
         {:else}
           Click <b class="text-dim">Mod Manager Download</b> on any Nexus Mods file page to send it here.
         {/if}
@@ -77,57 +94,62 @@
         <p class="mt-1 max-w-sm text-dim">Downloads from Nexus Mods show up here and can be installed with one click.</p>
       </div>
     {:else}
-      <div class="flex flex-col gap-2">
-        {#each sorted as d (d.id)}
-          <div class="rounded-[12px] border border-line bg-surface p-3.5">
-            <div class="flex items-center gap-3">
-              <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg
-                {d.state === 'completed' ? 'bg-ok-lo text-ok' : d.state === 'failed' ? 'bg-bad-lo text-bad' : 'bg-raised text-dim'}">
-                {#if d.state === "completed"}<CircleCheck size={17} />{:else if d.state === "failed"}<CircleAlert size={17} />{:else}<Download size={17} />{/if}
-              </div>
-              <div class="min-w-0 flex-1">
-                <div class="flex min-w-0 items-baseline gap-2">
-                  <span class="truncate font-medium">{d.name}</span>
-                  {#if d.game}<span class="shrink-0 text-[11.5px] text-mute">for {d.game}</span>{/if}
+      {#each sections as section (section.key)}
+        <section class="mb-5 last:mb-0" aria-labelledby="downloads-{section.key}" data-download-group={section.key}>
+          <h2 id="downloads-{section.key}" class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{section.label}</h2>
+          <div class="flex flex-col gap-2">
+            {#each section.items as d (d.id)}
+              <div class="rounded-[12px] border border-line bg-surface p-3.5">
+                <div class="flex items-center gap-3">
+                  <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg
+                    {d.state === 'completed' ? 'bg-ok-lo text-ok' : d.state === 'failed' ? 'bg-bad-lo text-bad' : 'bg-raised text-dim'}">
+                    {#if d.state === "completed"}<CircleCheck size={17} />{:else if d.state === "failed"}<CircleAlert size={17} />{:else}<Download size={17} />{/if}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex min-w-0 items-baseline gap-2">
+                      <span class="truncate font-medium">{d.name}</span>
+                      {#if d.game}<span class="shrink-0 text-[11.5px] text-mute">for {d.game}</span>{/if}
+                    </div>
+                    <div class="text-[12px] text-mute tabular">
+                      {#if d.state === "downloading"}
+                        {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}
+                      {:else if d.state === "completed"}
+                        {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
+                      {:else if d.state === "failed"}
+                        <span class="text-bad">{d.error ?? "Failed"}</span>
+                      {:else if d.state === "paused"}
+                        Paused · {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""}
+                      {:else}
+                        {d.state === "queued" ? "Waiting…" : "Cancelled"}
+                      {/if}
+                    </div>
+                  </div>
+                  <div class="flex shrink-0 items-center gap-1">
+                    {#if d.state === "completed" && !d.installed && !d.modUpdate}
+                      <button class="btn btn-primary" onclick={() => app.installDownload(d.id)}>Install</button>
+                    {/if}
+                    {#if d.state === "downloading" || d.state === "queued"}
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Pause {d.name}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
+                    {:else if d.state === "paused"}
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Resume {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
+                    {:else if d.state === "failed"}
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Retry {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
+                    {/if}
+                    {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {d.name}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
+                    {:else}
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => remove(d)}><Trash2 size={15} /></button>
+                    {/if}
+                  </div>
                 </div>
-                <div class="text-[12px] text-mute tabular">
-                  {#if d.state === "downloading"}
-                    {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}
-                  {:else if d.state === "completed"}
-                    {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
-                  {:else if d.state === "failed"}
-                    <span class="text-bad">{d.error ?? "Failed"}</span>
-                  {:else if d.state === "paused"}
-                    Paused · {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""}
-                  {:else}
-                    {d.state === "queued" ? "Waiting…" : "Cancelled"}
-                  {/if}
-                </div>
-              </div>
-              <div class="flex shrink-0 items-center gap-1">
-                {#if d.state === "completed" && !d.installed && !d.modUpdate}
-                  <button class="btn btn-primary" onclick={() => app.installDownload(d.id)}>Install</button>
-                {/if}
-                {#if d.state === "downloading" || d.state === "queued"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Pause {d.name}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
-                {:else if d.state === "paused"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Resume {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
-                {:else if d.state === "failed"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Retry {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
-                {/if}
-                {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {d.name}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
-                {:else}
-                  <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => remove(d)}><Trash2 size={15} /></button>
+                {#if d.state === "downloading" || d.state === "paused" || d.state === "queued"}
+                  <div class="mt-3"><Progress label="Download progress for {d.name}" value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
                 {/if}
               </div>
-            </div>
-            {#if d.state === "downloading" || d.state === "paused" || d.state === "queued"}
-              <div class="mt-3"><Progress label="Download progress for {d.name}" value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
-            {/if}
+            {/each}
           </div>
-        {/each}
-      </div>
+        </section>
+      {/each}
     {/if}
   </div>
 </section>

@@ -523,6 +523,20 @@ const downloads: DownloadView[] = [
     modUpdate: false,
     game: "Skyrim Special Edition",
   },
+  {
+    id: 4,
+    name: "Northern Roads-77162-2-1.7z",
+    state: "paused",
+    received: 180_000_000,
+    total: 410_000_000,
+    speed: 0,
+    error: null,
+    path: null,
+    nexus: { domain: "skyrimspecialedition", modId: 77162, fileId: 4 },
+    installed: false,
+    modUpdate: false,
+    game: "Skyrim Special Edition",
+  },
 ];
 
 setInterval(() => {
