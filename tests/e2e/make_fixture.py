@@ -612,7 +612,8 @@ def make_collection(out: Path, arch: Path):
     write_zip(files / "collection.zip", {"collection.json": json.dumps(manifest, indent=2).encode("utf-8"), **bundled})
 
     # A local collection whose bundled archive has two candidate mod folders,
-    # so the player has to pick one.
+    # so the player has to pick one. It also uses Lighting Overhaul, which
+    # Test Collection installed, so removing Test Collection must keep it.
     choices = out / "choices.zip"
     write_zip(choices, {"Option A/textures/choice/choice.dds": b"option a",
                         "Option B/textures/choice/choice.dds": b"option b"})
@@ -620,7 +621,9 @@ def make_collection(out: Path, arch: Path):
         "info": {"author": "Tester", "authorUrl": "", "name": "Folder Pick", "description": "",
                  "installInstructions": "", "domainName": "skyrimspecialedition", "gameVersions": []},
         "mods": [{"name": "Choice Pack", "version": "1", "optional": False, "domainName": "skyrimspecialedition",
-                  "source": {"type": "bundle", "fileExpression": "Choices.zip"}, "phase": 0}],
+                  "source": {"type": "bundle", "fileExpression": "Choices.zip"}, "phase": 0},
+                 {"name": "Lighting Overhaul", "version": "2.0", "optional": False, "domainName": "skyrimspecialedition",
+                  "source": nexus(2222, 22, light_md5, light_size, "Lighting Overhaul"), "author": "Tester", "phase": 0}],
         "modRules": [], "plugins": [], "pluginRules": {"plugins": [], "groups": []},
     }
     write_zip(out / "root-collection.zip", {"collection.json": json.dumps(root_manifest, indent=2).encode("utf-8"),

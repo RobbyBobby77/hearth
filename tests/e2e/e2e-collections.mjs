@@ -325,6 +325,94 @@ check(state(s, "Choice Pack") === "installed" && s.stage === "done", "the picked
 check(read(path.join(data, "textures", "choice", "choice.dds")) === "option b", "the picked folder's files are deployed");
 check(await hearth(() => window.__hearth.rootPick === null), "the folder choice closes after installing");
 
+// ---------- Installed collections ----------
+const settled = () => page.waitForFunction(() => !window.__hearth.deployDirty && !window.__hearth.deploying);
+await settled();
+await hearth(() => (window.__hearth.view = "collections"));
+await page.waitForFunction(() => window.__hearth.installedCollections.length === 2);
+const testMods = ["Better Armor", "Lighting Overhaul", "Bundled Tweaks", "Optional Snow"];
+const modsNamed = (names) => hearth((names) => window.__hearth.mods.filter((m) => names.includes(m.name)).map((m) => ({ id: m.id, name: m.name, enabled: m.enabled })), names);
+const testInstalled = await modsNamed(testMods);
+const n = testInstalled.length;
+const byName = (name) => hearth((name) => window.__hearth.installedCollections.find((c) => c.name === name), name);
+const testCol = await byName("Test Collection");
+check(JSON.stringify([...testCol.modIds].sort()) === JSON.stringify(testInstalled.map((m) => m.id).sort()),
+  `Installed collections lists Test Collection's ${n} mods`);
+const testCard = page.getByRole("article", { name: "Test Collection" });
+const folderCard = page.getByRole("article", { name: "Folder Pick" });
+const cardText = (card) => card.innerText();
+check((await cardText(testCard)).includes(`Revision 1 · ${n} mods · ${n} enabled · 1 missing`),
+  "the card shows the revision, mod and enabled counts, and the skipped entry as missing");
+check((await cardText(folderCard)).includes("Revision 1 · 2 mods · 2 enabled"),
+  "a collection that reused an installed mod counts it too");
+check(await page.getByRole("button", { name: /Install history/ }).getAttribute("aria-expanded") === "false",
+  "Install history starts collapsed once a collection is installed");
+
+await testCard.getByRole("button", { name: "View mods" }).click();
+await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+const shownMods = () => page.locator("[data-reorder-row] [id^=mod-name-]").allTextContents();
+const listed = await shownMods();
+check(JSON.stringify([...listed].sort()) === JSON.stringify(testInstalled.map((m) => m.name).sort()),
+  `View mods shows only the collection's mods (${listed.join(", ")})`);
+const collectionFilter = page.getByRole("combobox", { name: "Collection" });
+check(await collectionFilter.inputValue() === testCol.key, "the Mods page's collection filter names the collection");
+await collectionFilter.selectOption("all");
+check((await shownMods()).includes("Woven Banners"), "All collections shows every mod again");
+
+await hearth(() => (window.__hearth.view = "collections"));
+await testCard.getByRole("button", { name: "Disable all" }).click();
+await testCard.getByText(`${n} mods · 0 enabled`).waitFor();
+await settled();
+check((await modsNamed(testMods)).every((m) => !m.enabled), "Disable all turns the collection's mods off in this profile");
+check(read(path.join(data, "BetterArmor.esp")) === null, "Disable all removes the collection's files from the game folder");
+check((await cardText(folderCard)).includes("2 mods · 1 enabled"), "a shared mod counts as off in the other collection too");
+await testCard.getByRole("button", { name: "Enable all" }).click();
+await testCard.getByText(`${n} mods · ${n} enabled`).waitFor();
+await settled();
+check((await modsNamed(testMods)).every((m) => m.enabled) && read(path.join(data, "BetterArmor.esp")) !== null,
+  "Enable all turns them back on and deploys them");
+
+// A newer revision on Nexus Mods shows after the regular update check.
+await fetch(`${MOCK}/__set?latestRevision=2`);
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("button", { name: "Check for updates" }).click();
+await page.waitForFunction(() => !window.__hearth.checkingModUpdates);
+await hearth(() => (window.__hearth.view = "collections"));
+await testCard.getByText("Revision 2 available", { exact: true }).waitFor();
+check(await folderCard.getByText(/available/).count() === 0, "a collection opened from a file never offers an update");
+await settle(300);
+await shot("c09-installed-collections");
+await testCard.getByRole("button", { name: "Update", exact: true }).click();
+await page.waitForFunction(() => window.__hearth.collectionPreview?.revision === 2);
+check(true, "Update previews the newer revision through the normal collection install");
+await hearth(() => (window.__hearth.collectionPreview = null));
+
+await testCard.getByRole("button", { name: "Remove collection" }).click();
+const removeDialog = page.getByRole("dialog", { name: "Remove Test Collection?" });
+await removeDialog.waitFor();
+const keepList = await removeDialog.getByRole("list", { name: "Mods to keep" }).innerText();
+check(keepList.includes("Lighting Overhaul") && keepList.includes("Also in Folder Pick"),
+  "the confirmation explains that the mod Folder Pick uses stays");
+const removeList = await removeDialog.getByRole("list", { name: "Mods to remove" }).innerText();
+check(!removeList.includes("Lighting Overhaul") && removeList.includes("Better Armor"), "the confirmation lists the mods it uninstalls");
+await removeDialog.getByRole("button", { name: "Remove collection" }).click();
+await removeDialog.waitFor({ state: "hidden" });
+await page.waitForFunction(() => !window.__hearth.installedCollections.some((c) => c.name === "Test Collection"));
+await settled();
+const left = (await modsNamed([...testMods, "Choice Pack", "Woven Banners"])).map((m) => m.name);
+check(!left.includes("Better Armor") && !left.includes("Bundled Tweaks") && !left.includes("Optional Snow"),
+  "Remove collection uninstalls the mods only it used");
+check(left.includes("Lighting Overhaul") && left.includes("Choice Pack") && left.includes("Woven Banners"),
+  "the shared mod, the other collection and separately installed mods stay");
+check(read(path.join(data, "BetterArmor.esp")) === null && read(path.join(data, "Tweaks.esp")) === null
+  && read(path.join(data, "textures", "snow", "snow.dds")) === null, "removed mods' files leave the game folder");
+check(read(path.join(data, "textures", "light", "glow.dds")) === "dark glow", "the kept mod's files stay deployed");
+check((await cardText(folderCard)).includes("2 mods"), "Folder Pick still lists the kept mod");
+const historyToggle = page.getByRole("button", { name: /Install history/ });
+await historyToggle.click();
+check(await historyToggle.getAttribute("aria-expanded") === "true"
+  && await page.locator("#install-history article").count() > 0, "Install history expands on click");
+
 await invoke("nexus_logout", {}); // removes the test key from the credential store
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nALL CHECKS PASSED");
 await browser.close();

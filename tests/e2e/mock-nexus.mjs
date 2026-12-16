@@ -15,6 +15,8 @@ let premium = true;
 let releasedAt = null;
 let brokenUpdate = false;
 let collectionUpdate = false;
+// The revision a request without one (the latest) gets.
+let latestRevision = 1;
 const requests = new Map();
 const downloads = {};
 let lastAuth = { authorization: null, apikey: null };
@@ -55,7 +57,7 @@ function fileInfo(modId, fileId) {
   };
 }
 
-function revision() {
+function revision(number = latestRevision) {
   const modFiles = Object.entries(MODS).flatMap(([modId, m]) =>
     Object.entries(m.files).map(([fileId, f]) => ({
       fileId: Number(fileId),
@@ -64,7 +66,7 @@ function revision() {
     })),
   );
   return {
-    id: 1, revisionNumber: 1, adultContent: false, fileSize: size("collection.zip"),
+    id: number, revisionNumber: number, adultContent: false, fileSize: size("collection.zip"),
     downloadLink: "/v2/collections/testcol/revisions/1/download_link", status: "published", gameVersions: [],
     collection: { id: 1, slug: "testcol", name: "Test Collection", summary: "A small collection for testing.", tileImage: { url: null }, user: { name: "Tester", memberId: 1 }, game: { domainName: DOMAIN } },
     modFiles,
@@ -87,6 +89,7 @@ const server = http.createServer((req, res) => {
       if (url.searchParams.has("premium")) premium = url.searchParams.get("premium") === "1";
       if (url.searchParams.has("updates")) releasedAt = url.searchParams.get("updates") === "1" ? Math.floor(Date.now() / 1000) : null;
       if (url.searchParams.has("collectionUpdate")) collectionUpdate = url.searchParams.get("collectionUpdate") === "1";
+      if (url.searchParams.has("latestRevision")) latestRevision = Number(url.searchParams.get("latestRevision"));
       if (url.searchParams.has("broken")) brokenUpdate = url.searchParams.get("broken") === "1";
       return json(res, 200, { premium, releasedAt });
     }
@@ -138,7 +141,9 @@ const server = http.createServer((req, res) => {
     }
     if (p === "/v2/graphql") {
       const q = JSON.parse(body || "{}");
-      if (String(q.query).includes("collectionRevision")) return json(res, 200, { data: { collectionRevision: revision() } });
+      if (String(q.query).includes("collectionRevision")) {
+        return json(res, 200, { data: { collectionRevision: revision(q.variables?.revision ?? latestRevision) } });
+      }
       return json(res, 200, { errors: [{ message: "unsupported query in mock" }] });
     }
     if (p === "/v2/collections/testcol/revisions/1/download_link") {
