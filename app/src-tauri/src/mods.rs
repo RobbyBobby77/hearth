@@ -303,7 +303,7 @@ pub async fn remove_mods(ctx: State<'_, Ctx>, mod_ids: Vec<ModId>) -> CmdResult<
     remove_mod_batch(ctx.inner(), mod_ids).await
 }
 
-async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResult<RemoveModsResult> {
+pub(crate) async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResult<RemoveModsResult> {
     let _guard = ctx.deploy_lock.lock().await;
     let active = ctx.active()?;
     let mut result = RemoveModsResult::default();

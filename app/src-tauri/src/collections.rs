@@ -9,6 +9,7 @@
 //! load order.
 
 pub(crate) mod archive;
+pub mod installed;
 mod persistence;
 #[cfg(test)]
 mod tests;
@@ -1120,7 +1121,7 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
     if !profile_ready(ctx, id, &active)? {
         return Ok(());
     }
-    let Some((order, plugins, archive_order)) = with_running(ctx, id, |s| {
+    let Some((order, plugins, archive_order, prepared)) = with_running(ctx, id, |s| {
         let by_key: HashMap<&str, ModId> = s
             .items
             .iter()
@@ -1141,7 +1142,7 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
                 order.push(m);
             }
         }
-        (order, s.plan.plugins.clone(), s.plan.archive_order.clone())
+        (order, s.plan.plugins.clone(), s.plan.archive_order.clone(), s.prepared.clone())
     }) else {
         return Ok(());
     };
@@ -1168,6 +1169,10 @@ async fn apply_order(ctx: &Ctx, id: &str, active: ActiveGame) -> CmdResult<()> {
             store.set_profile_mod(&row)?;
         }
         store.reorder_profile(active.profile, &full)?;
+        // Mods that were installed before this collection ran have another
+        // membership (or none); this keeps them listed with the collection.
+        let present: Vec<ModId> = order.iter().copied().filter(|m| full.contains(m)).collect();
+        store.record_collection_mods(&prepared.slug, &prepared.name, Some(prepared.revision), &present)?;
     }
     if active.def.family == GameFamily::RedEngine
         && let Some(names) = archive_order.as_ref()

@@ -132,6 +132,21 @@ CREATE TABLE IF NOT EXISTS authored_exports (
 );
 "#;
 
+/// Every mod a collection install used, including mods that were already
+/// installed when it ran. `mod_collection_memberships` keeps one row per mod
+/// (the collection that installed it), so it can't say that a second
+/// collection relies on the same mod. Applied whenever the table is missing.
+const COLLECTION_MODS_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS collection_mods (
+    mod_id   INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+    slug     TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    revision INTEGER,
+    PRIMARY KEY (mod_id, slug)
+);
+CREATE INDEX IF NOT EXISTS collection_mods_slug ON collection_mods(slug);
+"#;
+
 /// A game install the user manages.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameInstall {
@@ -246,6 +261,7 @@ impl Store {
         }
         ensure_categories(&conn)?;
         ensure_authored(&conn)?;
+        conn.execute_batch(COLLECTION_MODS_SCHEMA)?;
         // Added beside whatever user_version another branch may have reached,
         // so a higher version cannot skip these columns and this cannot skip
         // theirs. SQLite accepts NOT NULL here because a default is present.
@@ -482,6 +498,71 @@ impl Store {
             self.insert_collection_membership(*id, collection)?;
         }
         Ok(tx.commit()?)
+    }
+
+    /// The collection that installed each of the game's mods.
+    pub fn collection_memberships_for_game(&self, game: &GameId) -> Result<Vec<(ModId, CollectionMembership)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.mod_id, c.slug, c.revision, c.name, c.tested_version
+             FROM mod_collection_memberships c JOIN mods m ON m.id = c.mod_id
+             WHERE m.game = ?1 ORDER BY c.mod_id",
+        )?;
+        let rows = stmt.query_map([game.as_str()], |row| Ok((row.get(0)?, CollectionMembership {
+            slug: row.get(1)?,
+            revision: row.get(2)?,
+            name: row.get(3)?,
+            tested_version: row.get(4)?,
+        })))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Error::from)
+    }
+
+    /// Moves a mod to another collection, for when the collection that
+    /// installed it is removed but another one still uses it.
+    pub fn set_collection_membership(&self, id: ModId, collection: &CollectionMembership) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mod_collection_memberships (mod_id, slug, revision, name, tested_version)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (mod_id) DO UPDATE SET slug = excluded.slug, revision = excluded.revision,
+                 name = excluded.name, tested_version = excluded.tested_version",
+            params![id, collection.slug, collection.revision, collection.name, collection.tested_version],
+        )?;
+        Ok(())
+    }
+
+    /// Records that a collection install uses these mods. A later revision of
+    /// the same collection replaces the name and revision.
+    pub fn record_collection_mods(&self, slug: &str, name: &str, revision: Option<u64>, ids: &[ModId]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        for id in ids {
+            tx.execute(
+                "INSERT INTO collection_mods (mod_id, slug, name, revision) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (mod_id, slug) DO UPDATE SET name = excluded.name, revision = excluded.revision",
+                params![id, slug, name, revision],
+            )?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// Every (mod, collection) pair recorded by [`Self::record_collection_mods`] for the game.
+    pub fn collection_mods_for_game(&self, game: &GameId) -> Result<Vec<(ModId, CollectionMembership)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.mod_id, c.slug, c.revision, c.name
+             FROM collection_mods c JOIN mods m ON m.id = c.mod_id
+             WHERE m.game = ?1 ORDER BY c.mod_id, c.slug",
+        )?;
+        let rows = stmt.query_map([game.as_str()], |row| Ok((row.get(0)?, CollectionMembership {
+            slug: Some(row.get(1)?),
+            revision: row.get(2)?,
+            name: row.get(3)?,
+            tested_version: None,
+        })))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Error::from)
+    }
+
+    /// Forgets which mods a removed collection used.
+    pub fn forget_collection_mods(&self, slug: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM collection_mods WHERE slug = ?1", [slug])?;
+        Ok(())
     }
 
     pub fn mod_update_check(&self, id: ModId) -> Result<Option<ModUpdateCheck>> {
@@ -1234,6 +1315,55 @@ mod tests {
         assert_eq!(store.collection_membership(record.id).unwrap(), Some(collection));
         store.delete_mod(record.id).unwrap();
         assert_eq!(store.collection_membership(record.id).unwrap(), None);
+    }
+
+    #[test]
+    fn collection_mods_list_by_game_and_follow_the_mod() {
+        let store = Store::open_in_memory().unwrap();
+        let install = |game: &str, name: &str| store.insert_mod(&NewMod {
+            game: GameId::new(game),
+            name: name.into(),
+            version: Some("1.0".into()),
+            author: None,
+            source: None,
+            staging_dir: format!("mods/{name}").into(),
+            target: DeployTarget::ModDir,
+            installed_at: 1,
+            category_id: None,
+        }).unwrap().id;
+        let armor = install("skyrimse", "Armor");
+        let light = install("skyrimse", "Light");
+        let other = install("fallout4", "Other");
+        let essentials = CollectionMembership {
+            slug: Some("essentials".into()),
+            revision: Some(1),
+            name: "Essentials".into(),
+            tested_version: Some("1.0".into()),
+        };
+        store.backfill_collection_memberships(&[(armor, essentials.clone()), (other, essentials.clone())]).unwrap();
+        let game = GameId::new("skyrimse");
+        assert_eq!(store.collection_memberships_for_game(&game).unwrap(), [(armor, essentials.clone())]);
+
+        // Two collections can use one mod; a later revision updates the row.
+        store.record_collection_mods("essentials", "Essentials", Some(1), &[armor, light]).unwrap();
+        store.record_collection_mods("lights", "Lights", Some(4), &[light]).unwrap();
+        store.record_collection_mods("essentials", "Essentials", Some(2), &[light]).unwrap();
+        let used = store.collection_mods_for_game(&game).unwrap();
+        let pairs: Vec<_> = used.iter().map(|(id, c)| (*id, c.slug.clone().unwrap(), c.revision)).collect();
+        assert_eq!(pairs, [
+            (armor, "essentials".to_string(), Some(1)),
+            (light, "essentials".to_string(), Some(2)),
+            (light, "lights".to_string(), Some(4)),
+        ]);
+
+        // A kept mod moves to the collection that still uses it.
+        let lights = CollectionMembership { slug: Some("lights".into()), revision: Some(4), name: "Lights".into(), tested_version: None };
+        store.set_collection_membership(armor, &lights).unwrap();
+        assert_eq!(store.collection_membership(armor).unwrap(), Some(lights));
+        store.forget_collection_mods("essentials").unwrap();
+        assert_eq!(store.collection_mods_for_game(&game).unwrap().len(), 1);
+        store.delete_mod(light).unwrap();
+        assert!(store.collection_mods_for_game(&game).unwrap().is_empty());
     }
 
     #[test]

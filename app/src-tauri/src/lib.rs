@@ -244,6 +244,8 @@ pub fn run() {
             collections::collection_root_choice,
             collections::collection_install_with_root,
             collections::collection_cancel,
+            collections::installed::list_installed_collections,
+            collections::installed::collection_remove,
             health::health_issues,
             health::health_fix,
             report::report_preview,

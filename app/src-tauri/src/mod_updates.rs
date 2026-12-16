@@ -8,7 +8,7 @@ use crate::install::{self, Unattended};
 use hearth_core::store::{CollectionMembership, ModUpdateCheck, Store};
 use hearth_core::{GameId, ModId, ModRecord, ModSource, NexusRef};
 use hearth_nexus::{NexusClient, NexusError, NxmKey, NxmLink, UpdatePeriod};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{Manager, State};
@@ -283,7 +283,7 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
         Err(_) => return Ok(()),
     };
     let now = seconds();
-    let domains = {
+    let (domains, slugs) = {
         let store = ctx.store();
         let last: u64 = store.get_setting(LAST_CHECK)?.unwrap_or_default();
         if !manual && now.saturating_sub(last) < INTERVAL {
@@ -294,6 +294,7 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
             return Err(CmdError::user(RATE_LIMITED));
         }
         let mut domains = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
+        let mut slugs = BTreeSet::new();
         for game in store.installs()? {
             for m in candidates(&store, &game.game)? {
                 domains
@@ -303,11 +304,12 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
                     .or_default()
                     .push(m);
             }
+            slugs.extend(collection_slugs(&store, &game.game)?);
         }
-        if !domains.is_empty() {
+        if !domains.is_empty() || !slugs.is_empty() {
             store.set_setting(LAST_CHECK, &now)?;
         }
-        domains
+        (domains, slugs)
     };
     let mut result = Ok(());
     for (domain, mods) in domains {
@@ -316,7 +318,57 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
             break;
         }
     }
+    if result.is_ok() {
+        result = check_collections(ctx, &client, slugs).await;
+    }
     ctx.emit("mod-updates-changed", ());
+    result
+}
+
+/// Installed collections that have a page on Nexus Mods.
+fn collection_slugs(store: &Store, game: &GameId) -> CmdResult<BTreeSet<String>> {
+    let owned = store.collection_memberships_for_game(game)?;
+    let used = store.collection_mods_for_game(game)?;
+    Ok(owned
+        .into_iter()
+        .chain(used)
+        .filter_map(|(_, m)| m.slug)
+        .filter(|slug| crate::collections::installed::on_nexus(slug))
+        .collect())
+}
+
+/// Records each installed collection's newest revision, one request per
+/// collection, so the Collections page can offer the update without asking.
+async fn check_collections(ctx: &Ctx, client: &NexusClient, slugs: BTreeSet<String>) -> CmdResult<()> {
+    use crate::collections::installed::LATEST_REVISIONS;
+    if slugs.is_empty() {
+        return Ok(());
+    }
+    let mut latest: BTreeMap<String, u64> = ctx.store().get_setting(LATEST_REVISIONS)?.unwrap_or_default();
+    latest.retain(|slug, _| slugs.contains(slug));
+    let mut result = Ok(());
+    for slug in slugs {
+        if let Err(error) = quota(client).await {
+            result = Err(check_error(ctx, error));
+            break;
+        }
+        match client.collection_revision(&slug, None, true).await {
+            Ok(revision) => {
+                if let Some(number) = revision.revision_number {
+                    latest.insert(slug, number);
+                }
+            }
+            // Hidden or deleted on the site: nothing to offer.
+            Err(NexusError::NotFound(_) | NexusError::Forbidden(_)) => {
+                latest.remove(&slug);
+            }
+            Err(error) => {
+                result = Err(check_error(ctx, error));
+                break;
+            }
+        }
+    }
+    ctx.store().set_setting(LATEST_REVISIONS, &latest)?;
     result
 }
 

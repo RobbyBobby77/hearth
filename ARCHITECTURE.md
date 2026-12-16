@@ -450,6 +450,40 @@ and blocks its phase until the player installs or skips it. Closing the picker
 keeps the item waiting. Skipping the item, or cancelling, pausing or failing
 the collection, ends the session and removes its extraction folder. Reference: `vortex/src/renderer/src/extensions/collections/`.
 
+**Installed collections** (`app/src-tauri/src/collections/installed.rs`). The
+store keeps two records. `mod_collection_memberships` has one row per mod: the
+collection revision that installed it and the version it tested.
+`collection_mods` (`mod_id`, `slug`, `name`, `revision`) has every mod a
+finished install used. The ordering step writes it, including mods that were
+already installed and that another collection, or nothing, owns.
+
+```rust
+#[tauri::command] fn list_installed_collections() -> Vec<InstalledCollectionView>;
+// key (slug, or "name:<name>" without one), name, revision, latestRevision, updateAvailable,
+// onNexus, modIds, enabled (current profile), missing, remove, keep[{modId, name, reason}]
+#[tauri::command] async fn collection_remove(key: String) -> RemoveModsResult;
+```
+
+`list_installed_collections` groups both tables by key for the active game. It
+makes no network requests. `missing` counts entries of the collection's last
+finished install session that aren't installed now. It is `None` once that
+session has been pruned. `latestRevision` comes from the
+`collection_latest_revisions` setting. The regular mod update check fills that
+setting, in the background every six hours and from **Check for updates**,
+with one `collectionRevision` request per Nexus collection. Collections opened
+from a file (`local-*` slugs) are skipped.
+
+`collection_remove` uninstalls `remove` through `remove_mod_batch`, so the
+deploy engine updates the game folder. It keeps a mod that another collection
+uses (from either table, or from a surviving session for installs older than
+`collection_mods`). It also keeps a mod the collection only reused ("Installed
+separately"). A kept mod that this collection installed gets the other
+collection's membership. The collection's `collection_mods` rows are dropped
+only when every removal succeeded. Removal is refused while the collection is
+installing. **Update** previews the newer revision and installs it through
+`collection_install`. That installs added or changed mods and reuses
+unchanged ones. Mods the new revision dropped stay installed.
+
 ### Authoring (prior art)
 
 Vortex's collections extension (the in-tree `extensions/collections` installer,

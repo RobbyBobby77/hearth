@@ -273,6 +273,39 @@ pub struct CollectionUpdateView {
     pub tested_version: Option<String>,
 }
 
+/// A collection with mods installed in the active game.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledCollectionView {
+    /// The Nexus slug, or `name:<name>` for records that never had one.
+    pub key: String,
+    pub slug: Option<String>,
+    pub name: String,
+    pub revision: Option<u64>,
+    /// From the last update check. `None` until one ran, and for local files.
+    pub latest_revision: Option<u64>,
+    pub update_available: bool,
+    /// Has a page on Nexus Mods (not opened from a file).
+    pub on_nexus: bool,
+    pub mod_ids: Vec<i64>,
+    /// Of `mod_ids`, how many are on in the current profile.
+    pub enabled: usize,
+    /// Entries of the last finished install that aren't installed now.
+    /// `None` when no install record is left to compare with.
+    pub missing: Option<usize>,
+    /// What "Remove collection" uninstalls, and what it keeps and why.
+    pub remove: Vec<i64>,
+    pub keep: Vec<KeptModView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptModView {
+    pub mod_id: i64,
+    pub name: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserGuide {
