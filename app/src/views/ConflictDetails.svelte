@@ -126,7 +126,8 @@
         <ArrowDown size={14} /> Move down
       </button>
       <span class="text-[12.5px] text-mute tabular" role="status">Position {position + 1} of {app.mods.length}</span>
-      <button class="btn btn-ghost ml-auto" onclick={onclose}>Close</button>
+      <!-- svelte-ignore a11y_autofocus (Start on Close, like other Hearth dialogs start on a safe action; the file list stays a Tab stop.) -->
+      <button class="btn btn-ghost ml-auto" autofocus onclick={onclose}>Close</button>
     </div>
   {/if}
 </Modal>

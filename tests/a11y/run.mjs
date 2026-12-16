@@ -253,7 +253,7 @@ try {
     await press("Enter");
     const details = page.getByRole("dialog", { name: /^Conflicts for / });
     await details.getByText(/^(Wins over|Overwritten by) /).first().waitFor();
-    await focusIs(details.locator(":focus"));
+    await focusIs(details.getByRole("button", { name: "Close" }));
     await press("Escape");
     await details.waitFor({ state: "hidden" });
     await focusIs(conflicts);
