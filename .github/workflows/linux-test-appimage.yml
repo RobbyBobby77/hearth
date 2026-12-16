@@ -46,13 +46,26 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      - name: Prepare GTK without icon editor export paths
+        run: |
+          python3 -B -m unittest discover -s tools -p test_appimage_privacy.py
+          mkdir "$RUNNER_TEMP/gtk"
+          python3 tools/appimage_privacy.py prepare /usr/lib/x86_64-linux-gnu/libgtk-3.so.0 "$RUNNER_TEMP/gtk/libgtk-3.so.0"
+
       - name: Build unsigned AppImage
         working-directory: app
         run: |
           bash ../tools/fetch-7zip.sh
           npm ci
+          export LD_LIBRARY_PATH="$RUNNER_TEMP/gtk${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           npx --no-install tauri build --bundles appimage --config src-tauri/tauri.appimage-test.json --config src-tauri/tauri.rar-tools.linux.json -- --locked
           sha256sum "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage
+
+      - name: Check the packaged files before upload
+        run: |
+          cd "$RUNNER_TEMP"
+          env -u APPIMAGE_EXTRACT_AND_RUN "$CARGO_TARGET_DIR"/release/bundle/appimage/*.AppImage --appimage-extract >/dev/null
+          python3 "$GITHUB_WORKSPACE/tools/appimage_privacy.py" check squashfs-root
 
       - name: Archive the built source
         run: |
