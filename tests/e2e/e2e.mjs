@@ -91,6 +91,33 @@ check(await nav.getByRole("button", { name: /^Mods\b/ }).getAttribute("aria-curr
   "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
+// 1b. Top bar labels never wrap; a crowded bar shows icons with names and tooltips.
+const cdp = await page.context().newCDPSession(page);
+const topBarAt = async (width) => {
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 0, mobile: false });
+  await settle(400);
+  return page.evaluate(() => {
+    const header = document.querySelector("header");
+    const labels = [...document.querySelectorAll('nav[aria-label="Main"] [data-nav-label]')];
+    const shown = labels.filter((label) => !label.classList.contains("sr-only"));
+    return {
+      overflow: header.scrollWidth - header.clientWidth,
+      wrapped: shown.filter((label) => label.getBoundingClientRect().height > 24).map((label) => label.textContent),
+      shown: shown.length,
+      named: [...document.querySelectorAll('nav[aria-label="Main"] button')].every((button) => button.textContent.trim() && button.title),
+    };
+  });
+};
+for (const width of [1280, 1440, 1600]) {
+  const bar = await topBarAt(width);
+  check(bar.wrapped.length === 0 && bar.overflow <= 0 && bar.named,
+    `top bar at ${width}px keeps every label on one line (${bar.shown} shown${bar.wrapped.length ? `, wrapped: ${bar.wrapped}` : ""})`);
+  if (width !== 1440) await shot(`11-topbar-${width}`);
+}
+await cdp.send("Emulation.clearDeviceMetricsOverride");
+await cdp.detach();
+await settle(300);
+
 // 2. Simple install (archive name carries Nexus id + version).
 await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
 await waitIdle();
