@@ -141,6 +141,7 @@ class App {
   );
 
   #toastSeq = 0;
+  #installedSeq = 0;
   #deployTimer: ReturnType<typeof setTimeout> | undefined;
   #deployment: Promise<boolean> | null = null;
   #removal: Promise<RemoveModsResult | undefined> | null = null;
@@ -253,11 +254,16 @@ class App {
   async refreshMods() {
     this.mods = this.game ? await api.listMods() : [];
     this.restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
-    await this.refreshInstalledCollections();
+    // Not awaited: callers wait on refreshMods (focus moves, deploys), and the
+    // collection list never decides what they do next.
+    void this.refreshInstalledCollections();
   }
 
   async refreshInstalledCollections() {
-    this.installedCollections = this.game ? await api.listInstalledCollections().catch(() => []) : [];
+    const seq = ++this.#installedSeq;
+    const list = this.game ? await api.listInstalledCollections().catch(() => []) : [];
+    // An older request that answers late must not replace a newer list.
+    if (seq === this.#installedSeq) this.installedCollections = list;
   }
 
   /** Turns every mod off (for testing the game without mods). */
