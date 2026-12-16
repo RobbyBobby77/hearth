@@ -121,13 +121,13 @@
       {@const errors = app.health.filter((i) => i.severity === "error").length}
       {@const warnings = app.health.filter((i) => i.severity === "warning").length}
       <button
-        class="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-hover {errors ? 'text-bad' : warnings ? 'text-warn' : 'text-ok'}"
+        class="flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-hover {errors ? 'text-bad' : warnings || !app.healthReady ? 'text-warn' : 'text-ok'}"
         onclick={() => (app.healthOpen = true)}
         aria-haspopup="dialog"
         title="Setup health"
       >
         <ShieldCheck size={12} />
-        {errors ? `${errors} problem${errors > 1 ? "s" : ""}` : warnings ? `${warnings} to check` : "Healthy"}
+        {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking?" : !app.healthReady ? "Not checked" : errors ? `${errors} problem${errors > 1 ? "s" : ""}` : warnings ? `${warnings} to check` : "Healthy"}
       </button>
       <span class="max-w-[40%] truncate">{app.game.path}</span>
     {/if}
@@ -201,6 +201,17 @@
 
 <FomodWizard />
 <HealthPanel />
+<Modal open={!!app.launchWarning} onclose={() => app.answerLaunch(false)} labelledby="launch-warning" width="460px">
+  <div class="p-5">
+    <h2 id="launch-warning" class="font-display text-[16px] font-semibold">Check your latest save</h2>
+    <p class="mt-2 break-words text-dim">{app.launchWarning}</p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={() => app.answerLaunch(false)}>Cancel</button>
+      <button class="btn btn-outline" onclick={() => app.answerLaunch(true)}>Play anyway</button>
+      <button class="btn btn-primary" onclick={() => { app.answerLaunch(false); app.view = "saves"; }}>Review saves</button>
+    </div>
+  </div>
+</Modal>
 <RootPicker />
 <ReportDialog />
 <IniEditor />

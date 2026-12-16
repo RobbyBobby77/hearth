@@ -307,6 +307,11 @@ await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileI
   && !window.__hearth.modUpdateRunning);
 check(read(path.join(data, "textures", "armor", "iron.dds")) === "updated iron", "Update anyway replaces the collection mod");
 
+await hearth(() => window.__hearth.rescanHealth());
+check(await hearth(() => window.__hearth.health.some((i) => i.id.startsWith("collection-version") &&
+  i.severity === "info" && i.detail.includes("tested with 1.0") && i.detail.includes("1.1"))),
+  "Health reports the tested and actual versions without claiming incompatibility");
+
 // ---------- A bundled archive whose mod folder the player picks ----------
 await hearth(() => (window.__hearth.view = "collections"));
 await hearth((p) => window.__hearth.openCollectionFile(p), path.join(fixture, "root-collection.zip"));
@@ -385,6 +390,9 @@ check(read(path.join(data, "textures", "light", "glow.dds")) === "dark glow", "t
 check((await cardText(folderCard)).includes("2 mods · 2 enabled"), "the other collection keeps its shared mod on");
 check(await page.getByText(/Kept 1 mod on that you installed separately or another collection uses/).isVisible(),
   "the confirmation toast says which mods stayed on");
+await hearth(() => window.__hearth.rescanHealth());
+check(await hearth(() => window.__hearth.health.some((i) => i.id.startsWith("collection-state") && i.title === "Test Collection"
+  && i.detail.includes("1 missing") && i.detail.includes("turned off"))), "Health distinguishes missing and disabled collection entries");
 await testCard.getByRole("button", { name: "Enable all" }).click();
 await testCard.getByText(`${n} mods · ${n} enabled`).waitFor();
 await settled();

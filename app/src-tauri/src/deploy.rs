@@ -141,6 +141,26 @@ fn locations(
     ])
 }
 
+/// Caller holds deploy_lock so an in-flight batch cannot look like missing files.
+pub(crate) fn audit(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<hearth_deploy::Audit> {
+    let mut audit = hearth_deploy::Audit::default();
+    for location in locations(ctx, active, None, &HashSet::new())? {
+        // Plugin timestamp changes update the engine checkpoint first.
+        if hearth_deploy::has_pending(&location.backups) {
+            return Err(CmdError::user("An interrupted deployment needs recovery before checking files."));
+        }
+        let manifest = if let Some(saved) = hearth_deploy::checkpoint(&location.backups)? {
+            saved
+        } else if location.manifest.try_exists()? {
+            Manifest::load(&location.manifest)?
+        } else {
+            continue;
+        };
+        manifest.audit(&location.input.game_root, &mut audit)?;
+    }
+    Ok(audit)
+}
+
 fn merge_conflicts(out: &mut Conflicts, plan: &hearth_deploy::DeployPlan) {
     for (c, path) in plan.conflict_destinations() {
         out.add(SharedFile {

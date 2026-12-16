@@ -75,6 +75,28 @@ fn tree(path: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 }
 
 #[test]
+fn audit_detects_drift_without_repairing_or_following_another_root() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("Example.esp", "plugin"), ("Other.esp", "data")]);
+    let manifest = f.deploy(&f.plan(vec![a]), None);
+    let mut audit = crate::Audit::default();
+    manifest.audit(&f.root, &mut audit).unwrap();
+    assert!(audit.missing.is_empty() && audit.changed.is_empty());
+    assert!(manifest.audit(f.temp.path(), &mut audit).is_err());
+    // Simulate changes outside Hearth in the temporary fixture.
+    let missing = f.root.join("Data/Example.esp");
+    let changed = f.root.join("Data/Other.esp");
+    std::fs::remove_file(&missing).unwrap();
+    std::fs::write(&changed, "edited").unwrap();
+    manifest.audit(&f.root, &mut audit).unwrap();
+    assert_eq!(audit.missing[&1].0, 1);
+    assert_eq!(audit.changed[&1].0, 1);
+    assert!(audit.changed[&1].1.ends_with("Other.esp"));
+    assert!(!missing.exists());
+    assert_eq!(read(&changed), "edited");
+}
+
+#[test]
 fn basic_deploy_and_atomic_manifest_round_trip() {
     let f = Fixture::new();
     let a = f.staged(1, &[("Meshes/Example.nif", "mod"), ("Extra.esp", "plugin")]);

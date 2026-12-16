@@ -1023,6 +1023,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         emit("collection", { ...pausedCollection });
       }
       return;
+    case "health_status":
+      return { profile: state.games.find((g) => g.id === state.activeGame)?.activeProfile, checking: false, failed: false, checkedAt: Date.now() / 1000, verified: true };
+    case "rescan_health":
+    case "save_warning":
+      return null;
     case "health_issues":
       if (state.activeGame !== "skyrimse") return [];
       return [

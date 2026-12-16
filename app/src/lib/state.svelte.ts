@@ -97,6 +97,23 @@ class App {
   restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
   healthOpen = $state(false);
+  healthScan = $state<Awaited<ReturnType<typeof api.healthStatus>> | null>(null);
+  healthFailed = $state(false);
+  rescanning = $state(false);
+  checkingHealth = $derived(this.rescanning || !!this.healthScan?.checking);
+  get healthReady() {
+    return !this.healthFailed && !this.checkingHealth && !!this.healthScan?.checkedAt &&
+      this.healthScan.profile === this.game?.activeProfile;
+  }
+  #healthRequest = 0;
+  launchWarning = $state<string | null>(null);
+  #answerLaunch: ((allow: boolean) => void) | null = null;
+
+  answerLaunch(allow: boolean) {
+    this.launchWarning = null;
+    this.#answerLaunch?.(allow);
+    this.#answerLaunch = null;
+  }
   /** Set while a collection install waits for a click in the embedded browser. */
   browserGuide = $state<BrowserGuide | null>(null);
   /** URL the Browse view should open next time it shows. */
@@ -131,7 +148,7 @@ class App {
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.duplicate !== null || this.collectionPreview !== null || this.authoringOpen ||
-    this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
+    this.collectionUpdate !== null || this.healthOpen || !!this.launchWarning || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.oauthPending || this.reauthPrompt ||
     this.iniEditor || this.savePrompt || this.closing,
   );
@@ -309,16 +326,42 @@ class App {
   }
 
   async refreshHealth() {
+    const request = ++this.#healthRequest;
     const game = this.game?.id;
-    const issues = await api.healthIssues().catch(() => []);
-    if (game === this.game?.id) this.health = issues;
+    if (!game) {
+      this.healthScan = null;
+      this.health = [];
+      return;
+    }
+    try {
+      const [status, issues] = await Promise.all([api.healthStatus(), api.healthIssues()]);
+      if (request !== this.#healthRequest || game !== this.game?.id || status.profile !== this.game.activeProfile) return;
+      this.healthScan = status;
+      this.healthFailed = status.failed;
+      this.health = status.checkedAt && !status.failed ? issues : [];
+    } catch {
+      if (request === this.#healthRequest) this.healthFailed = true;
+    }
+  }
+
+  async rescanHealth() {
+    if (this.rescanning) return;
+    this.rescanning = true;
+    try {
+      await api.rescanHealth();
+      await this.refreshHealth();
+    } catch {
+      this.healthFailed = true;
+    } finally {
+      this.rescanning = false;
+    }
   }
 
   async fixIssue(issue: IssueView) {
     const ok = await this.guard("Couldn't apply the fix", () => api.healthFix(issue.id));
     if (ok !== undefined) {
       await Promise.all([this.refreshHealth(), this.refreshMods(), this.refreshPlugins()]);
-      if (!this.health.some((i) => i.id === issue.id)) this.toast("ok", "Fixed", issue.title);
+      if (this.healthReady && !this.health.some((i) => i.id === issue.id)) this.toast("ok", "Fixed", issue.title);
     }
   }
 
@@ -431,6 +474,21 @@ class App {
       if (!(await this.setGame(id)) || !(await this.#finishDeployment())) return;
       const game = this.game;
       if (game?.id === id) {
+        const profile = game.activeProfile;
+        if (game.managesInis) {
+          const warning = await api.saveWarning().catch(() => "Hearth couldn't check the latest save. Review it in Saves before loading it.");
+          if (warning) {
+            const allow = await new Promise<boolean>((resolve) => {
+              this.#answerLaunch = resolve;
+              this.launchWarning = warning;
+            });
+            if (!allow) return;
+          }
+          if (this.game?.id !== id || this.game.activeProfile !== profile || this.deploying || this.deployDirty) {
+            this.toast("info", "Setup changed", "Press Play again to check the current profile.");
+            return;
+          }
+        }
         await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender));
       }
     } finally {

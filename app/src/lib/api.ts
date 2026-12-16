@@ -617,6 +617,9 @@ export const api = {
   browserNavigate: (url: string) => call<void>("browser_navigate", { url }),
   browserGo: (action: "back" | "forward" | "reload") => call<void>("browser_go", { action }),
 
+  healthStatus: () => call<{ profile: number; checking: boolean; failed: boolean; checkedAt: number | null; verified: boolean }>("health_status"),
+  rescanHealth: () => call<void>("rescan_health"),
+  saveWarning: () => call<string | null>("save_warning"),
   healthIssues: () => call<IssueView[]>("health_issues"),
   healthFix: (id: string) => call<void>("health_fix", { id }),
 

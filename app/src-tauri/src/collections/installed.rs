@@ -209,7 +209,7 @@ pub(crate) fn installed(inputs: &Inputs) -> Vec<Installed> {
     out
 }
 
-fn load(ctx: &Ctx, game: &GameId, profile: hearth_core::ProfileId) -> CmdResult<Vec<Installed>> {
+pub(crate) fn load(ctx: &Ctx, game: &GameId, profile: hearth_core::ProfileId) -> CmdResult<Vec<Installed>> {
     let sessions = ctx.app.state::<Collections>().records(game);
     let store = ctx.store();
     let mods = store.mods_for_game(game)?;

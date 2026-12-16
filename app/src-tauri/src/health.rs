@@ -3,7 +3,7 @@
 
 use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking, lock};
 use crate::error::{CmdError, CmdResult};
-use hearth_core::{GameFamily, GameId, ModId, ModRecord, ModSource, ProfileMod};
+use hearth_core::{GameFamily, GameId, ModId, ModRecord, ModSource};
 use hearth_health::{Fix, Issue, ModCheck, PluginState, SetupCheck, Severity};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -17,6 +17,8 @@ use tauri_plugin_opener::OpenerExt;
 #[derive(Default)]
 pub struct Health {
     by_mod: Mutex<ModIssues>,
+    scan: tokio::sync::Mutex<()>,
+    status: Mutex<HashMap<GameId, ScanStatus>>,
     setup: Mutex<HashMap<GameId, Vec<Issue>>>,
 }
 
@@ -151,58 +153,64 @@ fn plugins_in(dir: &Path) -> impl Iterator<Item = String> {
         .filter(|n| is_plugin_name(n))
 }
 
-/// Every plugin the game could load: the Data folder plus enabled mods.
-fn available_plugins(ctx: &AppCtx, active: &ActiveGame, extra: &Path) -> Vec<String> {
-    let mut names: Vec<String> =
-        plugins_in(&hearth_games::game_path(&active.install.path, &active.def.mod_dir)).collect();
-    let store = ctx.store();
-    let rows: Vec<ProfileMod> = store.profile_mods(active.profile).unwrap_or_default();
-    for row in rows.iter().filter(|r| r.enabled) {
-        if let Ok(Some(m)) = store.mod_by_id(row.mod_id) {
-            let dir = if m.target == hearth_core::DeployTarget::GameRoot {
-                m.staging_dir.join(&active.def.mod_dir)
-            } else {
-                m.staging_dir
-            };
-            names.extend(plugins_in(&dir));
-        }
-    }
-    names.extend(plugins_in(extra));
-    if active.def.family == GameFamily::OblivionRemastered {
-        names.extend(plugins_in(&extra.join(&active.def.mod_dir)));
-    }
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
+#[derive(Default)]
+struct Inventory {
+    available: Vec<String>,
+    disabled: HashMap<String, Vec<(ModId, String)>>,
+    enabled: Vec<(ModId, PathBuf)>,
 }
 
-/// Staging folders of the active profile's enabled mods, by mod id.
-fn enabled_staging(ctx: &AppCtx, active: &ActiveGame) -> Vec<(ModId, PathBuf)> {
-    let store = ctx.store();
-    let rows: Vec<ProfileMod> = store.profile_mods(active.profile).unwrap_or_default();
-    rows.iter()
-        .filter(|r| r.enabled)
-        .filter_map(|r| store.mod_by_id(r.mod_id).ok().flatten())
-        .map(|m| (m.id, m.staging_dir))
-        .collect()
+fn inventory(ctx: &AppCtx, active: &ActiveGame, extra: Option<&Path>) -> CmdResult<Inventory> {
+    let (mods, rows) = {
+        let store = ctx.store();
+        (store.mods_for_game(&active.def.id)?, store.profile_mods(active.profile)?)
+    };
+    let on: std::collections::HashSet<_> = rows.iter().filter(|r| r.enabled).map(|r| r.mod_id).collect();
+    let mut out = Inventory::default();
+    let plugins = active.def.family.uses_bethesda_plugins();
+    if plugins {
+        out.available.extend(plugins_in(&hearth_games::game_path(&active.install.path, &active.def.mod_dir)));
+        if let Some(path) = extra {
+            out.available.extend(plugins_in(path));
+            out.available.extend(plugins_in(&path.join(&active.def.mod_dir)));
+        }
+    }
+    for m in mods {
+        let enabled = on.contains(&m.id);
+        if plugins {
+            let dir = if m.target == hearth_core::DeployTarget::GameRoot {
+                m.staging_dir.join(&active.def.mod_dir)
+            } else { m.staging_dir.clone() };
+            for name in plugins_in(&dir) {
+                if enabled {
+                    out.available.push(name);
+                } else {
+                    out.disabled.entry(name.to_lowercase()).or_default().push((m.id, m.name.clone()));
+                }
+            }
+        }
+        if enabled { out.enabled.push((m.id, m.staging_dir)); }
+    }
+    out.available.sort_by_key(|n| n.to_lowercase());
+    out.available.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    Ok(out)
 }
 
 fn run_mod_check(
-    ctx: &AppCtx,
     active: &ActiveGame,
     record: &ModRecord,
-    enabled: &[(ModId, PathBuf)],
+    inventory: &Inventory,
     archive_md5: Option<&str>,
     expected_md5: Option<&str>,
 ) -> Vec<Issue> {
-    let available = available_plugins(ctx, active, &record.staging_dir);
+
     let external_mods = hearth_games::game_external_mods(&active.def, &active.install.path, active.install.store)
         .ok().flatten();
     let my_games = hearth_games::game_my_games(&active.def, &active.install.path, active.install.store)
         .ok().flatten();
     // Frameworks (SKSE plugins, CET, RED4ext, ...) installed in Hearth count
     // even before they're deployed.
-    let others: Vec<&Path> = enabled
+    let others: Vec<&Path> = inventory.enabled
         .iter()
         .filter(|(id, _)| *id != record.id)
         .map(|(_, p)| p.as_path())
@@ -219,7 +227,7 @@ fn run_mod_check(
         target: record.target,
         archive_md5,
         expected_md5,
-        available_plugins: &available,
+        available_plugins: &inventory.available,
         other_enabled_staging: &others,
     })
 }
@@ -228,8 +236,8 @@ fn run_mod_check(
 /// warning like "needs Cyber Engine Tweaks" clears once CET is installed, and
 /// appears when it's disabled. Disabled mods' warnings are dropped. The
 /// download-integrity result can only be computed at install, so it's kept.
-fn recheck_mods(ctx: &AppCtx, active: &ActiveGame) {
-    let enabled = enabled_staging(ctx, active);
+fn recheck_mods(ctx: &AppCtx, active: &ActiveGame, inventory: &Inventory) -> CmdResult<()> {
+    let enabled = &inventory.enabled;
     let removed = crate::deploy::mods_removed(&ctx.store(), &active.def.id);
     let health = ctx.app.state::<Health>();
     let (started, corrupted) = {
@@ -249,13 +257,13 @@ fn recheck_mods(ctx: &AppCtx, active: &ActiveGame) {
         (by_mod.stamp(), corrupted)
     };
     let mut next: HashMap<ModId, Vec<Issue>> = HashMap::new();
-    for (id, _) in &enabled {
-        let Ok(Some(record)) = ctx.store().mod_by_id(*id) else {
+    for (id, _) in enabled {
+        let Some(record) = ctx.store().mod_by_id(*id)? else {
             continue;
         };
         // A purge leaves the profile enabled but its files are no longer live.
         let mut issues = if removed { Vec::new() } else {
-            run_mod_check(ctx, active, &record, &enabled, None, None)
+            run_mod_check(active, &record, inventory, None, None)
         };
         if let Some(old) = corrupted.get(id) {
             issues.extend(old.iter().cloned());
@@ -265,6 +273,7 @@ fn recheck_mods(ctx: &AppCtx, active: &ActiveGame) {
         }
     }
     lock(&health.by_mod).replace_older(&active.def.id, started, next);
+    Ok(())
 }
 
 /// Checks a freshly installed mod. `expected_md5` is what Nexus says the
@@ -296,20 +305,25 @@ pub async fn check_installed(
     let ctx2 = ctx.clone();
     let active2 = active.clone();
     let record2 = record.clone();
-    let issues = blocking(move || {
-        let enabled = enabled_staging(&ctx2, &active2);
+    let result = blocking(move || {
+        let inventory = inventory(&ctx2, &active2, Some(&record2.staging_dir))?;
         Ok(run_mod_check(
-            &ctx2,
             &active2,
             &record2,
-            &enabled,
+            &inventory,
             archive_md5.as_deref(),
             expected_md5.as_deref(),
         ))
     })
-    .await
-    .unwrap_or_default();
+    .await;
     let health = ctx.app.state::<Health>();
+    let Ok(issues) = result else {
+        lock(&health.status).insert(active.def.id.clone(), ScanStatus {
+            profile: active.profile, failed: true, ..Default::default()
+        });
+        ctx.emit("health-changed", ());
+        return Vec::new();
+    };
     let views = issues.iter().map(|i| view(i, i.mod_id.into_iter().collect())).collect();
     lock(&health.by_mod).set(record.id, Some(active.def.id.clone()), issues);
     ctx.emit("health-changed", ());
@@ -318,14 +332,46 @@ pub async fn check_installed(
 
 /// Re-checks the whole setup (after a deploy or a fix).
 pub async fn check_setup(ctx: &Ctx) {
+    scan(ctx, false).await;
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanStatus {
+    profile: i64,
+    checking: bool,
+    failed: bool,
+    checked_at: Option<u64>,
+    verified: bool,
+}
+
+#[tauri::command]
+pub fn health_status(ctx: State<'_, Ctx>) -> CmdResult<ScanStatus> {
+    let active = ctx.active()?;
+    let health = ctx.app.state::<Health>();
+    Ok(lock(&health.status).get(&active.def.id).filter(|s| s.profile == active.profile)
+        .cloned().unwrap_or(ScanStatus { profile: active.profile, ..Default::default() }))
+}
+
+#[tauri::command]
+pub async fn rescan_health(ctx: State<'_, Ctx>) -> CmdResult<()> {
+    let _deploy = ctx.deploy_lock.lock().await;
+    scan(ctx.inner(), true).await;
+    Ok(())
+}
+
+async fn scan(ctx: &Ctx, verify: bool) {
+    let health = ctx.app.state::<Health>();
+    let _serial = health.scan.lock().await;
     let Ok(active) = ctx.active() else { return };
     let game = active.def.id.clone();
+    let profile = active.profile;
+    lock(&health.status).insert(game.clone(), ScanStatus { profile, checking: true, ..Default::default() });
+    ctx.emit("health-changed", ());
     let ctx2 = ctx.clone();
     let res = blocking(move || {
-        recheck_mods(&ctx2, &active);
-        if active.def.family == GameFamily::BaldursGate3 {
-            return crate::baldurs_gate_3::check(&active);
-        }
+        let inventory = inventory(&ctx2, &active, None)?;
+        recheck_mods(&ctx2, &active, &inventory)?;
         let plugins: Vec<PluginState> = if active.def.family.uses_bethesda_plugins() {
             crate::plugins::manager(&ctx2, &active)?
                 .load()?
@@ -350,40 +396,127 @@ pub async fn check_setup(ctx: &Ctx) {
             mod_dir: &mod_dir,
             plugins: &plugins,
         });
+        if active.def.family == GameFamily::BaldursGate3 {
+            issues.extend(crate::baldurs_gate_3::check(&active)?);
+        }
+        enrich(&ctx2, &active, &inventory, &plugins, &mut issues, verify)?;
         if active.def.family == GameFamily::RedEngine {
-            match crate::cyberpunk::override_issues(&ctx2, &active) {
-                Ok(extra) => issues.extend(extra),
-                Err(error) => tracing::warn!(%error, "archive override check failed"),
-            }
+            issues.extend(crate::cyberpunk::override_issues(&ctx2, &active)?);
         }
         if active.def.family == GameFamily::KingdomCome {
-            match crate::kingdom_come::setup_issues(&ctx2, &active) {
-                Ok(extra) => issues.extend(extra),
-                Err(error) => tracing::warn!(%error, "kingdom come check failed"),
-            }
+            issues.extend(crate::kingdom_come::setup_issues(&ctx2, &active)?);
         }
         if active.def.family == GameFamily::EldenRing {
-            match crate::elden_ring::setup_issues(&ctx2, &active) {
-                Ok(extra) => issues.extend(extra),
-                Err(error) => tracing::warn!(%error, "elden ring check failed"),
-            }
+            issues.extend(crate::elden_ring::setup_issues(&ctx2, &active)?);
         }
         if active.def.family == GameFamily::HogwartsLegacy {
-            match crate::hogwarts::setup_issues(&ctx2, &active) {
-                Ok(extra) => issues.extend(extra),
-                Err(error) => tracing::warn!(%error, "hogwarts legacy check failed"),
-            }
+            issues.extend(crate::hogwarts::setup_issues(&ctx2, &active)?);
         }
         Ok(issues)
     })
     .await;
+    let mut status = ScanStatus { profile, ..Default::default() };
     match res {
         Ok(issues) => {
-            lock(&ctx.app.state::<Health>().setup).insert(game, issues);
-            ctx.emit("health-changed", ());
+            lock(&health.setup).insert(game.clone(), issues);
+            status.checked_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs());
+            status.verified = verify;
         }
-        Err(e) => tracing::warn!(error = %e, "setup health check failed"),
+        Err(e) => {
+            status.failed = true;
+            tracing::warn!(error = %e, "setup health check failed");
+        }
     }
+    lock(&health.status).insert(game, status);
+    ctx.emit("health-changed", ());
+}
+
+fn finding(code: &str, severity: Severity, title: String, detail: &str) -> Issue {
+    Issue {
+        code: code.into(), severity, title, detail: detail.into(),
+        mod_id: None, plugin: None, fix: None, shared: None,
+    }
+}
+
+fn suggest_provider(issue: &mut Issue, plugins: &[PluginState], inventory: &Inventory) {
+    let Some(plugin) = plugins.iter().find(|p| Some(&p.name) == issue.plugin.as_ref()) else { return };
+    for master in plugin.masters.iter().chain(&plugin.missing_masters) {
+        if inventory.available.iter().any(|name| name.eq_ignore_ascii_case(master)) { continue }
+        let Some(providers) = inventory.disabled.get(&master.to_lowercase()) else { continue };
+        if let [(id, name)] = providers.as_slice() {
+            issue.detail.push_str(&format!(" {name} provides {master} and is turned off in this profile."));
+            issue.fix = Some(Fix::EnableMod { mod_id: *id });
+            return;
+        }
+        issue.detail.push_str(&format!(" Several installed mods provide {master}. Choose one in Mods."));
+    }
+}
+
+fn enrich(
+    ctx: &Ctx, active: &ActiveGame, inventory: &Inventory, plugins: &[PluginState],
+    issues: &mut Vec<Issue>, verify: bool,
+) -> CmdResult<()> {
+    let game = &active.def.id;
+    let removed = crate::deploy::mods_removed(&ctx.store(), game);
+    if !removed {
+        for issue in issues.iter_mut().filter(|i| i.code == "missing-master") {
+            suggest_provider(issue, plugins, inventory);
+        }
+    }
+    for c in crate::collections::installed::load(ctx, game, active.profile)? {
+        let c = c.view;
+        if c.installing { continue }
+        let missing = c.missing.unwrap_or_default();
+        let off = c.mod_ids.len().saturating_sub(c.enabled);
+        let mut details = Vec::new();
+        if missing > 0 { details.push(format!("{missing} missing")); }
+        if off > 0 { details.push(format!("{off} turned off in this profile")); }
+        if c.update_available { details.push("a newer revision is available".into()); }
+        if !details.is_empty() {
+            let mut issue = finding("collection-state", if missing > 0 { Severity::Warning } else { Severity::Info },
+                c.name, &format!("{}. Review the collection before changing this profile.", details.join(", ")));
+            issue.code = format!("collection-state-{}", c.key);
+            issues.push(issue);
+        }
+    }
+    let store = ctx.store();
+    for (id, member) in store.collection_memberships_for_game(game)? {
+        if let Some(expected) = member.tested_version
+            && let Some(record) = store.mod_by_id(id)?
+            && let Some(actual) = record.version
+            && !expected.trim().is_empty() && !actual.trim().is_empty()
+            && !actual.trim().eq_ignore_ascii_case(expected.trim())
+        {
+            let mut issue = finding("collection-version", Severity::Info,
+                format!("{} differs from the tested version", record.name),
+                &format!("{} was tested with {expected}. You have {actual}. Check the collection notes if you see problems.", member.name));
+            issue.mod_id = Some(id);
+            issues.push(issue);
+        }
+    }
+    drop(store);
+    if !verify { return Ok(()) }
+    if !removed {
+        let audit = crate::deploy::audit(ctx, active)?;
+        let safe_to_restore = audit.changed.is_empty();
+        for (id, (count, example)) in audit.missing {
+            let mut issue = finding("deployment-missing", Severity::Warning, format!("Missing deployed files: {count}"),
+                &format!("One missing file is {}. Deploy again to restore available files from staging.", example.display()));
+            issue.mod_id = Some(id);
+            if safe_to_restore { issue.fix = Some(Fix::Redeploy); }
+            issues.push(issue);
+        }
+        for (id, (count, example)) in audit.changed {
+            let mut issue = finding("deployment-changed", Severity::Warning, format!("Changed deployed files: {count}"),
+                &format!("The identity, size or write time of {} changed. Back up edits before reinstalling this mod.", example.display()));
+            issue.mod_id = Some(id);
+            issues.push(issue);
+        }
+    }
+    if let Some(message) = crate::saves::latest_warning(ctx, active)? {
+        issues.push(finding("save-plugins", Severity::Warning, "Check your latest save".into(), &message));
+    }
+    Ok(())
 }
 
 pub fn forget_mod(ctx: &AppCtx, mod_id: ModId) {
@@ -403,6 +536,9 @@ struct Shown {
 fn same_problem(a: &Issue, b: &Issue) -> bool {
     if a.code != b.code {
         return false;
+    }
+    if a.code.starts_with("deployment-") || a.code.starts_with("collection-") {
+        return a.mod_id == b.mod_id && a.title == b.title && a.detail == b.detail;
     }
     match (&a.plugin, &b.plugin) {
         (Some(p), Some(q)) => p.eq_ignore_ascii_case(q),
@@ -498,6 +634,10 @@ fn current_fix(ctx: &AppCtx, game: &GameId, id: &str) -> Option<Fix> {
 
 pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
     let active = ctx.active()?;
+    let health = ctx.app.state::<Health>();
+    if !lock(&health.status).get(&active.def.id).is_some_and(|s| s.profile == active.profile && s.checked_at.is_some()) {
+        return Err(CmdError::user("Check this profile again before applying a fix."));
+    }
     let fix = current_fix(ctx, &active.def.id, id)
         .ok_or_else(|| CmdError::user("That problem has already been resolved."))?;
     run_fix(ctx, &active, fix).await
@@ -513,19 +653,16 @@ async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
             .await?;
         }
         Fix::EnableMod { mod_id } => {
-            {
-                let store = ctx.store();
-                if let Some(mut row) = store
-                    .profile_mods(active.profile)?
-                    .into_iter()
-                    .find(|r| r.mod_id == mod_id)
-                {
-                    row.enabled = true;
-                    store.set_profile_mod(&row)?;
-                }
+            let _guard = ctx.deploy_lock.lock().await;
+            let current = ctx.active()?;
+            if current.def.id != active.def.id || current.profile != active.profile || current.install.path != active.install.path {
+                return Err(CmdError::user("The selected profile changed. Check again before enabling a mod."));
             }
-            crate::deploy::run_if_active(ctx, active).await?;
+            if ctx.store().set_profile_enabled(active.profile, &[mod_id], true)? == 0 {
+                return Err(CmdError::user("This mod changed. Run the check again."));
+            }
             ctx.emit("mods-changed", ());
+            crate::deploy::run_locked(ctx, active, None).await?;
         }
         Fix::SortPlugins => {
             crate::plugins::sort_for(ctx.clone(), active.clone()).await?;
@@ -554,7 +691,8 @@ async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
             return Ok(());
         }
     }
-    check_setup(ctx).await;
+    let _guard = ctx.deploy_lock.lock().await;
+    scan(ctx, true).await;
     ctx.emit("plugins-changed", ());
     Ok(())
 }
@@ -568,6 +706,28 @@ pub async fn health_fix(ctx: State<'_, Ctx>, id: String) -> CmdResult<()> {
 mod tests {
     use super::*;
     use hearth_health::SharedText;
+
+    #[test]
+    fn missing_master_only_offers_an_unambiguous_disabled_provider() {
+        let plugins = [PluginState {
+            name: "Addon.esp".into(), active: true, is_master: false, is_light: false, is_medium: false,
+            masters: vec!["Base.esm".into()], missing_masters: vec![],
+        }];
+        let mut inventory = Inventory::default();
+        inventory.disabled.insert("base.esm".into(), vec![(3, "Base mod".into())]);
+        let check = |inventory: &Inventory| {
+            let mut problem = issue("missing-master", 1);
+            problem.plugin = Some("Addon.esp".into());
+            suggest_provider(&mut problem, &plugins, inventory);
+            problem.fix
+        };
+        assert_eq!(check(&inventory), Some(Fix::EnableMod { mod_id: 3 }));
+        inventory.available.push("BASE.ESM".into());
+        assert_eq!(check(&inventory), None);
+        inventory.available.clear();
+        inventory.disabled.get_mut("base.esm").unwrap().push((4, "Other".into()));
+        assert_eq!(check(&inventory), None);
+    }
 
     fn issue(code: &str, mod_id: ModId) -> Issue {
         Issue {

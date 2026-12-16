@@ -71,6 +71,14 @@ const broken = page.getByRole("listitem").filter({ hasText: "Broken.ess" });
 check(await broken.getByText("not a recognized save header").isVisible(), "a corrupt save is listed and does not crash the page");
 check(await broken.getByText("No screenshot").isVisible(), "a save without a screenshot says so");
 await shot("saves-list");
+// Make the known save newer than the broken fixture.
+fs.utimesSync(path.join(savesDir, "Quicksave.ess"), new Date(), new Date());
+await call(() => { void window.__hearth.playGame(); });
+const warning = page.getByRole("dialog", { name: "Check your latest save" });
+await warning.waitFor({ timeout: 10000 });
+check((await warning.innerText()).includes("Ghost.esl"), "Play warns about missing plugins before launch");
+await warning.getByRole("button", { name: "Review saves" }).click();
+check(await call(() => !window.__hearth.launchWarning && window.__hearth.view === "saves"), "reviewing saves cancels launch");
 
 await call((archive) => window.__hearth.installFiles([archive]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
 await page.waitForFunction(() => window.__hearth.mods.some((mod) => mod.name === "Better Armor"));

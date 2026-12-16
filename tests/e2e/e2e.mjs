@@ -420,7 +420,31 @@ check(health.some((h) => /^error: Addon\.esp needs MissingMaster\.esp$/i.test(h)
 check(health.filter((h) => /Addon\.esp/i.test(h)).length === 1, "the missing master is reported once, not twice");
 await hearth(() => (window.__hearth.healthOpen = true));
 await settle(400);
+await page.getByRole("button", { name: "Check again" }).click();
+await page.waitForFunction(() => window.__hearth.healthReady && window.__hearth.healthScan.verified);
+check(await page.getByText(/Full check/).isVisible(), "manual verification reports completion");
+check(await hearth(() => !window.__hearth.health.some((i) => i.id.startsWith("deployment-"))), "untouched deployment passes verification");
 await shot("06b-health-panel");
+await hearth(async () => {
+  const { api } = await import("/src/lib/api.ts");
+  const original = api.healthStatus;
+  try {
+    api.healthStatus = async () => { throw new Error("fixture"); };
+    await window.__hearth.refreshHealth();
+  } finally { api.healthStatus = original; }
+});
+check((await page.locator("footer").innerText()).includes("Check failed"), "a failed health request cannot show Healthy");
+const checkpoint = path.join(fixture, "hearth-data", "backups", "skyrimse", "manifest.json");
+const checkpointBytes = fs.readFileSync(checkpoint);
+try {
+  fs.writeFileSync(checkpoint, "{");
+  await hearth(() => window.__hearth.rescanHealth());
+  check(await hearth(() => window.__hearth.healthFailed), "an unreadable deployment record fails the full scan");
+} finally {
+  fs.writeFileSync(checkpoint, checkpointBytes);
+}
+await hearth(() => window.__hearth.rescanHealth());
+await page.waitForFunction(() => window.__hearth.healthReady);
 // What the user actually sees: the panel lists it and the status bar isn't "Healthy".
 check(await page.getByText("Addon.esp needs MissingMaster.esp").first().isVisible(), "health panel shows the problem");
 check(!(await page.locator("footer").innerText()).includes("Healthy"), "status bar doesn't claim the setup is healthy");

@@ -193,6 +193,28 @@ pub fn inspect(kind: SaveKind, file_name: &str, bytes: &[u8]) -> SaveSummary {
     }
 }
 
+/// Inspect only the most recently written save before launch.
+pub fn latest(kind: SaveKind, dir: &Path) -> Result<Option<SaveSummary>, SaveError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(SaveError::io(dir, e)),
+    };
+    let mut newest = None;
+    for entry in entries {
+        let entry = entry.map_err(|e| SaveError::io(dir, e))?;
+        let path = entry.path();
+        if !extension_is(&path, kind.extension()) || !entry.file_type().map_err(|e| SaveError::io(&path, e))?.is_file() {
+            continue;
+        }
+        let time = entry.metadata().and_then(|m| m.modified()).map_err(|e| SaveError::io(&path, e))?;
+        newest = newest.max(Some((time, path)));
+    }
+    let Some((_, path)) = newest else { return Ok(None) };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(Some(inspect(kind, &name, &read_prefix(&path)?)))
+}
+
 /// List saves in `dir`. An unreadable file is one entry; a missing directory is empty.
 /// Symlinks are skipped so a link cannot pull in a file outside the folder.
 pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave> {
@@ -907,6 +929,17 @@ mod tests {
     /// More than the old 16 MiB caps on the compressed body, the declared
     /// decompressed size and the bytes read from disk.
     const BIG_BODY: usize = 17 * 1024 * 1024;
+
+    #[test]
+    fn latest_ignores_cosaves_and_reports_an_unreadable_newest_save() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Other.skse"), b"co-save").unwrap();
+        assert!(latest(SaveKind::SkyrimSe, dir.path()).unwrap().is_none());
+        std::fs::write(dir.path().join("Quick.ess"), b"broken").unwrap();
+        let save = latest(SaveKind::SkyrimSe, dir.path()).unwrap().unwrap();
+        assert!(!save.readable);
+        assert_eq!(save.file_name, "Quick.ess");
+    }
 
     #[test]
     fn skyrim_se_zlib_save_larger_than_the_read_limit_lists_its_plugins() {

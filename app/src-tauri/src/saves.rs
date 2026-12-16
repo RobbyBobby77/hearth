@@ -293,6 +293,38 @@ fn save_views(ctx: &AppCtx, active: &ActiveGame, dir: &Path) -> CmdResult<Vec<Sa
         .collect())
 }
 
+pub(crate) fn latest_warning(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Option<String>> {
+    let Some(kind) = SaveKind::for_game(active.def.id.as_str()).filter(|k| k.lists_plugins()) else {
+        return Ok(None);
+    };
+    let dir = {
+        let _files = lock(&ctx.profile_files_lock);
+        saves_dir(ctx, active)?
+    };
+    let Some(save) = hearth_saves::latest(kind, &dir).map_err(|_| CmdError::user("Could not read the latest save."))? else {
+        return Ok(None);
+    };
+    let Some(names) = save.plugins else {
+        return Ok(Some("Hearth couldn't check the plugins in the most recently modified save. Review it in Saves.".into()));
+    };
+    // Only deployed, active plugins can satisfy a save. An enabled staging
+    // folder alone is insufficient after a purge or a failed deployment.
+    let entries = crate::plugins::manager(ctx, active)?.load()?;
+    let missing: Vec<_> = names.iter().filter(|name| {
+        !entries.iter().any(|p| p.active && p.name.eq_ignore_ascii_case(name))
+    }).collect();
+    if missing.is_empty() { return Ok(None) }
+    let examples = missing.iter().take(3).map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+    let more = if missing.len() > 3 { format!(" and {} more", missing.len() - 3) } else { String::new() };
+    Ok(Some(format!("The most recently modified save needs plugins that aren't active here: {examples}{more}. Check Saves before loading it.")))
+}
+
+#[tauri::command]
+pub async fn save_warning(ctx: State<'_, Ctx>) -> CmdResult<Option<String>> {
+    let ctx = ctx.inner().clone();
+    blocking(move || latest_warning(&ctx, &ctx.active()?)).await
+}
+
 fn active_save_views(ctx: &AppCtx) -> CmdResult<Vec<SaveView>> {
     let (active, dir) = {
         let _files = lock(&ctx.profile_files_lock);

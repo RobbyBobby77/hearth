@@ -23,20 +23,26 @@
 
 <Modal open={app.healthOpen} onclose={() => (app.healthOpen = false)} labelledby="health-title" width="620px">
   <div class="flex shrink-0 items-center gap-3 border-b border-line px-5 py-4">
-    <div class="grid h-9 w-9 place-items-center rounded-lg {app.health.length ? 'bg-warn-lo text-warn' : 'bg-ok-lo text-ok'}">
+    <div class="grid h-9 w-9 place-items-center rounded-lg {app.health.length || !app.healthReady ? 'bg-warn-lo text-warn' : 'bg-ok-lo text-ok'}">
       <ShieldCheck size={18} />
     </div>
     <div class="flex-1">
       <h2 id="health-title" class="font-display text-[16px] font-semibold">Setup health</h2>
       <p class="text-[12.5px] text-mute">
-        {app.health.length ? "Hearth checks every install and deploy for common problems." : "Everything Hearth checks looks good."}
+        {#if app.healthReady && app.healthScan?.checkedAt}
+          {app.healthScan.verified ? "Full check" : "Automatic check"} ? {new Date(app.healthScan.checkedAt * 1000).toLocaleString()}
+        {:else}
+          {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking this profile?" : "Not checked yet"}
+        {/if}
       </p>
     </div>
   </div>
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling when there are no fix buttons.) -->
   <div class="focus-inset min-h-[200px] flex-1 overflow-y-auto p-5" role="region" aria-label="Health check results" tabindex="0">
-    {#if app.health.length === 0}
+    {#if !app.healthReady}
+      <p role="status" class="text-dim">{app.healthFailed ? "Hearth couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements?" : "Run a check for this profile."}</p>
+    {:else if app.health.length === 0}
       <div class="grid h-40 place-items-center text-center text-dim">
         <div>
           <ShieldCheck size={28} class="mx-auto text-ok" />
@@ -44,7 +50,7 @@
         </div>
       </div>
     {/if}
-    {#each groups as g (g.key)}
+    {#each app.healthReady ? groups : [] as g (g.key)}
       <h3 class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{g.label}</h3>
       <ul class="mb-5 flex flex-col gap-2 last:mb-0">
         {#each g.items as i (i.id)}
@@ -66,7 +72,11 @@
                 </div>
               {/if}
             </div>
-            {#if i.fixLabel}
+            {#if i.id.startsWith("collection-") || i.id.startsWith("save-")}
+              <button class="btn btn-outline h-8 shrink-0 self-center" onclick={() => { app.healthOpen = false; app.view = i.id.startsWith("save-") ? "saves" : "collections"; }}>
+                {i.id.startsWith("save-") ? "Review saves" : "Collections"}
+              </button>
+            {:else if i.fixLabel}
               <button class="btn btn-outline h-8 shrink-0 self-center text-[12.5px]" disabled={fixing !== null} onclick={() => fix(i)}>
                 <Wrench size={13} /> {fixing === i.id ? "Fixing…" : i.fixLabel}
               </button>
@@ -77,7 +87,9 @@
     {/each}
   </div>
 
-  <div class="flex shrink-0 justify-end border-t border-line p-4">
+  <div class="flex shrink-0 items-center justify-end gap-3 border-t border-line p-4">
+    <p class="mr-auto text-[12px] text-mute">A full check also verifies deployed files and supported saves.</p>
+    <button class="btn btn-outline shrink-0" disabled={app.rescanning || fixing !== null || app.deploying} onclick={() => app.rescanHealth()}>Check again</button>
     <button class="btn btn-ghost" onclick={() => (app.healthOpen = false)}>Close</button>
   </div>
 </Modal>

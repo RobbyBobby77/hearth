@@ -563,6 +563,24 @@ page and emits `browser-guide` so the UI shows "download N of M"; the captured
 `nxm://` link is matched to the pending item by mod/file id. Native views draw
 above HTML, so the UI hides the browser while a modal is open.
 
+### Setup health scans
+
+Automatic checks share one plugin inventory per scan. The desktop app
+serializes scans, records the active profile and completion time, and exposes
+progress and failure through `health_status`. A failed scan or IPC request
+must never produce a healthy status. `rescan_health` also holds the deploy
+lock and checks recorded destinations with `Manifest::audit`. It compares
+identity, size and write time against the engine checkpoint without editing
+files or following redirected parents. This is not a content hash. A purge
+intentionally leaves no deployed files to verify.
+
+Collection checks use the last known revision and the versions recorded
+by the collection. Version differences are informational. A missing master
+can offer Enable only for one unambiguous disabled provider. Before Play
+and during full checks, `hearth_saves::latest` reads the most recently
+modified regular save in the active profile for supported formats. The player
+can review missing plugins or continue without changing the save.
+
 ### hearth-health
 
 Plain-language health checks, run by the app after every install and every

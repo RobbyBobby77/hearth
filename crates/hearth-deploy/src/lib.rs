@@ -250,6 +250,13 @@ pub struct Manifest {
     directories: Vec<transaction::OwnedDir>,
 }
 
+/// Metadata differences by mod, with one relative example for each kind.
+#[derive(Debug, Default)]
+pub struct Audit {
+    pub missing: BTreeMap<ModId, (usize, PathBuf)>,
+    pub changed: BTreeMap<ModId, (usize, PathBuf)>,
+}
+
 impl Manifest {
     pub fn game_root(&self) -> &Path {
         &self.game_root
@@ -260,6 +267,26 @@ impl Manifest {
             .iter()
             .filter(|slot| !slot.protected)
             .filter_map(|slot| slot.file.as_ref())
+    }
+
+    /// Count missing and changed destinations without touching their contents.
+    /// Use the engine's normal ownership checks, including parent guards.
+    pub fn audit(&self, root: &Path, audit: &mut Audit) -> Result<()> {
+        if filesystem::directory_id(root)? != self.root_identity {
+            return Err(DeployError::WrongGame(root.into()));
+        }
+        let parents = filesystem::ParentGuards::default();
+        for slot in &self.slots {
+            let Some(file) = slot.file.as_ref().filter(|_| !slot.protected) else { continue };
+            let _guards = parents.guard(root, &slot.path)?;
+            let group = match filesystem::observe(&root.join(&slot.path))? {
+                filesystem::Observed::Missing => &mut audit.missing,
+                actual if !actual.matches(file.stamp()) => &mut audit.changed,
+                _ => continue,
+            };
+            group.entry(file.mod_id).or_insert_with(|| (0, slot.path.clone())).0 += 1;
+        }
+        Ok(())
     }
 
     /// True when a deployed mod file sits at this game-root-relative path.
