@@ -120,6 +120,13 @@ trees, app data, credential fixture, and loopback page.
 
 ## Deployment and release limits
 
+The test workflow uses a private copy of Ubuntu's GTK 3 library. Before
+packaging, `tools/appimage_privacy.py` replaces Inkscape export paths in
+embedded SVGs with equal-length whitespace. It leaves the system library
+untouched. The workflow extracts the finished AppImage and checks regular
+files for home paths before upload. The scanner recognizes Proton's virtual
+login and standard GitHub runner build directories.
+
 - Linux supports Steam installs of the seven listed games with their standard
   Proton prefixes. Custom prefix overrides, other stores and launchers, and
   Steam Deck Gaming Mode are outside this port.

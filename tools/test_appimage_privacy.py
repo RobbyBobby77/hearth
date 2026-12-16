@@ -18,4 +18,4 @@ class AppImagePrivacyTests(unittest.TestCase):
             with self.assertRaises(ValueError) as error:
                 check(clean_gtk(value)[0])
             self.assertNotIn("example-user", str(error.exception))
-        check(b"/home/" + b"runner/.cargo\x00/home/steamuser/game")
+        check(b"/home/" + b"runner/.cargo/registry\x00/users/steamuser/game")
