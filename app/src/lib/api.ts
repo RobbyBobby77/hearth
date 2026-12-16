@@ -134,6 +134,18 @@ export interface ModView {
   categoryPending: boolean;
 }
 
+/** Files a mod shares with one other enabled mod, from the last deployment plan. */
+export interface ModConflictGroup {
+  otherId: number;
+  otherName: string;
+  /** This mod's copy is the one deployed (it sits lower in the list). */
+  wins: boolean;
+  /** Every shared file, including ones past `files`. */
+  total: number;
+  /** The first few shared paths, as deployed, relative to the game folder. */
+  files: string[];
+}
+
 export interface CategoryView {
   id: number;
   name: string;
@@ -498,6 +510,7 @@ export const api = {
   removeMod: (modId: number) => call<void>("remove_mod", { modId }),
   removeMods: (modIds: number[]) => call<RemoveModsResult>("remove_mods", { modIds }),
   openModFolder: (modId: number) => call<void>("open_mod_folder", { modId }),
+  modConflicts: (modId: number) => call<ModConflictGroup[]>("mod_conflicts", { modId }),
 
   installArchive: (path: string) => call<InstallOutcome>("install_archive", { path }),
   fomodUpdate: (session: string, selections: Selections) =>

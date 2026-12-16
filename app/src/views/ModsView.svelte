@@ -20,6 +20,7 @@
   import { api, isTauri, type ModView, type RemoveModsResult } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
+  import ConflictDetails from "./ConflictDetails.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
   import { nudge, Reorder } from "../lib/reorder.svelte";
   import { app, formatBytes, timeAgo } from "../lib/state.svelte";
@@ -48,6 +49,7 @@
   let managingCategories = $state(false);
   let newCategoryName = $state("");
   let categoryRenames = $state<Record<number, string>>({});
+  let conflictsFor = $state<number | null>(null);
 
   const counts = $derived({
     all: app.mods.length,
@@ -580,18 +582,24 @@
                     </button>
                   {/if}
                 </div>
-                <div class="flex items-center gap-2.5 text-[12px] tabular">
-                  {#if mod.overwrites}
-                    <span class="flex items-center gap-1 text-ok" title="Overrides {mod.overwrites} file(s) from mods above">
-                      <ArrowUpFromLine size={13} />{mod.overwrites}
-                    </span>
-                  {/if}
-                  {#if mod.overwrittenBy}
-                    <span class="flex items-center gap-1 text-warn" title="{mod.overwrittenBy} file(s) overridden by mods below">
-                      <ArrowDownToLine size={13} />{mod.overwrittenBy}
-                    </span>
-                  {/if}
-                  {#if !mod.overwrites && !mod.overwrittenBy}<span class="text-mute">—</span>{/if}
+                <div class="flex items-center text-[12px] tabular">
+                  {#if mod.overwrites || mod.overwrittenBy}
+                    <button type="button" class="-mx-1.5 flex h-6 items-center gap-2.5 rounded-md px-1.5 hover:bg-raised"
+                      aria-haspopup="dialog" title="Show which files and mods"
+                      onclick={() => (conflictsFor = mod.id)}>
+                      <span class="sr-only">Show conflicts for {mod.name}:</span>
+                      {#if mod.overwrites}
+                        <span class="flex items-center gap-1 text-ok" title="Overrides {mod.overwrites} file(s) from mods above">
+                          <ArrowUpFromLine size={13} />{mod.overwrites}<span class="sr-only">&nbsp;files it overrides</span>
+                        </span>
+                      {/if}
+                      {#if mod.overwrittenBy}
+                        <span class="flex items-center gap-1 text-warn" title="{mod.overwrittenBy} file(s) overridden by mods below">
+                          <ArrowDownToLine size={13} />{mod.overwrittenBy}<span class="sr-only">&nbsp;files overridden</span>
+                        </span>
+                      {/if}
+                    </button>
+                  {:else}<span class="text-mute">—</span>{/if}
                 </div>
                 <div class="text-right text-[12px] text-dim tabular">{formatBytes(mod.sizeBytes)}</div>
                 <div class="text-right text-[12px] text-mute tabular">{timeAgo(mod.installedAt)}</div>
@@ -640,6 +648,9 @@
     </div>
   {/key}
 {/if}
+
+<ConflictDetails modId={conflictsFor} onclose={() => (conflictsFor = null)}
+  onmove={(mod, direction, button) => moveMod(mod, app.mods, direction, button)} />
 
 <Modal open={renaming !== null} onclose={() => (renaming = null)} labelledby="rename-mod-title" width="420px">
   {#if renaming}

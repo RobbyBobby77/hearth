@@ -1,7 +1,7 @@
 //! Installed mods within the active profile.
 
-use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, blocking, lock};
-use crate::dto::{ModView, NexusLinkView, RemoveModFailure, RemoveModsResult};
+use crate::ctx::{AppCtx, ConflictStats, Ctx, ModStats, SharedFile, blocking, lock};
+use crate::dto::{ModConflictGroup, ModView, NexusLinkView, RemoveModFailure, RemoveModsResult};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::Store;
 use hearth_core::{
@@ -363,6 +363,65 @@ async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResult<RemoveMod
     Ok(result)
 }
 
+/// How many files each conflict group lists; the rest is only counted.
+const CONFLICT_FILES_SHOWN: usize = 20;
+
+/// Groups `id`'s shared files by the other mod, in list order. A file this mod
+/// wins is listed under every mod it beats. A file it loses is listed under
+/// the mod whose copy is deployed. Mods missing from `mods` are left out.
+fn conflict_groups<'a>(
+    id: ModId,
+    files: impl Iterator<Item = &'a SharedFile>,
+    mods: &HashMap<ModId, (String, i64)>,
+    shown: usize,
+) -> Vec<ModConflictGroup> {
+    let mut groups: HashMap<(ModId, bool), Vec<&str>> = HashMap::new();
+    for file in files {
+        if file.winner == id {
+            for loser in &file.losers {
+                groups.entry((*loser, true)).or_default().push(&file.path);
+            }
+        } else if file.losers.contains(&id) {
+            groups.entry((file.winner, false)).or_default().push(&file.path);
+        }
+    }
+    let mut out: Vec<(i64, ModConflictGroup)> = groups
+        .into_iter()
+        .filter_map(|((other, wins), mut paths)| {
+            let (name, priority) = mods.get(&other)?;
+            paths.sort_by_cached_key(|path| path.to_lowercase());
+            Some((*priority, ModConflictGroup {
+                other_id: other,
+                other_name: name.clone(),
+                wins,
+                total: paths.len() as u64,
+                files: paths.into_iter().take(shown).map(str::to_owned).collect(),
+            }))
+        })
+        .collect();
+    out.sort_by_key(|(priority, group)| (*priority, group.other_id, group.wins));
+    out.into_iter().map(|(_, group)| group).collect()
+}
+
+/// The files `mod_id` shares with other enabled mods and who wins each, from
+/// the last deployment plan. Reads nothing from the game folder.
+#[tauri::command]
+pub async fn mod_conflicts(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<Vec<ModConflictGroup>> {
+    let active = ctx.active()?;
+    let mods = ctx.store().mods_for_game(&active.def.id)?;
+    let priorities: HashMap<ModId, i64> =
+        ctx.store().profile_mods(active.profile)?.into_iter().map(|row| (row.mod_id, row.priority)).collect();
+    let mods: HashMap<ModId, (String, i64)> = mods
+        .into_iter()
+        .map(|m| {
+            let priority = priorities.get(&m.id).copied().unwrap_or(i64::MAX);
+            (m.id, (m.name, priority))
+        })
+        .collect();
+    let conflicts = lock(&ctx.conflicts);
+    Ok(conflict_groups(mod_id, conflicts.files_for(mod_id), &mods, CONFLICT_FILES_SHOWN))
+}
+
 #[tauri::command]
 pub fn open_mod_folder(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
     let m = ctx.store().mod_by_id(mod_id)?.ok_or_else(|| CmdError::user("Mod not found."))?;
@@ -376,6 +435,59 @@ pub fn open_mod_folder(ctx: State<'_, Ctx>, mod_id: ModId) -> CmdResult<()> {
 mod tests {
     use super::*;
     use hearth_core::{DeployTarget, store::NewMod};
+
+    fn shared(path: &str, winner: ModId, losers: &[ModId]) -> SharedFile {
+        SharedFile { path: path.into(), winner, losers: losers.to_vec() }
+    }
+
+    #[test]
+    fn conflict_details_group_by_other_mod_in_list_order() {
+        // Armor (1) is top, Retexture (2) middle, Patch (3) bottom: lower wins.
+        let mods: HashMap<ModId, (String, i64)> =
+            [(1, ("Armor", 0)), (2, ("Retexture", 1)), (3, ("Patch", 2))]
+                .into_iter()
+                .map(|(id, (name, priority))| (id, (name.to_string(), priority)))
+                .collect();
+        let mut conflicts = crate::ctx::Conflicts::default();
+        conflicts.add(shared("Data/textures/iron.dds", 3, &[1, 2]));
+        for i in (0..25).rev() {
+            conflicts.add(shared(&format!("Data/meshes/m{i:02}.nif"), 2, &[1]));
+        }
+        conflicts.add(shared("Data/other.esp", 3, &[9]));
+        assert_eq!(conflicts.get(&1).unwrap().overwritten_by, 26);
+        assert_eq!(conflicts.get(&3).unwrap().overwrites, 2);
+
+        let armor = conflict_groups(1, conflicts.files_for(1), &mods, 3);
+        assert_eq!(armor, [
+            ModConflictGroup {
+                other_id: 2,
+                other_name: "Retexture".into(),
+                wins: false,
+                total: 25,
+                files: vec!["Data/meshes/m00.nif".into(), "Data/meshes/m01.nif".into(), "Data/meshes/m02.nif".into()],
+            },
+            ModConflictGroup {
+                other_id: 3,
+                other_name: "Patch".into(),
+                wins: false,
+                total: 1,
+                files: vec!["Data/textures/iron.dds".into()],
+            },
+        ]);
+
+        // The winner lists the file under every mod it beats; a mod that is
+        // no longer installed (9) is left out.
+        let patch = conflict_groups(3, conflicts.files_for(3), &mods, 3);
+        assert_eq!(patch.iter().map(|g| (g.other_id, g.wins, g.total)).collect::<Vec<_>>(), [(1, true, 1), (2, true, 1)]);
+
+        let retexture = conflict_groups(2, conflicts.files_for(2), &mods, 3);
+        assert_eq!(retexture.iter().map(|g| (g.other_id, g.wins, g.total)).collect::<Vec<_>>(), [(1, true, 25), (3, false, 1)]);
+
+        conflicts.remove(&3);
+        assert!(conflict_groups(1, conflicts.files_for(1), &mods, 3).iter().all(|g| g.other_id == 2));
+        conflicts.clear();
+        assert!(conflicts.get(&1).is_none() && conflicts.files_for(1).next().is_none());
+    }
 
     #[test]
     fn bulk_removal_reports_unknown_and_other_game_ids_once() {

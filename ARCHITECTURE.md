@@ -303,6 +303,8 @@ pub struct GeneratedFile { pub rel_path: PathBuf, pub target: DeployTarget, pub 
 pub struct DeployInput { pub game_root: PathBuf, pub mod_dir: PathBuf, pub mods: Vec<DeployMod>, /* low → high priority */
                          pub generated: Vec<GeneratedFile> }
 pub fn plan(input: &DeployInput) -> Result<DeployPlan, DeployError>;   // winners, ConflictWinner list
+impl DeployPlan { pub fn conflict_destinations(&self) -> impl Iterator<Item = (&ConflictWinner, PathBuf)>; }
+    // each conflict with its winner's game-root-relative path, after redirects and pak-folder prefixes
 pub fn deploy(plan: &DeployPlan, previous: Option<&Manifest>, backup_dir: &Path, progress: ProgressSink) -> Result<Manifest, DeployError>;
 pub fn purge(manifest: &Manifest, backup_dir: &Path, progress: ProgressSink) -> Result<PurgeReport, DeployError>;
 pub fn check_same_volume(a: &Path, b: &Path) -> bool;
@@ -335,6 +337,13 @@ they are not reported as mod conflicts. Hearth uses this for Cyberpunk's
 `archive/pc/mod/modlist.txt` and for Kingdom Come's `Mods/mod_order.txt`.
 The source has to sit outside the game folder. Leaving the file out of the
 next plan removes it when Hearth still owns it.
+
+The app keeps the last plan's conflicts (counts and shared files, from every
+deploy and from `refresh_conflicts` at startup) in memory. The
+`mod_conflicts(mod_id)` command groups one mod's shared files by the other
+mod, in list order, with whether this mod's copy wins, the total, and the
+first 20 paths as `conflict_destinations` reports them. It reads nothing from
+the game folder. The Mods list opens it from the Conflicts column.
 
 ### hearth-plugins
 

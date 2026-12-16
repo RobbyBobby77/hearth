@@ -17,6 +17,7 @@ import type {
   SaveGapView,
   ModUpdate,
   ReportPreview,
+  ModConflictGroup,
   ModView,
   PluginView,
   SaveView,
@@ -522,6 +523,20 @@ const downloads: DownloadView[] = [
     modUpdate: false,
     game: "Skyrim Special Edition",
   },
+  {
+    id: 4,
+    name: "Northern Roads-77162-2-1.7z",
+    state: "paused",
+    received: 180_000_000,
+    total: 410_000_000,
+    speed: 0,
+    error: null,
+    path: null,
+    nexus: { domain: "skyrimspecialedition", modId: 77162, fileId: 4 },
+    installed: false,
+    modUpdate: false,
+    game: "Skyrim Special Edition",
+  },
 ];
 
 setInterval(() => {
@@ -836,6 +851,27 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "rename_mod":
       mods.find((m) => m.id === args.modId)!.name = args.name as string;
       return;
+    case "mod_conflicts": {
+      // The preview's counts pair each mod with the nearest mod that has the
+      // opposite count; the real list comes from the deployment plan.
+      const ordered = mods.filter((m) => m.enabled);
+      const index = ordered.findIndex((m) => m.id === args.modId);
+      const self = ordered[index];
+      if (!self) return [];
+      const folder = self.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      const paths = (count: number, kind: string) => Array.from({ length: Math.min(count, 20) }, (_, i) =>
+        `Data/textures/${folder}/${kind}_${String(i + 1).padStart(2, "0")}.dds`);
+      const above = ordered.slice(0, index).reverse().find((m) => m.overwrittenBy);
+      const below = ordered.slice(index + 1).find((m) => m.overwrites);
+      const groups: ModConflictGroup[] = [];
+      if (self.overwrites && above) {
+        groups.push({ otherId: above.id, otherName: above.name, wins: true, total: self.overwrites, files: paths(self.overwrites, "wins") });
+      }
+      if (self.overwrittenBy && below) {
+        groups.push({ otherId: below.id, otherName: below.name, wins: false, total: self.overwrittenBy, files: paths(self.overwrittenBy, "loses") });
+      }
+      return groups;
+    }
     case "remove_mod":
     case "remove_mods": {
       const ids = new Set(cmd === "remove_mod" ? [args.modId as number] : args.modIds as number[]);

@@ -199,6 +199,7 @@ pub fn run() {
             mods::remove_mod,
             mods::remove_mods,
             mods::open_mod_folder,
+            mods::mod_conflicts,
             mod_updates::list_mod_updates,
             mod_updates::check_mod_updates,
             mod_updates::start_mod_updates,

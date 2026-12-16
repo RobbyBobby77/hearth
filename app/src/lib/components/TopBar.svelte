@@ -54,6 +54,7 @@
   let newProfileButton = $state<HTMLButtonElement>();
   let navElement = $state<HTMLElement>();
   let navFocus = $state<View | null>(null);
+  let spacer = $state<HTMLElement>();
 
   // Games whose load order Hearth manages (plugins for Bethesda and Oblivion Remastered, mods for BG3, archives for Cyberpunk, mod ids for Kingdom Come).
   const LOAD_ORDER_FAMILIES = ["bethesda", "oblivion_remastered", "baldurs_gate3", "red_engine", "kingdom_come", "elden_ring", "hogwarts_legacy"];
@@ -86,6 +87,54 @@
       unlisten = await w.onResized(async () => (maximized = await w.isMaximized()));
     });
     return () => unlisten?.();
+  });
+
+  // Nav labels never wrap. When the bar runs out of room (narrow window, long
+  // Play label, sign-in buttons) it gives way a step at a time: first the
+  // items move closer together, then labels turn into icons one by one, least
+  // used first. The page you're on keeps its label, and every button keeps its
+  // name for screen readers and a tooltip. A step comes back once the free
+  // space would hold it again, with some slack so the bar doesn't flicker.
+  const DROP_ORDER: View[] = ["saves", "browse", "plugins", "games", "collections", "downloads", "mods"];
+  // 0: as designed. 1: tighter items. n > 1: also n - 1 labels hidden.
+  let navSqueeze = $state(0);
+  const droppable = $derived(DROP_ORDER.filter((id) => id !== app.view && visibleNav.some((item) => item.id === id)));
+  const hiddenLabels = $derived(new Set(droppable.slice(0, Math.max(0, navSqueeze - 1))));
+
+  $effect(() => {
+    if (!spacer || !navElement) return;
+    const free = spacer;
+    const nav = navElement;
+    let fitting = false;
+    // Room needed to undo the last step, from the hidden label's text width
+    // (a hidden label still reports it) plus the 8px gap it brings back.
+    const undoCost = () => {
+      if (navSqueeze === 1) return nav.querySelectorAll("button").length * 8;
+      const label = nav.querySelector<HTMLElement>(`[data-view="${droppable[navSqueeze - 2]}"] [data-nav-label]`);
+      return label ? label.scrollWidth + 8 : 0;
+    };
+    const fit = async () => {
+      if (fitting) return;
+      fitting = true;
+      try {
+        // The spacer is the bar's free room; 0 means the items fill it or overflow.
+        for (let step = 0; step < 12; step++) {
+          const room = free.getBoundingClientRect().width;
+          const max = 1 + droppable.length;
+          if (room < 1 && navSqueeze < max) navSqueeze = Math.min(navSqueeze + 1, max);
+          else if (navSqueeze > max) navSqueeze = max;
+          else if (navSqueeze > 0 && room >= undoCost() + 16) navSqueeze--;
+          else break;
+          await tick();
+        }
+      } finally {
+        fitting = false;
+      }
+    };
+    const observer = new ResizeObserver(() => void fit());
+    observer.observe(free);
+    if (free.parentElement) observer.observe(free.parentElement);
+    return () => observer.disconnect();
   });
 
   // The Nexus page is a native view drawn above everything; hide it while the
@@ -288,7 +337,7 @@
         {@const active = app.view === item.id}
         {@const shortcut = nav.indexOf(item) + 1}
         <button
-          class="focus-inset group relative isolate flex items-center gap-2 px-2 transition-colors min-[1100px]:px-3 {active ? 'text-fg' : 'text-dim hover:text-fg'}"
+          class="focus-inset group relative isolate flex items-center gap-2 px-2 whitespace-nowrap transition-colors {navSqueeze ? '' : 'min-[1100px]:px-3'} {active ? 'text-fg' : 'text-dim hover:text-fg'}"
           aria-current={active ? "page" : undefined}
           aria-keyshortcuts="Control+{shortcut}"
           tabindex={(navFocus ?? currentNav) === item.id ? 0 : -1}
@@ -301,8 +350,8 @@
         >
           <span class="absolute inset-x-1 inset-y-2 -z-10 rounded-md transition-colors {active ? '' : 'group-hover:bg-hover/70'}"></span>
           <item.icon size={16} class={active ? "text-ember" : ""} />
-          <!-- Narrow windows show icons only, except for the page you're on. -->
-          <span class="font-medium {active ? '' : 'sr-only min-[1280px]:not-sr-only'}">{item.label}</span>
+          <!-- A crowded bar hides some labels, never the page you're on. -->
+          <span data-nav-label class="font-medium {hiddenLabels.has(item.id) ? 'sr-only' : ''}">{item.label}</span>
           {#if item.id === "mods" && app.bulkModUpdateCount}
             <span title="{app.bulkModUpdateCount} mod {app.bulkModUpdateCount === 1 ? 'update' : 'updates'}" class="tabular rounded-full bg-ember px-1.5 text-[10.5px] leading-[16px] font-semibold text-on-accent">{app.bulkModUpdateCount}<span class="sr-only"> mod updates</span></span>
           {:else if item.id === "mods" && enabledMods}
@@ -316,7 +365,7 @@
     </nav>
   {/if}
 
-  <div class="flex-1" data-tauri-drag-region={drag}></div>
+  <div bind:this={spacer} class="flex-1" data-tauri-drag-region={drag}></div>
 
   {#if !setup}
     <div class="flex items-center gap-1.5 pr-2">

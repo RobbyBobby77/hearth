@@ -91,6 +91,45 @@ check(await nav.getByRole("button", { name: /^Mods\b/ }).getAttribute("aria-curr
   "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
+// 1b. Top bar labels never wrap. A crowded bar first tightens, then hides
+// labels one at a time, least used first; the current page keeps its label.
+const cdp = await page.context().newCDPSession(page);
+const topBarAt = async (width) => {
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 0, mobile: false });
+  await settle(400);
+  return page.evaluate(() => {
+    const header = document.querySelector("header");
+    const labels = [...document.querySelectorAll('nav[aria-label="Main"] [data-nav-label]')];
+    const shown = labels.filter((label) => !label.classList.contains("sr-only"));
+    const hidden = labels.filter((label) => label.classList.contains("sr-only")).map((label) => label.closest("button").dataset.view);
+    return {
+      hidden,
+      droppable: [...document.querySelectorAll('nav[aria-label="Main"] button:not([aria-current="page"])')].map((button) => button.dataset.view),
+      currentShown: !document.querySelector('nav[aria-label="Main"] [aria-current="page"] [data-nav-label]').classList.contains("sr-only"),
+      overflow: header.scrollWidth - header.clientWidth,
+      wrapped: shown.filter((label) => label.getBoundingClientRect().height > 24).map((label) => label.textContent),
+      shown: shown.length,
+      named: [...document.querySelectorAll('nav[aria-label="Main"] button')].every((button) => button.textContent.trim() && button.title),
+    };
+  });
+};
+const dropOrder = ["saves", "browse", "plugins", "games", "collections", "downloads", "mods"];
+// Narrow first, so the wider sizes also check that labels come back.
+for (const width of [1100, 1280, 1366, 1440, 1600]) {
+  const bar = await topBarAt(width);
+  check(bar.wrapped.length === 0 && bar.overflow <= 0 && bar.named && bar.currentShown,
+    `top bar at ${width}px keeps every label on one line (${bar.shown} shown${bar.wrapped.length ? `, wrapped: ${bar.wrapped}` : ""})`);
+  const leastUsed = dropOrder.filter((id) => bar.droppable.includes(id)).slice(0, bar.hidden.length);
+  check(JSON.stringify(bar.hidden.slice().sort()) === JSON.stringify(leastUsed.sort()),
+    `top bar at ${width}px hides labels least-used first (hidden: ${bar.hidden.join(", ") || "none"})`);
+  if (width === 1100) check(bar.hidden.length > 0 && bar.shown > 1, `a narrow bar hides only some labels (${bar.shown} shown)`);
+  else if (width !== 1440) await shot(`11-topbar-${width}`);
+}
+check((await topBarAt(1280)).shown > 1, "at 1280px the bar keeps more labels than the current page");
+await cdp.send("Emulation.clearDeviceMetricsOverride");
+await cdp.detach();
+await settle(300);
+
 // 2. Simple install (archive name carries Nexus id + version).
 await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
 await waitIdle();
@@ -166,9 +205,58 @@ const retex = mods.find((m) => m.name === "Iron Retexture");
 check(retex?.over >= 1 && armor?.by >= 1, `conflict counts (retex overwrites ${retex?.over}, armor overwritten by ${armor?.by})`);
 await shot("04-mods-list");
 
+// 5b. Conflict details: the shared file, the other mod and who wins, from the keyboard.
+const retexId = await hearth(() => window.__hearth.mods.find((m) => m.name === "Iron Retexture").id);
+const isFocused = (locator) => locator.evaluate((element) => element === document.activeElement);
+const armorConflicts = page.getByRole("button", { name: /^Show conflicts for Better Armor:/ });
+await page.getByRole("checkbox", { name: "Select Better Armor", exact: true }).focus();
+let conflictsReached = false;
+for (let i = 0; i < 8 && !conflictsReached; i++) {
+  await page.keyboard.press("Tab");
+  conflictsReached = await isFocused(armorConflicts);
+}
+check(conflictsReached, "Tab reaches the conflict count in Better Armor's row");
+await page.keyboard.press("Enter");
+const armorDetails = page.getByRole("dialog", { name: "Conflicts for Better Armor" });
+await armorDetails.waitFor();
+check(await isFocused(armorDetails.getByRole("button", { name: "Close" })), "conflict details open with focus on Close");
+const lostTo = armorDetails.locator('[data-conflict-group="loses"]').filter({ hasText: "Overwritten by Iron Retexture" });
+await lostTo.waitFor({ timeout: 5000 }).catch(() => {});
+check(await lostTo.getByText("Data/textures/armor/iron.dds", { exact: true }).isVisible(),
+  "conflict details show the shared file under the mod that overwrites it");
+check(await armorDetails.locator('[data-conflict-group="wins"]').count() === 0, "Better Armor wins no file over Iron Retexture");
+check(await armorDetails.getByText("the one lower in the list wins", { exact: false }).isVisible(), "conflict details explain that lower in the list wins");
+await shot("09-conflict-details");
+await page.keyboard.press("Escape");
+await armorDetails.waitFor({ state: "hidden" });
+check(await isFocused(armorConflicts), "closing conflict details returns focus to the conflict count");
+
+await page.getByRole("button", { name: /^Show conflicts for Iron Retexture:/ }).click();
+const retexDetails = page.getByRole("dialog", { name: "Conflicts for Iron Retexture" });
+await retexDetails.locator('[data-conflict-group="wins"]').filter({ hasText: "Wins over Better Armor" }).waitFor();
+check(await retexDetails.locator('[data-conflict-group="wins"]').getByText("Data/textures/armor/iron.dds", { exact: true }).isVisible(),
+  "the winning mod lists the same file as a win");
+const modOrder = () => hearth(() => window.__hearth.mods.map((m) => m.id));
+const orderBefore = await modOrder();
+const moveDown = retexDetails.getByRole("button", { name: "Move down" });
+const moveUp = retexDetails.getByRole("button", { name: "Move up" });
+check(await moveDown.isDisabled(), "the last mod can't move down");
+await moveUp.click();
+await retexDetails.getByText(`Position ${orderBefore.length - 1} of ${orderBefore.length}`).waitFor();
+const orderMoved = await modOrder();
+check(orderMoved.at(-2) === retexId && orderMoved.length === orderBefore.length, "Move up in conflict details moves the mod one place up");
+await moveDown.click();
+await retexDetails.getByText(`Position ${orderBefore.length} of ${orderBefore.length}`).waitFor();
+check(JSON.stringify(await modOrder()) === JSON.stringify(orderBefore), "Move down puts it back");
+check(await isFocused(moveUp), "focus stays in the dialog when Move down switches off");
+await settle(900);
+await waitIdle();
+await retexDetails.getByRole("button", { name: "Close" }).click();
+await retexDetails.waitFor({ state: "hidden" });
+check(read(path.join(data, "textures", "armor", "iron.dds"))?.startsWith("retextured iron"), "moving back keeps the same winner on disk");
+
 // 6. Reorder: move Iron Retexture above Better Armor -> armor's texture wins.
 const order = await hearth(() => window.__hearth.mods.map((m) => m.id));
-const retexId = (await hearth(() => window.__hearth.mods.find((m) => m.name === "Iron Retexture").id));
 const reordered = [retexId, ...order.filter((id) => id !== retexId)];
 await hearth((o) => window.__hearth.reorder(o), reordered);
 await settle(900);
@@ -338,6 +426,39 @@ for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await page.waitForFunction((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id), fileId);
   await waitIdle();
 }
+// 9a. Downloads list what needs the player first: failed, paused, ready to
+// install, then running and finished ones, newest first within each group.
+// Sample rows join the real (installed) downloads in the page's list only;
+// nothing is downloaded and no button on them is pressed.
+await nav.getByRole("button", { name: /^Downloads\b/ }).click();
+await page.getByRole("heading", { name: "Downloads", exact: true }).waitFor();
+await hearth(() => {
+  const base = { received: 1_000_000, total: 4_000_000, speed: 0, error: null, path: null, nexus: null, installed: false, modUpdate: false, game: "Skyrim Special Edition" };
+  window.__hearth.downloads = [
+    ...window.__hearth.downloads,
+    { ...base, id: 90001, name: "Sample Ready Older.zip", state: "completed" },
+    { ...base, id: 90002, name: "Sample Running.zip", state: "downloading", speed: 250_000 },
+    { ...base, id: 90003, name: "Sample Paused.zip", state: "paused" },
+    { ...base, id: 90004, name: "Sample Failed.zip", state: "failed", error: "Link expired. Click \"Mod Manager Download\" on the Nexus page again." },
+    { ...base, id: 90005, name: "Sample Ready Newer.zip", state: "completed" },
+  ];
+});
+await page.getByText("Sample Failed.zip", { exact: true }).waitFor();
+const downloadGroups = await page.locator("[data-download-group]").evaluateAll((sections) => sections.map((section) => section.dataset.downloadGroup));
+const installedDownloads = await hearth(() => window.__hearth.downloads.filter((d) => d.state === "completed" && d.installed).length);
+const expectedGroups = ["failed", "paused", "ready", "active", ...(installedDownloads ? ["done"] : [])];
+check(JSON.stringify(downloadGroups) === JSON.stringify(expectedGroups),
+  `Downloads groups failed, paused, ready to install, running, then finished (${downloadGroups})`);
+const groupNames = (key) => page.locator(`[data-download-group="${key}"] span.truncate.font-medium`).allTextContents();
+const readySamples = (await groupNames("ready")).filter((name) => name.startsWith("Sample "));
+check(JSON.stringify(readySamples) === JSON.stringify(["Sample Ready Newer.zip", "Sample Ready Older.zip"]),
+  "ready-to-install downloads stay newest first");
+check(await page.getByRole("region", { name: "Failed" }).getByRole("button", { name: "Retry Sample Failed.zip" }).isVisible(),
+  "a failed download keeps its Retry button at the top");
+await shot("10-downloads-needs-you");
+await hearth(() => window.__hearth.refreshDownloads());
+check(!(await page.getByText("Sample Failed.zip", { exact: true }).isVisible()), "the sample rows leave with the next refresh");
+
 const updateMods = () => hearth(() => window.__hearth.mods
   .filter((m) => [4444, 5555].includes(m.nexus?.modId))
   .map(({ id, enabled, priority, version, nexus }) => ({ id, enabled, priority, version, fileId: nexus.fileId })));

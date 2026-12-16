@@ -96,6 +96,8 @@ pub struct DeployPlan {
     mod_dir: PathBuf,
     winners: Vec<PlannedFile>,
     conflicts: Vec<ConflictWinner>,
+    /// Index into `winners` of each conflict's deployed file.
+    conflict_winners: Vec<usize>,
 }
 
 impl DeployPlan {
@@ -105,6 +107,17 @@ impl DeployPlan {
 
     pub fn conflicts(&self) -> &[ConflictWinner] {
         &self.conflicts
+    }
+
+    /// Each conflict with the path its winning file lands at, relative to the
+    /// game root, in the mod's own spelling. It follows the game-root
+    /// redirect and any later [`DeployPlan::prefix_pak_folders`], so it is
+    /// the path the player finds in the game folder.
+    pub fn conflict_destinations(&self) -> impl Iterator<Item = (&ConflictWinner, PathBuf)> {
+        self.conflicts
+            .iter()
+            .zip(&self.conflict_winners)
+            .map(|(conflict, &index)| (conflict, self.destination(&self.winners[index])))
     }
 
     fn destination(&self, file: &PlannedFile) -> PathBuf {
@@ -417,6 +430,7 @@ pub fn plan_with_game_root_redirect(
         mod_dir: mod_dir.into(),
         winners: Vec::new(),
         conflicts: Vec::new(),
+        conflict_winners: Vec::new(),
     };
     for ((_, path), (file, mut losers)) in candidates {
         losers.retain(|id| *id != file.mod_id);
@@ -426,6 +440,7 @@ pub fn plan_with_game_root_redirect(
                 winner: file.mod_id,
                 losers,
             });
+            plan.conflict_winners.push(plan.winners.len());
         }
         plan.winners.push(file);
     }

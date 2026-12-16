@@ -89,6 +89,10 @@ try {
   await page.getByRole("button", { name: "Remove…" }).click();
   await page.getByRole("dialog", { name: /Remove \d+ mods\?/ }).waitFor();
   await audit("mods-remove");
+  await openView("mods");
+  await page.getByRole("button", { name: /^Show conflicts for / }).first().click();
+  await page.getByRole("dialog", { name: /^Conflicts for / }).getByText(/^(Wins over|Overwritten by) /).first().waitFor();
+  await audit("mods-conflicts");
   console.log(`Serious or critical element findings: ${failures}`);
   if (failures) process.exitCode = 1;
   if (!process.argv.includes("--audit-only")) {
@@ -242,6 +246,17 @@ try {
     await press("Escape");
     await optionsMenu.waitFor({ state: "hidden" });
     await focusIs(options);
+
+    await press("Control+2");
+    const conflicts = page.getByRole("button", { name: /^Show conflicts for / }).first();
+    await conflicts.focus();
+    await press("Enter");
+    const details = page.getByRole("dialog", { name: /^Conflicts for / });
+    await details.getByText(/^(Wins over|Overwritten by) /).first().waitFor();
+    await focusIs(details.getByRole("button", { name: "Close" }));
+    await press("Escape");
+    await details.waitFor({ state: "hidden" });
+    await focusIs(conflicts);
   }
 } finally {
   await browser?.close();

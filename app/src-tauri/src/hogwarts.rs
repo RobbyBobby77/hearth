@@ -126,6 +126,11 @@ pub(crate) fn deploy_order(
     Ok(DeployOrder { prefixes, generated })
 }
 
+/// The `~mods` folder prefixes a deploy would use, without writing anything.
+pub(crate) fn pak_prefixes(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<HashMap<String, String>> {
+    Ok(prefix_map(&arrange(ctx, active, &HashSet::new(), None)?.rows))
+}
+
 pub(crate) fn setup_issues(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Vec<Issue>> {
     let arranged = arrange(ctx, active, &HashSet::new(), None)?;
     Ok(hearth_health::hogwarts_pak_override_issues(&named_pairs(&arranged.rows)))

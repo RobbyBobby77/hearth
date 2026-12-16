@@ -29,6 +29,54 @@ pub struct ConflictStats {
     pub overwritten_by: u64,
 }
 
+/// A file several enabled mods ship, from the last deployment plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedFile {
+    /// Where the winning copy lands, relative to the deployment root, with
+    /// forward slashes (after game-root redirects and pak-folder prefixes).
+    pub path: String,
+    pub winner: ModId,
+    pub losers: Vec<ModId>,
+}
+
+/// Conflicts from the last deployment plan: per-mod counts for the list and
+/// the shared files behind them for the details view.
+#[derive(Debug, Default)]
+pub struct Conflicts {
+    counts: HashMap<ModId, ConflictStats>,
+    files: Vec<SharedFile>,
+}
+
+impl Conflicts {
+    pub fn add(&mut self, file: SharedFile) {
+        self.counts.entry(file.winner).or_default().overwrites += 1;
+        for loser in &file.losers {
+            self.counts.entry(*loser).or_default().overwritten_by += 1;
+        }
+        self.files.push(file);
+    }
+
+    pub fn get(&self, id: &ModId) -> Option<&ConflictStats> {
+        self.counts.get(id)
+    }
+
+    pub fn clear(&mut self) {
+        self.counts.clear();
+        self.files.clear();
+    }
+
+    /// Forgets a removed mod until the next plan recounts everything.
+    pub fn remove(&mut self, id: &ModId) {
+        self.counts.remove(id);
+        self.files.retain(|file| file.winner != *id && !file.losers.contains(id));
+    }
+
+    /// Shared files that involve `id`, as winner or loser.
+    pub fn files_for(&self, id: ModId) -> impl Iterator<Item = &SharedFile> {
+        self.files.iter().filter(move |file| file.winner == id || file.losers.contains(&id))
+    }
+}
+
 /// The currently selected, managed game with everything commands need.
 #[derive(Debug, Clone)]
 pub struct ActiveGame {
@@ -49,7 +97,7 @@ pub struct AppCtx {
     pub deploy_lock: tokio::sync::Mutex<()>,
     pub profile_files_lock: Mutex<()>,
     pub stats: Mutex<HashMap<ModId, ModStats>>,
-    pub conflicts: Mutex<HashMap<ModId, ConflictStats>>,
+    pub conflicts: Mutex<Conflicts>,
     seq: AtomicU64,
 }
 
@@ -73,7 +121,7 @@ impl AppCtx {
             deploy_lock: tokio::sync::Mutex::new(()),
             profile_files_lock: Mutex::new(()),
             stats: Mutex::new(HashMap::new()),
-            conflicts: Mutex::new(HashMap::new()),
+            conflicts: Mutex::new(Conflicts::default()),
             seq: AtomicU64::new(1),
         }
     }
