@@ -91,7 +91,8 @@ check(await nav.getByRole("button", { name: /^Mods\b/ }).getAttribute("aria-curr
   "the game's Mods button opens the Mods tab");
 await shot("02-empty-mods");
 
-// 1b. Top bar labels never wrap; a crowded bar shows icons with names and tooltips.
+// 1b. Top bar labels never wrap. A crowded bar first tightens, then hides
+// labels one at a time, least used first; the current page keeps its label.
 const cdp = await page.context().newCDPSession(page);
 const topBarAt = async (width) => {
   await cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 0, mobile: false });
@@ -100,7 +101,11 @@ const topBarAt = async (width) => {
     const header = document.querySelector("header");
     const labels = [...document.querySelectorAll('nav[aria-label="Main"] [data-nav-label]')];
     const shown = labels.filter((label) => !label.classList.contains("sr-only"));
+    const hidden = labels.filter((label) => label.classList.contains("sr-only")).map((label) => label.closest("button").dataset.view);
     return {
+      hidden,
+      droppable: [...document.querySelectorAll('nav[aria-label="Main"] button:not([aria-current="page"])')].map((button) => button.dataset.view),
+      currentShown: !document.querySelector('nav[aria-label="Main"] [aria-current="page"] [data-nav-label]').classList.contains("sr-only"),
       overflow: header.scrollWidth - header.clientWidth,
       wrapped: shown.filter((label) => label.getBoundingClientRect().height > 24).map((label) => label.textContent),
       shown: shown.length,
@@ -108,12 +113,19 @@ const topBarAt = async (width) => {
     };
   });
 };
-for (const width of [1280, 1440, 1600]) {
+const dropOrder = ["saves", "browse", "plugins", "games", "collections", "downloads", "mods"];
+// Narrow first, so the wider sizes also check that labels come back.
+for (const width of [1100, 1280, 1366, 1440, 1600]) {
   const bar = await topBarAt(width);
-  check(bar.wrapped.length === 0 && bar.overflow <= 0 && bar.named,
+  check(bar.wrapped.length === 0 && bar.overflow <= 0 && bar.named && bar.currentShown,
     `top bar at ${width}px keeps every label on one line (${bar.shown} shown${bar.wrapped.length ? `, wrapped: ${bar.wrapped}` : ""})`);
-  if (width !== 1440) await shot(`11-topbar-${width}`);
+  const leastUsed = dropOrder.filter((id) => bar.droppable.includes(id)).slice(0, bar.hidden.length);
+  check(JSON.stringify(bar.hidden.slice().sort()) === JSON.stringify(leastUsed.sort()),
+    `top bar at ${width}px hides labels least-used first (hidden: ${bar.hidden.join(", ") || "none"})`);
+  if (width === 1100) check(bar.hidden.length > 0 && bar.shown > 1, `a narrow bar hides only some labels (${bar.shown} shown)`);
+  else if (width !== 1440) await shot(`11-topbar-${width}`);
 }
+check((await topBarAt(1280)).shown > 1, "at 1280px the bar keeps more labels than the current page");
 await cdp.send("Emulation.clearDeviceMetricsOverride");
 await cdp.detach();
 await settle(300);
@@ -207,6 +219,7 @@ check(conflictsReached, "Tab reaches the conflict count in Better Armor's row");
 await page.keyboard.press("Enter");
 const armorDetails = page.getByRole("dialog", { name: "Conflicts for Better Armor" });
 await armorDetails.waitFor();
+check(await isFocused(armorDetails.getByRole("button", { name: "Close" })), "conflict details open with focus on Close");
 const lostTo = armorDetails.locator('[data-conflict-group="loses"]').filter({ hasText: "Overwritten by Iron Retexture" });
 await lostTo.waitFor({ timeout: 5000 }).catch(() => {});
 check(await lostTo.getByText("Data/textures/armor/iron.dds", { exact: true }).isVisible(),
