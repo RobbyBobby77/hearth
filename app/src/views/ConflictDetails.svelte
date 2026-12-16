@@ -53,6 +53,11 @@
   async function move(direction: -1 | 1) {
     const button = direction < 0 ? upButton : downButton;
     if (!mod || moving || !button) return;
+    // Reaching the top or bottom switches this button off, and a disabled
+    // button drops focus to the page until the save finishes. Move focus first.
+    const other = direction < 0 ? downButton : upButton;
+    const reachesEdge = direction < 0 ? position <= 1 : position >= app.mods.length - 2;
+    if (reachesEdge && other && !other.disabled) other.focus();
     moving = true;
     try {
       await onmove(mod, direction, button);
