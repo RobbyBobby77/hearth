@@ -241,6 +241,67 @@ fn conflicts_are_case_insensitive_and_later_mods_win() {
     assert_eq!(read(&f.root.join("Data/TEXTURES/test.dds")), "third");
 }
 
+fn destinations(plan: &DeployPlan) -> Vec<(String, ModId, Vec<ModId>)> {
+    plan.conflict_destinations()
+        .map(|(c, path)| (path.to_string_lossy().replace('\\', "/"), c.winner, c.losers.clone()))
+        .collect()
+}
+
+#[test]
+fn conflict_destinations_are_the_winners_deployed_paths() {
+    let f = Fixture::new();
+    let a = f.staged(1, &[("Textures/Test.dds", "first"), ("only/a.txt", "a")]);
+    let b = f.staged(2, &[("TEXTURES/test.dds", "second")]);
+    let plan = f.plan(vec![a, b]);
+    assert_eq!(destinations(&plan), [("Data/TEXTURES/test.dds".into(), 2, vec![1])]);
+
+    // Oblivion Remastered on Xbox: game-root files move to WinGDK.
+    let root_mod = |id: ModId, text: &str| DeployMod {
+        target: DeployTarget::GameRoot,
+        ..f.staged(id + 10, &[("OblivionRemastered/Binaries/Win64/dinput8.dll", text)])
+    };
+    let redirected = plan_with_game_root_redirect(
+        &DeployInput {
+            game_root: f.root.clone(),
+            mod_dir: "Data".into(),
+            mods: vec![root_mod(1, "one"), root_mod(2, "two")],
+            generated: Vec::new(),
+        },
+        Some((Path::new("OblivionRemastered/Binaries/Win64"), Path::new("OblivionRemastered/Binaries/WinGDK"))),
+    )
+    .unwrap();
+    assert_eq!(
+        destinations(&redirected),
+        [("OblivionRemastered/Binaries/WinGDK/dinput8.dll".into(), 12, vec![11])]
+    );
+}
+
+#[test]
+fn conflict_destinations_follow_hogwarts_prefixes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Hogwarts");
+    fs::create_dir_all(&root).unwrap();
+    let staged = |name: &str, id: ModId| {
+        let dir = temp.path().join(name);
+        write(&dir.join("Phoenix/Content/Paks/~mods/shared/outfit_P.pak"), name);
+        DeployMod { id, name: name.into(), staging_dir: dir, target: DeployTarget::GameRoot }
+    };
+    let mut planned = plan(&DeployInput {
+        game_root: root,
+        mod_dir: PathBuf::new(),
+        mods: vec![staged("first", 1), staged("second", 2)],
+        generated: Vec::new(),
+    })
+    .unwrap();
+    let mut prefixes = std::collections::HashMap::new();
+    prefixes.insert("shared".into(), "AAB".into());
+    planned.prefix_pak_folders(&prefixes).unwrap();
+    assert_eq!(
+        destinations(&planned),
+        [("Phoenix/Content/Paks/~mods/AAB-shared/outfit_P.pak".into(), 2, vec![1])]
+    );
+}
+
 #[test]
 fn incremental_enable_disable_and_reorder() {
     let f = Fixture::new();

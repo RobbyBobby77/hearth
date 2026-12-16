@@ -1,6 +1,6 @@
 //! Deploying the active profile into the game folder.
 
-use crate::ctx::{ActiveGame, AppCtx, ConflictStats, Ctx, blocking, lock};
+use crate::ctx::{ActiveGame, AppCtx, Conflicts, Ctx, SharedFile, blocking, lock};
 use crate::dto::{DeploySummary, PluginFailure};
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::Store;
@@ -119,12 +119,13 @@ fn locations(
     ])
 }
 
-fn merge_conflicts(out: &mut HashMap<ModId, ConflictStats>, plan: &hearth_deploy::DeployPlan) {
-    for c in plan.conflicts() {
-        out.entry(c.winner).or_default().overwrites += 1;
-        for loser in &c.losers {
-            out.entry(*loser).or_default().overwritten_by += 1;
-        }
+fn merge_conflicts(out: &mut Conflicts, plan: &hearth_deploy::DeployPlan) {
+    for (c, path) in plan.conflict_destinations() {
+        out.add(SharedFile {
+            path: path.to_string_lossy().replace('\\', "/"),
+            winner: c.winner,
+            losers: c.losers.clone(),
+        });
     }
 }
 
@@ -209,7 +210,7 @@ async fn run_locked_with(
         let mut before = HashSet::new();
         let mut conflict_count = 0;
         let mut copied = 0;
-        let mut conflicts = HashMap::new();
+        let mut conflicts = Conflicts::default();
         let mut preserved = Vec::new();
         for mut location in locations {
             let previous = location.manifest.is_file().then(|| Manifest::load(&location.manifest)).transpose()?;
@@ -541,14 +542,23 @@ fn recover_at(
 pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
     let active = ctx.active()?;
     let locations = locations(&ctx, &active, None, &HashSet::new())?;
+    let ctx2 = ctx.clone();
     let stats = blocking(move || {
-        let mut combined = HashMap::new();
+        let mut combined = Conflicts::default();
         for mut location in locations {
             if location.external && !location.input.game_root.is_dir() {
                 // With no Mods folder yet, only relative paths matter.
                 location.input.game_root = active.install.path.clone();
             }
-            merge_conflicts(&mut combined, &plan(&location.input, active.def.family)?);
+            let mut plan = plan(&location.input, active.def.family)?;
+            if active.def.family == GameFamily::HogwartsLegacy && !location.external
+                && let Ok(prefixes) = crate::hogwarts::pak_prefixes(&ctx2, &active)
+            {
+                // Show the folder names a deploy would use. Trouble here also
+                // stops the deploy, which reports it, so keep the counts.
+                let _ = plan.prefix_pak_folders(&prefixes);
+            }
+            merge_conflicts(&mut combined, &plan);
         }
         Ok(combined)
     }).await?;

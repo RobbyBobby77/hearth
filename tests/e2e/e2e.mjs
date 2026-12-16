@@ -166,9 +166,57 @@ const retex = mods.find((m) => m.name === "Iron Retexture");
 check(retex?.over >= 1 && armor?.by >= 1, `conflict counts (retex overwrites ${retex?.over}, armor overwritten by ${armor?.by})`);
 await shot("04-mods-list");
 
+// 5b. Conflict details: the shared file, the other mod and who wins, from the keyboard.
+const retexId = await hearth(() => window.__hearth.mods.find((m) => m.name === "Iron Retexture").id);
+const isFocused = (locator) => locator.evaluate((element) => element === document.activeElement);
+const armorConflicts = page.getByRole("button", { name: /^Show conflicts for Better Armor:/ });
+await page.getByRole("checkbox", { name: "Select Better Armor", exact: true }).focus();
+let conflictsReached = false;
+for (let i = 0; i < 8 && !conflictsReached; i++) {
+  await page.keyboard.press("Tab");
+  conflictsReached = await isFocused(armorConflicts);
+}
+check(conflictsReached, "Tab reaches the conflict count in Better Armor's row");
+await page.keyboard.press("Enter");
+const armorDetails = page.getByRole("dialog", { name: "Conflicts for Better Armor" });
+await armorDetails.waitFor();
+const lostTo = armorDetails.locator('[data-conflict-group="loses"]').filter({ hasText: "Overwritten by Iron Retexture" });
+await lostTo.waitFor({ timeout: 5000 }).catch(() => {});
+check(await lostTo.getByText("Data/textures/armor/iron.dds", { exact: true }).isVisible(),
+  "conflict details show the shared file under the mod that overwrites it");
+check(await armorDetails.locator('[data-conflict-group="wins"]').count() === 0, "Better Armor wins no file over Iron Retexture");
+check(await armorDetails.getByText("the one lower in the list wins", { exact: false }).isVisible(), "conflict details explain that lower in the list wins");
+await shot("09-conflict-details");
+await page.keyboard.press("Escape");
+await armorDetails.waitFor({ state: "hidden" });
+check(await isFocused(armorConflicts), "closing conflict details returns focus to the conflict count");
+
+await page.getByRole("button", { name: /^Show conflicts for Iron Retexture:/ }).click();
+const retexDetails = page.getByRole("dialog", { name: "Conflicts for Iron Retexture" });
+await retexDetails.locator('[data-conflict-group="wins"]').filter({ hasText: "Wins over Better Armor" }).waitFor();
+check(await retexDetails.locator('[data-conflict-group="wins"]').getByText("Data/textures/armor/iron.dds", { exact: true }).isVisible(),
+  "the winning mod lists the same file as a win");
+const modOrder = () => hearth(() => window.__hearth.mods.map((m) => m.id));
+const orderBefore = await modOrder();
+const moveDown = retexDetails.getByRole("button", { name: "Move down" });
+const moveUp = retexDetails.getByRole("button", { name: "Move up" });
+check(await moveDown.isDisabled(), "the last mod can't move down");
+await moveUp.click();
+await retexDetails.getByText(`Position ${orderBefore.length - 1} of ${orderBefore.length}`).waitFor();
+const orderMoved = await modOrder();
+check(orderMoved.at(-2) === retexId && orderMoved.length === orderBefore.length, "Move up in conflict details moves the mod one place up");
+await moveDown.click();
+await retexDetails.getByText(`Position ${orderBefore.length} of ${orderBefore.length}`).waitFor();
+check(JSON.stringify(await modOrder()) === JSON.stringify(orderBefore), "Move down puts it back");
+check(await isFocused(moveUp), "focus stays in the dialog when Move down switches off");
+await settle(900);
+await waitIdle();
+await retexDetails.getByRole("button", { name: "Close" }).click();
+await retexDetails.waitFor({ state: "hidden" });
+check(read(path.join(data, "textures", "armor", "iron.dds"))?.startsWith("retextured iron"), "moving back keeps the same winner on disk");
+
 // 6. Reorder: move Iron Retexture above Better Armor -> armor's texture wins.
 const order = await hearth(() => window.__hearth.mods.map((m) => m.id));
-const retexId = (await hearth(() => window.__hearth.mods.find((m) => m.name === "Iron Retexture").id));
 const reordered = [retexId, ...order.filter((id) => id !== retexId)];
 await hearth((o) => window.__hearth.reorder(o), reordered);
 await settle(900);

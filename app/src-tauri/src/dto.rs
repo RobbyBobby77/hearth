@@ -152,6 +152,21 @@ pub struct ModView {
     pub category_pending: bool,
 }
 
+/// The files one mod shares with another enabled mod, from the last plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflictGroup {
+    pub other_id: i64,
+    pub other_name: String,
+    /// True when this mod's copy is the one deployed (it sits lower in the list).
+    pub wins: bool,
+    /// Every shared file with this mod, even past the listed ones.
+    pub total: u64,
+    /// The first few shared files, as deployed, relative to the game folder
+    /// (or the game's Mods folder for mods deployed there).
+    pub files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CategoryView {
