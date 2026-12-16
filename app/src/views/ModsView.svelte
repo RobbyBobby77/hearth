@@ -59,9 +59,20 @@
     updates: app.bulkModUpdateCount,
   });
 
+  const collectionMods = $derived(
+    new Set(app.installedCollections.find((c) => c.key === app.modsCollectionFilter)?.modIds ?? []),
+  );
+  $effect(() => {
+    // The collection was removed, or another game is active.
+    if (app.modsCollectionFilter !== "all" && !app.installedCollections.some((c) => c.key === app.modsCollectionFilter)) {
+      app.modsCollectionFilter = "all";
+    }
+  });
+
   const shown = $derived.by(() => {
     const q = query.trim().toLowerCase();
     const matching = app.mods.filter((m) => {
+      if (app.modsCollectionFilter !== "all" && !collectionMods.has(m.id)) return false;
       if (filter === "enabled" && !m.enabled) return false;
       if (filter === "disabled" && m.enabled) return false;
       if (filter === "conflicts" && !(m.overwrites || m.overwrittenBy)) return false;
@@ -76,7 +87,7 @@
     ];
   });
 
-  const canReorder = $derived(filter === "all" && !query.trim() && categoryFilter === "all");
+  const canReorder = $derived(filter === "all" && !query.trim() && categoryFilter === "all" && app.modsCollectionFilter === "all");
   const displayGroups = $derived.by(() => {
     if (!groupBy) return [{ id: -1, name: "", mods: shown }];
     const categories = new Map(app.categories.map((category) => [category.id, category.kind]));
@@ -414,6 +425,17 @@
         {/each}
       </select>
     </label>
+    {#if app.installedCollections.length}
+      <label class="flex h-7 items-center gap-1.5 text-[12.5px] text-mute">
+        <span class="sr-only">Collection</span>
+        <select class="field h-7 py-0 pr-7" aria-label="Collection" bind:value={app.modsCollectionFilter}>
+          <option value="all">All collections</option>
+          {#each app.installedCollections as collection (collection.key)}
+            <option value={collection.key}>{collection.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
     <button
       type="button"
       class="flex h-7 items-center rounded-md px-2.5 text-[12.5px] font-medium {groupBy ? 'bg-raised text-fg ring-1 ring-line' : 'text-mute hover:text-fg'}"

@@ -160,6 +160,27 @@ export interface RemoveModsResult {
   deployment: DeploySummary | null;
 }
 
+/** A collection with mods installed in the active game. */
+export interface InstalledCollection {
+  /** The Nexus slug, or `name:<name>` for records without one. */
+  key: string;
+  slug: string | null;
+  name: string;
+  revision: number | null;
+  latestRevision: number | null;
+  updateAvailable: boolean;
+  /** Has a page on Nexus Mods (not opened from a file). */
+  onNexus: boolean;
+  modIds: number[];
+  /** How many of `modIds` are on in the current profile. */
+  enabled: number;
+  /** Entries of the last finished install that aren't installed now, if known. */
+  missing: number | null;
+  /** What Remove collection uninstalls, and what it keeps and why. */
+  remove: number[];
+  keep: { modId: number; name: string; reason: string }[];
+}
+
 export interface ArchiveOverride {
   name: string;
   count: number;
@@ -557,6 +578,8 @@ export const api = {
   collectionInstall: (slug: string, revision: number, optional: string[]) =>
     call<CollectionProgress>("collection_install", { slug, revision, optional }),
   collectionSessions: () => call<CollectionProgress[]>("collection_sessions"),
+  listInstalledCollections: () => call<InstalledCollection[]>("list_installed_collections"),
+  collectionRemove: (key: string) => call<RemoveModsResult>("collection_remove", { key }),
   collectionResume: (session: string) => call<void>("collection_resume", { session }),
   collectionOpenNext: (session: string) => call<void>("collection_open_next", { session }),
   collectionCancel: (session: string) => call<void>("collection_cancel", { session }),

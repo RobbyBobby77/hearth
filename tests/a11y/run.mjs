@@ -22,6 +22,7 @@ const views = {
   games: ["games", "Games"],
   downloads: ["downloads", "Downloads"],
   plugins: ["plugins", "Load order"],
+  collections: ["collections", "Collections"],
   welcome: ["mods", "Welcome to Hearth", "window.__HEARTH_FIRST_RUN=true"],
 };
 
@@ -93,6 +94,17 @@ try {
   await page.getByRole("button", { name: /^Show conflicts for / }).first().click();
   await page.getByRole("dialog", { name: /^Conflicts for / }).getByText(/^(Wins over|Overwritten by) /).first().waitFor();
   await audit("mods-conflicts");
+  await openView("collections");
+  const essentials = page.getByRole("article", { name: "Skyrim Essentials" });
+  const removeCollection = essentials.getByRole("button", { name: "Remove collection" });
+  await removeCollection.click();
+  const removeDialog = page.getByRole("dialog", { name: "Remove Skyrim Essentials?" });
+  await removeDialog.getByRole("list", { name: "Mods to keep" }).waitFor();
+  await focusIs(removeDialog.getByRole("button", { name: "Cancel" }));
+  await audit("collections-remove");
+  await press("Escape");
+  await removeDialog.waitFor({ state: "hidden" });
+  await focusIs(removeCollection);
   console.log(`Serious or critical element findings: ${failures}`);
   if (failures) process.exitCode = 1;
   if (!process.argv.includes("--audit-only")) {

@@ -14,6 +14,7 @@ import {
   type DownloadView,
   type FomodView,
   type GameView,
+  type InstalledCollection,
   type InstallOutcome,
   type IssueView,
   type ModUpdate,
@@ -74,6 +75,10 @@ class App {
   plugins = $state<PluginView[]>([]);
   downloads = $state<DownloadView[]>([]);
   collections = $state<CollectionProgress[]>([]);
+  /** Collections with mods installed in the active game, for the current profile. */
+  installedCollections = $state<InstalledCollection[]>([]);
+  /** The Mods list shows only this collection's mods (its key), or "all". */
+  modsCollectionFilter = $state("all");
   progress = $state<Record<string, ProgressEvent>>({});
   toasts = $state<Toast[]>([]);
   fomod = $state<FomodView | null>(null);
@@ -171,7 +176,10 @@ class App {
         void this.refreshMods();
         void this.refreshCategories();
       });
-      await listen<null>("mod-updates-changed", () => this.refreshModUpdates());
+      await listen<null>("mod-updates-changed", () => {
+        void this.refreshModUpdates();
+        void this.refreshInstalledCollections();
+      });
       await listen<boolean>("mod-update-running", (running) => (this.modUpdateRunning = running));
       await listen<BrowserGuide | null>("mod-update-guide", (guide) => {
         if (!guide && this.modUpdateGuide && this.view === "browse") this.view = "mods";
@@ -245,6 +253,11 @@ class App {
   async refreshMods() {
     this.mods = this.game ? await api.listMods() : [];
     this.restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
+    await this.refreshInstalledCollections();
+  }
+
+  async refreshInstalledCollections() {
+    this.installedCollections = this.game ? await api.listInstalledCollections().catch(() => []) : [];
   }
 
   /** Turns every mod off (for testing the game without mods). */
@@ -564,8 +577,19 @@ class App {
   }
 
   async removeMods(mods: ModView[]) {
+    return this.#runRemoval(() => api.removeMods(mods.map((mod) => mod.id)));
+  }
+
+  /** Uninstalls a collection's mods, keeping the ones the backend says to keep. */
+  async removeCollection(collection: InstalledCollection) {
+    const result = await this.#runRemoval(() => api.collectionRemove(collection.key));
+    if (result && !result.failures.length && this.modsCollectionFilter === collection.key) this.modsCollectionFilter = "all";
+    return result;
+  }
+
+  async #runRemoval(remove: () => Promise<RemoveModsResult>) {
     if (this.#removal || this.switchingGame) return;
-    this.#removal = this.#removeMods(mods);
+    this.#removal = this.#remove(remove);
     try {
       return await this.#removal;
     } finally {
@@ -573,8 +597,8 @@ class App {
     }
   }
 
-  async #removeMods(mods: ModView[]) {
-    const result = await this.guard("Couldn't remove mods", () => api.removeMods(mods.map((mod) => mod.id)));
+  async #remove(remove: () => Promise<RemoveModsResult>) {
+    const result = await this.guard("Couldn't remove mods", remove);
     if (!result) return;
     if (result.deployment) this.#recordDeployment(result.deployment);
     const n = result.removed.length;
@@ -587,6 +611,28 @@ class App {
       Promise.all([this.refreshMods(), this.refreshModUpdates(), this.refreshPlugins()]),
     );
     return result;
+  }
+
+  /** Turns every mod of an installed collection on or off in the current profile. */
+  async setCollectionEnabled(collection: InstalledCollection, enabled: boolean) {
+    const action = enabled ? "on" : "off";
+    const n = await this.guard(`Couldn't turn ${collection.name} ${action}`, () =>
+      api.setModsEnabled(collection.modIds, enabled),
+    );
+    if (n === undefined) return;
+    if (n) this.scheduleDeploy(0);
+    await this.guard("Couldn't refresh mods", () => this.refreshMods());
+    this.toast(
+      "ok",
+      n ? `Turned ${n} mod${n === 1 ? "" : "s"} ${action}` : `${collection.name}'s mods are already ${action}`,
+      n ? collection.name : undefined,
+    );
+  }
+
+  /** Opens Mods showing only this collection's mods. */
+  showCollectionMods(collection: InstalledCollection) {
+    this.modsCollectionFilter = collection.key;
+    this.view = "mods";
   }
 
   async renameMod(mod: ModView, name: string) {

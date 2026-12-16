@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    ArrowDownToLine,
+    ChevronDown,
     CircleAlert,
     CircleCheck,
     CircleDashed,
@@ -12,6 +14,7 @@
     Package,
     Pause,
     Play,
+    Trash2,
     X,
   } from "@lucide/svelte";
   import { onDestroy } from "svelte";
@@ -20,6 +23,7 @@
     type AuthoredCollectionView,
     type CollectionItemProgress,
     type CollectionProgress,
+    type InstalledCollection,
   } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Progress from "../lib/components/Progress.svelte";
@@ -117,6 +121,63 @@
   const history = $derived(app.collections.filter((c) => ["done", "failed", "cancelled"].includes(c.stage)));
   const current = $derived(app.collections.filter((c) => !["done", "failed", "cancelled"].includes(c.stage)));
 
+  // ---- installed collections ----
+  const installed = $derived(app.installedCollections);
+  /** null follows the default: history starts collapsed once a collection is installed. */
+  let historyOpen = $state<boolean | null>(null);
+  const historyShown = $derived(historyOpen ?? installed.length === 0);
+  let toggling = $state<string | null>(null);
+  let removingCollection = $state<InstalledCollection | null>(null);
+  let removingBusy = $state(false);
+  const modNames = $derived(new Map(app.mods.map((m) => [m.id, m.name])));
+
+  $effect(() => {
+    if (app.view === "collections" && app.game) void app.refreshInstalledCollections();
+  });
+
+  function plural(n: number, word: string) {
+    return `${n} ${word}${n === 1 ? "" : "s"}`;
+  }
+
+  /** "Revision 2 · 4 mods · 3 enabled · 1 missing" */
+  function summary(c: InstalledCollection) {
+    const parts = c.revision !== null ? [`Revision ${c.revision}`] : [];
+    parts.push(plural(c.modIds.length, "mod"), `${c.enabled} enabled`);
+    if (c.missing) parts.push(`${c.missing} missing`);
+    return parts.join(" · ");
+  }
+
+  async function setEnabled(c: InstalledCollection, enabled: boolean) {
+    toggling = c.key;
+    try {
+      await app.setCollectionEnabled(c, enabled);
+    } finally {
+      toggling = null;
+    }
+  }
+
+  /** Previews the newer revision; installing it goes through the normal collection install. */
+  function updateCollection(c: InstalledCollection) {
+    if (!c.slug || !c.latestRevision || !app.game) return;
+    void app.previewCollection(
+      `https://www.nexusmods.com/games/${app.game.nexusDomain}/collections/${c.slug}/revisions/${c.latestRevision}`,
+    );
+  }
+
+  function closeRemoveCollection() {
+    if (!removingBusy) removingCollection = null;
+  }
+
+  async function confirmRemoveCollection(c: InstalledCollection) {
+    removingBusy = true;
+    try {
+      await app.removeCollection(c);
+    } finally {
+      removingBusy = false;
+    }
+    removingCollection = null;
+  }
+
   const stageText: Record<CollectionProgress["stage"], string> = {
     paused: "Paused",
     downloading: "Downloading",
@@ -167,6 +228,45 @@
     <span class="text-[12px] text-mute">Click the download button on any collection there and it opens here.</span>
   </div>
 
+  {#if installed.length}
+    <div class="mx-6 mt-6">
+      <h2 class="font-display text-[15px] font-semibold">Installed collections</h2>
+      <div class="mt-2 flex flex-col gap-2">
+        {#each installed as c, i (c.key)}
+          {@const total = c.modIds.length}
+          {@const busy = toggling === c.key}
+          <article class="rounded-[12px] border border-line bg-surface" aria-labelledby="installed-collection-{i}">
+            <div class="flex flex-wrap items-center gap-3 p-4">
+              <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-ember-lo text-ember"><LibraryBig size={19} /></div>
+              <div class="min-w-0 flex-1">
+                <div class="flex min-w-0 items-center gap-2">
+                  <span id="installed-collection-{i}" class="truncate font-display text-[15px] font-semibold">{c.name}</span>
+                  {#if c.updateAvailable}
+                    <span class="shrink-0 rounded bg-ember-lo px-1.5 py-0.5 text-[10.5px] font-semibold text-ember">Revision {c.latestRevision} available</span>
+                  {/if}
+                </div>
+                <div class="text-[12px] text-mute">{summary(c)}</div>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                {#if c.updateAvailable && c.onNexus}
+                  <button class="btn btn-primary h-8" disabled={app.collectionLoading} onclick={() => updateCollection(c)}>
+                    <ArrowDownToLine size={15} /> Update
+                  </button>
+                {/if}
+                <button class="btn btn-outline h-8" onclick={() => app.showCollectionMods(c)}>View mods</button>
+                <button class="btn btn-ghost h-8" disabled={busy || c.enabled === total} onclick={() => setEnabled(c, true)}>Enable all</button>
+                <button class="btn btn-ghost h-8" disabled={busy || c.enabled === 0} onclick={() => setEnabled(c, false)}>Disable all</button>
+                <button class="btn btn-ghost h-8 text-bad hover:bg-bad-lo hover:text-bad" onclick={() => (removingCollection = c)}>
+                  <Trash2 size={15} /> Remove collection
+                </button>
+              </div>
+            </div>
+          </article>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
   {#snippet collection(c: CollectionProgress)}
       {@const installed = c.items.filter((i) => i.state === "installed").length}
       {@const skipped = c.items.filter((i) => i.state === "skipped").length}
@@ -214,7 +314,8 @@
             Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.
           </p>
         {/if}
-        <ul class="max-h-64 overflow-y-auto border-t border-line-soft">
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
+        <ul class="max-h-64 overflow-y-auto border-t border-line-soft" tabindex="0" aria-label="Mods in {c.name}">
           {#each c.items as item (item.key)}
             <li class="flex items-center gap-3 px-4 py-1.5 text-[12.5px]">
               <span class="grid w-4 shrink-0 place-items-center">
@@ -272,11 +373,20 @@
       {@render collection(c)}
     {/each}
     {#if history.length}
-      <h2 class="font-display text-[15px] font-semibold">Install history</h2>
-      {#each history as c (c.session)}
-        {@render collection(c)}
-      {/each}
-    {:else if !current.length}
+      <h2 class="font-display text-[15px] font-semibold">
+        <button class="flex items-center gap-1.5" aria-expanded={historyShown} aria-controls="install-history" onclick={() => (historyOpen = !historyShown)}>
+          <ChevronDown size={15} class="text-mute transition-transform {historyShown ? '' : '-rotate-90'}" />
+          Install history
+        </button>
+      </h2>
+      <div id="install-history" class="flex flex-col gap-4" hidden={!historyShown}>
+        {#if historyShown}
+          {#each history as c (c.session)}
+            {@render collection(c)}
+          {/each}
+        {/if}
+      </div>
+    {:else if !current.length && !installed.length}
       <div class="grid place-items-center rounded-[14px] border border-dashed border-line py-16 text-center">
         <div class="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-ember-lo text-ember"><LibraryBig size={22} /></div>
         <div class="font-display text-[15px] font-semibold">No collections installing</div>
@@ -292,6 +402,42 @@
   onclose={() => { creating = false; editingId = null; }}
   onsaved={savedCollection}
 />
+
+<Modal open={removingCollection !== null} onclose={closeRemoveCollection} labelledby="remove-collection-title" width="460px">
+  {#if removingCollection}
+    {@const c = removingCollection}
+    <div class="min-h-0 overflow-y-auto p-5">
+      <h2 id="remove-collection-title" class="font-display text-[16px] font-semibold">Remove {c.name}?</h2>
+      {#if c.remove.length}
+        <p class="mt-2 text-dim">
+          Hearth removes the files it deployed for {plural(c.remove.length, "mod")} and deletes their installed files from Hearth. Any downloaded archives stay in Downloads so you can reinstall.
+        </p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
+        <ul class="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to remove">
+          {#each c.remove as id (id)}
+            <li class="break-words">{modNames.get(id) ?? `Mod ${id}`}</li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="mt-2 text-dim">Every mod in this collection is still needed, so nothing is uninstalled. Hearth stops listing it as a collection.</p>
+      {/if}
+      {#if c.keep.length}
+        <p class="mt-3 text-dim">Hearth keeps {c.keep.length === 1 ? "this mod" : `these ${c.keep.length} mods`}:</p>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
+        <ul class="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to keep">
+          {#each c.keep as kept (kept.modId)}
+            <li class="break-words">{kept.name} <span class="text-mute">· {kept.reason}</span></li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="mt-5 flex justify-end gap-2">
+        <!-- svelte-ignore a11y_autofocus (Start on the safe action in the confirmation dialog.) -->
+        <button class="btn btn-ghost" autofocus disabled={removingBusy} onclick={closeRemoveCollection}>Cancel</button>
+        <button class="btn bg-bad text-on-accent" disabled={removingBusy} onclick={() => confirmRemoveCollection(c)}>{removingBusy ? "Removing…" : "Remove collection"}</button>
+      </div>
+    </div>
+  {/if}
+</Modal>
 
 <Modal open={preview !== null} onclose={() => (app.collectionPreview = null)} label="Collection preview" width="640px">
   {#if preview}

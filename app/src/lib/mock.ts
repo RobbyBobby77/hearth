@@ -14,6 +14,7 @@ import type {
   GameView,
   IniFileView,
   InstallOutcome,
+  InstalledCollection,
   SaveGapView,
   ModUpdate,
   ReportPreview,
@@ -326,6 +327,41 @@ const mods: ModView[] = names.map(([name, author, version, overwrites, overwritt
   categoryName: categories[i % 6].name,
   categoryPending: false,
 }));
+
+// Installed collections: mods each one installed, and mods it reused.
+const mockCollections = [
+  { key: "skyrim-essentials", name: "Skyrim Essentials", revision: 4, latestRevision: 5, owned: [2, 3, 4, 6, 7, 8], reused: [1], missing: 1 },
+  { key: "lux-lighting", name: "Lux Lighting", revision: 2, latestRevision: 2, owned: [15, 16], reused: [4], missing: 0 },
+];
+
+function installedCollections(): InstalledCollection[] {
+  if (state.activeGame !== "skyrimse") return [];
+  const byId = new Map(mods.map((m) => [m.id, m]));
+  const users = (id: number, key: string) => mockCollections.find((c) => c.key !== key && (c.owned.includes(id) || c.reused.includes(id)));
+  return mockCollections.flatMap((c) => {
+    const modIds = [...c.owned, ...c.reused].filter((id) => byId.has(id)).sort((a, b) => a - b);
+    if (!modIds.length) return [];
+    const keep = modIds.flatMap((id) => {
+      const other = users(id, c.key);
+      if (other) return [{ modId: id, name: byId.get(id)!.name, reason: `Also in ${other.name}` }];
+      return c.owned.includes(id) ? [] : [{ modId: id, name: byId.get(id)!.name, reason: "Installed separately" }];
+    });
+    return [{
+      key: c.key,
+      slug: c.key,
+      name: c.name,
+      revision: c.revision,
+      latestRevision: c.latestRevision,
+      updateAvailable: c.latestRevision > c.revision,
+      onNexus: true,
+      modIds,
+      enabled: modIds.filter((id) => byId.get(id)!.enabled).length,
+      missing: c.missing,
+      remove: modIds.filter((id) => !keep.some((k) => k.modId === id)),
+      keep,
+    }];
+  });
+}
 
 let modUpdates: ModUpdate[] = [
   { modId: 2, game: "skyrimse", fileId: 41001, version: "12", collection: null },
@@ -957,6 +993,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "collection_sessions":
       return [pausedCollection];
+    case "list_installed_collections":
+      return installedCollections();
+    case "collection_remove": {
+      const found = installedCollections().find((c) => c.key === args.key);
+      if (!found) throw new Error("That collection isn't installed any more. Check the Collections page.");
+      const result = await mockInvoke("remove_mods", { modIds: found.remove });
+      const index = mockCollections.findIndex((c) => c.key === args.key);
+      if (index >= 0) mockCollections.splice(index, 1);
+      return result;
+    }
     case "collection_resume":
     case "collection_cancel":
       if (args.session === pausedCollection.session) {
