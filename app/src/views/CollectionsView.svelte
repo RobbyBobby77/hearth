@@ -130,6 +130,12 @@
   let removingCollection = $state<InstalledCollection | null>(null);
   let removingBusy = $state(false);
   const modNames = $derived(new Map(app.mods.map((m) => [m.id, m.name])));
+  const enabledIds = $derived(new Set(app.mods.filter((m) => m.enabled).map((m) => m.id)));
+
+  /** Disable all spares what Remove keeps: mods installed separately or used by another collection. */
+  function disableable(c: InstalledCollection) {
+    return c.remove.filter((id) => enabledIds.has(id)).length;
+  }
 
   $effect(() => {
     if (app.view === "collections" && app.game) void app.refreshInstalledCollections();
@@ -144,6 +150,7 @@
     const parts = c.revision !== null ? [`Revision ${c.revision}`] : [];
     parts.push(plural(c.modIds.length, "mod"), `${c.enabled} enabled`);
     if (c.missing) parts.push(`${c.missing} missing`);
+    if (c.installing) parts.push("Updating now");
     return parts.join(" · ");
   }
 
@@ -188,8 +195,26 @@
     cancelled: "Cancelled",
   };
 
-  function waiting(c: CollectionProgress): CollectionItemProgress[] {
-    return c.items.filter((i) => i.state === "waitingUser" && !i.needsRoot);
+  /** Nexus files a free account clicks Slow download for, one page at a time. */
+  function clicks(c: CollectionProgress): CollectionItemProgress[] {
+    return c.items.filter((i) => i.state === "waitingUser" && i.needsClick);
+  }
+
+  /** Mods from outside Nexus Mods: the player gets them from their page or skips them. */
+  function outside(c: CollectionProgress): CollectionItemProgress[] {
+    return c.items.filter((i) => i.state === "waitingUser" && !i.needsRoot && !i.needsClick);
+  }
+
+  /** "Downloading · phase 1 of 2 · 3 of 5 mods installed · 1 failed" */
+  function status(c: CollectionProgress, live: boolean) {
+    const installed = c.items.filter((i) => i.state === "installed").length;
+    if (c.stage === "paused") return `Paused: ${installed} of ${c.items.length} installed`;
+    const failed = c.items.filter((i) => i.state === "failed").length;
+    const parts = [stageText[c.stage]];
+    if (live && c.phases > 1) parts.push(`phase ${c.phase + 1} of ${c.phases}`);
+    parts.push(`${installed} of ${c.items.length} mods installed`);
+    if (failed) parts.push(`${failed} failed`);
+    return parts.join(" · ");
   }
 </script>
 
@@ -241,22 +266,27 @@
               <div class="min-w-0 flex-1">
                 <div class="flex min-w-0 items-center gap-2">
                   <span id="installed-collection-{i}" class="truncate font-display text-[15px] font-semibold">{c.name}</span>
-                  {#if c.updateAvailable}
+                  {#if c.updateAvailable && !c.installing}
                     <span class="shrink-0 rounded bg-ember-lo px-1.5 py-0.5 text-[10.5px] font-semibold text-ember">Revision {c.latestRevision} available</span>
                   {/if}
                 </div>
                 <div class="text-[12px] text-mute">{summary(c)}</div>
               </div>
               <div class="flex flex-wrap items-center justify-end gap-2">
-                {#if c.updateAvailable && c.onNexus}
+                {#if c.updateAvailable && c.onNexus && !c.installing}
                   <button class="btn btn-primary h-8" disabled={app.collectionLoading} onclick={() => updateCollection(c)}>
                     <ArrowDownToLine size={15} /> Update
                   </button>
                 {/if}
                 <button class="btn btn-outline h-8" onclick={() => app.showCollectionMods(c)}>View mods</button>
-                <button class="btn btn-ghost h-8" disabled={busy || c.enabled === total} onclick={() => setEnabled(c, true)}>Enable all</button>
-                <button class="btn btn-ghost h-8" disabled={busy || c.enabled === 0} onclick={() => setEnabled(c, false)}>Disable all</button>
-                <button class="btn btn-ghost h-8 text-bad hover:bg-bad-lo hover:text-bad" onclick={() => (removingCollection = c)}>
+                <button class="btn btn-ghost h-8" disabled={busy || c.installing || c.enabled === total} onclick={() => setEnabled(c, true)}>Enable all</button>
+                <button
+                  class="btn btn-ghost h-8"
+                  disabled={busy || c.installing || disableable(c) === 0}
+                  title={c.keep.length ? "Mods you installed separately or that another collection uses stay on" : undefined}
+                  onclick={() => setEnabled(c, false)}
+                >Disable all</button>
+                <button class="btn btn-ghost h-8 text-bad hover:bg-bad-lo hover:text-bad" disabled={c.installing} onclick={() => (removingCollection = c)}>
                   <Trash2 size={15} /> Remove collection
                 </button>
               </div>
@@ -270,8 +300,8 @@
   {#snippet collection(c: CollectionProgress)}
       {@const installed = c.items.filter((i) => i.state === "installed").length}
       {@const skipped = c.items.filter((i) => i.state === "skipped").length}
-      {@const failed = c.items.filter((i) => i.state === "failed").length}
-      {@const w = waiting(c)}
+      {@const w = clicks(c)}
+      {@const away = outside(c)}
       {@const live = ["downloading", "deploying", "ordering"].includes(c.stage)}
       {@const paused = c.stage === "paused"}
       <article class="rounded-[12px] border border-line bg-surface" style="animation: rise 160ms ease-out">
@@ -284,13 +314,7 @@
           </div>
           <div class="min-w-0 flex-1">
             <div class="truncate font-display text-[15px] font-semibold">{c.name}</div>
-            <div class="text-[12px] text-mute">
-              {#if paused}
-                Paused: {installed} of {c.items.length} installed
-              {:else}
-                {stageText[c.stage]}{#if live && c.phases > 1} · phase {c.phase + 1} of {c.phases}{/if} · {installed} of {c.items.length} mods installed{#if failed} · {failed} failed{/if}
-              {/if}
-            </div>
+            <div class="text-[12px] text-mute">{status(c, live)}</div>
           </div>
           {#if live && w.length}
             <button class="btn btn-primary" onclick={() => api.collectionOpenNext(c.session)}>
@@ -312,6 +336,11 @@
         {#if live && w.length}
           <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info">
             Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.
+          </p>
+        {/if}
+        {#if live && away.length}
+          <p class="mx-4 mb-3 rounded-lg bg-warn-lo px-3 py-2 text-[12.5px] text-warn">
+            {away.length === 1 ? "1 mod comes" : `${away.length} mods come`} from outside Nexus Mods, so Hearth can't download {away.length === 1 ? "it" : "them"} for you. Follow the note next to {away.length === 1 ? "it" : "each one"}, or click <b>Skip</b> to finish the collection without {away.length === 1 ? "it" : "them"}.
           </p>
         {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->

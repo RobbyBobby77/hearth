@@ -230,6 +230,21 @@ pub fn rename_category(
     Ok(view(ctx.store().rename_category(id, &name)?))
 }
 
+/// Deletes a category the player added; its mods become uncategorized.
+/// Returns how many mods moved.
+#[tauri::command]
+pub fn delete_category(ctx: tauri::State<'_, Ctx>, id: i64) -> CmdResult<usize> {
+    let game = active_game(ctx.inner())?;
+    let store = ctx.store();
+    let category = store
+        .category_by_id(id)?
+        .ok_or_else(|| CmdError::user("That category is gone."))?;
+    if category.game != game {
+        return Err(CmdError::user("That category belongs to another game."));
+    }
+    Ok(store.delete_user_category(id)?)
+}
+
 #[tauri::command]
 pub fn set_mods_category(
     ctx: tauri::State<'_, Ctx>,

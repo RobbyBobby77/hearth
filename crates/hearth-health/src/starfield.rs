@@ -17,6 +17,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>) -> Option<Issue> {
     (!enabled).then(|| Issue::new(
         "starfield-loose-files", Severity::Warning, "Starfield may skip some of this mod’s files",
         "In Documents, open My Games → Starfield → StarfieldCustom.ini. Under [Archive], set bInvalidateOlderFiles=1 and add sResourceDataDirsFinal= on its own line.",
+    ).shared(
+        "Starfield may skip some mod files",
+        "In Documents, open My Games → Starfield → StarfieldCustom.ini. Under [Archive], set bInvalidateOlderFiles=1 and add sResourceDataDirsFinal= on its own line.",
     ).with_fix(Fix::OpenUrl {
         url: "https://github.com/Nexus-Mods/game-starfield#loose-files".into(),
     }))

@@ -64,6 +64,21 @@ try {
   assert.equal(fs.readFileSync(path.join(elex, "data", "packed", "Example.pak"), "utf8"), "example mod");
   assert.equal(fs.existsSync(path.join(elex, "data", "packed", "wrapped")), false);
   console.log("PASS  Imported Elex rule installs a wrapped .pak into data/packed");
+
+  const originalId = await page.evaluate(() => window.__hearth.mods[0].id);
+  const duplicate = page.getByRole("dialog", { name: "Mod already installed" });
+  await page.evaluate((file) => window.__hearth.installFiles([file]), pakArchive);
+  await duplicate.getByRole("button", { name: "Replace", exact: true }).click();
+  await page.waitForFunction(() => window.__hearth.toasts.some((t) => t.title.startsWith("Reinstalled ")));
+  assert.deepEqual(await page.evaluate(() => window.__hearth.mods.map((m) => m.id)), [originalId]);
+  await page.evaluate((file) => window.__hearth.installFiles([file]), pakArchive);
+  await duplicate.getByRole("button", { name: "Install a copy" }).click();
+  await page.waitForFunction(() => window.__hearth.mods.length === 2 && !window.__hearth.deploying && !window.__hearth.deployDirty);
+  const copies = await page.evaluate(() => window.__hearth.mods.map(({ id, name }) => ({ id, name })));
+  assert.ok(copies.some((m) => m.id === originalId));
+  assert.ok(copies.some((m) => m.id !== originalId && m.name.endsWith("(copy 2)")));
+  assert.equal(await page.evaluate(() => window.__hearth.toasts.some((t) => t.kind === "error")), false);
+  console.log("PASS  Replace preserves the original row and Install a copy makes a distinct mod");
 } finally {
   await browser.close();
 }

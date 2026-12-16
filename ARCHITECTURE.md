@@ -367,7 +367,14 @@ plugin's header: that entry comes back with `unreadable` set.
 For timestamp-based games, load-order writes update the durable deploy
 manifest only for files whose contents and identity still match, so the next
 deploy or purge recognizes files Hearth redated.
-A deploy switches on newly deployed plugins one at a time. Each failure
+Each Bethesda profile stores plugin order and enabled flags in
+`plugins.profile.<id>`. The owner of the live list is recorded in
+`plugins.live_profile.<game>`. Under the deploy lock Hearth captures external
+changes, restores the incoming list, and remembers disabled plugins even when
+their files leave the game. Purge keeps profile choices and marks the game
+with `deploy.removed.<game>` until the next successful deploy.
+
+A deploy switches on new plugins unless the profile remembers them as off. Each failure
 (plugin limit, read-only or locked `plugins.txt`, ...) comes back in
 `DeploySummary.pluginFailures` with a plain-language reason, and its name is
 kept per profile (`plugins.pending_activation.<profile>`) so the next deploy
@@ -520,7 +527,10 @@ Vortex import and deployment, including plugin sequence, remains unverified.
 
 Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands
 are thin; events: `progress`, `download`, `mods-changed`, `nxm`. Single-instance
-plugin forwards `nxm://` argv to the running app. Deploy runs automatically
+plugin forwards `nxm://` argv to the running app. A repeated manual install returns a duplicate session for the player to
+replace, copy or cancel. Collection updates match their own bundled archives
+and reuse identical staged files. Health results belong to one game and
+shared warnings carry all affected mod IDs. Deploy runs automatically
 (debounced) after enable/disable/reorder.
 
 ### Mod categories

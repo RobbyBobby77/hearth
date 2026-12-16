@@ -66,7 +66,7 @@ check(read("Game", "regulation.bin").equals(Buffer.from("ORIGINAL REG")), "the g
 check(!exists("Game", "modengine2", "modengine2_launcher.exe"), "the asset mod does not invent Mod Engine 2");
 let h = await waitHealth((rows) => rows.some((row) => row.includes("ban")) && rows.some((row) => /Mod Engine 2/.test(row)));
 console.log("  health:", h.join(" | ") || "(none)");
-check(h.some((row) => row.startsWith("error:") && row.includes("ban")), "online play with modified files is a prominent ban warning");
+check(h.filter((row) => row.includes("ban")).length === 1 && h.some((row) => row.startsWith("warning:") && row.includes("ban")), "online play with modified files is a prominent ban warning");
 check(h.some((row) => /Mod Engine 2/.test(row)), "asset mods ask for Mod Engine 2");
 let toml = fs.readFileSync(tomlPath, "utf8");
 check(toml.includes("mod/merchant") && toml.includes("custom_hook.dll"), "the generated config keeps custom_hook.dll and lists merchant");
@@ -148,6 +148,7 @@ check(toml.includes('"custom_hook.dll"') && toml.includes("../SeamlessCoop/ersc.
 
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("purge"));
 await settle(600);
+check(!(await waitHealth((rows) => !rows.some((row) => row.includes("ban")))).some((row) => row.includes("ban")), "purge clears the warning about deployed mods");
 check(exists("Game", "eldenring.exe"), "purge keeps eldenring.exe");
 check(exists("Game", "start_protected_game.exe"), "purge keeps start_protected_game.exe");
 check(read("Game", "regulation.bin").equals(Buffer.from("ORIGINAL REG")), "purge keeps the original regulation.bin");

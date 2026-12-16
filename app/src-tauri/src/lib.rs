@@ -25,6 +25,7 @@ mod mod_updates;
 mod mods;
 mod nexus;
 mod nxm;
+mod plugin_profiles;
 mod plugins;
 mod redact;
 mod recycle_bin;
@@ -185,6 +186,7 @@ pub fn run() {
             categories::list_categories,
             categories::create_category,
             categories::rename_category,
+            categories::delete_category,
             categories::set_mods_category,
             authoring::collection_draft,
             authoring::list_authored_collections,
@@ -209,6 +211,7 @@ pub fn run() {
             install::fomod_finish,
             install::install_with_root,
             install::cancel_install,
+            install::install_resolve_duplicate,
             deploy::deploy,
             deploy::purge,
             plugins::list_plugins,

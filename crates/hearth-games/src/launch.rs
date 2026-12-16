@@ -190,7 +190,13 @@ pub fn launch_for_store(
     let mut child = Command::new(executable)
         .arg(format!("steam://rungameid/{id}"))
         .spawn()
-        .map_err(|err| GameError::Launch { path: executable.into(), message: err.to_string() })?;
+        .map_err(|err| {
+            tracing::warn!(error = %err, "couldn't run xdg-open");
+            GameError::Launch {
+                path: executable.into(),
+                message: "Hearth asks Steam to start the game through it. Check that xdg-utils and Steam are installed, then try again.".into(),
+            }
+        })?;
     let pid = child.id();
     // Some desktop handlers wait for the application they open. Reap the
     // launcher without tying up Hearth's launch command for the game session.
@@ -369,10 +375,13 @@ fn dir_has_file(dir: &Path) -> bool {
 fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
     match command.spawn() {
         Ok(child) => Ok(child.id()),
-        Err(err) => Err(GameError::Launch {
-            path: executable.to_path_buf(),
-            message: err.to_string(),
-        }),
+        Err(err) => {
+            tracing::warn!(error = %err, path = %executable.display(), "couldn't start the game");
+            Err(GameError::Launch {
+                path: executable.to_path_buf(),
+                message: crate::error::launch_advice(&err),
+            })
+        }
     }
 }
 
@@ -815,6 +824,11 @@ mod tests {
         std::fs::write(tmp.path().join("SkyrimSE.exe"), b"not a pe").unwrap();
         let err = launch(&def, tmp.path(), false).unwrap_err();
         assert!(matches!(err, GameError::Launch { .. }));
+        let text = err.to_string();
+        assert!(text.starts_with("Couldn't start SkyrimSE.exe. Windows says"), "{text}");
+        assert!(text.contains("Verify the game's files"), "{text}");
+        let folder = tmp.path().to_string_lossy();
+        assert!(!text.contains(folder.as_ref()) && !text.contains("%1") && !text.contains("os error"), "{text}");
         let back: GameError = serde_json::from_str(&serde_json::to_string(&err).unwrap()).unwrap();
         assert_eq!(err, back);
     }

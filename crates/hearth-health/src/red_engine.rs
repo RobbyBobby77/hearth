@@ -149,6 +149,10 @@ pub(super) fn check(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
                     &format!("{} needs {name}", input.mod_name),
                     detail,
                 )
+                .shared(
+                    format!("Mods need {name}"),
+                    format!("These mods load through {name}. Install or enable {name} before playing."),
+                )
                 .with_fix(Fix::OpenNexusMod {
                     domain: input.game.nexus_domain.clone(),
                     mod_id: id,
@@ -164,6 +168,9 @@ pub(super) fn check(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             Severity::Info,
             "This mod uses REDmod",
             "Install the free REDmod DLC if needed. Turn on Enable Mods in the game's launcher and launch from there so it can prepare the mod for Cyberpunk to load.",
+        ).shared(
+            "These mods use REDmod",
+            "Install the free REDmod DLC if needed. Turn on Enable Mods in the game's launcher and launch from there so it can prepare the mods for Cyberpunk to load.",
         ));
     }
 }

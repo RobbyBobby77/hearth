@@ -8,6 +8,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use unicase::UniCase;
 
+/// libloadorder's error, so callers can say which load-order rule an order breaks.
+pub use loadorder::Error as LoadOrderError;
+
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
     #[error("unsupported plugin game: {0}")]
@@ -220,6 +223,17 @@ impl PluginManager {
     /// keep their positions and activation state.
     pub fn set_order(&mut self, names: &[String]) -> Result<(), PluginError> {
         let mut order = self.read_order()?;
+        let names = self.slotted(order.as_ref(), names)?;
+        save_order(order.as_mut(), &names)
+    }
+
+    /// The whole load order with `names` moved into their current slots, in
+    /// the order given.
+    fn slotted(
+        &self,
+        order: &(dyn WritableLoadOrder + Send + Sync),
+        names: &[String],
+    ) -> Result<Vec<String>, PluginError> {
         let mut indices = Vec::with_capacity(names.len());
         let mut selected = HashSet::with_capacity(names.len());
         for name in names {
@@ -252,7 +266,58 @@ impl PluginManager {
         {
             return Err(PluginError::RequiredPlugin(name.clone()));
         }
-        save_order(order.as_mut(), &names)
+        Ok(names)
+    }
+
+    /// Applies a remembered plugin list in one write: `order` as in
+    /// [`Self::set_order`], then switches plugins off and on. An order the
+    /// game would refuse is skipped and a plugin that can't be switched on
+    /// (the plugin limit) is returned, so one bad entry doesn't block the
+    /// rest. Only a failed read or write of the list is an error.
+    pub fn apply(
+        &mut self,
+        order: &[String],
+        deactivate: &[String],
+        activate: &[String],
+    ) -> Result<Vec<(String, PluginError)>, PluginError> {
+        let mut list = self.read_order()?;
+        let before: Vec<(String, bool)> = list
+            .plugin_names()
+            .into_iter()
+            .map(|name| (name.to_owned(), list.is_active(name)))
+            .collect();
+        if !order.is_empty() {
+            let reordered = self.slotted(list.as_ref(), order).and_then(|names| {
+                let names: Vec<_> = names.iter().map(String::as_str).collect();
+                Ok(list.set_load_order(&names)?)
+            });
+            if let Err(error) = reordered {
+                tracing::warn!(%error, "kept the current plugin order");
+            }
+        }
+        for name in deactivate {
+            if self.required(name) {
+                continue;
+            }
+            if let Err(error) = list.deactivate(name) {
+                tracing::warn!(plugin = %name, %error, "couldn't switch a plugin off");
+            }
+        }
+        let mut failures = Vec::new();
+        for name in activate {
+            if let Err(error) = list.activate(name) {
+                failures.push((name.clone(), PluginError::from(error)));
+            }
+        }
+        let after: Vec<(String, bool)> = list
+            .plugin_names()
+            .into_iter()
+            .map(|name| (name.to_owned(), list.is_active(name)))
+            .collect();
+        if after != before {
+            list.save()?;
+        }
+        Ok(failures)
     }
 
     pub fn set_active(&mut self, name: &str, active: bool) -> Result<(), PluginError> {
@@ -344,13 +409,11 @@ impl PluginManager {
         self.is_remaster_base(name) || self.enderal && is_enderal_primary(name)
     }
 
-    /// Update the remaster's on-disk lists after managed plugins were removed.
-    /// Libloadorder drops missing files when reading the current order.
+    /// Rewrites the on-disk lists after managed plugins were removed, so they
+    /// no longer name files that are gone (as Vortex does). Libloadorder
+    /// drops missing files when reading the current order.
     pub fn prune_removed(&mut self, names: &[String]) -> Result<(), PluginError> {
-        if self.game != GameType::OblivionRemastered
-            || !self.settings.active_plugins_file().is_file()
-            || names.is_empty()
-        {
+        if !self.settings.active_plugins_file().is_file() || names.is_empty() {
             return Ok(());
         }
         let mut order = self.read_order()?;

@@ -80,7 +80,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     if files.is_empty() || !needs_ue4ss(&files) || has_ue4ss(input) {
         return;
     }
-    issues.push(missing_ue4ss(&format!("{} needs UE4SS", input.mod_name)));
+    issues.push(missing_ue4ss(&format!("{} needs UE4SS", input.mod_name)).shared(
+        "Blueprint and Lua mods need UE4SS",
+        MISSING_UE4SS_DETAIL,
+    ));
 }
 
 pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
@@ -92,12 +95,14 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
     }
 }
 
+const MISSING_UE4SS_DETAIL: &str = "LogicMods paks and Win64/Mods lua scripts load through RE-UE4SS. Install it into the Hogwarts Legacy folder so Phoenix/Binaries/Win64/dwmapi.dll is present. Asset paks in ~mods do not need it. Hearth does not download UE4SS.";
+
 fn missing_ue4ss(title: &str) -> Issue {
     Issue::new(
         "missing-ue4ss",
         Severity::Warning,
         title,
-        "LogicMods paks and Win64/Mods lua scripts load through RE-UE4SS. Install it into the Hogwarts Legacy folder so Phoenix/Binaries/Win64/dwmapi.dll is present. Asset paks in ~mods do not need it. Hearth does not download UE4SS.",
+        MISSING_UE4SS_DETAIL,
     ).with_fix(Fix::OpenNexusMod {
         domain: "hogwartslegacy".into(),
         mod_id: UE4SS_MOD,

@@ -134,6 +134,13 @@ await shot("c01-preview");
 await hearth(() => window.__hearth.installCollection([])); // no optional mods
 let s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser", "the ENB item to wait for the user");
 check(true, "external ENB item waits for the user instead of guessing");
+check(s.items.find((i) => i.name === "ENB Binaries").needsClick === false, "an outside download is not a Nexus click");
+await page.getByText(/1 mod comes from outside Nexus Mods/).waitFor();
+check(await page.getByRole("button", { name: /Open next download/ }).count() === 0
+  && await page.getByText(/Free Nexus accounts download one mod at a time/).count() === 0,
+  "a premium account waiting only on an outside mod sees no free-account steps");
+check(await page.getByText(/^(Downloading|Deploying|Applying load order) · phase \d+ of \d+ · \d+ of \d+ mods installed/).first().waitFor({ timeout: 5000 }).then(() => true, () => false),
+  "the progress line keeps a space on both sides of each dot");
 s = await waitFor((s) => state(s, "Better Armor") === "installed", "the first Nexus mod to install");
 const interrupted = s.session;
 const beforeRestart = await downloadedFiles();
@@ -209,6 +216,7 @@ check((await armorDownloads()) === armorBefore, "an archive downloaded earlier i
 await shot("c04-waiting-free");
 
 s = await waitFor((s) => state(s, "Optional Snow") === "waitingUser", "the optional phase to ask for its click");
+check(s.items.find((i) => i.name === "Optional Snow").needsClick === true, "a free account's Nexus file waits for its Slow download click");
 const freeSession = s.session;
 const optionalPhase = s.phase;
 const beforeFreeRestart = await downloadedFiles();
@@ -356,16 +364,27 @@ check(JSON.stringify([...listed].sort()) === JSON.stringify(testInstalled.map((m
   `View mods shows only the collection's mods (${listed.join(", ")})`);
 const collectionFilter = page.getByRole("combobox", { name: "Collection" });
 check(await collectionFilter.inputValue() === testCol.key, "the Mods page's collection filter names the collection");
+check(await page.getByText(`${testInstalled.filter((m) => m.enabled).length} of ${n} enabled in Test Collection`).isVisible()
+  && await page.getByRole("button", { name: "Show all mods" }).isVisible(), "the header counts the collection's mods and offers to show all");
+await hearth(() => (window.__hearth.view = "collections"));
+await hearth(() => (window.__hearth.view = "mods"));
+await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+check(await collectionFilter.inputValue() === "all", "leaving Mods clears the collection filter");
 await collectionFilter.selectOption("all");
 check((await shownMods()).includes("Woven Banners"), "All collections shows every mod again");
 
 await hearth(() => (window.__hearth.view = "collections"));
 await testCard.getByRole("button", { name: "Disable all" }).click();
-await testCard.getByText(`${n} mods · 0 enabled`).waitFor();
+await testCard.getByText(`${n} mods · 1 enabled`).waitFor();
 await settled();
-check((await modsNamed(testMods)).every((m) => !m.enabled), "Disable all turns the collection's mods off in this profile");
+const afterDisable = await modsNamed(testMods);
+check(afterDisable.every((m) => m.enabled === (m.name === "Lighting Overhaul")),
+  "Disable all turns off the mods only this collection uses, like Remove collection");
 check(read(path.join(data, "BetterArmor.esp")) === null, "Disable all removes the collection's files from the game folder");
-check((await cardText(folderCard)).includes("2 mods · 1 enabled"), "a shared mod counts as off in the other collection too");
+check(read(path.join(data, "textures", "light", "glow.dds")) === "dark glow", "the mod Folder Pick also uses stays deployed");
+check((await cardText(folderCard)).includes("2 mods · 2 enabled"), "the other collection keeps its shared mod on");
+check(await page.getByText(/Kept 1 mod on that you installed separately or another collection uses/).isVisible(),
+  "the confirmation toast says which mods stayed on");
 await testCard.getByRole("button", { name: "Enable all" }).click();
 await testCard.getByText(`${n} mods · ${n} enabled`).waitFor();
 await settled();

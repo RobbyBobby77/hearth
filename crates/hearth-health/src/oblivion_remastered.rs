@@ -71,7 +71,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     for (path, name) in &plugins {
         plugin_header::check(input.game, path, name, &available, issues);
     }
-    issues.extend(misplaced_pak_issue(misplaced));
+    issues.extend(misplaced_pak_issue(misplaced, PakSource::Mod));
 
     // OBSE64 upstream is Steam-only. UE4SS has builds for both stores.
     // https://github.com/ianpatt/obse64#runtime-support
@@ -81,6 +81,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "obse64-unsupported-store", Severity::Warning,
             &format!("{} needs OBSE64", input.mod_name),
             "OBSE64 supports the Steam release. This mod's OBSE64 files cannot load on the Xbox or Game Pass release.",
+        ).shared(
+            "Mods need OBSE64",
+            "OBSE64 supports the Steam release. These mods' OBSE64 files cannot load on the Xbox or Game Pass release.",
         ));
     } else if obse && !staged_or_installed("obse64_loader.exe") {
         issues.push(framework(
@@ -109,6 +112,7 @@ fn framework(input: &ModCheck<'_>, code: &str, name: &str, id: u64, detail: &str
         &format!("{} needs {name}", input.mod_name),
         detail,
     )
+    .shared(format!("Mods need {name}"), detail.replace("this mod", "these mods"))
     .with_fix(Fix::OpenNexusMod {
         domain: input.game.nexus_domain.clone(),
         mod_id: id,
@@ -147,7 +151,7 @@ pub(super) fn check_setup(input: &SetupCheck<'_>, issues: &mut Vec<Issue>) {
             }
         }
     }
-    issues.extend(misplaced_pak_issue(misplaced));
+    issues.extend(misplaced_pak_issue(misplaced, PakSource::GameFolder));
 }
 
 fn is_pak(ext: &str) -> bool {
@@ -178,24 +182,74 @@ fn stock_container(name: &str) -> bool {
     })
 }
 
-fn misplaced_pak_issue(mut paths: Vec<String>) -> Option<Issue> {
+/// Where misplaced paks were found: the advice differs. Files in the game
+/// folder can be moved by hand; a mod's files come back on every deploy, so
+/// the mod has to be reinstalled. Hearth offers no one-click move: it only
+/// changes the game folder through the deploy engine, and these files are
+/// either not Hearth's or would be put back by the next deploy.
+#[derive(Clone, Copy)]
+enum PakSource {
+    Mod,
+    GameFolder,
+}
+
+fn misplaced_pak_issue(mut paths: Vec<String>, source: PakSource) -> Option<Issue> {
     paths.sort_unstable();
     let first = paths.first()?;
-    let example = if paths.len() == 1 {
-        first.clone()
+    let one = paths.len() == 1;
+    let (files, them) = if one {
+        (first.clone(), "it")
     } else {
-        format!("{first} and {} other files", paths.len() - 1)
+        (format!("{first} and {} other files", paths.len() - 1), "them")
+    };
+    let detail = match source {
+        PakSource::GameFolder => format!(
+            "The game loads mod paks from {MODS_PAKS}, and Blueprint mods from Paks/LogicMods. In the game folder, move {files} into {MODS_PAKS} so the game can find {them}. If a mod installed {them}, reinstall that mod instead."
+        ),
+        PakSource::Mod => format!(
+            "This mod puts {files} outside {MODS_PAKS}, where the game doesn't look. Reinstall the mod and choose the folder that holds its .pak files, or follow the install steps on the mod page."
+        ),
     };
     Some(Issue::new(
         "misplaced-unreal-pak",
         Severity::Warning,
-        if paths.len() == 1 {
+        if one {
             "An Unreal mod file is outside the mod folder"
         } else {
             "Unreal mod files are outside the mod folder"
         },
-        format!(
-            "Move {example} under OblivionRemastered/Content/Paks/~mods so the game can find them."
-        ),
+        detail,
     ))
+}
+
+const MODS_PAKS: &str = "OblivionRemastered/Content/Paks/~mods";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_misplaced_pak_is_it_and_says_where_to_move_it() {
+        let issue = misplaced_pak_issue(vec!["OblivionRemastered/Content/Paks/Misplaced.pak".into()], PakSource::GameFolder).unwrap();
+        assert_eq!(issue.title, "An Unreal mod file is outside the mod folder");
+        assert!(issue.detail.contains("move OblivionRemastered/Content/Paks/Misplaced.pak into OblivionRemastered/Content/Paks/~mods so the game can find it."), "{}", issue.detail);
+        assert!(!issue.detail.contains("them"), "{}", issue.detail);
+        assert!(issue.fix.is_none());
+    }
+
+    #[test]
+    fn several_misplaced_paks_are_them() {
+        let issue = misplaced_pak_issue(vec!["b.pak".into(), "a.pak".into()], PakSource::GameFolder).unwrap();
+        assert_eq!(issue.title, "Unreal mod files are outside the mod folder");
+        assert!(issue.detail.contains("move a.pak and 1 other files into"), "{}", issue.detail);
+        assert!(issue.detail.contains("can find them."), "{}", issue.detail);
+    }
+
+    #[test]
+    fn a_mods_misplaced_pak_asks_for_a_reinstall_not_a_move() {
+        let issue = misplaced_pak_issue(vec!["loose.pak".into()], PakSource::Mod).unwrap();
+        assert!(issue.detail.contains("Reinstall the mod"), "{}", issue.detail);
+        assert!(!issue.detail.contains("move"), "{}", issue.detail);
+        assert!(misplaced_pak_issue(Vec::new(), PakSource::Mod).is_none());
+    }
 }

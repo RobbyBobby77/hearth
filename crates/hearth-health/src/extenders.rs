@@ -216,6 +216,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(
             "sfse-unsupported-store", Severity::Error, "This mod needs the Steam version of Starfield",
             "This mod uses Starfield Script Extender, which only works on Steam. Look for an Xbox-compatible version on the mod page, or disable the mod.",
+        ).shared(
+            "These mods need the Steam version of Starfield",
+            "These mods use Starfield Script Extender, which only works on Steam. Look for Xbox-compatible versions on the mod pages, or disable the mods.",
         ));
         return;
     }
@@ -232,6 +235,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "script-extender-missing", Severity::Warning, &title,
             format!("{} uses files that need {} to run. Install {} for your game version, then start the game with Play.",
                 input.mod_name, extender.name, extender.name),
+        ).shared(
+            format!("Mods need {}", extender.name),
+            format!("These mods use files that need {} to run. Install {} for your game version, then start the game with Play.",
+                extender.name, extender.name),
         ).with_fix(extender.fix()));
     }
     if let Some(library) = extender.address_library
@@ -256,6 +263,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(
             "address-library-missing", Severity::Info, "This mod may need Address Library",
             format!("Some mods that use {} need Address Library before they can load. Check the mod’s requirements and install {} for your game version if it’s listed.",
+                extender.name, library.name),
+        ).shared(
+            "These mods may need Address Library",
+            format!("Some mods that use {} need Address Library before they can load. Check these mods’ requirements and install {} for your game version if it’s listed.",
                 extender.name, library.name),
         ).with_fix(library.fix()));
     }

@@ -39,23 +39,63 @@ pub fn manager(_ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PluginManager> {
 }
 
 /// Must run under deploy_lock, so the ownership record and the files stay in
-/// sync even when a deployment has just activated a new plugin.
+/// sync even when a deployment has just activated a new plugin. If the list
+/// on disk still belongs to another profile, the active profile's list is
+/// put in place first.
 pub(crate) fn mutate<T>(
+    ctx: &AppCtx,
+    active: &ActiveGame,
+    operation: impl FnOnce(&mut PluginManager) -> CmdResult<T>,
+) -> CmdResult<T> {
+    edit(ctx, active, |pm| {
+        crate::plugin_profiles::claim(ctx, active, pm, None)?;
+        operation(pm)
+    })
+}
+
+/// Like [`mutate`], for an operation that puts the profile's list in place
+/// itself. Afterwards the list is remembered for the active profile.
+pub(crate) fn edit<T>(
     ctx: &AppCtx,
     active: &ActiveGame,
     operation: impl FnOnce(&mut PluginManager) -> CmdResult<T>,
 ) -> CmdResult<T> {
     let mut pm = manager(ctx, active)?;
     let backups = ctx.paths.backups(&active.def.id);
-    if pm.uses_timestamps() && backups.is_dir() {
-        return hearth_deploy::record_plugin_timestamps(
+    let result = if pm.uses_timestamps() && backups.is_dir() {
+        hearth_deploy::record_plugin_timestamps(
             &active.install.path,
             std::path::Path::new(&active.def.mod_dir),
             &backups,
             || operation(&mut pm),
-        )?;
+        )??
+    } else {
+        operation(&mut pm)?
+    };
+    crate::plugin_profiles::record(ctx, active, &mut pm);
+    Ok(result)
+}
+
+/// The game refuses some orders. Says which rule a refused order breaks,
+/// without the library's wording.
+fn order_error(error: hearth_plugins::PluginError) -> CmdError {
+    use hearth_plugins::LoadOrderError;
+    match &error {
+        hearth_plugins::PluginError::LoadOrder(LoadOrderError::NonMasterBeforeMaster { master, non_master }) => {
+            CmdError::user(format!("{non_master} has to load after master files like {master}."))
+        }
+        hearth_plugins::PluginError::LoadOrder(LoadOrderError::UnrepresentedHoist { plugin, master }) => {
+            CmdError::user(format!("{master} needs {plugin}, so {plugin} has to load first."))
+        }
+        hearth_plugins::PluginError::LoadOrder(LoadOrderError::InvalidEarlyLoadingPluginPosition { name, .. })
+        | hearth_plugins::PluginError::RequiredPlugin(name) => {
+            CmdError::user(format!("{name} is part of the game and keeps its place."))
+        }
+        hearth_plugins::PluginError::LoadOrder(LoadOrderError::InvalidBlueprintPluginPosition { name, .. }) => {
+            CmdError::user(format!("{name} is a blueprint plugin and has to load last."))
+        }
+        _ => error.into(),
     }
-    operation(&mut pm)
 }
 
 /// Adds load indices for full, light and medium plugins.
@@ -264,7 +304,7 @@ pub async fn set_plugin_order(
         .await;
     }
     with_mutation(ctx.inner().clone(), move |pm| {
-        pm.set_order(&names)?;
+        pm.set_order(&names).map_err(order_error)?;
         Ok(views(pm.load()?))
     })
     .await

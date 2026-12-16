@@ -131,13 +131,18 @@ await cdp.detach();
 await settle(300);
 
 // 2. Simple install (archive name carries Nexus id + version).
-await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
+await hearth((p) => Promise.all([window.__hearth.installFiles([p]), window.__hearth.installFiles([p])]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
 await waitIdle();
+check(await hearth(() => window.__hearth.mods.length === 1 && !window.__hearth.duplicate), "rapid repeat install only starts one job");
 let mods = await hearth(() => window.__hearth.mods.map((m) => ({ name: m.name, version: m.version, enabled: m.enabled })));
 check(mods.some((m) => m.name === "Better Armor" && m.version === "1.0" && m.enabled), "Better Armor installed with name/version from file name");
 check(read(path.join(data, "BetterArmor.esp")) !== null, "plugin deployed into Data");
 check(read(path.join(data, "textures", "sky", "cloud.dds")) === "BETTER CLOUD", "mod file replaced original game file");
 check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "new plugin auto-activated in plugins.txt");
+await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Better Armor-1234-1-0-1700000000.zip"));
+const duplicate = page.getByRole("dialog", { name: "Mod already installed" });
+await duplicate.getByRole("button", { name: "Cancel" }).click();
+check(await hearth(() => window.__hearth.mods.length === 1 && !window.__hearth.duplicate), "cancel keeps the original mod without a copy");
 await nav.getByRole("button", { name: "Games" }).click();
 await tile.getByText("1 of 1 mods enabled").waitFor();
 check(await tile.getByText("Deployed just now").isVisible(), "Games shows the installed mod and latest deployment");
@@ -209,7 +214,13 @@ await shot("04-mods-list");
 const retexId = await hearth(() => window.__hearth.mods.find((m) => m.name === "Iron Retexture").id);
 const isFocused = (locator) => locator.evaluate((element) => element === document.activeElement);
 const armorConflicts = page.getByRole("button", { name: /^Show conflicts for Better Armor:/ });
-await page.getByRole("checkbox", { name: "Select Better Armor", exact: true }).focus();
+const armorRow = page.locator("[data-reorder-row]").filter({ has: armorConflicts });
+await armorRow.focus();
+await page.keyboard.press("Tab");
+check(await page.evaluate(() => document.activeElement.hasAttribute("data-reorder-row")), "Tab moves to the next mod");
+await armorRow.focus();
+await page.keyboard.press("ArrowRight");
+check(await isFocused(page.getByRole("checkbox", { name: "Select Better Armor", exact: true })), "Right reaches row controls");
 let conflictsReached = false;
 for (let i = 0; i < 8 && !conflictsReached; i++) {
   await page.keyboard.press("Tab");
@@ -365,6 +376,8 @@ await page.waitForFunction(() => window.__hearth.game.profiles.find((p) => p.id 
 await settle(600);
 await waitIdle();
 check(read(otherFile) === otherContents, "a copied profile turns on the same mods");
+await hearth(() => window.__hearth.setPluginActive("BetterArmor.esp", false));
+check(!/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "the copy can disable a plugin independently");
 
 profilesDialog = await openProfiles();
 await profilesDialog.getByRole("button", { name: "Delete Second run" }).click();
@@ -373,6 +386,7 @@ await profilesDialog.getByRole("button", { name: "Delete profile" }).click();
 await page.getByText("Deleted “Second run”", { exact: true }).waitFor();
 await settle(600);
 await waitIdle();
+check(/\*BetterArmor\.esp/i.test(read(pluginsTxt) ?? ""), "returning to the original profile restores its plugin choice");
 check(JSON.stringify(await profileNames()) === JSON.stringify([firstProfile]), "the deleted profile is gone");
 check(await hearth((name) => window.__hearth.game.profiles.find((p) => p.id === window.__hearth.game.activeProfile)?.name === name, firstProfile),
   "Hearth switches to the remaining profile");
@@ -558,6 +572,7 @@ check(read(path.join(data, "textures", "sky", "cloud.dds")) === "ORIGINAL CLOUD 
 check(read(path.join(data, "BetterArmor.esp")) === null, "purge removed deployed plugins");
 const leftovers = fs.readdirSync(data).sort();
 check(JSON.stringify(leftovers) === JSON.stringify(["Dawnguard.esm", "Dragonborn.esm", "HearthFires.esm", "Skyrim.esm", "Update.esm", "textures"].sort()), `Data folder back to original contents (${leftovers})`);
+check(await page.locator("footer").getByRole("button", { name: "Deploy now", exact: true }).isVisible(), "purge leaves a visible way to restore mods");
 await shot("07-settings");
 
 const about = page.getByRole("region", { name: "About & credits" });

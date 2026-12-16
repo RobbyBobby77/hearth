@@ -37,6 +37,28 @@
     saveChoice(t);
   }
 
+  // One Tab stop for the theme radio group; arrow keys move and choose.
+  let themeGroup = $state<HTMLElement>();
+  function onThemeKey(event: KeyboardEvent) {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    const index = THEMES.findIndex((t) => t.id === theme);
+    let next: number;
+    if (step !== undefined) next = (Math.max(index, 0) + step + THEMES.length) % THEMES.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = THEMES.length - 1;
+    else return;
+    event.preventDefault();
+    pickTheme(THEMES[next].id);
+    themeGroup?.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus();
+  }
+
+  let confirmDisconnect = $state(false);
+  async function disconnect() {
+    confirmDisconnect = false;
+    const s = await app.guard("Couldn't log out", () => api.nexusLogout());
+    if (s) app.state = s;
+  }
+
   onMount(() => {
   });
 
@@ -96,12 +118,14 @@
           {app.state?.linux ? "Match my desktop" : "Match Windows light/dark"}
         </label>
       </div>
-      <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
-        {#each THEMES as t (t.id)}
+      <!-- svelte-ignore a11y_interactive_supports_focus (Its radios take focus; the group handles their arrow keys.) -->
+      <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme" bind:this={themeGroup} onkeydown={onThemeKey}>
+        {#each THEMES as t, i (t.id)}
           {@const on = theme === t.id}
           <button
             role="radio"
             aria-checked={on}
+            tabindex={on || (i === 0 && !THEMES.some((x) => x.id === theme)) ? 0 : -1}
             disabled={theme === "system"}
             class="group overflow-hidden rounded-[10px] border text-left transition-colors disabled:opacity-50
               {on ? 'border-ember ring-1 ring-ember' : 'border-line hover:border-mute/50'}"
@@ -164,7 +188,7 @@
               {app.state.nexus.isPremium ? "Premium" : "Free"}
             </span>
           </div>
-          <button class="btn btn-ghost" onclick={async () => { const s = await app.guard("Couldn't log out", () => api.nexusLogout()); if (s) app.state = s; }}>
+          <button class="btn btn-ghost" onclick={() => (confirmDisconnect = true)}>
             <LogOut size={14} /> Disconnect
           </button>
         </div>
@@ -234,7 +258,7 @@
               <button class="btn btn-primary" onclick={() => app.manageGame(g.id, g.detected[0].path)}>Manage</button>
               <button class="btn btn-ghost px-2" aria-label="Choose folder for {g.name}" onclick={() => browse(g)}><FolderSearch size={15} /></button>
             {:else}
-              <button class="btn btn-outline" onclick={() => browse(g)}><FolderSearch size={14} /> Locate…</button>
+              <button class="btn btn-outline" onclick={() => browse(g)}><FolderSearch size={14} /> Locate<span class="sr-only">{` ${g.name}`}</span>…</button>
             {/if}
           </div>
         {/each}
@@ -363,6 +387,22 @@
     </section>
   </div>
 </section>
+
+<Modal open={confirmDisconnect} onclose={() => (confirmDisconnect = false)} labelledby="disconnect-title" width="440px">
+  {#if confirmDisconnect}
+    <div class="p-5">
+      <h2 id="disconnect-title" class="font-display text-[16px] font-semibold">Disconnect from Nexus Mods?</h2>
+      <p class="mt-2 text-dim">
+        Hearth forgets your sign-in. Your mods and downloads stay, but new downloads, collection installs and update checks need you to connect again.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <!-- svelte-ignore a11y_autofocus (Start on the safe action in the confirmation dialog.) -->
+        <button class="btn btn-ghost" autofocus onclick={() => (confirmDisconnect = false)}>Cancel</button>
+        <button class="btn btn-primary" onclick={disconnect}><LogOut size={14} /> Disconnect</button>
+      </div>
+    </div>
+  {/if}
+</Modal>
 
 <Modal open={purgeOpen} onclose={() => (purgeOpen = false)} label="Purge deployment" width="460px">
   <div class="p-5">

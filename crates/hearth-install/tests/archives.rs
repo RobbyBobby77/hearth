@@ -862,3 +862,43 @@ fn unknown_magic_is_rejected_despite_extension() {
         Err(InstallError::UnsupportedArchive(_))
     ));
 }
+
+#[test]
+fn every_progress_operation_ends_even_when_extraction_fails() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("traversal.zip", zip(&[("valid.txt", b"valid"), ("../escaped.txt", b"bad")])),
+        ("reserved.zip", zip(&[("textures/reserved/con.dds", b"bad")])),
+        ("encrypted.rar", include_bytes!("fixtures/rar4-encrypted.rar").to_vec()),
+        ("volume.rar", include_bytes!("fixtures/rar5-multi-volume.rar").to_vec()),
+        ("crc.rar", include_bytes!("fixtures/rar5-stored-bad-crc.rar").to_vec()),
+        ("symlink.rar", include_bytes!("fixtures/symlink.rar").to_vec()),
+        // Fails over to 7-Zip, or fails when this build has none. Either way
+        // the libarchive attempt must not leave its operation open.
+        ("solid.rar", include_bytes!("fixtures/rar4-solid.rar").to_vec()),
+    ];
+    for (name, bytes) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join(name);
+        fs::write(&archive, bytes).unwrap();
+        let events = Arc::new(Mutex::new(Vec::<Progress>::new()));
+        let collected = events.clone();
+        let progress: ProgressSink = Arc::new(move |event| collected.lock().unwrap().push(event));
+        let result = extract(&archive, &temp.path().join("output"), progress, &AtomicBool::new(false));
+        assert!(result.is_err() || name == "solid.rar", "{name} should fail");
+        let events = events.lock().unwrap();
+        assert!(!events.is_empty(), "{name} reported no progress");
+        let mut last = std::collections::HashMap::new();
+        for event in events.iter() {
+            last.insert(event.op.clone(), event.clone());
+        }
+        for event in last.values() {
+            assert!(
+                event.total.is_some_and(|total| event.done >= total),
+                "{name}: {} was left open at {}/{:?}",
+                event.stage,
+                event.done,
+                event.total
+            );
+        }
+    }
+}

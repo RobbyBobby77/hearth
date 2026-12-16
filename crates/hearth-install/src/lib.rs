@@ -19,7 +19,7 @@ pub use archive::{
     ExtractCancel, ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits,
     extract_for_game_with_cancel, extract_with_limits_and_cancel, set_rar_fallback_program,
 };
-pub use simple::{analyze, plan_from_root, try_plan_from_root};
+pub use simple::{analyze, has_installable_folder, plan_from_root, try_plan_from_root};
 
 use hearth_core::{DeployTarget, Progress, ProgressSink};
 use serde::{Deserialize, Serialize};
@@ -31,19 +31,21 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
-    #[error("I/O error at {path}: {source}")]
+    #[error("Hearth couldn't read or write \"{}\". Check free space and folder access, close any program using the file, then try again.", entry_label(.path))]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("unsupported archive format: {0}")]
+    /// Keeps the path for the log. Players see no path: callers name the file.
+    #[error("This file isn't a ZIP, 7z or RAR archive, or it's empty. Check that you picked the right file, or download it again.")]
     UnsupportedArchive(PathBuf),
-    #[error("invalid ZIP archive: {0}")]
+    #[error("{}", zip_message(.0))]
     Zip(#[from] zip::result::ZipError),
-    #[error("invalid 7z archive: {0}")]
+    #[error("{}", seven_zip_message(.0))]
     SevenZip(#[from] sevenz_rust2::Error),
-    #[error("RAR archive error: {0}")]
+    /// libarchive's own text goes to the log, not to the player.
+    #[error("{}", rar_message(.0))]
     Rar(String),
     #[error("This RAR archive is encrypted. Extract it with the password, or ask the author for an unencrypted archive.")]
     EncryptedRar,
@@ -69,17 +71,25 @@ pub enum InstallError {
     ArchiveFileLimit { name: &'static str, limit: u64 },
     #[error("This mod's {name} exceeds the {limit} byte limit.")]
     MetadataTooLarge { name: &'static str, limit: u64 },
-    #[error("unsafe path: {0}")]
+    #[error("Hearth won't unpack this archive: the file \"{}\" in it has a name Windows doesn't allow, points outside the mod's folder, or is a link. Ask the mod author for a fixed archive.", entry_label(.0))]
     UnsafePath(PathBuf),
+    #[error("This archive is empty, or has only folders. There's nothing in it to install. Check the mod page for the right file.")]
+    EmptyArchive,
+    #[error("This archive has only documents, such as {example}, and no mod files. Check the mod page for the main download.")]
+    OnlyDocuments { example: String },
+    #[error("This archive only holds another archive, {name}. Extract {name} from it, then install {name}.")]
+    NestedArchive { name: String },
+    #[error("Hearth can't tell where this mod's files go in {game}, and no folder in it fits how {game} loads mods. Check that the mod is for {game}, and read its installation instructions.")]
+    NotForGame { game: String },
     #[error("duplicate destination: {0}")]
     DuplicateDestination(String),
-    #[error("destination is already populated or is not a directory: {0}")]
+    #[error("The staging folder is already in use. Close other installs and try again.")]
     DestinationExists(PathBuf),
     #[error("installation cancelled")]
     Cancelled,
     #[error("unsupported C# FOMOD installer (script.cs)")]
     UnsupportedScript,
-    #[error("invalid FOMOD XML at {path}: {message}")]
+    #[error("Hearth couldn't read the mod installer configuration. Download the archive again or ask the author for a fixed installer.")]
     InvalidFomod { path: PathBuf, message: String },
     #[error("FOMOD module dependencies are not satisfied")]
     UnmetDependencies,
@@ -87,6 +97,55 @@ pub enum InstallError {
     InvalidSelections(String),
     #[error("the selected FOMOD files could not be routed to a supported game layout")]
     UnsupportedFomodLayout,
+}
+
+const DAMAGED: &str = "This archive is incomplete or damaged. Download it again.";
+const UNSUPPORTED_FEATURE: &str = "This archive uses a compression method Hearth can't read. Extract it with 7-Zip and install the files as a new ZIP, or ask the author for another archive.";
+const PASSWORD: &str = "This archive is password-protected. Extract it with the password, or ask the author for an archive without one.";
+
+fn zip_message(error: &zip::result::ZipError) -> &'static str {
+    use zip::result::ZipError;
+    match error {
+        ZipError::InvalidPassword => PASSWORD,
+        ZipError::UnsupportedArchive(what)
+            if what.contains("encrypt") || what.contains("assword") => PASSWORD,
+        ZipError::UnsupportedArchive(_) | ZipError::CompressionMethodNotSupported(_) => {
+            UNSUPPORTED_FEATURE
+        }
+        _ => DAMAGED,
+    }
+}
+
+fn seven_zip_message(error: &sevenz_rust2::Error) -> &'static str {
+    use sevenz_rust2::Error;
+    match error {
+        Error::PasswordRequired | Error::MaybeBadPassword(_) => PASSWORD,
+        Error::UnsupportedVersion { .. }
+        | Error::UnsupportedCompressionMethod(_)
+        | Error::Unsupported(_)
+        | Error::ExternalUnsupported => UNSUPPORTED_FEATURE,
+        _ => DAMAGED,
+    }
+}
+
+fn rar_message(detail: &str) -> &'static str {
+    if detail.to_ascii_lowercase().contains("checksum") {
+        "This RAR archive is damaged: a file in it failed its checksum. Download it again."
+    } else {
+        "Hearth couldn't read this RAR archive. It may be incomplete or damaged. Download it again, or ask the author for a ZIP or 7z."
+    }
+}
+
+/// A path inside an archive is shown as is. An absolute path is a staging
+/// path on the player's disk, so only its file name is shown.
+fn entry_label(path: &Path) -> String {
+    if path.has_root() || path.is_absolute() {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        path.to_string_lossy().into_owned()
+    }
 }
 
 impl InstallError {
@@ -199,9 +258,65 @@ impl Reporter {
         }
     }
 
-    fn finish(mut self) {
+    /// Ends the operation. Dropping the reporter does the same.
+    fn finish(self) {}
+}
+
+impl Drop for Reporter {
+    // The interface shows an operation until it reports done == total. An
+    // error between start and finish must end it too, or its progress bar
+    // stays on screen and hides the progress of later installs.
+    fn drop(&mut self) {
         self.event.total = Some(self.event.done);
         self.event.detail = None;
-        (self.sink)(self.event);
+        (self.sink)(self.event.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_errors_read_as_plain_advice_without_paths_or_library_text() {
+        let home = if cfg!(windows) { r"C:\casey\Downloads" } else { "/casey/Downloads" };
+        let cases = [
+            (
+                InstallError::Zip(zip::result::ZipError::InvalidArchive("Could not find EOCD".into())),
+                DAMAGED,
+            ),
+            (
+                InstallError::UnsupportedArchive(Path::new(home).join("Really A Text File.zip")),
+                "This file isn't a ZIP, 7z or RAR archive, or it's empty. Check that you picked the right file, or download it again.",
+            ),
+            (
+                InstallError::Rar("Checksum error: CRC32".into()),
+                "This RAR archive is damaged: a file in it failed its checksum. Download it again.",
+            ),
+            (
+                InstallError::Zip(zip::result::ZipError::UnsupportedArchive("encrypted ZIP entry")),
+                PASSWORD,
+            ),
+            (InstallError::SevenZip(sevenz_rust2::Error::PasswordRequired), PASSWORD),
+            (
+                InstallError::SevenZip(sevenz_rust2::Error::UnsupportedCompressionMethod("ARM64".into())),
+                UNSUPPORTED_FEATURE,
+            ),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected);
+        }
+        for (path, shown) in [
+            ("../../escaped.txt", "\"../../escaped.txt\""),
+            ("textures/reserved/con.dds", "\"textures/reserved/con.dds\""),
+        ] {
+            let text = InstallError::UnsafePath(path.into()).to_string();
+            assert!(text.contains(shown) && text.contains("Ask the mod author"), "{text}");
+        }
+        let io = InstallError::io(Path::new(home).join("locked.zip"), std::io::ErrorKind::PermissionDenied.into()).to_string();
+        assert!(io.contains("locked.zip") && !io.contains("casey"));
+        let staged = Path::new(home).join("x").join("alias.nif");
+        let text = InstallError::UnsafePath(staged).to_string();
+        assert!(text.contains("\"alias.nif\"") && !text.contains("casey"), "{text}");
     }
 }

@@ -249,3 +249,20 @@ fn ue4ss_and_a_pak_split() {
         ]
     );
 }
+
+#[test]
+fn a_cyberpunk_archive_has_no_folder_to_pick() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["archive/pc/mod/neon.archive", "r6/scripts/neon.reds"]);
+    let Analysis::NeedsManual { tree } = analyze(temp.path(), &game()).unwrap() else {
+        panic!("expected the folder picker");
+    };
+    assert!(!hearth_install::has_installable_folder(temp.path(), &tree, &game()));
+
+    // A Skyrim picker always has a folder to offer: its contents go into Data.
+    let skyrim = hearth_games::find_game(&GameId::new("skyrimse")).unwrap();
+    let Analysis::NeedsManual { tree } = analyze(temp.path(), &skyrim).unwrap() else {
+        panic!("expected the folder picker");
+    };
+    assert!(hearth_install::has_installable_folder(temp.path(), &tree, &skyrim));
+}

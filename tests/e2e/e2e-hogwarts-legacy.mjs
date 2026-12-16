@@ -74,7 +74,7 @@ check(exists("Phoenix", "Content", "Paks", "~mods", "AAA-lanterns", "outfit_P.pa
 let h = await waitHealth((rows) => rows.some((row) => row.includes("Robes overrides 1 file from Lanterns")));
 console.log("  health:", h.join(" | ") || "(none)");
 check(h.some((row) => row.includes("Robes overrides 1 file from Lanterns")), "the later pak wins the shared file");
-check(!h.some((row) => row.includes("needs UE4SS")), "asset paks do not warn about UE4SS");
+check(!h.some((row) => /needs? UE4SS/.test(row)), "asset paks do not warn about UE4SS");
 
 await hearth(() => (window.__hearth.view = "plugins"));
 await settle(400);
@@ -100,10 +100,11 @@ check(!exists("Phoenix", "Binaries", "Win64", "Mods", "Spells", "enabled.txt"), 
 let txt = modsTxt();
 check(txt.includes("Spells : 1"), `Mods.txt enables the lua mod (${txt})`);
 check(txt.includes("does not decide which pak wins"), "Mods.txt says paks use folder prefixes");
-h = await waitHealth((rows) => rows.some((row) => row.includes("Spells needs UE4SS")));
+h = await waitHealth((rows) => rows.some((row) => /needs? UE4SS/.test(row)));
 console.log("  health after lua:", h.join(" | ") || "(none)");
-check(h.some((row) => row.includes("Spells needs UE4SS")), "a lua mod warns when UE4SS is missing");
+check(h.some((row) => /needs? UE4SS/.test(row)), "a lua mod warns when UE4SS is missing");
 
+check(await hearth(() => window.__hearth.health.some((i) => i.modIds.includes(window.__hearth.mods.find((m) => m.name === "Spells").id) && /needs? UE4SS/.test(i.title))), "the shared warning identifies Spells");
 await install("RE-UE4SS-4-1-0-1700000004.zip");
 check(exists("Phoenix", "Binaries", "Win64", "dwmapi.dll"), "dwmapi.dll lands in Win64");
 check(!exists("dwmapi.dll"), "dwmapi.dll is not left at the game root");
@@ -114,9 +115,9 @@ console.log("  Mods.txt:", lines.join(" | "));
 check(lines.some((line) => line.startsWith("Spells")), "the lua mod stays in Mods.txt");
 check(lines.at(-1)?.startsWith("Keybinds"), `Keybinds stays last (${lines.at(-1)})`);
 check(lines.some((line) => line.startsWith("CheatManagerEnablerMod")), "an unknown framework line is kept");
-h = await waitHealth((rows) => !rows.some((row) => row.includes("needs UE4SS")));
+h = await waitHealth((rows) => !rows.some((row) => /needs? UE4SS/.test(row)));
 console.log("  health after UE4SS:", h.join(" | ") || "(none)");
-check(!h.some((row) => row.includes("needs UE4SS")), "installing UE4SS clears the missing-injector warning");
+check(!h.some((row) => /needs? UE4SS/.test(row)), "installing UE4SS clears the missing-injector warning");
 
 await install("Logic-5-1-0-1700000005.zip");
 check(exists("Phoenix", "Content", "Paks", "LogicMods", "spell.pak"), "a logic marker pak goes to LogicMods");

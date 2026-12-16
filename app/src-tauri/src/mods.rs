@@ -53,6 +53,7 @@ pub fn view(
     let (category_id, category_name, category_pending) = category_fields(m, categories);
     ModView {
         id: m.id,
+        game: m.game.clone(),
         name: m.name.clone(),
         version: m.version.clone(),
         author: m.author.clone(),

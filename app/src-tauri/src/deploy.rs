@@ -37,6 +37,28 @@ fn manifest_path(ctx: &AppCtx, game: &GameId, external: bool) -> PathBuf {
     ctx.paths.deploy_manifests().join(format!("{game}{suffix}"))
 }
 
+/// Settings key set by "Remove all mods from game folder" and cleared by the
+/// next deploy, so Hearth can say the mods aren't in the game.
+fn removed_key(game: &GameId) -> String {
+    format!("deploy.removed.{game}")
+}
+
+/// Whether the player removed the game's mods from its folder and nothing
+/// has deployed them since.
+pub(crate) fn mods_removed(store: &Store, game: &GameId) -> bool {
+    store.get_setting::<bool>(&removed_key(game)).ok().flatten().unwrap_or(false)
+}
+
+fn set_mods_removed(store: &Store, game: &GameId, removed: bool) -> CmdResult<()> {
+    let key = removed_key(game);
+    if removed {
+        store.set_setting(&key, &true)?;
+    } else if store.get_setting::<bool>(&key)?.is_some() {
+        store.delete_setting(&key)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn last_deployed_at(ctx: &AppCtx, def: &GameDef) -> Option<u64> {
     [false, true]
         .into_iter()
@@ -299,6 +321,11 @@ async fn run_locked_with(
     .await?;
 
     *lock(&ctx.conflicts) = conflicts;
+    // The mods are in the game folder again. The files are deployed, so
+    // trouble recording that must not fail the deploy.
+    if let Err(error) = set_mods_removed(&ctx.store(), &active.def.id, false) {
+        tracing::warn!(%error, "couldn't record that the mods are deployed");
+    }
 
     // Newly deployed plugins become active, like any mod manager users know.
     if active.def.family.uses_bethesda_plugins() {
@@ -311,6 +338,9 @@ async fn run_locked_with(
 
     remember_deploy(&active.def.id, &summary);
     tracing::info!(?summary.files, summary.duration_ms, "deployed");
+    // A deploy can add or remove a script extender's loader and clears the
+    // "mods removed" state, so the Play button and Games page must refresh.
+    ctx.emit("state-changed", crate::games::build_state(ctx).ok());
     if matches!(family, GameFamily::RedEngine | GameFamily::KingdomCome | GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
@@ -327,54 +357,55 @@ pub(crate) fn pending_activation_key(profile: hearth_core::ProfileId) -> String 
 }
 
 /// Switches on newly deployed plugins and retries earlier failures, one
-/// plugin at a time so one bad plugin doesn't block the rest. Failures are
-/// remembered per profile for the next deploy. The caller holds `deploy_lock`.
+/// plugin at a time so one bad plugin doesn't block the rest. A plugin the
+/// profile remembers as off stays off, and after a profile switch the
+/// profile's own order and choices come back (see `plugin_profiles`).
+/// Failures are remembered per profile for the next deploy. Plugins that are
+/// gone leave the game's plugin list. The caller holds `deploy_lock`.
 async fn activate_plugins(
     ctx: &Ctx, active: &ActiveGame, added: Vec<FileKey>, removed: Vec<FileKey>, deployed: HashSet<FileKey>,
 ) -> CmdResult<Vec<PluginFailure>> {
     let new_plugins = deployed_plugins(&active.def, added);
-    let removed_plugins = if active.def.family == GameFamily::OblivionRemastered {
-        deployed_plugins(&active.def, removed)
-    } else {
-        Vec::new()
-    };
+    let removed_plugins = deployed_plugins(&active.def, removed);
     let deployed: HashSet<String> = deployed_plugins(&active.def, deployed).into_iter().collect();
     let key = pending_activation_key(active.profile);
-    let retry: Vec<String> = ctx.store().get_setting(&key)?.unwrap_or_default();
+    let (retry, owned) = {
+        let store = ctx.store();
+        let retry: Vec<String> = store.get_setting(&key)?.unwrap_or_default();
+        (retry, crate::plugin_profiles::owns(&store, &active.def.id, active.profile)?)
+    };
     let targets = activation_targets(&new_plugins, &retry, &deployed);
-    let mut failures = Vec::new();
-    if !targets.is_empty() || !removed_plugins.is_empty() {
-        let (active2, ctx2, wanted) = (active.clone(), ctx.clone(), targets.clone());
-        let res = blocking(move || crate::plugins::mutate(&ctx2, &active2, |pm| {
-            pm.prune_removed(&removed_plugins)?;
-            if wanted.is_empty() {
-                return Ok(Vec::new());
-            }
-            let listed = pm.load()?;
-            Ok(activate_each(&wanted, |name| {
-                match listed.iter().find(|p| p.name.eq_ignore_ascii_case(name)) {
-                    Some(p) if !p.active => pm.set_active(&p.name, true).map_err(|e| activation_reason(&CmdError::from(e))),
-                    _ => Ok(()),
-                }
-            }))
-        }))
-        .await;
-        failures = match res {
-            Ok(failures) => failures,
-            Err(e) => {
-                tracing::warn!(error = %e, "couldn't update the plugin list after deploying");
-                let reason = activation_reason(&e);
-                targets.iter().map(|name| PluginFailure { name: name.clone(), reason: reason.clone() }).collect()
-            }
-        };
+    if targets.is_empty() && removed_plugins.is_empty() && owned {
+        // A retry for a plugin that is no longer deployed is dropped.
+        if !retry.is_empty() {
+            ctx.store().delete_setting(&key)?;
+        }
+        return Ok(Vec::new());
     }
+    let (active2, ctx2) = (active.clone(), ctx.clone());
+    let added: HashSet<String> = new_plugins.into_iter().collect();
+    let res = blocking(move || crate::plugins::edit(&ctx2, &active2, |pm| {
+        pm.prune_removed(&removed_plugins)?;
+        let deployed = crate::plugin_profiles::Deployed { added: &added, present: &deployed };
+        crate::plugin_profiles::claim(&ctx2, &active2, pm, Some(deployed))
+    }))
+    .await;
+    let failures = match res {
+        Ok(failures) => failures,
+        Err(e) => {
+            tracing::warn!(error = %e, "couldn't update the plugin list after deploying");
+            let reason = activation_reason(&e);
+            let failures: Vec<PluginFailure> =
+                targets.iter().map(|name| PluginFailure { name: name.clone(), reason: reason.clone() }).collect();
+            if targets != retry {
+                let store = ctx.store();
+                if targets.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &targets)? }
+            }
+            failures
+        }
+    };
     for failure in &failures {
         tracing::warn!(plugin = %failure.name, reason = %failure.reason, "couldn't activate plugin");
-    }
-    let pending: Vec<String> = failures.iter().map(|failure| failure.name.clone()).collect();
-    if pending != retry {
-        let store = ctx.store();
-        if pending.is_empty() { store.delete_setting(&key)? } else { store.set_setting(&key, &pending)? }
     }
     Ok(failures)
 }
@@ -392,13 +423,6 @@ fn activation_targets(new_plugins: &[String], retry: &[String], deployed: &HashS
     targets
 }
 
-fn activate_each(targets: &[String], mut activate: impl FnMut(&str) -> Result<(), String>) -> Vec<PluginFailure> {
-    targets
-        .iter()
-        .filter_map(|name| activate(name).err().map(|reason| PluginFailure { name: name.clone(), reason }))
-        .collect()
-}
-
 /// Drops `name` from the profile's retry list: the player switched it on or
 /// off themselves. The caller holds `deploy_lock`.
 pub(crate) fn forget_pending_activation(store: &Store, profile: hearth_core::ProfileId, name: &str) -> CmdResult<()> {
@@ -412,7 +436,7 @@ pub(crate) fn forget_pending_activation(store: &Store, profile: hearth_core::Pro
     Ok(())
 }
 
-fn activation_reason(error: &CmdError) -> String {
+pub(crate) fn activation_reason(error: &CmdError) -> String {
     match error {
         CmdError::Plugins(e) if e.is_plugin_limit() => {
             "The game's plugin limit is reached. Turn some plugins off in Load order; Hearth tries again on the next deploy.".into()
@@ -450,7 +474,7 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
             if family == GameFamily::BaldursGate3 && location.external {
                 crate::baldurs_gate_3::sync(&ctx2, root, &HashSet::new())?;
             }
-            if family == GameFamily::OblivionRemastered {
+            if family.uses_bethesda_plugins() {
                 let removed = if let Some(manifest) = &manifest {
                     deployed_plugins(&active2.def, file_keys(manifest))
                 } else {
@@ -458,8 +482,15 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
                         (false, path.to_string_lossy().replace('\\', "/").to_ascii_lowercase())
                     }))
                 };
-                let mut pm = hearth_plugins::PluginManager::new(&active2.def, root)?;
-                pm.prune_removed(&removed)?;
+                if family == GameFamily::OblivionRemastered {
+                    let mut pm = hearth_plugins::PluginManager::new(&active2.def, root)?;
+                    pm.prune_removed(&removed)?;
+                } else if let Err(error) = crate::plugins::manager(&ctx2, &active2)
+                    .and_then(|mut pm| Ok(pm.prune_removed(&removed)?))
+                {
+                    // The files are gone; a stale plugins.txt line is harmless to the game.
+                    tracing::warn!(%error, "couldn't remove purged plugins from the plugin list");
+                }
             }
             if manifest.is_some() {
                 std::fs::remove_file(&location.manifest)?;
@@ -468,10 +499,20 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
         Ok(preserved)
     })
     .await?;
-    lock(&ctx.conflicts).clear();
+    set_mods_removed(&ctx.store(), &active.def.id, true)?;
+    // Conflicts describe the mods, not the folder: keep showing what the next
+    // deploy would do.
+    if let Err(error) = refresh_conflicts(ctx.clone()).await {
+        tracing::warn!(%error, "couldn't recount conflicts after removing the mods");
+        lock(&ctx.conflicts).clear();
+    }
     if matches!(family, GameFamily::OblivionRemastered | GameFamily::EldenRing | GameFamily::HogwartsLegacy) {
         ctx.emit("plugins-changed", ());
     }
+    ctx.emit("state-changed", crate::games::build_state(&ctx).ok());
+    // Checks that look at the game folder (frameworks, loaders) change.
+    let c = ctx.clone();
+    tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
     if preserved > 0 {
         ctx.toast(
             "info",
@@ -632,16 +673,12 @@ mod tests {
     #[test]
     fn failed_plugin_activations_are_retried_until_they_succeed_or_leave() {
         let deployed: HashSet<String> = names(&["armor.esp", "lighting.esm"]).into_iter().collect();
-        // First deploy: plugins.txt refuses one plugin; the other still turns on.
         let targets = activation_targets(&names(&["armor.esp", "lighting.esm"]), &[], &deployed);
-        let failures = activate_each(&targets, |name| if name == "lighting.esm" { Err("locked".into()) } else { Ok(()) });
-        assert_eq!(failures, [PluginFailure { name: "lighting.esm".into(), reason: "locked".into() }]);
-        let pending: Vec<String> = failures.into_iter().map(|failure| failure.name).collect();
-
+        assert_eq!(targets, names(&["armor.esp", "lighting.esm"]));
         // The next deploy adds nothing new but retries the failure, once.
+        let pending = names(&["lighting.esm"]);
         let targets = activation_targets(&[], &names(&["Lighting.esm", "lighting.esm"]), &deployed);
         assert_eq!(targets, pending);
-        assert!(activate_each(&targets, |_| Ok(())).is_empty());
 
         // A retry for a plugin whose mod was turned off is dropped.
         let only_armor: HashSet<String> = names(&["armor.esp"]).into_iter().collect();

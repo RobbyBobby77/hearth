@@ -5,7 +5,7 @@
   // now" opens the full app without a game; Games adds one later.
 
   import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck } from "@lucide/svelte";
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { isTauri, type GameView } from "../lib/api";
   import BasicBadge from "../lib/components/BasicBadge.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
@@ -18,6 +18,11 @@
   let adding = $state<string | null>(null);
   let showOthers = $state(false);
   let otherGames = $state<HTMLElement>();
+  let heading = $state<HTMLElement>();
+
+  // Start keyboard focus in the page, so Tab reaches the welcome's own
+  // buttons before the window buttons in the title bar.
+  onMount(() => heading?.focus());
 
   async function revealOtherGames() {
     showOthers = true;
@@ -69,7 +74,7 @@
           <path d="M5 20h14" stroke="var(--color-dim)" stroke-width="2" stroke-linecap="round" />
         </svg>
       </div>
-      <h1 class="mt-5 font-display text-[32px] leading-tight font-semibold">Welcome to Hearth</h1>
+      <h1 bind:this={heading} tabindex="-1" class="mt-5 font-display text-[32px] leading-tight font-semibold focus:outline-none">Welcome to Hearth</h1>
       <p class="mx-auto mt-2 max-w-md text-[14px] text-dim">
         Install mods and whole collections from Nexus Mods in a click, and keep your game running smoothly.
       </p>

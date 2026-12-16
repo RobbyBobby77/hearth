@@ -7,7 +7,7 @@
 use crate::ctx::{Ctx, blocking, lock};
 use crate::dto::{DeploySummary, ReportItem, ReportPreview, ReportSaved};
 use crate::error::{CmdError, CmdResult};
-use crate::health::{Health, IssueView, issue_views};
+use crate::health::{IssueView, active_issue_views};
 use crate::redact::{Identity, redact};
 use hearth_core::{GameId, ModId, ModSource};
 use std::collections::HashMap;
@@ -468,11 +468,8 @@ fn write_report(directory: &str, files: &[(String, String)]) -> CmdResult<Report
 }
 
 #[tauri::command]
-pub async fn report_preview(
-    ctx: State<'_, Ctx>,
-    health: State<'_, Health>,
-) -> CmdResult<ReportPreview> {
-    let built = prepare(ctx.inner().clone(), issue_views(&health)).await?;
+pub async fn report_preview(ctx: State<'_, Ctx>) -> CmdResult<ReportPreview> {
+    let built = prepare(ctx.inner().clone(), active_issue_views(&ctx)).await?;
     let preview = ReportPreview {
         items: built.items,
         text: built.text,
@@ -485,7 +482,6 @@ pub async fn report_preview(
 #[tauri::command]
 pub async fn report_save(
     ctx: State<'_, Ctx>,
-    health: State<'_, Health>,
     directory: String,
     reveal: Option<bool>,
 ) -> CmdResult<ReportSaved> {
@@ -494,7 +490,7 @@ pub async fn report_save(
     let cached = lock(&PREPARED).clone();
     let files = match cached {
         Some(files) => files,
-        None => prepare(ctx.clone(), issue_views(&health)).await?.files,
+        None => prepare(ctx.clone(), active_issue_views(&ctx)).await?.files,
     };
     let saved = blocking(move || write_report(&directory, &files)).await?;
     if reveal.unwrap_or(true)

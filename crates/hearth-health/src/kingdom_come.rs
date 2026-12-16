@@ -37,6 +37,9 @@ pub(super) fn check_mod(staging: &Path, issues: &mut Vec<Issue>) {
             Severity::Warning,
             "This mod has no mod.manifest",
             "Kingdom Come: Deliverance II loads each mod from Mods/<id>/mod.manifest. Reinstall it. A Data folder of .pak files is wrapped automatically; anything else needs the folder that contains mod.manifest.",
+        ).shared(
+            "These mods have no mod.manifest",
+            "Kingdom Come: Deliverance II loads each mod from Mods/<id>/mod.manifest. Reinstall them. A Data folder of .pak files is wrapped automatically; anything else needs the folder that contains mod.manifest.",
         ));
         return;
     }

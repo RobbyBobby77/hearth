@@ -56,6 +56,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(
             "sims-package-outside-resource-cfg", Severity::Warning, "The Sims 4 may skip a package",
             format!("Your Resource.cfg does not include {}. Reinstall with a shallower folder choice, or update Resource.cfg to include that folder.", path.display()),
+        ).shared(
+            "The Sims 4 may skip some packages",
+            "Your Resource.cfg does not include folders these mods use. Reinstall them with a shallower folder choice, or update Resource.cfg to include those folders.",
         ).with_fix(guide()));
     }
 }

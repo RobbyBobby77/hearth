@@ -59,6 +59,9 @@ pub struct Replacement {
     pub original: ModRecord,
     // Keeping this alive pauses the update queue while the install wizard is open.
     pub finished: oneshot::Sender<()>,
+    /// The player chose to reinstall a mod they already have, rather than
+    /// update it: the wizard opens again and the toast says so.
+    pub reinstall: bool,
 }
 
 fn seconds() -> u64 {
@@ -472,6 +475,7 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
     meta.replacement = Some(Replacement {
         original: candidate.record.clone(),
         finished,
+        reinstall: false,
     });
     let outcome = install::install_for(ctx.clone(), active, archive, meta, Unattended::No).await?;
     if !matches!(outcome, InstallOutcome::Installed { .. }) {

@@ -33,7 +33,7 @@
   });
 
   function modsOn(p: ProfileView) {
-    const n = p.enabledMods;
+    const n = p.id === active ? app.mods.filter((m) => m.enabled).length : p.enabledMods;
     return n === 0 ? "No mods on" : `${n} mod${n === 1 ? "" : "s"} on`;
   }
 

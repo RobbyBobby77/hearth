@@ -105,6 +105,9 @@
       <span class="flex items-center gap-2 text-dim"><LoaderCircle size={12} class="animate-spin text-ember" /> Deploying…</span>
     {:else if app.deployDirty}
       <span class="flex items-center gap-1.5 text-warn"><TriangleAlert size={12} /> Changes pending</span>
+    {:else if app.game?.modsRemoved}
+      <span class="text-warn">Mods removed from game folder. Play starts without them. Changing mods restores them.</span>
+      <button class="text-ember hover:underline" onclick={() => app.deploy()}>Deploy now</button>
     {:else if app.lastDeploy}
       <span class="flex items-center gap-1.5 tabular">
         <CircleCheck size={12} class="text-ok" />
@@ -141,6 +144,21 @@
     </div>
   </div>
 {/if}
+
+<Modal open={!!app.duplicate} onclose={() => app.resolveDuplicate("cancel")} labelledby="duplicate-title" width="480px">
+  {#if app.duplicate}
+    {@const existing = app.duplicate.existing}
+    <div class="p-5">
+      <h2 id="duplicate-title" class="font-display text-[16px] font-semibold">Mod already installed</h2>
+      <p class="mt-2 break-words text-dim">Replace {existing.name} {existing.version ?? ""} with {app.duplicate.name} {app.duplicate.version ?? ""} in all profiles, or keep both by installing a copy named {app.duplicate.copy}.</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button class="btn btn-ghost" onclick={() => app.resolveDuplicate("cancel")}>Cancel</button>
+        <button class="btn btn-ghost" onclick={() => app.resolveDuplicate("copy")}>Install a copy</button>
+        <button class="btn btn-primary" onclick={() => app.resolveDuplicate("replace")}>Replace</button>
+      </div>
+    </div>
+  {/if}
+</Modal>
 
 <Modal open={app.oauthPending} onclose={() => app.cancelNexusLogin()} labelledby="nexus-oauth-title" width="420px">
   <div class="p-5">

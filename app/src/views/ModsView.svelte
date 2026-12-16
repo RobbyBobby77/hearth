@@ -16,8 +16,8 @@
     Trash2,
     TriangleAlert,
   } from "@lucide/svelte";
-  import { tick } from "svelte";
-  import { api, isTauri, type ModView, type RemoveModsResult } from "../lib/api";
+  import { onDestroy, tick } from "svelte";
+  import { api, isTauri, type CategoryView, type ModView, type RemoveModsResult } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import ConflictDetails from "./ConflictDetails.svelte";
@@ -41,6 +41,8 @@
   let list = $state<HTMLElement>();
   let reorderAnnouncement = $state("");
   let keyboardReordering = false;
+  // Alt+Up/Down pressed while a move saves: each press still counts, in order.
+  let queuedMoves: { id: number; direction: -1 | 1; focused: HTMLElement }[] = [];
   let categoryFilter = $state("all");
   let groupBy = $state(false);
   let collapsed = $state<number[]>([]);
@@ -49,6 +51,8 @@
   let managingCategories = $state(false);
   let newCategoryName = $state("");
   let categoryRenames = $state<Record<number, string>>({});
+  let deletingCategory = $state<CategoryView | null>(null);
+  let deletingCategoryBusy = $state(false);
   let conflictsFor = $state<number | null>(null);
 
   const counts = $derived({
@@ -59,9 +63,10 @@
     updates: app.bulkModUpdateCount,
   });
 
-  const collectionMods = $derived(
-    new Set(app.installedCollections.find((c) => c.key === app.modsCollectionFilter)?.modIds ?? []),
-  );
+  const shownCollection = $derived(app.installedCollections.find((c) => c.key === app.modsCollectionFilter));
+  const collectionMods = $derived(new Set(shownCollection?.modIds ?? []));
+  // "View mods" on a collection narrows this page for that visit only.
+  onDestroy(() => (app.modsCollectionFilter = "all"));
   $effect(() => {
     // The collection was removed, or another game is active.
     if (app.modsCollectionFilter !== "all" && !app.installedCollections.some((c) => c.key === app.modsCollectionFilter)) {
@@ -233,28 +238,45 @@
   }
 
   async function moveMod(mod: ModView, peers: ModView[], direction: -1 | 1, focused: HTMLElement) {
-    if (keyboardReordering || reorder.dragging !== null) return;
+    if (reorder.dragging !== null) return;
+    if (keyboardReordering) {
+      queuedMoves.push({ id: mod.id, direction, focused });
+      return;
+    }
+    keyboardReordering = true;
+    try {
+      await moveOnce(mod, peers, direction, focused);
+      // Later presses use the order the earlier ones saved.
+      for (let queued = queuedMoves.shift(); queued && canReorder; queued = queuedMoves.shift()) {
+        const { id } = queued;
+        const group = displayGroups.find((g) => g.mods.some((m) => m.id === id));
+        const current = group?.mods.find((m) => m.id === id);
+        if (!group || !current) break;
+        await moveOnce(current, group.mods, queued.direction, queued.focused);
+      }
+    } finally {
+      queuedMoves = [];
+      keyboardReordering = false;
+    }
+  }
+
+  async function moveOnce(mod: ModView, peers: ModView[], direction: -1 | 1, focused: HTMLElement) {
     const next = nudge(peers.map((m) => m.id), mod.id, direction);
     if (!next) {
       reorderAnnouncement = `${mod.name} is already ${direction < 0 ? "first" : "last"}.`;
       return;
     }
-    keyboardReordering = true;
-    try {
-      const saved = saveOrder(next);
-      await tick();
-      if (document.activeElement === document.body && focused.isConnected) focused.focus();
-      await saved;
-      await tick();
-      if (document.activeElement === document.body && focused.isConnected) focused.focus();
-      const index = next.indexOf(mod.id);
-      const moved = new Set(next);
-      const savedOrder = app.mods.filter((item) => moved.has(item.id));
-      if (savedOrder[index]?.id === mod.id) {
-        reorderAnnouncement = `${mod.name} moved to position ${index + 1} of ${peers.length}.`;
-      }
-    } finally {
-      keyboardReordering = false;
+    const saved = saveOrder(next);
+    await tick();
+    if (document.activeElement === document.body && focused.isConnected) focused.focus();
+    await saved;
+    await tick();
+    if (document.activeElement === document.body && focused.isConnected) focused.focus();
+    const index = next.indexOf(mod.id);
+    const moved = new Set(next);
+    const savedOrder = app.mods.filter((item) => moved.has(item.id));
+    if (savedOrder[index]?.id === mod.id) {
+      reorderAnnouncement = `${mod.name} moved to position ${index + 1} of ${peers.length}.`;
     }
   }
 
@@ -264,8 +286,20 @@
       void moveMod(mod, peers, e.key === "ArrowUp" ? -1 : 1, e.target);
       return;
     }
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Tab" && e.currentTarget instanceof HTMLElement) {
+      const rows = Array.from(list?.querySelectorAll<HTMLElement>("[data-reorder-row]") ?? []);
+      const next = rows[rows.indexOf(e.currentTarget) + (e.shiftKey ? -1 : 1)];
+      if (next && e.target === e.currentTarget) {
+        e.preventDefault();
+        next.focus();
+      }
+      return;
+    }
     if (e.target !== e.currentTarget) return;
-    if (e.key === " " || e.key === "Enter") {
+    if (e.key === "F2" || e.key === "ArrowRight") {
+      e.preventDefault();
+      (e.currentTarget as HTMLElement).querySelector<HTMLElement>("input, button")?.focus();
+    } else if (e.key === " " || e.key === "Enter") {
       e.preventDefault();
       app.setEnabled(mod, !mod.enabled);
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -320,7 +354,35 @@
   function openCategoryManager() {
     categoryRenames = Object.fromEntries(app.categories.map((category) => [category.id, category.name]));
     newCategoryName = "";
+    deletingCategory = null;
     managingCategories = true;
+  }
+
+  function closeCategoryManager() {
+    if (deletingCategoryBusy) return;
+    if (deletingCategory) void leaveCategoryDelete();
+    else managingCategories = false;
+  }
+
+  /** Back to the list, with focus on a control that is still there. */
+  async function leaveCategoryDelete() {
+    deletingCategory = null;
+    await tick();
+    document.getElementById("new-category")?.focus();
+  }
+
+  async function deleteCategory(category: CategoryView) {
+    deletingCategoryBusy = true;
+    try {
+      const moved = await app.guard("Couldn't delete category", () => api.deleteCategory(category.id));
+      if (moved === undefined) return;
+      if (categoryFilter === String(category.id)) categoryFilter = "all";
+      await Promise.all([app.refreshCategories(), app.refreshMods()]);
+      app.toast("ok", `Deleted ${category.name}`, moved ? `${moved} mod${moved === 1 ? "" : "s"} moved to Uncategorized.` : undefined);
+    } finally {
+      deletingCategoryBusy = false;
+      void leaveCategoryDelete();
+    }
   }
 
   async function applyCategory() {
@@ -370,12 +432,17 @@
 
 <section class="flex min-h-0 flex-1 flex-col">
   <div class="sr-only" role="status" aria-live="polite">{reorderAnnouncement}</div>
-  <p id="mod-reorder-help" class="sr-only">Press Alt plus Up or Down to change priority.</p>
+  <p id="mod-reorder-help" class="sr-only">Press Right to reach row controls. Press Alt plus Up or Down to change priority.</p>
   <header class="flex flex-wrap items-center gap-3 px-6 pt-5 pb-4">
     <div class="mr-auto">
       <h1 class="font-display text-[22px] leading-tight font-semibold">Mods</h1>
       <p class="mt-0.5 text-[12.5px] text-mute">
-        {counts.enabled} of {counts.all} enabled · lower in the list wins conflicts
+        {#if shownCollection}
+          {app.mods.filter((m) => m.enabled && collectionMods.has(m.id)).length} of {collectionMods.size} enabled in {shownCollection.name} ·
+          <button type="button" class="text-ember hover:underline" onclick={() => (app.modsCollectionFilter = "all")}>Show all mods</button>
+        {:else}
+          {counts.enabled} of {counts.all} enabled · lower in the list wins when mods install the same file
+        {/if}
       </p>
     </div>
     <label class="relative">
@@ -528,7 +595,8 @@
                 role="group"
                 aria-labelledby="mod-name-{mod.id}"
                 aria-describedby={canReorder ? "mod-reorder-help" : undefined}
-                aria-keyshortcuts={canReorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+                aria-keyshortcuts={canReorder ? "Alt+ArrowUp Alt+ArrowDown ArrowRight" : "ArrowRight"}
+                title="Right arrow opens row controls"
                 tabindex="0"
                 oncontextmenu={(e) => {
                   const trigger = e.currentTarget.querySelector<HTMLButtonElement>("[data-mod-menu-trigger]");
@@ -578,7 +646,7 @@
                     >{mod.categoryName}</span>
                     {#if mod.author}<span class="truncate text-[11.5px] text-mute">{mod.author}</span>{/if}
                   </div>
-                  {#each app.health.filter((i) => i.modId === mod.id).slice(0, 1) as issue (issue.id)}
+                  {#each app.health.filter((i) => i.modIds?.includes(mod.id) ?? i.modId === mod.id).slice(0, 1) as issue (issue.id)}
                     <button
                       class="mt-0.5 flex max-w-full items-center gap-1 truncate text-[11.5px] {issue.severity === 'error' ? 'text-bad' : issue.severity === 'warning' ? 'text-warn' : 'text-info'} hover:underline"
                       onclick={(e) => { e.stopPropagation(); app.healthOpen = true; }}
@@ -707,26 +775,50 @@
   {/if}
 </Modal>
 
-<Modal open={managingCategories} onclose={() => (managingCategories = false)} labelledby="manage-categories-title" width="460px">
+<Modal open={managingCategories} onclose={closeCategoryManager} labelledby="manage-categories-title" width="460px">
+  {#if deletingCategory}
+    {@const category = deletingCategory}
+    {@const count = app.mods.filter((mod) => mod.categoryId === category.id).length}
+    <div class="p-5">
+      <h2 id="manage-categories-title" class="font-display text-[16px] font-semibold">Delete {category.name}?</h2>
+      <p class="mt-2 text-dim">
+        {count ? `${count === 1 ? "The 1 mod" : `The ${count} mods`} in it ${count === 1 ? "moves" : "move"} to Uncategorized.` : "No mods are in it."}
+        Nothing is uninstalled.
+      </p>
+      <div class="mt-5 flex justify-end gap-2">
+        <!-- svelte-ignore a11y_autofocus (Start on the safe action in the confirmation.) -->
+        <button type="button" class="btn btn-ghost" autofocus disabled={deletingCategoryBusy} onclick={closeCategoryManager}>Cancel</button>
+        <button type="button" class="btn bg-bad text-on-accent" disabled={deletingCategoryBusy} onclick={() => deleteCategory(category)}>
+          {deletingCategoryBusy ? "Deleting…" : "Delete category"}
+        </button>
+      </div>
+    </div>
+  {:else}
   <div class="p-5">
     <h2 id="manage-categories-title" class="font-display text-[16px] font-semibold">Categories</h2>
-    <p class="mt-1 text-[13px] text-dim">Rename a Nexus category or add your own. Renaming keeps your name when the Nexus list refreshes.</p>
+    <p class="mt-1 text-[13px] text-dim">Rename a Nexus category or add your own. Renaming keeps your name when the Nexus list refreshes. Categories you add can be deleted.</p>
     <ul class="mt-4 max-h-72 space-y-2 overflow-y-auto">
       {#each app.categories as category (category.id)}
         <li class="flex items-center gap-2">
           <input class="field min-w-0 flex-1" aria-label="Name for {category.name}" bind:value={categoryRenames[category.id]} />
           <button type="button" class="btn btn-ghost h-8" onclick={() => saveCategoryName(category.id)}>Rename</button>
+          {#if category.kind === "user"}
+            <button type="button" class="btn btn-ghost h-8 px-2 text-bad hover:bg-bad-lo hover:text-bad" aria-label="Delete {category.name}" title="Delete category" onclick={() => (deletingCategory = category)}>
+              <Trash2 size={15} />
+            </button>
+          {/if}
         </li>
       {/each}
     </ul>
     <form class="mt-4 flex gap-2" onsubmit={(e) => { e.preventDefault(); addCategory(); }}>
-      <input class="field min-w-0 flex-1" placeholder="New category" aria-label="New category" bind:value={newCategoryName} />
+      <input id="new-category" class="field min-w-0 flex-1" placeholder="New category" aria-label="New category" bind:value={newCategoryName} />
       <button class="btn btn-primary">Add</button>
     </form>
     <div class="mt-5 flex justify-end">
       <button type="button" class="btn btn-ghost" onclick={() => (managingCategories = false)}>Close</button>
     </div>
   </div>
+  {/if}
 </Modal>
 
 <Modal open={confirmDisableAll} onclose={() => (confirmDisableAll = false)} labelledby="disable-all-title" width="460px">

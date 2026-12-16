@@ -121,6 +121,18 @@ pub(crate) struct Installed {
     pub reassign: Vec<(ModId, CollectionMembership)>,
 }
 
+/// An install of this collection is running (or finishing its last writes).
+fn installing(inputs: &Inputs, slug: &str) -> bool {
+    inputs.sessions.iter().any(|s| s.running && s.slug == slug)
+}
+
+/// An earlier install of this collection finished: it has a finished session,
+/// or the list of mods a completed install records.
+fn installed_before(inputs: &Inputs, slug: &str) -> bool {
+    inputs.sessions.iter().any(|s| s.done && s.slug == slug)
+        || inputs.used.iter().any(|(_, m)| m.slug.as_deref() == Some(slug))
+}
+
 pub(crate) fn installed(inputs: &Inputs) -> Vec<Installed> {
     let mods: HashMap<ModId, &ModRecord> = inputs.mods.iter().map(|m| (m.id, m)).collect();
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
@@ -142,7 +154,12 @@ pub(crate) fn installed(inputs: &Inputs) -> Vec<Installed> {
 
     let mut out: Vec<Installed> = groups
         .into_iter()
-        .map(|(key, group)| {
+        .filter_map(|(key, group)| {
+            let installing = group.slug.as_deref().is_some_and(|slug| installing(inputs, slug));
+            // A first install shows as its progress card until it finishes.
+            if installing && !installed_before(inputs, group.slug.as_deref().unwrap_or_default()) {
+                return None;
+            }
             let mut remove = Vec::new();
             let mut keep = Vec::new();
             let mut reassign = Vec::new();
@@ -171,7 +188,9 @@ pub(crate) fn installed(inputs: &Inputs) -> Vec<Installed> {
             });
             let view = InstalledCollectionView {
                 on_nexus: group.slug.as_deref().is_some_and(on_nexus),
-                update_available: matches!((latest, group.revision), (Some(l), Some(r)) if l > r),
+                // An update already installing isn't offered again.
+                update_available: !installing && matches!((latest, group.revision), (Some(l), Some(r)) if l > r),
+                installing,
                 latest_revision: latest,
                 enabled: group.mods.iter().filter(|id| inputs.enabled.contains(id)).count(),
                 mod_ids: group.mods.into_iter().collect(),
@@ -183,7 +202,7 @@ pub(crate) fn installed(inputs: &Inputs) -> Vec<Installed> {
                 remove,
                 keep,
             };
-            Installed { view, reassign }
+            Some(Installed { view, reassign })
         })
         .collect();
     out.sort_by(|a, b| a.view.name.to_lowercase().cmp(&b.view.name.to_lowercase()).then_with(|| a.view.key.cmp(&b.view.key)));
@@ -384,6 +403,30 @@ mod tests {
         assert_eq!(keys, [("name:a collection", false, false), ("local-abc", false, false)]);
         assert_eq!(list[0].view.revision, None);
         assert_eq!(list[1].view.latest_revision, None);
+    }
+
+    #[test]
+    fn an_update_in_progress_is_not_offered_again() {
+        let mut f = fixture();
+        f.sessions.push(SessionRecord { running: true, ..session("essentials", "Essentials", false, 40, vec![]) });
+        let list = f.run();
+        let essentials = &list[0].view;
+        assert!(essentials.installing && !essentials.update_available);
+        assert_eq!(essentials.latest_revision, Some(3));
+        assert!(!list[1].view.installing);
+    }
+
+    #[test]
+    fn a_first_install_shows_no_card_until_it_finishes() {
+        // Lights' first install is still running: only its own records exist.
+        let mut f = fixture();
+        f.used.retain(|(_, m)| m.slug.as_deref() != Some("lights"));
+        f.sessions.push(SessionRecord { running: true, ..session("lights", "Lights", false, 40, vec![Some(5)]) });
+        let list = f.run();
+        assert_eq!(list.iter().map(|c| c.view.name.as_str()).collect::<Vec<_>>(), ["Essentials"]);
+
+        f.sessions.last_mut().unwrap().running = false;
+        assert_eq!(f.run().len(), 2);
     }
 
     #[test]

@@ -4,7 +4,59 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Decides how to install an extracted archive. Archives with nothing to
+/// install fail here with a message for the player, instead of reaching a
+/// folder picker that can't help: no files, only documents, or only
+/// another archive.
 pub fn analyze(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallError> {
+    let analysis = analyze_layout(extracted, game)?;
+    if !matches!(analysis, Analysis::Fomod { .. }) {
+        check_contents(extracted)?;
+    }
+    Ok(analysis)
+}
+
+fn check_contents(extracted: &Path) -> Result<(), InstallError> {
+    let files = paths::files(extracted)?;
+    let Some(first) = files.first() else {
+        return Err(InstallError::EmptyArchive);
+    };
+    let name = |file: &crate::PlannedFile| {
+        file.dst.rsplit('/').next().unwrap_or(&file.dst).to_owned()
+    };
+    let mut content = files.iter().filter(|file| !documentation(&file.dst));
+    match (content.next(), content.next()) {
+        (None, _) => Err(InstallError::OnlyDocuments { example: name(first) }),
+        (Some(file), None)
+            if matches!(extension(&file.dst.to_ascii_lowercase()), "zip" | "7z" | "rar") =>
+        {
+            Err(InstallError::NestedArchive { name: name(file) })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Planning every folder of a huge tree would be slow. Past this many, the
+/// player picks a folder and the picker reports a folder with nothing in it.
+const MAX_FOLDERS_TO_TRY: usize = 64;
+
+/// True when picking some folder of a [`Analysis::NeedsManual`] tree gives
+/// the game files to install. When none does, the folder picker can't help.
+pub fn has_installable_folder(extracted: &Path, tree: &[String], game: &GameDef) -> bool {
+    let mut folders = std::collections::BTreeSet::from([""]);
+    for file in tree {
+        for (index, _) in file.match_indices('/') {
+            folders.insert(&file[..index]);
+        }
+    }
+    folders.len() > MAX_FOLDERS_TO_TRY
+        || folders.iter().any(|folder| {
+            try_plan_from_root(extracted, Path::new(folder), game)
+                .is_ok_and(|plan| !plan.files.is_empty())
+        })
+}
+
+fn analyze_layout(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallError> {
     let extracted = canonical(extracted)?;
     if let Some(plan) = game_specific_plan(&extracted, game) {
         return if let Some(plan) = plan? {

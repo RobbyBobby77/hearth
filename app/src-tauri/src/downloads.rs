@@ -800,7 +800,10 @@ async fn install_record_for(
     id: u64,
     unattended: Unattended,
 ) -> CmdResult<crate::dto::InstallOutcome> {
-    let (path, meta) = archive_for_install(ctx, &active, id)?;
+    let (path, mut meta) = archive_for_install(ctx, &active, id)?;
+    // The player installs this (or it installs as soon as it finishes): if the
+    // mod is already installed, the install waits for their choice instead.
+    meta.duplicates = crate::install::Duplicates::Ask;
     crate::install::install_for(ctx.clone(), active, path, meta, unattended).await
 }
 

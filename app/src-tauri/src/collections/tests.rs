@@ -286,3 +286,64 @@ fn folder_choices_end_when_nothing_can_finish_them() {
     paused.paused = true;
     assert_eq!(take_abandoned_roots(&mut paused), ["paused"]);
 }
+
+#[test]
+fn a_new_revision_finds_the_bundled_mod_an_earlier_revision_installed() {
+    let record = |id, name: &str, path: &str| ModRecord {
+        id,
+        game: GameId::new("skyrimse"),
+        name: name.into(),
+        version: Some("1".into()),
+        author: None,
+        source: Some(ModSource::Archive { path: PathBuf::from(path) }),
+        staging_dir: "staging".into(),
+        target: DeployTarget::ModDir,
+        installed_at: 0,
+        category_id: None,
+    };
+    let member = |slug: &str, name: &str| CollectionMembership {
+        slug: Some(slug.into()),
+        revision: Some(1),
+        name: name.into(),
+        tested_version: None,
+    };
+    let mods = [
+        record(5, "Bundled Tweaks", "tmp/collections/testcol-1/gen/x/bundled/BundledTweaks.zip"),
+        record(6, "Bundled Tweaks (copy)", "tmp/collections/testcol-1/gen/x/bundled/BundledTweaks.zip"),
+        record(7, "Other Tweaks", "tmp/collections/othercol-1/gen/x/bundled/BundledTweaks.zip"),
+        record(8, "Picked", "tmp/collections/local-aaaa/x/bundled/Choices.zip"),
+    ];
+    let members = [
+        (6, member("testcol", "Test Collection")),
+        (5, member("testcol", "Test Collection")),
+        (7, member("othercol", "Other Collection")),
+        (8, member("local-aaaa", "Folder Pick")),
+    ];
+    let revision_2 = std::path::Path::new("tmp/collections/testcol-2/gen/x/bundled/bundledtweaks.zip");
+    let found = |slug, name, archive| earlier_bundle(&mods, &members, (slug, name), archive).map(|m| m.id);
+    assert_eq!(found("testcol", "Test Collection", revision_2), Some(5));
+    // Another collection's bundle of the same name is not this one.
+    assert_eq!(found("thirdcol", "Test Collection", revision_2), None);
+    // A collection opened from a file again gets a new slug: its name identifies it.
+    let reopened = std::path::Path::new("tmp/collections/local-bbbb/x/bundled/Choices.zip");
+    assert_eq!(found("local-bbbb", "Folder Pick", reopened), Some(8));
+    assert_eq!(found("local-bbbb", "Another File", reopened), None);
+    assert_eq!(found("testcol", "Test Collection", std::path::Path::new("x/bundled/Other.zip")), None);
+}
+
+#[test]
+fn only_nexus_items_wait_for_a_download_click() {
+    let mut s = session("clicks");
+    // Armor (Nexus) waits for Slow download, Manual waits for the player to
+    // get it elsewhere, and Lighting (Nexus) waits for a folder choice.
+    for i in [0, 1, 3] {
+        s.items[i].state = CollectionItemState::WaitingUser;
+    }
+    s.items[1].root = Some(crate::dto::RootChoiceView { session: "root".into(), name: "Lighting".into(), tree: vec![] });
+    let clicks: Vec<bool> = progress(&s).items.iter().map(|i| i.needs_click).collect();
+    assert_eq!(clicks, [true, false, false, false, false]);
+    assert_eq!(s.items[3].planned.name, "Manual");
+
+    s.paused = true;
+    assert!(progress(&s).items.iter().all(|i| !i.needs_click));
+}

@@ -106,9 +106,11 @@ fn all_generated_rules_use_safe_paths() {
     let extracted = tempfile::tempdir().unwrap();
     for game in hearth_games::builtin_games() {
         if !game.install_rules.rules.is_empty() {
+            // The rules are checked before the contents, so an empty folder
+            // reaches the empty-archive message only when every rule is safe.
             assert!(matches!(
-                analyze(extracted.path(), &game).unwrap(),
-                Analysis::NeedsManual { .. }
+                analyze(extracted.path(), &game),
+                Err(hearth_install::InstallError::EmptyArchive)
             ));
         }
     }

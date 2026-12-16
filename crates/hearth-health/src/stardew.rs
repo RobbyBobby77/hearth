@@ -10,6 +10,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         issues.push(Issue::new(
             "smapi-manifest-missing", Severity::Warning, "Hearth couldn’t read this mod’s manifest",
             "SMAPI looks for a manifest.json in each mod folder. Download the current SMAPI version of this mod and reinstall it.",
+        ).shared(
+            "Hearth couldn’t read some mods’ manifests",
+            "SMAPI looks for a manifest.json in each mod folder. Download the current SMAPI version of these mods and reinstall them.",
         ));
         return;
     }
@@ -17,6 +20,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     if !loader.is_file() {
         issues.push(Issue::new(
             "smapi-missing", Severity::Warning, "Stardew Valley needs SMAPI to load this mod",
+            "Download SMAPI and run its Windows installer. Then start Stardew Valley from Hearth.",
+        ).shared(
+            "Stardew Valley needs SMAPI to load these mods",
             "Download SMAPI and run its Windows installer. Then start Stardew Valley from Hearth.",
         ).with_fix(nexus(2400, "SMAPI")));
     } else if input.store == GameStore::Xbox
@@ -58,6 +64,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
                         "Install and enable {name} before playing, or turn off {}.",
                         manifest.name
                     ),
+                )
+                .shared(
+                    format!("Mods need {name}"),
+                    format!("Install and enable {name} before playing, or turn off the mods that need it."),
                 )
                 .for_plugin(&id)
                 .with_fix(fix),

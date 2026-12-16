@@ -231,9 +231,18 @@ fn progress(s: &Session) -> CollectionProgress {
                 error: i.error.clone(),
                 url: i.url.clone(),
                 needs_root: i.root.is_some(),
+                needs_click: s.running() && needs_click(i),
             })
             .collect(),
     }
+}
+
+/// What "Open next download" opens: a Nexus file page where a free account
+/// clicks Slow download. Kept in one place so the button and its count agree.
+fn needs_click(i: &Item) -> bool {
+    i.state == CollectionItemState::WaitingUser
+        && i.root.is_none()
+        && matches!(i.planned.source, Source::Nexus { .. })
 }
 
 /// An item keeps its folder-choice install only while it waits for the player
@@ -593,6 +602,51 @@ fn bundle_meta(m: &PlannedMod, archive: PathBuf, prepared: &Prepared) -> Install
     }
 }
 
+/// The mod an earlier install of this collection, in any revision, made from
+/// a bundled archive of the same name. The archive's cached path changes with
+/// every revision, so the collection and the file name identify it instead.
+/// Collections opened from a file get a new slug each time, so those match
+/// by the collection's name.
+fn earlier_bundle<'a>(
+    mods: &'a [ModRecord],
+    members: &[(ModId, CollectionMembership)],
+    prepared: (&str, &str),
+    archive: &std::path::Path,
+) -> Option<&'a ModRecord> {
+    let (slug, name) = prepared;
+    let file = archive.file_name()?.to_string_lossy();
+    let same_collection = |m: &CollectionMembership| {
+        if installed::on_nexus(slug) {
+            m.slug.as_deref() == Some(slug)
+        } else {
+            !m.slug.as_deref().is_some_and(installed::on_nexus) && m.name == name
+        }
+    };
+    let ids: HashSet<ModId> = members.iter().filter(|(_, m)| same_collection(m)).map(|(id, _)| *id).collect();
+    mods.iter()
+        .filter(|m| ids.contains(&m.id))
+        .filter(|m| matches!(&m.source, Some(ModSource::Archive { path })
+            if path.file_name().is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(&file))))
+        .min_by_key(|m| m.id)
+}
+
+/// [`earlier_bundle`] for the collection being installed. A failed lookup
+/// installs the bundle again, as before.
+fn reusable_bundle(ctx: &Ctx, prepared: &Prepared, archive: &std::path::Path) -> Option<ModRecord> {
+    let found = (|| -> CmdResult<Option<ModRecord>> {
+        let mods = staged_mods(ctx, &prepared.game.id)?;
+        let store = ctx.store();
+        let mut members = store.collection_memberships_for_game(&prepared.game.id)?;
+        members.extend(store.collection_mods_for_game(&prepared.game.id)?);
+        drop(store);
+        Ok(earlier_bundle(&mods, &members, (&prepared.slug, &prepared.name), archive).cloned())
+    })();
+    found.unwrap_or_else(|error| {
+        tracing::warn!(%error, "couldn't look for an earlier install of a bundled mod");
+        None
+    })
+}
+
 fn unattended(m: &PlannedMod) -> Unattended {
     match &m.fomod_choices {
         Some(c) => Unattended::Named(c.clone()),
@@ -695,7 +749,10 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                         if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Installing) {
                             return;
                         }
-                        let meta = bundle_meta(&m, archive.clone(), &prepared);
+                        let mut meta = bundle_meta(&m, archive.clone(), &prepared);
+                        // An earlier revision installed it: keep that mod, or
+                        // reinstall it in place when the bundled files changed.
+                        meta.reuse = reusable_bundle(ctx, &prepared, &archive);
                         let res = crate::install::install_for_with_cancel(
                             ctx.clone(),
                             active.clone(),
@@ -812,6 +869,11 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
             if waiting.is_none() {
                 crate::install::discard_session(ctx, &session);
             }
+        }
+        // Collections never ask about duplicates, so this is unexpected too.
+        Ok(crate::dto::InstallOutcome::Duplicate { session, .. }) => {
+            crate::install::discard_session(ctx, &session);
+            fail(ctx, tag, "Hearth couldn't tell whether to reuse the installed copy of this mod. Skip it here, then install it from Mods.".into());
         }
         Ok(crate::dto::InstallOutcome::Fomod { fomod }) => {
             // Collections always pass the installer's choices, so this is unexpected.
@@ -1319,9 +1381,7 @@ fn open_next(ctx: &Ctx, session: &str) {
             .items
             .iter()
             .filter(|i| {
-                i.phase == phase
-                    && i.state == CollectionItemState::WaitingUser
-                    && matches!(i.planned.source, Source::Nexus { .. })
+                i.phase == phase && needs_click(i)
             })
             .collect();
         let total = s.guide_total.max(waiting.len());

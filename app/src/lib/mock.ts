@@ -44,6 +44,7 @@ const pausedCollection: CollectionProgress = {
     error: null,
     url: null,
     needsRoot: false,
+    needsClick: false,
   })),
 };
 
@@ -311,6 +312,7 @@ const categories: CategoryView[] = [
 
 const mods: ModView[] = names.map(([name, author, version, overwrites, overwrittenBy], i) => ({
   id: i + 1,
+  game: "skyrimse",
   name,
   author,
   version,
@@ -353,6 +355,7 @@ function installedCollections(): InstalledCollection[] {
       revision: c.revision,
       latestRevision: c.latestRevision,
       updateAvailable: c.latestRevision > c.revision,
+      installing: false,
       onNexus: true,
       modIds,
       enabled: modIds.filter((id) => byId.get(id)!.enabled).length,
@@ -819,6 +822,16 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       for (const mod of mods) if (mod.categoryId === category.id) mod.categoryName = name;
       return structuredClone(category);
     }
+    case "delete_category": {
+      const index = categories.findIndex((item) => item.id === args.id);
+      if (index === -1) throw new Error("That category is gone.");
+      if (categories[index].kind !== "user") throw new Error("Only categories you added can be deleted. Rename this one instead.");
+      const [gone] = categories.splice(index, 1);
+      const none = categories.find((item) => item.kind === "uncategorized")!;
+      const moved = mods.filter((mod) => mod.categoryId === gone.id);
+      for (const mod of moved) Object.assign(mod, { categoryId: none.id, categoryName: none.name });
+      return moved.length;
+    }
     case "set_mods_category": {
       const category = categories.find((item) => item.id === args.categoryId);
       if (!category) throw new Error("That category is gone.");
@@ -1130,6 +1143,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
           total: 80_000_000,
           error: null,
           url: i >= 4 && i < 6 ? "https://www.nexusmods.com/skyrimspecialedition/mods/1?tab=files" : null,
+          needsRoot: false,
+          needsClick: i >= 4 && i < 6,
         })),
       };
       return session;

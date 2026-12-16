@@ -40,6 +40,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "missing-reframework",
             &format!("{} needs REFramework", input.mod_name),
             "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Hearth does not download it.",
+        ).shared(
+            "Installed mods need REFramework",
+            "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Hearth does not download it.",
         ));
     }
     if natives {

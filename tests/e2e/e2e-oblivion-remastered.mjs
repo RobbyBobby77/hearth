@@ -95,6 +95,9 @@ try {
   await invoke("deploy");
   check(exists(xbox, `${wingdk}/ue4ss/Mods/TrailMenu/Scripts/main.lua`) && !exists(xbox, `${win64}/ue4ss`),
     "same staged UE4SS mod deploys to WinGDK without a Win64 directory");
+  check(!list(xbox, "Plugins.txt").includes("Trails.esp") && exists(xbox, `${data}/Trails.esp`),
+    "redeploying a profile keeps its disabled plugin off");
+  await invoke("set_plugin_active", { name: "Trails.esp", active: true });
   check(exists(xbox, `${paks}/~mods/Trails.pak`) && list(xbox, "Plugins.txt").includes("Trails.esp"),
     "Game Pass uses the same pak directory and in-game Plugins.txt");
   check(await waitForIssue("obse64-unsupported-store"), "health reports that OBSE64 needs the Steam edition");

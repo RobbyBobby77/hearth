@@ -4,14 +4,14 @@
 
 use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking, lock};
 use crate::dto::{
-    FomodGroupView, FomodOptionView, FomodStepView, FomodView, GroupKindView, InstallOutcome,
-    ModView, OptionStateView, SelectionsView,
+    DuplicateModView, FomodGroupView, FomodOptionView, FomodStepView, FomodView, GroupKindView,
+    InstallOutcome, ModView, OptionStateView, SelectionsView,
 };
 use crate::error::{CmdError, CmdResult};
 use crate::mod_updates::Replacement;
 use hearth_collections::{FomodChoices, FomodGroup, FomodStep};
 use hearth_core::store::{CollectionMembership, NewMod};
-use hearth_core::{GameFamily, GameId, ModSource, NexusRef};
+use hearth_core::{GameFamily, GameId, ModRecord, ModSource, NexusRef};
 use hearth_install::fomod::{self, FomodEnv, GroupType, ModuleConfig, PluginType, Selections};
 use hearth_install::{Analysis, ExtractCancel, InstallError, InstallPlan};
 use regex::Regex;
@@ -40,6 +40,72 @@ pub struct InstallMeta {
     pub(crate) fomod_choices: Option<FomodChoices>,
     /// Nexus category id, mapped onto a cached category row at install time.
     pub nexus_category_id: Option<u64>,
+    /// Whether to ask the player first when this mod is already installed.
+    pub duplicates: Duplicates,
+    /// A collection's earlier install of this bundled mod: kept when its
+    /// files are the same, replaced in place when they changed.
+    pub(crate) reuse: Option<ModRecord>,
+}
+
+/// What an install does when the same mod is already installed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Duplicates {
+    /// Install it anyway. Collections and updates match installed mods
+    /// themselves, so they never stop to ask.
+    #[default]
+    Allow,
+    /// Stop and ask: replace the installed mod, add a copy, or cancel.
+    /// Used when the player installs a file or a download.
+    Ask,
+}
+
+/// The installed mod an install would duplicate: the same Nexus file, the
+/// same archive file name, or the same name and version. The oldest one wins.
+pub(crate) fn find_duplicate<'a>(mods: &'a [ModRecord], meta: &InstallMeta) -> Option<&'a ModRecord> {
+    let name = meta.name.trim();
+    let version = meta.version.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let same = |m: &ModRecord| match (&meta.source, &m.source) {
+        (Some(ModSource::Nexus(new)), Some(ModSource::Nexus(old)))
+            if new.domain.eq_ignore_ascii_case(&old.domain) && new.mod_id == old.mod_id =>
+        {
+            match (new.file_id, old.file_id) {
+                (Some(a), Some(b)) => a == b,
+                // An archive name carries the mod id and version, not the file id.
+                _ => same_name_and_version(m, name, version),
+            }
+        }
+        (Some(ModSource::Nexus(_)), Some(ModSource::Nexus(_))) => false,
+        (Some(ModSource::Archive { path: new }), Some(ModSource::Archive { path: old }))
+            if file_names_match(new, old) =>
+        {
+            true
+        }
+        _ => same_name_and_version(m, name, version),
+    };
+    mods.iter().filter(|m| same(m)).min_by_key(|m| m.id)
+}
+
+fn same_name_and_version(m: &ModRecord, name: &str, version: Option<&str>) -> bool {
+    let Some(version) = version else { return false };
+    !name.is_empty()
+        && m.name.trim().eq_ignore_ascii_case(name)
+        && m.version.as_deref().map(str::trim).is_some_and(|v| v.eq_ignore_ascii_case(version))
+}
+
+fn file_names_match(a: &Path, b: &Path) -> bool {
+    match (a.file_name(), b.file_name()) {
+        (Some(a), Some(b)) => a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()),
+        _ => false,
+    }
+}
+
+/// "Better Armor (copy 2)": the first copy number no installed mod uses.
+pub(crate) fn copy_name(name: &str, mods: &[ModRecord]) -> String {
+    let base = name.trim();
+    (2..)
+        .map(|n| format!("{base} (copy {n})"))
+        .find(|candidate| !mods.iter().any(|m| m.name.trim().eq_ignore_ascii_case(candidate)))
+        .unwrap_or_else(|| base.to_string())
 }
 
 impl InstallMeta {
@@ -68,6 +134,9 @@ pub enum SessionKind {
     // Boxed: a parsed installer is large and sessions sit in a map.
     Fomod { config: Box<ModuleConfig>, base: PathBuf, env: FomodEnv },
     Manual,
+    /// Extracted, and waiting for the player to say what to do about the
+    /// installed mod it duplicates.
+    Duplicate { analysis: Box<Analysis>, existing: hearth_core::ModId },
 }
 
 pub struct InstallSession {
@@ -411,6 +480,17 @@ async fn finalize(
         return Err(CmdError::user("Nothing to install: the selected options contain no files."));
     }
     rewrite_placeholders(active, &mut plan, &meta.name);
+    if let Some(existing) = meta.reuse.take() {
+        if existing.target == plan.target && existing.game == active.def.id {
+            let (planned, staged) = (plan.clone(), existing.staging_dir.clone());
+            if matches!(blocking(move || Ok(same_files(&planned, &staged)?)).await, Ok(true)) {
+                return installed_view(ctx, active, &existing);
+            }
+        }
+        // The files changed: reinstall in place so the mod keeps its place and state.
+        let (finished, _) = tokio::sync::oneshot::channel();
+        meta.replacement = Some(Replacement { original: existing, finished, reinstall: false });
+    }
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
     }
@@ -464,6 +544,75 @@ async fn finalize(
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
     Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
+}
+
+/// Whether a mod's staging folder holds exactly the files a plan would stage,
+/// with the same contents. Folder names compare without case, like Windows.
+fn same_files(plan: &InstallPlan, staging: &Path) -> std::io::Result<bool> {
+    let mut staged = std::collections::HashMap::new();
+    for entry in walkdir::WalkDir::new(staging).follow_links(false) {
+        let entry = entry.map_err(std::io::Error::other)?;
+        if entry.file_type().is_dir() {
+            continue;
+        }
+        if !entry.file_type().is_file() {
+            return Ok(false);
+        }
+        let relative = entry.path().strip_prefix(staging).map_err(std::io::Error::other)?;
+        let key = relative.to_string_lossy().replace('\\', "/").to_lowercase();
+        if staged.insert(key, entry.into_path()).is_some() {
+            return Ok(false);
+        }
+    }
+    if staged.len() != plan.files.len() {
+        return Ok(false);
+    }
+    for file in &plan.files {
+        let key = file.dst.replace('\\', "/").trim_start_matches('/').to_lowercase();
+        let Some(old) = staged.remove(&key) else { return Ok(false) };
+        if !same_contents(&file.src, &old)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    if std::fs::metadata(a)?.len() != std::fs::metadata(b)?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    let (mut left, mut right) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+    loop {
+        let read = a.read(&mut left)?;
+        if read == 0 {
+            return Ok(b.read(&mut right[..1])? == 0);
+        }
+        b.read_exact(&mut right[..read])?;
+        if left[..read] != right[..read] {
+            return Ok(false);
+        }
+    }
+}
+
+/// The view of a mod that is already installed and stays as it is.
+fn installed_view(ctx: &Ctx, active: &ActiveGame, record: &ModRecord) -> CmdResult<ModView> {
+    let (row, categories) = {
+        let store = ctx.store();
+        let row = store
+            .profile_mods(active.profile)?
+            .into_iter()
+            .find(|row| row.mod_id == record.id)
+            .ok_or_else(|| CmdError::user("This mod is missing from the active profile."))?;
+        (row, store.categories(&active.def.id)?)
+    };
+    let stats = lock(&ctx.stats)
+        .get(&record.id)
+        .copied()
+        .unwrap_or_else(|| crate::mods::measure(&record.staging_dir));
+    let conflicts = lock(&ctx.conflicts).get(&record.id).copied().unwrap_or_default();
+    Ok(crate::mods::view(record, &row, stats, conflicts, &categories))
 }
 
 /// Saves the record for a staged mod. The folder stays reserved until the
@@ -595,7 +744,8 @@ async fn replace(
         crate::health::check_setup(&c).await;
         crate::health::check_installed(&c, &a, &record, md5).await;
     });
-    ctx.toast("ok", format!("Updated {}", new.name), new.version.clone());
+    let done = if replacement.reinstall { "Reinstalled" } else { "Updated" };
+    ctx.toast("ok", format!("{done} {}", new.name), new.version.clone());
     let _ = replacement.finished.send(());
     let conflicts = lock(&ctx.conflicts).get(&new.id).copied().unwrap_or_default();
     let categories = ctx.store().categories(&active.def.id)?;
@@ -719,13 +869,34 @@ fn shows_no_steps(cfg: &ModuleConfig, defaults: &Selections, env: &FomodEnv) -> 
 }
 
 /// Full install pipeline used by manual installs, downloads and collections.
-pub async fn install(ctx: Ctx, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
-    let active = ctx.active()?;
-    install_for(ctx, active, archive, meta, unattended).await
+pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
+    let game = active.def.clone();
+    let outcome = install_for_with_cancel(ctx.clone(), active, archive, meta, unattended, None).await?;
+    if matches!(outcome, InstallOutcome::Installed { .. }) {
+        deploy_if_switched_away(&ctx, &game).await;
+    }
+    Ok(outcome)
 }
 
-pub async fn install_for(ctx: Ctx, active: ActiveGame, archive: PathBuf, meta: InstallMeta, unattended: Unattended) -> CmdResult<InstallOutcome> {
-    install_for_with_cancel(ctx, active, archive, meta, unattended, None).await
+/// The interface deploys the game that's active when an install ends. If the
+/// player switched games while the archive extracted, deploy the install's
+/// own game here, or its new mod shows as on but isn't in the game folder.
+/// Collections deploy their own game, phase by phase, so they don't come here.
+async fn deploy_if_switched_away(ctx: &Ctx, game: &hearth_core::GameDef) {
+    if ctx.active_game_id().ok().flatten().as_ref() == Some(&game.id) {
+        return;
+    }
+    let result = match ctx.active_for(&game.id) {
+        Ok(active) => crate::deploy::run_for(ctx.clone(), active).await.map(drop),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = result {
+        ctx.toast(
+            "error",
+            format!("Couldn't add the new mod to {}", game.name),
+            Some(format!("{error} Switch to {} and press Deploy now in Settings.", game.name)),
+        );
+    }
 }
 
 pub(crate) async fn install_for_with_cancel(
@@ -765,7 +936,14 @@ pub(crate) async fn install_for_with_cancel(
         for w in &report.warnings {
             tracing::warn!(archive = %archive2.display(), "{w}");
         }
-        Ok(hearth_install::analyze(&extracted2, &def)?)
+        let analysis = hearth_install::analyze(&extracted2, &def)?;
+        // A folder picker where no choice installs anything can't help.
+        if let Analysis::NeedsManual { tree } = &analysis
+            && !hearth_install::has_installable_folder(&extracted2, tree, &def)
+        {
+            return Err(InstallError::NotForGame { game: def.name.clone() }.into());
+        }
+        Ok(analysis)
     })
     .await;
     let analysis = match analysis {
@@ -782,32 +960,91 @@ pub(crate) async fn install_for_with_cancel(
         return Err(InstallError::Cancelled.into());
     }
 
+    let mut meta = meta;
+    // The installer's own name and version identify the mod better than a file name.
+    if let Analysis::Fomod { config, .. } = &analysis {
+        meta.enrich_from_fomod(config);
+    }
+    if meta.duplicates == Duplicates::Ask && meta.replacement.is_none() {
+        let mods = match ctx.store().mods_for_game(&active.def.id) {
+            Ok(mods) => mods,
+            Err(error) => {
+                cleanup_work(&ctx, work_dir);
+                return Err(error.into());
+            }
+        };
+        if let Some(existing) = find_duplicate(&mods, &meta) {
+            let outcome = InstallOutcome::Duplicate {
+                session: session.clone(),
+                name: meta.name.clone(),
+                version: meta.version.clone(),
+                existing: DuplicateModView {
+                    id: existing.id,
+                    name: existing.name.clone(),
+                    version: existing.version.clone(),
+                },
+                copy: copy_name(&meta.name, &mods),
+            };
+            let kind = SessionKind::Duplicate { analysis: Box::new(analysis), existing: existing.id };
+            lock(&ctx.installs).insert(
+                session,
+                InstallSession { game: active.def.id.clone(), work_dir, extracted, meta, kind },
+            );
+            return Ok(outcome);
+        }
+    }
+    continue_install(&ctx, &active, session, Work { dir: work_dir, extracted }, meta, analysis, unattended, cancel).await
+}
+
+/// An install's private working folder and the archive extracted into it.
+struct Work {
+    dir: PathBuf,
+    extracted: PathBuf,
+}
+
+/// Installs an extracted archive, or opens the wizard or folder choice it needs.
+#[allow(clippy::too_many_arguments)]
+async fn continue_install(
+    ctx: &Ctx,
+    active: &ActiveGame,
+    session: String,
+    work: Work,
+    mut meta: InstallMeta,
+    analysis: Analysis,
+    unattended: Unattended,
+    cancel: ExtractCancel<'_>,
+) -> CmdResult<InstallOutcome> {
+    let Work { dir: work_dir, extracted } = work;
     match analysis {
         Analysis::Simple { plan } => {
-            let res = finalize(&ctx, &active, plan, meta, cancel).await;
-            cleanup_work(&ctx, work_dir);
+            let res = finalize(ctx, active, plan, meta, cancel).await;
+            cleanup_work(ctx, work_dir);
             Ok(InstallOutcome::Installed { r#mod: res? })
         }
         Analysis::Fomod { config, base } => {
-            let mut meta = meta;
-            meta.enrich_from_fomod(&config);
-            let env = fomod_env(&ctx, &active);
+            let env = fomod_env(ctx, active);
             let defaults = fomod::default_selections(&config, &env);
             let no_steps = shows_no_steps(&config, &defaults, &env);
+            // The choices the installed mod was set up with, when they still fit this installer.
+            let saved = match (&unattended, &meta.replacement) {
+                (Unattended::No, Some(update)) => match ctx.store().fomod_choices::<FomodChoices>(update.original.id) {
+                    Ok(saved) => saved,
+                    Err(error) => {
+                        cleanup_work(ctx, work_dir);
+                        return Err(error.into());
+                    }
+                },
+                _ => None,
+            }
+            .and_then(|saved| {
+                let sel = selections_from_names(&config, &saved, &env);
+                (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
+            });
+            // A reinstall shows the wizard again, starting from the earlier choices.
+            let reinstall = meta.replacement.as_ref().is_some_and(|r| r.reinstall);
             let selections = match unattended {
-                Unattended::No => {
-                    let saved: Option<FomodChoices> = if let Some(update) = &meta.replacement {
-                        ctx.store().fomod_choices(update.original.id)?
-                    } else {
-                        None
-                    };
-                    saved
-                        .and_then(|saved| {
-                            let sel = selections_from_names(&config, &saved, &env);
-                            (recorded_choices(&config, &sel, &env).as_ref() == Some(&saved)).then_some(sel)
-                        })
-                        .or_else(|| no_steps.then(|| defaults.clone()))
-                }
+                Unattended::No if reinstall => no_steps.then(|| defaults.clone()),
+                Unattended::No => saved.clone().or_else(|| no_steps.then(|| defaults.clone())),
                 Unattended::Defaults => Some(defaults.clone()),
                 Unattended::Named(c) => Some(selections_from_names(&config, &c, &env)),
             };
@@ -815,19 +1052,20 @@ pub(crate) async fn install_for_with_cancel(
                 match fomod::resolve_for_game(&config, &base, &sel, &env, &active.def) {
                     Ok(plan) => {
                         meta.fomod_choices = recorded_choices(&config, &sel, &env);
-                        let res = finalize(&ctx, &active, plan, meta, cancel).await;
-                        cleanup_work(&ctx, work_dir);
+                        let res = finalize(ctx, active, plan, meta, cancel).await;
+                        cleanup_work(ctx, work_dir);
                         return Ok(InstallOutcome::Installed { r#mod: res? });
                     }
                     // An installer with no steps has nothing to ask, so a wizard can't help either.
                     Err(e) if meta.replacement.is_none() || no_steps => {
-                        cleanup_work(&ctx, work_dir);
+                        cleanup_work(ctx, work_dir);
                         return Err(e.into());
                     }
                     Err(_) => {}
                 }
             }
-            let view = fomod_view(&session, &meta, &config, &base, &defaults, &env);
+            let start = if reinstall { saved.unwrap_or(defaults) } else { defaults };
+            let view = fomod_view(&session, &meta, &config, &base, &start, &env);
             lock(&ctx.installs).insert(
                 session,
                 InstallSession {
@@ -851,6 +1089,73 @@ pub(crate) async fn install_for_with_cancel(
     }
 }
 
+/// What the player chose for an install that duplicates an installed mod.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuplicateChoice {
+    /// Reinstall over the installed mod, keeping its place, state and category.
+    Replace,
+    /// Install alongside it under a "(copy N)" name.
+    Copy,
+}
+
+/// Continues an install that stopped because the mod is already installed.
+/// Cancelling uses `cancel_install`, like the other install dialogs.
+#[tauri::command]
+pub async fn install_resolve_duplicate(
+    ctx: State<'_, Ctx>,
+    session: String,
+    choice: DuplicateChoice,
+) -> CmdResult<InstallOutcome> {
+    let ctx = ctx.inner().clone();
+    let s = take_session(&ctx, &session)?;
+    let SessionKind::Duplicate { analysis, existing } = s.kind else {
+        cleanup_work(&ctx, s.work_dir);
+        return Err(CmdError::user("That install is no longer waiting for a choice."));
+    };
+    let active = match ctx.active() {
+        Ok(active) if active.def.id == s.game => active,
+        Ok(_) => {
+            cleanup_work(&ctx, s.work_dir);
+            return Err(CmdError::user("The active game changed during the install. Install the file again."));
+        }
+        Err(error) => {
+            cleanup_work(&ctx, s.work_dir);
+            return Err(error);
+        }
+    };
+    let mut meta = s.meta;
+    meta.duplicates = Duplicates::Allow;
+    let found = {
+        let store = ctx.store();
+        store.mods_for_game(&active.def.id).map(|mods| {
+            let original = mods.iter().find(|m| m.id == existing).cloned();
+            (original, copy_name(&meta.name, &mods))
+        })
+    };
+    let (original, copy) = match found {
+        Ok(found) => found,
+        Err(error) => {
+            cleanup_work(&ctx, s.work_dir);
+            return Err(error.into());
+        }
+    };
+    match (choice, original) {
+        (DuplicateChoice::Replace, Some(original)) => {
+            let (finished, _) = tokio::sync::oneshot::channel();
+            meta.replacement = Some(Replacement { original, finished, reinstall: true });
+        }
+        // The installed copy was removed meanwhile: this is a plain install now.
+        (DuplicateChoice::Replace, None) => {}
+        (DuplicateChoice::Copy, _) => {
+            meta.name = copy;
+            meta.name_is_guess = false;
+        }
+    }
+    let work = Work { dir: s.work_dir, extracted: s.extracted };
+    continue_install(&ctx, &active, session, work, meta, *analysis, Unattended::No, (&ctx.extraction_cancelled).into()).await
+}
+
 fn take_session(ctx: &AppCtx, session: &str) -> CmdResult<InstallSession> {
     lock(&ctx.installs)
         .remove(session)
@@ -862,8 +1167,9 @@ pub async fn install_archive(ctx: State<'_, Ctx>, path: String) -> CmdResult<Ins
     let ctx = ctx.inner().clone();
     let active = ctx.active()?;
     let archive = PathBuf::from(path);
-    let meta = meta_from_filename(&archive, &active.def.nexus_domain);
-    install(ctx, archive, meta, Unattended::No).await
+    let mut meta = meta_from_filename(&archive, &active.def.nexus_domain);
+    meta.duplicates = Duplicates::Ask;
+    install_for(ctx, active, archive, meta, Unattended::No).await
 }
 
 #[tauri::command]
@@ -933,8 +1239,19 @@ pub(crate) async fn install_root(
         cleanup_work(ctx, s.work_dir);
         return Err(CmdError::user("The active game changed during the install."));
     }
+    if !matches!(s.kind, SessionKind::Manual) {
+        lock(&ctx.installs).insert(session.to_string(), s);
+        return Err(CmdError::user("This install isn't waiting for a folder choice."));
+    }
     let root_path = s.extracted.join(root.trim_end_matches('/'));
     let plan = match hearth_install::try_plan_from_root(&s.extracted, &root_path, &active.def) {
+        Ok(plan) if plan.files.is_empty() => {
+            lock(&ctx.installs).insert(session.to_string(), s);
+            return Err(CmdError::user(format!(
+                "Nothing in that folder goes where {} loads mods. Pick another folder, or cancel and check the mod's installation instructions.",
+                active.def.name
+            )));
+        }
         Ok(plan) => plan,
         Err(error) => {
             lock(&ctx.installs).insert(session.to_string(), s);
@@ -1320,5 +1637,138 @@ mod fomod_tests {
         let (record, _) = record_staged(&store, reserved, &new, profile.id, &InstallMeta::default()).unwrap();
         assert_eq!(record.staging_dir, new.staging_dir);
         assert!(new.staging_dir.join("mod.esp").is_file());
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use hearth_core::DeployTarget;
+
+    fn record(id: i64, name: &str, version: Option<&str>, source: Option<ModSource>) -> ModRecord {
+        ModRecord {
+            id,
+            game: GameId::new("skyrimse"),
+            name: name.into(),
+            version: version.map(str::to_owned),
+            author: None,
+            source,
+            staging_dir: PathBuf::from(format!("staging/{id}")),
+            target: DeployTarget::ModDir,
+            installed_at: 1,
+            category_id: None,
+        }
+    }
+
+    fn nexus(mod_id: u64, file_id: Option<u64>) -> Option<ModSource> {
+        Some(ModSource::Nexus(NexusRef { domain: "skyrimspecialedition".into(), mod_id, file_id }))
+    }
+
+    fn archive(path: &str) -> Option<ModSource> {
+        Some(ModSource::Archive { path: PathBuf::from(path) })
+    }
+
+    fn meta(name: &str, version: Option<&str>, source: Option<ModSource>) -> InstallMeta {
+        InstallMeta { name: name.into(), version: version.map(str::to_owned), source, ..Default::default() }
+    }
+
+    #[test]
+    fn the_same_nexus_file_is_a_duplicate_and_another_file_is_not() {
+        let mods = [record(7, "Better Armor", Some("1.0"), nexus(1234, Some(11)))];
+        let again = meta("Better Armor", Some("1.0"), Some(ModSource::Nexus(NexusRef {
+            domain: "SkyrimSpecialEdition".into(), mod_id: 1234, file_id: Some(11),
+        })));
+        assert_eq!(find_duplicate(&mods, &again).map(|m| m.id), Some(7));
+        // A renamed mod is still the same Nexus file.
+        let renamed = [record(7, "My armor", Some("1.0"), nexus(1234, Some(11)))];
+        assert_eq!(find_duplicate(&renamed, &again).map(|m| m.id), Some(7));
+        // Another file of the same mod (an optional file, or a newer version) is not.
+        assert!(find_duplicate(&mods, &meta("Better Armor", Some("1.0"), nexus(1234, Some(12)))).is_none());
+        assert!(find_duplicate(&mods, &meta("Better Armor", Some("1.0"), nexus(999, Some(11)))).is_none());
+    }
+
+    #[test]
+    fn a_nexus_archive_name_matches_by_name_and_version() {
+        let path = Path::new("C:/mods/Better Armor-1234-1-0-1700000000.zip");
+        let guessed = meta_from_filename(path, "skyrimspecialedition");
+        let from_link = [record(3, "Better Armor", Some("1.0"), nexus(1234, Some(11)))];
+        assert_eq!(find_duplicate(&from_link, &guessed).map(|m| m.id), Some(3));
+        let from_file = [record(4, "Better Armor", Some("1.0"), nexus(1234, None))];
+        assert_eq!(find_duplicate(&from_file, &guessed).map(|m| m.id), Some(4));
+        let older = [record(5, "Better Armor", Some("0.9"), nexus(1234, None))];
+        assert!(find_duplicate(&older, &guessed).is_none());
+    }
+
+    #[test]
+    fn a_local_archive_matches_by_file_name_or_installer_name_and_version() {
+        let mods = [
+            record(1, "Quick Toggle A", None, archive("C:/Downloads/Quick Toggle A.zip")),
+            record(2, "Seasons", Some("1.0"), archive("C:/Downloads/Seasons FOMOD.zip")),
+        ];
+        // The same file, even from another folder.
+        let again = meta("Quick Toggle A", None, archive("D:/Other/quick toggle a.ZIP"));
+        assert_eq!(find_duplicate(&mods, &again).map(|m| m.id), Some(1));
+        // A renamed copy of a FOMOD, named by its installer.
+        let renamed = meta("Seasons", Some("1.0"), archive("D:/Seasons (1).zip"));
+        assert_eq!(find_duplicate(&mods, &renamed).map(|m| m.id), Some(2));
+        // Without a version, a name alone isn't enough.
+        assert!(find_duplicate(&mods, &meta("Quick Toggle A", None, archive("C:/B/Toggle.zip"))).is_none());
+        assert!(find_duplicate(&mods, &meta("Quick Toggle B", None, archive("C:/Quick Toggle B.zip"))).is_none());
+    }
+
+    #[test]
+    fn the_oldest_copy_is_the_one_offered_for_replacing() {
+        let mods = [
+            record(9, "Better Armor (copy 2)", Some("1.0"), nexus(1234, Some(11))),
+            record(4, "Better Armor", Some("1.0"), nexus(1234, Some(11))),
+        ];
+        assert_eq!(find_duplicate(&mods, &meta("Better Armor", Some("1.0"), nexus(1234, Some(11)))).map(|m| m.id), Some(4));
+    }
+
+    #[test]
+    fn copies_get_the_first_free_number() {
+        let mods = [
+            record(1, "Better Armor", None, None),
+            record(2, "Better Armor (copy 2)", None, None),
+            record(3, "better armor (COPY 3)", None, None),
+        ];
+        assert_eq!(copy_name("Better Armor", &mods), "Better Armor (copy 4)");
+        assert_eq!(copy_name(" Seasons ", &mods), "Seasons (copy 2)");
+    }
+
+    #[test]
+    fn staged_files_match_a_plan_only_with_the_same_paths_and_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("x");
+        std::fs::create_dir_all(source.join("textures")).unwrap();
+        std::fs::write(source.join("Tweaks.esp"), b"plugin").unwrap();
+        std::fs::write(source.join("textures/t.dds"), b"tweak").unwrap();
+        let plan = InstallPlan {
+            files: vec![
+                hearth_install::PlannedFile { src: source.join("Tweaks.esp"), dst: "Tweaks.esp".into() },
+                hearth_install::PlannedFile { src: source.join("textures/t.dds"), dst: "Textures/T.dds".into() },
+            ],
+            target: DeployTarget::ModDir,
+        };
+        let staged = temp.path().join("staged");
+        let sink: hearth_core::ProgressSink = Arc::new(|_| {});
+        hearth_install::apply_plan(&plan, &staged, sink).unwrap();
+        assert!(same_files(&plan, &staged).unwrap());
+
+        // A second extraction has its own files. Break the staging hard link
+        // before simulating a same-size change in the new archive.
+        std::fs::remove_file(source.join("textures/t.dds")).unwrap();
+        std::fs::write(source.join("textures/t.dds"), b"TWEAK").unwrap();
+        assert!(!same_files(&plan, &staged).unwrap());
+        std::fs::write(source.join("textures/t.dds"), b"tweak").unwrap();
+        // A file the plan no longer has.
+        std::fs::write(staged.join("extra.txt"), b"").unwrap();
+        assert!(!same_files(&plan, &staged).unwrap());
+        std::fs::remove_file(staged.join("extra.txt")).unwrap();
+        // A file the plan adds.
+        std::fs::write(source.join("New.esp"), b"new").unwrap();
+        let mut grown = plan.clone();
+        grown.files.push(hearth_install::PlannedFile { src: source.join("New.esp"), dst: "New.esp".into() });
+        assert!(!same_files(&grown, &staged).unwrap());
     }
 }

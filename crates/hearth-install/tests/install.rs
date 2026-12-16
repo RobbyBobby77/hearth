@@ -712,18 +712,50 @@ fn simple_and_manual_plans_prefer_explicit_data_when_destinations_collide() {
 }
 
 #[test]
-fn a_single_nested_archive_needs_manual_installation() {
-    for path in ["the-mod.ZIP", "Wrapper/the-mod.7z", "Data/the-mod.rar"] {
+fn a_single_nested_archive_asks_for_the_inner_archive() {
+    for (path, name) in [
+        ("the-mod.ZIP", "the-mod.ZIP"),
+        ("Wrapper/the-mod.7z", "the-mod.7z"),
+        ("Data/the-mod.rar", "the-mod.rar"),
+    ] {
         let temp = tempfile::tempdir().unwrap();
-        write(temp.path(), &[path]);
+        // A readme beside the inner archive doesn't change anything.
+        write(temp.path(), &[path, "Readme.txt"]);
         for family in [GameFamily::Bethesda, GameFamily::Generic] {
+            let error = analyze(temp.path(), &game(family)).unwrap_err();
+            assert!(
+                matches!(&error, InstallError::NestedArchive { name: inner } if inner == name),
+                "{path}: {error:?}"
+            );
             assert_eq!(
-                analyze(temp.path(), &game(family)).unwrap(),
-                Analysis::NeedsManual {
-                    tree: vec![path.into()],
-                },
+                error.to_string(),
+                format!("This archive only holds another archive, {name}. Extract {name} from it, then install {name}.")
             );
         }
+    }
+    // Two archives, or an archive with mod files, still install normally.
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), &["Data/Mod.esp", "Data/Extras.zip"]);
+    assert!(matches!(analyze(temp.path(), &game(GameFamily::Bethesda)), Ok(Analysis::Simple { .. })));
+}
+
+#[test]
+fn an_archive_without_files_or_with_only_documents_is_refused() {
+    for family in [GameFamily::Bethesda, GameFamily::Generic, GameFamily::HogwartsLegacy] {
+        let empty = tempfile::tempdir().unwrap();
+        fs::create_dir_all(empty.path().join("Data/textures")).unwrap();
+        assert!(
+            matches!(analyze(empty.path(), &game(family)), Err(InstallError::EmptyArchive)),
+            "{family:?}"
+        );
+
+        let readme = tempfile::tempdir().unwrap();
+        write(readme.path(), &["Mod/Read Me.txt", "Mod/Changes.md", "__MACOSX/._x"]);
+        let error = analyze(readme.path(), &game(family)).unwrap_err();
+        assert!(
+            matches!(&error, InstallError::OnlyDocuments { example } if example == "Changes.md"),
+            "{family:?}: {error:?}"
+        );
     }
 }
 

@@ -43,6 +43,7 @@ type RootPick = { session: string; name: string; tree: string[]; collection?: { 
 type InstallDialog =
   | Exclude<InstallOutcome, { kind: "installed" }>
   | { kind: "collectionRoot"; pick: RootPick };
+export type DuplicatePrompt = Extract<InstallOutcome, { kind: "duplicate" }>;
 
 const WELCOME_SKIPPED = "hearth.welcome.skipped";
 
@@ -83,6 +84,8 @@ class App {
   toasts = $state<Toast[]>([]);
   fomod = $state<FomodView | null>(null);
   rootPick = $state<RootPick | null>(null);
+  /** An install waiting for the player: the mod is already installed. */
+  duplicate = $state<DuplicatePrompt | null>(null);
   deploying = $state(false);
   switchingGame = $state(false);
   launchingGame = $state<string | null>(null);
@@ -127,7 +130,7 @@ class App {
   reportSaving = $state(false);
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
-    this.fomod !== null || this.rootPick !== null || this.collectionPreview !== null || this.authoringOpen ||
+    this.fomod !== null || this.rootPick !== null || this.duplicate !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.healthOpen || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.oauthPending || this.reauthPrompt ||
     this.iniEditor || this.savePrompt || this.closing,
@@ -211,7 +214,7 @@ class App {
         this.browserGuide = g;
         if (g) this.view = "browse";
       });
-      await listen<AppState>("state-changed", (s) => (this.state = s));
+      await listen<AppState | null>("state-changed", (s) => { if (s) this.state = s; });
       await listen<null>("nexus-reauth", () => (this.reauthPrompt = true));
       await listen<{ title: string; body?: string; kind?: Toast["kind"] }>("toast", (t) =>
         this.toast(t.kind ?? "info", t.title, t.body),
@@ -518,14 +521,15 @@ class App {
     this.checkingModUpdates = true;
     try {
       await api.checkModUpdates();
-      await this.refreshModUpdates();
+      await Promise.all([this.refreshModUpdates(), this.refreshInstalledCollections()]);
+      const revisions = this.installedCollections.filter((c) => c.updateAvailable).length;
       const count = this.bulkModUpdateCount;
       const inCollections = this.currentModUpdates.size - count;
-      const detail = inCollections
+      const detail = revisions ? `Open Collections to review ${revisions} collection update${revisions === 1 ? "" : "s"}.` : inCollections
         ? `${inCollections} ${inCollections === 1 ? "mod has a newer version" : "mods have newer versions"} in collections.`
         : undefined;
       const message = count ? `${count} mod update${count === 1 ? "" : "s"} available`
-        : inCollections ? "Update check complete" : "Your mods are up to date";
+        : inCollections || revisions ? "Update check complete" : "Your mods are up to date";
       this.toast("ok", message, detail);
     } catch (error) {
       this.toast("error", errorText(error));
@@ -619,19 +623,26 @@ class App {
     return result;
   }
 
-  /** Turns every mod of an installed collection on or off in the current profile. */
+  /**
+   * Turns an installed collection's mods on or off in the current profile.
+   * Off spares what Remove keeps: mods installed separately or another collection uses.
+   */
   async setCollectionEnabled(collection: InstalledCollection, enabled: boolean) {
     const action = enabled ? "on" : "off";
     const n = await this.guard(`Couldn't turn ${collection.name} ${action}`, () =>
-      api.setModsEnabled(collection.modIds, enabled),
+      api.setModsEnabled(enabled ? collection.modIds : collection.remove, enabled),
     );
     if (n === undefined) return;
     if (n) this.scheduleDeploy(0);
     await this.guard("Couldn't refresh mods", () => this.refreshMods());
+    const keptOn = enabled ? 0 : collection.keep.filter((k) => this.mods.some((m) => m.id === k.modId && m.enabled)).length;
+    const kept = keptOn
+      ? `Kept ${keptOn} mod${keptOn === 1 ? "" : "s"} on that you installed separately or another collection uses.`
+      : "";
     this.toast(
       "ok",
       n ? `Turned ${n} mod${n === 1 ? "" : "s"} ${action}` : `${collection.name}'s mods are already ${action}`,
-      n ? collection.name : undefined,
+      n ? [collection.name, kept].filter(Boolean).join(". ") : kept || undefined,
     );
   }
 
@@ -739,7 +750,7 @@ class App {
       return false;
     }
     this.lastDeploy = null;
-    await this.guard("Couldn't refresh mods", () => Promise.all([this.refreshMods(), this.refreshPlugins()]));
+    await this.guard("Couldn't refresh mods", () => Promise.all([this.refreshMods(), this.refreshPlugins(), this.refreshHealth()]));
     return true;
   }
 
@@ -797,11 +808,14 @@ class App {
   }
 
   #showInstallDialog() {
-    if (this.fomod || this.rootPick) return;
+    if (this.fomod || this.rootPick || this.duplicate) return;
     const next = this.#installDialogs.shift();
     if (!next) return;
     const { dialog, update } = next;
-    if (dialog.kind === "fomod") {
+    if (dialog.kind === "duplicate") {
+      this.#updateInstallSession = null;
+      this.duplicate = dialog;
+    } else if (dialog.kind === "fomod") {
       this.#updateInstallSession = update ? dialog.fomod.session : null;
       this.fomod = dialog.fomod;
     } else if (dialog.kind === "collectionRoot") {
@@ -833,34 +847,85 @@ class App {
     if (mod && !update) await this.afterInstall(mod);
   }
 
+  /**
+   * Answers the "already installed" question. Replace reinstalls over the
+   * installed mod (the backend deploys and announces it); Copy installs it
+   * again under a new name; Cancel drops the install.
+   */
+  async resolveDuplicate(choice: "replace" | "copy" | "cancel") {
+    const prompt = this.duplicate;
+    if (!prompt) return;
+    this.duplicate = null;
+    if (choice === "cancel") {
+      await api.cancelInstall(prompt.session).catch(() => {});
+      this.#showInstallDialog();
+      return;
+    }
+    const outcome = await this.guard("Install failed", () => api.installResolveDuplicate(prompt.session, choice));
+    if (outcome?.kind === "installed") {
+      this.#showInstallDialog();
+      if (choice === "replace") await this.refreshMods();
+      else await this.afterInstall(outcome.mod);
+    } else if (outcome) {
+      await this.handleOutcome(outcome, choice === "replace");
+    } else {
+      this.#showInstallDialog();
+    }
+  }
+
   /** Toast, refresh and deploy after any install, mentioning problems found. */
   async afterInstall(mod: ModView) {
     // Mark the deploy pending first, synchronously: until it runs, the game
     // folder doesn't have this mod yet (Play waits on this flag).
+    if (mod.game && mod.game !== this.game?.id) {
+      this.toast("ok", "Installed", mod.name);
+      return;
+    }
     this.scheduleDeploy(0);
     await this.refreshMods();
     // Per-mod checks run right after the install; give them a moment.
     await new Promise((r) => setTimeout(r, 400));
     await this.refreshHealth();
-    const found = this.health.filter((i) => i.modId === mod.id);
+    const found = this.health.filter((i) => i.modIds?.includes(mod.id) ?? i.modId === mod.id);
     if (found.length === 0) this.toast("ok", "Installed", mod.name);
     else
       this.toast(
-        found.some((i) => i.severity === "error") ? "error" : "info",
+        "info",
         `Installed ${mod.name}`,
         found.length === 1 ? found[0].title : `${found.length} things to check. Open Health in the bottom bar.`,
       );
   }
 
+  #installingFiles = new Set<string>();
+
   async installFiles(paths: string[]) {
+    const game = this.game?.id;
     for (const p of paths) {
-      await this.handleOutcome(await this.guard("Install failed", () => api.installArchive(p)));
+      if (game !== this.game?.id) {
+        this.toast("info", "Install stopped", "Switch back to the original game to install the remaining files.");
+        break;
+      }
+      if (this.#installingFiles.has(p)) continue;
+      this.#installingFiles.add(p);
+      try {
+        await this.handleOutcome(await this.guard("Install failed", () => api.installArchive(p)));
+      } finally {
+        this.#installingFiles.delete(p);
+      }
     }
   }
 
+  #installingDownloads = new Set<number>();
+
   async installDownload(id: number) {
-    await this.handleOutcome(await this.guard("Install failed", () => api.installDownload(id)));
-    await this.refreshDownloads();
+    if (this.#installingDownloads.has(id)) return;
+    this.#installingDownloads.add(id);
+    try {
+      await this.handleOutcome(await this.guard("Install failed", () => api.installDownload(id)));
+      await this.refreshDownloads();
+    } finally {
+      this.#installingDownloads.delete(id);
+    }
   }
 
   // ---- Nexus account -----------------------------------------------------

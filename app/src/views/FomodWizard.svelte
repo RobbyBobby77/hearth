@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronLeft, ChevronRight, ImageOff } from "@lucide/svelte";
+  import { Check, ChevronLeft, ChevronRight } from "@lucide/svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import { api, isTauri, type FomodGroup, type FomodOption, type Selections } from "../lib/api";
@@ -50,6 +50,16 @@
     } else {
       imageSrc = convertFileSrc(path);
     }
+  });
+
+  // The wizard opens on the first choice, not the step list: the checked
+  // option of the first group, or its first option that can be picked.
+  const firstChoice = $derived.by(() => {
+    const group = step?.groups.findIndex((g) => g.options.some((opt) => !locked(g, opt))) ?? -1;
+    if (!step || group < 0) return null;
+    const options = step.groups[group].options;
+    const option = options.findIndex((_, oi) => chosen(group, oi) && !locked(step.groups[group], options[oi]));
+    return { group, option: option >= 0 ? option : options.findIndex((opt) => !locked(step.groups[group], opt)) };
   });
 
   function chosen(g: number, o: number) {
@@ -181,9 +191,11 @@
                   onpointerenter={() => (focus = opt)}
                   onfocusin={() => (focus = opt)}
                 >
+                  <!-- svelte-ignore a11y_autofocus (The installer opens on its first choice.) -->
                   <input
                     type={inputType(group)}
                     name="g{stepIndex}-{gi}"
+                    autofocus={pos === 0 && firstChoice?.group === gi && firstChoice.option === oi}
                     class="h-4 w-4 shrink-0 accent-[var(--color-ember)]"
                     checked={on}
                     disabled={lock}
@@ -210,9 +222,10 @@
       <aside class="flex min-h-0 flex-col border-l border-line bg-surface/50">
         <div class="grid aspect-[4/3] shrink-0 place-items-center overflow-hidden border-b border-line bg-bg">
           {#if imageSrc}
-            <img src={imageSrc} alt={shown?.image ? `Preview of ${shown.name}` : `Preview of ${f.modName}`} class="h-full w-full object-contain" />
+            <img src={imageSrc} alt={shown?.image ? `Preview of ${shown.name}` : `Preview of ${f.modName}`} class="h-full w-full object-contain"
+              onerror={() => (imageSrc = null)} />
           {:else}
-            <ImageOff size={22} class="text-mute/50" />
+            <span class="text-[12px] text-mute">No picture</span>
           {/if}
         </div>
         <div class="min-h-0 flex-1 overflow-y-auto p-4">

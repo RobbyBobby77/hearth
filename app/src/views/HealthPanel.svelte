@@ -59,7 +59,9 @@
               <p class="mt-0.5 text-[12.5px] text-dim select-text">{i.detail}</p>
               {#if modName(i.modId) || i.plugin}
                 <div class="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
-                  {#if modName(i.modId)}<span class="rounded bg-raised px-1.5 py-px text-dim ring-1 ring-line">{modName(i.modId)}</span>{/if}
+                  {#each i.modIds ?? [i.modId] as id}
+                    {#if modName(id)}<span class="rounded bg-raised px-1.5 py-px text-dim ring-1 ring-line">{modName(id)}</span>{/if}
+                  {/each}
                   {#if i.plugin}<span class="rounded bg-raised px-1.5 py-px font-mono text-dim ring-1 ring-line">{i.plugin}</span>{/if}
                 </div>
               {/if}

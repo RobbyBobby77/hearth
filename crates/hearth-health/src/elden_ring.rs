@@ -66,6 +66,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             Severity::Warning,
             &format!("{} needs Mod Engine 2", input.mod_name),
             "Mod Engine 2 loads assets from Game/modengine2/mod and DLLs from external_dlls in its configuration. Install Mod Engine 2 with modengine2_launcher.exe in Game/modengine2.",
+        ).shared(
+            "Mods need Mod Engine 2",
+            "Mod Engine 2 loads assets from Game/modengine2/mod and DLLs from external_dlls in its configuration. Install Mod Engine 2 with modengine2_launcher.exe in Game/modengine2.",
         ).with_fix(Fix::OpenUrl { url: ME2_RELEASES.into() }));
     }
     let wants_dll = files.iter().any(|rel| is_seamless_launcher(file_name(rel)));
@@ -74,6 +77,9 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "missing-seamless-dll",
             Severity::Warning,
             &format!("{} needs the Seamless Co-op DLL", input.mod_name),
+            "Keep the SeamlessCoop folder next to the launcher in Game. Current releases load SeamlessCoop/ersc.dll and older releases use SeamlessCoop/elden_ring_seamless_coop.dll.",
+        ).shared(
+            "Mods need the Seamless Co-op DLL",
             "Keep the SeamlessCoop folder next to the launcher in Game. Current releases load SeamlessCoop/ersc.dll and older releases use SeamlessCoop/elden_ring_seamless_coop.dll.",
         ).with_fix(Fix::OpenNexusMod {
             domain: "eldenring".into(),
@@ -120,7 +126,9 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
 fn ban_issue() -> Issue {
     Issue::new(
         "online-ban",
-        Severity::Error,
+        // A standing risk while modded, not a fault: it stays listed but
+        // doesn't count as a problem to fix.
+        Severity::Warning,
         "Online play with modified files can ban you",
         "Playing on Elden Ring's official servers while regulation.bin or other files are modified can ban your account. Seamless Co-op uses separate matchmaking and saves. Keep Seamless saves out of vanilla .sl2 files. While these mods are deployed, avoid the protected launcher and keep official matchmaking off.",
     ).with_fix(Fix::OpenNexusMod {
@@ -273,9 +281,16 @@ mod tests {
         let staging = temp.path().join("mod");
         touch(&staging, "Game/modengine2/mod/merchant/regulation.bin");
         let issues = check(&def, temp.path(), &staging, &[]);
-        assert!(issues.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Error));
+        assert!(issues.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Warning));
         assert!(issues.iter().any(|issue| issue.title.contains("ban")));
         assert!(issues.iter().any(|issue| issue.code == "missing-mod-engine"));
+        // Shown once for every mod that needs it, so the shared wording must
+        // not name this mod.
+        let me2 = issues.iter().find(|issue| issue.code == "missing-mod-engine").unwrap();
+        let shared = me2.shared.as_ref().expect("shared wording");
+        assert_eq!(shared.title, "Mods need Mod Engine 2");
+        assert!(me2.title.starts_with("Merchant"));
+        assert!(!shared.detail.contains("Merchant"));
         let root = temp.path().join("install");
         touch(&root, "Game/modengine2/modengine2_launcher.exe");
         let issues = check(&def, &root, &staging, &[]);
@@ -315,7 +330,7 @@ mod tests {
         touch(&loader, "Game/modengine2/modengine2_launcher.exe");
         let found = check(&def, temp.path(), &staging, &[&loader]);
         assert!(!found.iter().any(|issue| issue.code == "missing-mod-engine"));
-        assert!(found.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Error));
+        assert!(found.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Warning));
     }
 
     #[test]
@@ -335,7 +350,7 @@ mod tests {
         assert!(check_setup(&setup).is_empty());
         touch(root, "Game/modengine2/mod/merchant/regulation.bin");
         let issues = check_setup(&setup);
-        assert!(issues.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Error));
+        assert!(issues.iter().any(|issue| issue.code == "online-ban" && issue.severity == Severity::Warning));
         touch(root, "Game/dinput8.dll");
         touch(root, "Game/modengine2/modengine2_launcher.exe");
         let issues = check_setup(&setup);

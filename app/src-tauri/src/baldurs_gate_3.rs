@@ -108,6 +108,7 @@ pub(crate) fn check(active: &ActiveGame) -> CmdResult<Vec<Issue>> {
             mod_id: None,
             plugin: Some(problem.file),
             fix,
+            shared: None,
         }
     }).collect())
 }

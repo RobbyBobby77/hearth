@@ -19,6 +19,7 @@ const build = buildArg ? buildArg.slice("--build=".length) : join(temp, "build")
 const themes = ["ember", "frost", "moss", "dusk", "midnight", "light"];
 const views = {
   mods: ["mods", "Mods"],
+  settings: ["settings", "Settings"],
   games: ["games", "Games"],
   downloads: ["downloads", "Downloads"],
   plugins: ["plugins", "Load order"],
@@ -113,6 +114,14 @@ try {
   }
 
   async function keyboardWalk() {
+    await openView("settings");
+    const radios = page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio");
+    await radios.first().focus();
+    await press("ArrowRight");
+    await focusIs(radios.nth(1));
+    assert.equal(await radios.nth(1).getAttribute("aria-checked"), "true");
+    await press("ArrowLeft");
+    await focusIs(radios.first());
     await openView("mods");
     const nav = page.getByRole("navigation", { name: "Main" });
     const mods = nav.getByRole("button", { name: /^Mods\b/ });
@@ -178,6 +187,10 @@ try {
     const toggle = first.getByRole("switch");
     await first.focus();
     await press("Tab");
+    await focusIs(rows.nth(1));
+    await press("Shift+Tab");
+    await focusIs(first);
+    await press("ArrowRight");
     await focusIs(select);
     await press("Space");
     assert.equal(await select.isChecked(), true);

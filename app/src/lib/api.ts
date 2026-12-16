@@ -46,6 +46,7 @@ export interface GameView {
   detected: DetectedInstall[];
   profiles: ProfileView[];
   activeProfile: number | null;
+  modsRemoved?: boolean;
   hasScriptExtender: boolean;
   scriptExtenderName: string | null;
   stagingDir: string | null;
@@ -116,6 +117,8 @@ export interface NexusLink {
 
 export interface ModView {
   id: number;
+  /** The game the mod belongs to. */
+  game: string;
   name: string;
   version: string | null;
   author: string | null;
@@ -169,6 +172,8 @@ export interface InstalledCollection {
   revision: number | null;
   latestRevision: number | null;
   updateAvailable: boolean;
+  /** An install of this collection (an update) is running now. */
+  installing: boolean;
   /** Has a page on Nexus Mods (not opened from a file). */
   onNexus: boolean;
   modIds: number[];
@@ -309,7 +314,16 @@ export type Selections = number[][][];
 export type InstallOutcome =
   | { kind: "installed"; mod: ModView }
   | { kind: "fomod"; fomod: FomodView }
-  | { kind: "needsRoot"; session: string; name: string; tree: string[] };
+  | { kind: "needsRoot"; session: string; name: string; tree: string[] }
+  | {
+      kind: "duplicate";
+      session: string;
+      name: string;
+      version: string | null;
+      existing: { id: number; name: string; version: string | null };
+      /** The name a new copy would get. */
+      copy: string;
+    };
 
 export type Severity = "info" | "warning" | "error";
 
@@ -319,6 +333,7 @@ export interface IssueView {
   title: string;
   detail: string;
   modId: number | null;
+  modIds?: number[];
   plugin: string | null;
   fixLabel: string | null;
 }
@@ -435,6 +450,8 @@ export interface CollectionItemProgress {
   url: string | null;
   /** The archive waits for the player to pick the folder that holds the mod. */
   needsRoot: boolean;
+  /** Waits for a Slow download click on its Nexus Mods page (free accounts). */
+  needsClick: boolean;
 }
 
 /** A waiting install whose archive needs the player to pick the mod folder. */
@@ -510,6 +527,8 @@ export const api = {
   listCategories: () => call<CategoryView[]>("list_categories"),
   createCategory: (name: string) => call<CategoryView>("create_category", { name }),
   renameCategory: (id: number, name: string) => call<CategoryView>("rename_category", { id, name }),
+  /** Returns how many mods moved to Uncategorized. */
+  deleteCategory: (id: number) => call<number>("delete_category", { id }),
   setModsCategory: (modIds: number[], categoryId: number) =>
     call<void>("set_mods_category", { modIds, categoryId }),
   listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
@@ -541,6 +560,8 @@ export const api = {
   installWithRoot: (session: string, root: string) =>
     call<ModView>("install_with_root", { session, root }),
   cancelInstall: (session: string) => call<void>("cancel_install", { session }),
+  installResolveDuplicate: (session: string, choice: "replace" | "copy") =>
+    call<InstallOutcome>("install_resolve_duplicate", { session, choice }),
 
   deploy: () => call<DeploySummary>("deploy"),
   purge: () => call<void>("purge"),

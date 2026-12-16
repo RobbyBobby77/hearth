@@ -41,6 +41,8 @@ pub struct GameView {
     pub profiles: Vec<ProfileView>,
     pub active_profile: Option<i64>,
     pub has_script_extender: bool,
+    /// "Remove all mods from game folder" ran and nothing has deployed since.
+    pub mods_removed: bool,
     pub script_extender_name: Option<String>,
     pub staging_dir: Option<String>,
     /// For artwork (Steam's public header image); `None` when not sold on Steam.
@@ -133,6 +135,9 @@ pub struct NexusLinkView {
 #[serde(rename_all = "camelCase")]
 pub struct ModView {
     pub id: i64,
+    /// The game the mod belongs to. An install can finish after the player
+    /// switched to another game.
+    pub game: hearth_core::GameId,
     pub name: String,
     pub version: Option<String>,
     pub author: Option<String>,
@@ -285,6 +290,8 @@ pub struct InstalledCollectionView {
     /// From the last update check. `None` until one ran, and for local files.
     pub latest_revision: Option<u64>,
     pub update_available: bool,
+    /// An install of this collection (an update) is running now.
+    pub installing: bool,
     /// Has a page on Nexus Mods (not opened from a file).
     pub on_nexus: bool,
     pub mod_ids: Vec<i64>,
@@ -501,6 +508,24 @@ pub enum InstallOutcome {
         name: String,
         tree: Vec<String>,
     },
+    /// The mod is already installed; the player picks what to do.
+    Duplicate {
+        session: String,
+        name: String,
+        version: Option<String>,
+        existing: DuplicateModView,
+        /// The name a new copy would get.
+        copy: String,
+    },
+}
+
+/// The installed mod a new install would duplicate.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateModView {
+    pub id: i64,
+    pub name: String,
+    pub version: Option<String>,
 }
 
 // ---- Collections -------------------------------------------------------
@@ -571,6 +596,9 @@ pub struct CollectionItemProgress {
     pub url: Option<String>,
     /// The archive is waiting for the player to pick its mod folder.
     pub needs_root: bool,
+    /// Waits for a "Slow download" click on its Nexus Mods page (free
+    /// accounts). Other waiting items come from outside Nexus Mods.
+    pub needs_click: bool,
 }
 
 /// A waiting install whose archive needs the player to pick the mod folder.

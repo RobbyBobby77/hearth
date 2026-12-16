@@ -38,6 +38,17 @@ pub struct Issue {
     pub mod_id: Option<ModId>,
     pub plugin: Option<String>,
     pub fix: Option<Fix>,
+    /// Wording for when several mods report this problem and it is shown
+    /// once, with the mods listed. `None` keeps `title` and `detail`, which
+    /// must then not name the mod.
+    pub shared: Option<SharedText>,
+}
+
+/// Title and detail for one problem that several mods share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SharedText {
+    pub title: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -130,7 +141,14 @@ impl Issue {
             mod_id: None,
             plugin: None,
             fix: None,
+            shared: None,
         }
+    }
+
+    /// Wording for when this problem is shown once for several mods.
+    fn shared(mut self, title: impl Into<String>, detail: impl Into<String>) -> Self {
+        self.shared = Some(SharedText { title: title.into(), detail: detail.into() });
+        self
     }
 
     fn for_plugin(mut self, name: &str) -> Self {
@@ -174,6 +192,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
             Severity::Error,
             "The download looks corrupted",
             "The downloaded file differs from the one the mod site expected, so the mod may fail to install or work. Download it again and reinstall it.",
+        ).shared(
+            "These downloads look corrupted",
+            "The downloaded files differ from the ones the mod site expected, so these mods may fail to install or work. Download them again and reinstall them.",
         ));
     }
 
@@ -206,6 +227,9 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
             Issue::new(
                 "empty-mod", Severity::Error, "This mod has no files",
                 "There are no files for the game to load. Reinstall the mod and check that you chose an option that includes files.",
+            ).shared(
+                "These mods have no files",
+                "There are no files for the game to load. Reinstall these mods and check that you chose an option that includes files.",
             )
         } else {
             Issue::new(
@@ -304,6 +328,9 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
             Severity::Warning,
             &format!("This mod needs {name}"),
             format!("Install {name} in the game folder before playing with this mod."),
+        ).shared(
+            format!("Mods need {name}"),
+            format!("Install {name} in the game folder before playing with these mods."),
         ).with_fix(Fix::OpenUrl { url: url.to_owned() }));
     }
     issues
@@ -405,6 +432,9 @@ fn check_packaging(input: &ModCheck<'_>, entries: &[StagedEntry], issues: &mut V
         issues.push(Issue::new(
             "nested-data-folder", Severity::Warning, "This mod has an extra Data folder",
             "The extra Data folder can keep the game from finding the mod’s files. Reinstall the mod and choose the Data folder as the folder to install from.",
+        ).shared(
+            "These mods have an extra Data folder",
+            "The extra Data folder can keep the game from finding the mods’ files. Reinstall each one and choose its Data folder as the folder to install from.",
         ));
         return;
     }
@@ -431,6 +461,9 @@ fn check_packaging(input: &ModCheck<'_>, entries: &[StagedEntry], issues: &mut V
         issues.push(Issue::new(
             "nested-mod-files", Severity::Warning, "This mod’s files are one folder too deep",
             format!("The game may miss the mod’s files inside “{wrapper}”. Reinstall the mod and choose “{wrapper}” as the folder to install from."),
+        ).shared(
+            "These mods’ files are one folder too deep",
+            "The game may miss these mods’ files. Reinstall each one and choose the folder that holds its files as the folder to install from.",
         ));
     }
 }

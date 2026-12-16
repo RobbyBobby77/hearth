@@ -82,6 +82,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
                 .collect(),
             active_profile: install.and_then(|i| i.active_profile),
             has_script_extender: has_se,
+            mods_removed: install.is_some() && crate::deploy::mods_removed(&store, &def.id),
             script_extender_name: extender_name(def),
             staging_dir: install.map(|i| {
                 i.staging_dir
@@ -232,7 +233,17 @@ fn default_staging(ctx: &AppCtx, game: &GameId, game_path: &Path) -> PathBuf {
 #[tauri::command]
 pub async fn manage_game(ctx: State<'_, Ctx>, game: String, path: String) -> CmdResult<AppStateView> {
     let ctx = ctx.inner().clone();
-    blocking(move || manage_game_blocking(ctx, game, path)).await
+    let worker = ctx.clone();
+    let state = blocking(move || manage_game_blocking(worker, game, path)).await?;
+    recheck_health(&ctx);
+    Ok(state)
+}
+
+/// Health keeps each game's last results. Recheck the game now active, so it
+/// shows what its folder and mods look like today.
+fn recheck_health(ctx: &Ctx) {
+    let c = ctx.clone();
+    tauri::async_runtime::spawn(async move { crate::health::check_setup(&c).await });
 }
 
 fn manage_game_blocking(ctx: Ctx, game: String, path: String) -> CmdResult<AppStateView> {
@@ -317,7 +328,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
 #[tauri::command]
 pub async fn set_active_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<AppStateView> {
     let ctx = ctx.inner().clone();
-    blocking(move || set_active_game_blocking(ctx, game)).await
+    let worker = ctx.clone();
+    let state = blocking(move || set_active_game_blocking(worker, game)).await?;
+    recheck_health(&ctx);
+    Ok(state)
 }
 
 fn set_active_game_blocking(ctx: Ctx, game: String) -> CmdResult<AppStateView> {
@@ -338,6 +352,8 @@ fn set_active_game_blocking(ctx: Ctx, game: String) -> CmdResult<AppStateView> {
 
 #[tauri::command]
 pub async fn create_profile(ctx: State<'_, Ctx>, name: String) -> CmdResult<AppStateView> {
+    // Held so the plugin list isn't read while a deploy writes it.
+    let _guard = ctx.deploy_lock.lock().await;
     let ctx = ctx.inner().clone();
     blocking(move || create_profile_blocking(ctx, name)).await
 }
@@ -375,6 +391,9 @@ fn create_profile_blocking(ctx: Ctx, name: String) -> CmdResult<AppStateView> {
     };
     // The new profile does not keep its own settings, so shared INIs come back.
     crate::saves::sync_profile(&ctx, &active.def.id, new_id)?;
+    // The new profile starts with no remembered plugin choices; the deploy
+    // that follows removes the old profile's mod plugins from the list.
+    crate::plugin_profiles::capture(&ctx, &active);
     {
         let store = ctx.store();
         let mut install = active.install;
@@ -388,6 +407,7 @@ fn create_profile_blocking(ctx: Ctx, name: String) -> CmdResult<AppStateView> {
 /// duplicated; everything listed here is deleted with the profile.
 fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool) -> Vec<String> {
     let mut keys = vec![
+        crate::plugin_profiles::state_key(profile),
         crate::cyberpunk::setting_key(profile),
         crate::kingdom_come::setting_key(profile),
         crate::elden_ring::setting_key(profile),
@@ -444,6 +464,7 @@ fn rename_profile_blocking(ctx: Ctx, profile: i64, name: String) -> CmdResult<Ap
 /// Copies a profile's mod choices, load order and INIs into a new profile.
 #[tauri::command]
 pub async fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) -> CmdResult<AppStateView> {
+    let _guard = ctx.deploy_lock.lock().await;
     let ctx = ctx.inner().clone();
     blocking(move || duplicate_profile_blocking(ctx, profile, name)).await
 }
@@ -451,6 +472,9 @@ pub async fn duplicate_profile(ctx: State<'_, Ctx>, profile: i64, name: String) 
 fn duplicate_profile_blocking(ctx: Ctx, profile: i64, name: String) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active()?;
+    // The copy takes the source's plugin choices, including edits to the list
+    // on disk if the source owns it.
+    crate::plugin_profiles::capture(&ctx, &active);
     let copy = {
         let mut store = ctx.store();
         let name = profile_name(&store, &active.def.id, &name, None)?;
@@ -507,6 +531,7 @@ fn delete_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
 
 #[tauri::command]
 pub async fn switch_profile(ctx: State<'_, Ctx>, profile: i64) -> CmdResult<AppStateView> {
+    let _guard = ctx.deploy_lock.lock().await;
     let ctx = ctx.inner().clone();
     blocking(move || switch_profile_blocking(ctx, profile)).await
 }
@@ -518,6 +543,10 @@ fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
         ctx.app.state::<crate::collections::Collections>().allow_profile_change(&active.def.id)?;
     }
     crate::saves::sync_profile(&ctx, &active.def.id, profile)?;
+    if profile != active.profile {
+        // The deploy that follows puts the new profile's plugin list in place.
+        crate::plugin_profiles::capture(&ctx, &active);
+    }
     {
         let store = ctx.store();
         let mut install = active.install.clone();

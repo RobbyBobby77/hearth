@@ -457,3 +457,82 @@ fn activation_errors_say_whether_the_limit_or_the_file_is_the_problem() {
     assert!(locked.is_file_access() && !locked.is_plugin_limit());
     assert!(!other.is_file_access() && !other.is_plugin_limit());
 }
+
+fn listed(fixture: &Fixture) -> Vec<String> {
+    fs::read_to_string(fixture.manager.settings.active_plugins_file())
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn removed_plugins_leave_plugins_txt() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Kept.esp", 0, &[]);
+    fixture.plugins_txt("*Gone.esp\n*Kept.esp\n");
+    fixture.manager.prune_removed(&["Gone.esp".into()]).unwrap();
+    assert_eq!(listed(&fixture), ["*Kept.esp"]);
+    // Nothing to prune and no list yet: no file is created.
+    fs::remove_file(fixture.manager.settings.active_plugins_file()).unwrap();
+    fixture.manager.prune_removed(&["Gone.esp".into()]).unwrap();
+    assert!(!fixture.manager.settings.active_plugins_file().exists());
+}
+
+#[test]
+fn apply_sets_order_and_activation_in_one_write() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Core.esm", 1, &["Skyrim.esm"]);
+    fixture.plugin("First.esp", 0, &[]);
+    fixture.plugin("Second.esp", 0, &[]);
+    fixture.plugins_txt("*Core.esm\n*First.esp\nSecond.esp\n");
+    let failures = fixture
+        .manager
+        .apply(
+            &["Second.esp".into(), "First.esp".into()],
+            &["First.esp".into(), "Skyrim.esm".into()],
+            &["Second.esp".into()],
+        )
+        .unwrap();
+    assert!(failures.is_empty());
+    assert_eq!(listed(&fixture), ["*Core.esm", "*Second.esp", "First.esp"]);
+    // The implicitly active master stays on.
+    assert!(fixture.manager.load().unwrap()[0].active);
+}
+
+#[test]
+fn apply_skips_an_order_the_game_would_refuse() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    fixture.plugin("Core.esm", 1, &["Skyrim.esm"]);
+    fixture.plugin("Patch.esp", 0, &[]);
+    fixture.plugins_txt("*Core.esm\nPatch.esp\n");
+    let failures = fixture
+        .manager
+        .apply(&["Patch.esp".into(), "Core.esm".into()], &[], &["Patch.esp".into()])
+        .unwrap();
+    assert!(failures.is_empty());
+    assert_eq!(listed(&fixture), ["*Core.esm", "*Patch.esp"]);
+}
+
+#[test]
+fn apply_reports_plugins_past_the_limit_and_keeps_the_rest() {
+    let mut fixture = Fixture::new("skyrimse");
+    fixture.plugin("Skyrim.esm", 1, &[]);
+    let mut names = Vec::new();
+    for index in 0..256 {
+        let name = format!("Plugin{index:03}.esp");
+        fixture.plugin(&name, 0, &[]);
+        names.push(name);
+    }
+    fixture.plugins_txt(&names.join("\n"));
+    let failures = fixture.manager.apply(&[], &[], &names).unwrap();
+    // Skyrim.esm takes one of the 255 full slots.
+    assert_eq!(failures.len(), 2);
+    assert!(failures.iter().all(|(_, error)| error.is_plugin_limit()));
+    let active = fixture.manager.load().unwrap().into_iter().filter(|p| p.active).count();
+    assert_eq!(active, 255);
+}

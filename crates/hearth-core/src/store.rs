@@ -708,6 +708,28 @@ impl Store {
         self.category_by_id(id)?.ok_or_else(|| Error::NotFound(format!("category {id}")))
     }
 
+    /// Deletes a category the player made. Its mods move to Uncategorized
+    /// (not back to "pending", which would let the Nexus backfill pick their
+    /// category again). Returns how many mods moved. Nexus categories come
+    /// back with the next list refresh, so only the player's own can go.
+    pub fn delete_user_category(&self, id: CategoryId) -> Result<usize> {
+        let category = self.category_by_id(id)?.ok_or_else(|| Error::NotFound(format!("category {id}")))?;
+        if category.kind != CategoryKind::User {
+            return Err(Error::Other(
+                "Only categories you added can be deleted. Rename this one instead.".into(),
+            ));
+        }
+        let uncategorized = self.ensure_uncategorized(&category.game)?.id;
+        let tx = self.conn.unchecked_transaction()?;
+        let moved = tx.execute(
+            "UPDATE mods SET category_id = ?2 WHERE category_id = ?1",
+            params![id, uncategorized],
+        )?;
+        tx.execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(moved)
+    }
+
     /// Applies a Nexus category list. Renames the user already made stay put.
     pub fn sync_categories(&self, game: &GameId, remote: &[RemoteCategory]) -> Result<Vec<Category>> {
         self.ensure_uncategorized(game)?;
@@ -1447,6 +1469,50 @@ mod tests {
             1
         );
         assert_eq!(again.mods_pending_category(&GameId::new("skyrimse")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_a_category_moves_its_mods_to_uncategorized() {
+        let store = Store::open_in_memory().unwrap();
+        let game = GameId::new("skyrimse");
+        let synced = store
+            .sync_categories(&game, &[RemoteCategory { nexus_id: 29, name: "Armour".into() }])
+            .unwrap();
+        let armour = synced.iter().find(|category| category.nexus_id == Some(29)).unwrap().id;
+        let mine = store.create_user_category(&game, "My tweaks").unwrap().id;
+        let add = |name: &str, category| {
+            store
+                .insert_mod(&NewMod {
+                    game: game.clone(),
+                    name: name.into(),
+                    version: None,
+                    author: None,
+                    source: Some(ModSource::Nexus(crate::NexusRef {
+                        domain: "skyrimspecialedition".into(),
+                        mod_id: 1,
+                        file_id: Some(1),
+                    })),
+                    staging_dir: format!("mods/{name}").into(),
+                    target: DeployTarget::ModDir,
+                    installed_at: 1,
+                    category_id: Some(category),
+                })
+                .unwrap()
+                .id
+        };
+        let tweak = add("Tweak", mine);
+        let armor = add("Armor", armour);
+
+        assert!(store.delete_user_category(armour).is_err(), "Nexus categories come back on refresh");
+        assert!(store.delete_user_category(store.ensure_uncategorized(&game).unwrap().id).is_err());
+        assert_eq!(store.delete_user_category(mine).unwrap(), 1);
+
+        let uncategorized = store.ensure_uncategorized(&game).unwrap().id;
+        assert_eq!(store.mod_by_id(tweak).unwrap().unwrap().category_id, Some(uncategorized));
+        assert_eq!(store.mod_by_id(armor).unwrap().unwrap().category_id, Some(armour));
+        assert!(store.mods_pending_category(&game).unwrap().is_empty(), "moved mods are not looked up again");
+        assert!(store.categories(&game).unwrap().iter().all(|category| category.id != mine));
+        assert!(store.delete_user_category(mine).is_err());
     }
 
     #[test]
