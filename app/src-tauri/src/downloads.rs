@@ -170,6 +170,11 @@ enum RecState {
     Cancelled,
 }
 
+pub enum ArchiveWait {
+    Ready,
+    Cancelled,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Record {
     id: u64,
@@ -685,7 +690,7 @@ impl Downloads {
         self.changed.notify_waiters();
     }
 
-    pub async fn wait_for_archive(&self, id: u64) -> CmdResult<()> {
+    pub async fn wait_for_archive(&self, id: u64) -> CmdResult<ArchiveWait> {
         loop {
             let changed = self.changed.notified();
             {
@@ -695,10 +700,8 @@ impl Downloads {
                     .get(&id)
                     .ok_or_else(|| CmdError::user("The download was removed."))?;
                 match rec.state {
-                    RecState::Completed => return Ok(()),
-                    RecState::Cancelled => {
-                        return Err(CmdError::user("The download was cancelled."));
-                    }
+                    RecState::Completed => return Ok(ArchiveWait::Ready),
+                    RecState::Cancelled => return Ok(ArchiveWait::Cancelled),
                     RecState::Failed => {
                         return Err(CmdError::user(
                             rec.error.as_deref().filter(|&error| error == MISSING_ARCHIVE)
@@ -1138,6 +1141,13 @@ pub async fn resume_download(
     dl: State<'_, Downloads>,
     id: u64,
 ) -> CmdResult<()> {
+    // After a failure the update queue has moved on. Retrying only the
+    // transfer would leave a new archive with nobody to install it.
+    if lock(&dl.book).items.get(&id).is_some_and(|r| {
+        r.state == RecState::Failed && r.meta.as_ref().is_some_and(|m| m.mod_update)
+    }) {
+        return Err(CmdError::user("Start this update again from the Mods page."));
+    }
     if let Some(m) = manager_id(&dl, id) {
         dl.manager.resume(m);
         return Ok(());

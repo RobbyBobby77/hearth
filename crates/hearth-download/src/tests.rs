@@ -833,8 +833,16 @@ async fn pausing_a_mirror_that_never_answers_frees_its_slot() {
     let done = wait_info(&mgr, next, |info| info.state == DownloadState::Completed).await;
     assert_eq!(done.md5.as_deref(), Some(BODY_MD5));
 
+    let mut events = mgr.subscribe();
     mgr.resume(silent);
     wait_hits(&server, 3).await;
+    // No headers have arrived to trigger Started. The UI still needs to
+    // know the worker has left the paused state.
+    let resumed = std::iter::from_fn(|| events.try_recv().ok())
+        .find(|event| matches!(event, DownloadEvent::Resumed { id, .. } if *id == silent));
+    assert_eq!(resumed, Some(DownloadEvent::Resumed {
+        id: silent, bytes_downloaded: 0, total_bytes: None,
+    }));
     mgr.cancel(silent);
     wait_info(&mgr, silent, |info| info.state == DownloadState::Cancelled).await;
     assert!(partials(dir.path()).is_empty());

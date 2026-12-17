@@ -18,6 +18,8 @@ import {
   type InstallOutcome,
   type IssueView,
   type ModUpdate,
+  type ModUpdateFinished,
+  type ModUpdateProgress,
   type ReportPreview,
   type SaveCollectionInput,
   type CategoryView,
@@ -26,6 +28,7 @@ import {
   type ProgressEvent,
   type RemoveModsResult,
 } from "./api";
+import { updateDetail, updateSummary } from "./modUpdates";
 
 export const NEXUS_API_KEYS_URL = "https://next.nexusmods.com/settings/api-keys";
 
@@ -36,6 +39,7 @@ export interface Toast {
   kind: "ok" | "error" | "info";
   title: string;
   body?: string;
+  updateResults?: boolean;
 }
 
 /** `collection` is set when the archive belongs to a collection item. */
@@ -65,7 +69,11 @@ class App {
   categories = $state<CategoryView[]>([]);
   modUpdates = $state<ModUpdate[]>([]);
   checkingModUpdates = $state(false);
-  modUpdateRunning = $state(false);
+  modUpdateProgress = $state<ModUpdateProgress | null>(null);
+  modUpdateRunning = $derived(this.modUpdateProgress !== null);
+  modUpdateHistory = $state<ModUpdateFinished[]>([]);
+  modUpdateHistoryOpen = $state(false);
+  modUpdateNotice = $state<ModUpdateFinished | null>(null);
   modUpdateGuide = $state<BrowserGuide | null>(null);
   collectionUpdate = $state<{ name: string; update: ModUpdate } | null>(null);
   bulkModUpdates = $derived(this.modUpdates.filter((update) => !update.collection));
@@ -76,8 +84,6 @@ class App {
   plugins = $state<PluginView[]>([]);
   downloads = $state<DownloadView[]>([]);
   collections = $state<CollectionProgress[]>([]);
-  /** Collections with mods installed in the active game, for the current profile. */
-  installedCollections = $state<InstalledCollection[]>([]);
   /** The Mods list shows only this collection's mods (its key), or "all". */
   modsCollectionFilter = $state("all");
   progress = $state<Record<string, ProgressEvent>>({});
@@ -148,7 +154,7 @@ class App {
   /** True while any modal is open; the native browser view must hide under it. */
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.duplicate !== null || this.collectionPreview !== null || this.authoringOpen ||
-    this.collectionUpdate !== null || this.healthOpen || !!this.launchWarning || this.menuOpen || this.topBarMenuOpen ||
+    this.collectionUpdate !== null || this.modUpdateHistoryOpen || this.healthOpen || !!this.launchWarning || this.menuOpen || this.topBarMenuOpen ||
     this.report !== null || this.oauthPending || this.reauthPrompt ||
     this.iniEditor || this.savePrompt || this.closing,
   );
@@ -156,12 +162,19 @@ class App {
   game: GameView | null = $derived(
     this.state?.games.find((g) => g.id === this.state?.activeGame && g.managed) ?? null,
   );
+  /** Don't show the previous game's cards under a new game's name while loading. */
+  #installedFor = $state<{ game: string; list: InstalledCollection[] } | null>(null);
+  installedCollections = $derived(this.#installedFor && this.#installedFor.game === this.game?.id
+    ? this.#installedFor.list : []);
   activeDownloads = $derived(
     this.downloads.filter((d) => d.state === "downloading" || d.state === "queued").length,
   );
 
   #toastSeq = 0;
+  #modsSeq = 0;
+  #offersSeq = 0;
   #installedSeq = 0;
+  #downloadsWhileLoading: Map<number, DownloadView> | null = null;
   #deployTimer: ReturnType<typeof setTimeout> | undefined;
   #deployment: Promise<boolean> | null = null;
   #removal: Promise<RemoveModsResult | undefined> | null = null;
@@ -201,7 +214,15 @@ class App {
         void this.refreshModUpdates();
         void this.refreshInstalledCollections();
       });
-      await listen<boolean>("mod-update-running", (running) => (this.modUpdateRunning = running));
+      await listen<ModUpdateFinished>("mod-update-finished", (result) => this.#finishModUpdates(result));
+      await listen<ModUpdateProgress>("mod-update-progress", (progress) => (this.modUpdateProgress = progress));
+      // A reloaded window may join a queue already in progress. A live
+      // notification always wins over a slower startup snapshot.
+      const activity = await api.modUpdateActivity().catch(() => null);
+      if (activity && !this.modUpdateNotice) {
+        this.modUpdateProgress ??= activity.progress;
+        this.modUpdateHistory = activity.history.map((run) => ({ run, errors: {}, saved: true }));
+      }
       await listen<BrowserGuide | null>("mod-update-guide", (guide) => {
         if (!guide && this.modUpdateGuide && this.view === "browse") this.view = "mods";
         this.modUpdateGuide = guide;
@@ -272,8 +293,15 @@ class App {
   }
 
   async refreshMods() {
-    this.mods = this.game ? await api.listMods() : [];
-    this.restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
+    // A list fetched before an update can finish measuring mods after the
+    // replacement is committed. Never let it put the old version back.
+    const seq = ++this.#modsSeq;
+    const mods = this.game ? await api.listMods() : [];
+    if (seq !== this.#modsSeq) return;
+    this.mods = mods;
+    const restorable = this.game ? await api.disabledSnapshot().catch(() => null) : null;
+    if (seq !== this.#modsSeq) return;
+    this.restorable = restorable;
     // Not awaited: callers wait on refreshMods (focus moves, deploys), and the
     // collection list never decides what they do next.
     void this.refreshInstalledCollections();
@@ -281,9 +309,10 @@ class App {
 
   async refreshInstalledCollections() {
     const seq = ++this.#installedSeq;
-    const list = this.game ? await api.listInstalledCollections().catch(() => []) : [];
+    const game = this.game?.id;
+    const list = game ? await api.listInstalledCollections().catch(() => []) : [];
     // An older request that answers late must not replace a newer list.
-    if (seq === this.#installedSeq) this.installedCollections = list;
+    if (seq === this.#installedSeq) this.#installedFor = game ? { game, list } : null;
   }
 
   /** Turns every mod off (for testing the game without mods). */
@@ -309,7 +338,9 @@ class App {
   }
 
   async refreshModUpdates() {
-    this.modUpdates = await api.listModUpdates();
+    const seq = ++this.#offersSeq;
+    const offers = await api.listModUpdates();
+    if (seq === this.#offersSeq) this.modUpdates = offers;
   }
 
   async refreshPlugins() {
@@ -366,19 +397,33 @@ class App {
   }
 
   async refreshDownloads() {
-    this.downloads = await api.listDownloads();
+    // An install may finish while an older download list is in flight.
+    // Keep events that arrived since the request, including brand new jobs.
+    const changes = new Map<number, DownloadView>();
+    this.#downloadsWhileLoading = changes;
+    try {
+      const rows = await api.listDownloads();
+      if (this.#downloadsWhileLoading !== changes) return;
+      const byId = new Map(rows.map((d) => [d.id, d]));
+      for (const [id, d] of changes) byId.set(id, d);
+      this.downloads = [...byId.values()];
+    } finally {
+      if (this.#downloadsWhileLoading === changes) this.#downloadsWhileLoading = null;
+    }
   }
 
   #upsertDownload(d: DownloadView) {
+    this.#downloadsWhileLoading?.set(d.id, d);
     const i = this.downloads.findIndex((x) => x.id === d.id);
     if (i === -1) this.downloads = [d, ...this.downloads];
     else this.downloads[i] = d;
   }
 
-  toast(kind: Toast["kind"], title: string, body?: string) {
+  toast(kind: Toast["kind"], title: string, body?: string, updateResults = false) {
     const id = ++this.#toastSeq;
-    this.toasts = [...this.toasts, { id, kind, title, body }].slice(-3);
-    setTimeout(() => this.dismiss(id), kind === "error" ? 9000 : 4500);
+    const previous = updateResults ? this.toasts.filter((t) => !t.updateResults) : this.toasts;
+    this.toasts = [...previous, { id, kind, title, body, updateResults }].slice(-3);
+    setTimeout(() => this.dismiss(id), kind === "error" || updateResults ? 9000 : 4500);
   }
 
   dismiss(id: number) {
@@ -573,6 +618,23 @@ class App {
   }
 
   // ---- mods --------------------------------------------------------------
+
+  #finishModUpdates(result: ModUpdateFinished) {
+    this.modUpdateProgress = null;
+    this.modUpdateHistory = [result, ...this.modUpdateHistory].slice(0, 10);
+    this.modUpdateNotice = result;
+    const { run, errors } = result;
+    const summary = updateSummary(run);
+    const single = run.items.length === 1 ? run.items[0] : null;
+    const title = single?.status === "updated" ? `Updated ${single.name}`
+      : single?.status === "cancelled" ? `Cancelled update for ${single.name}`
+      : single && summary.kind === "error" ? `Couldn't update ${single.name}` : summary.text;
+    const body = single ? errors[single.modId] ?? updateDetail(single)
+      : this.state?.games.find((game) => game.id === run.game)?.name;
+    this.toast(summary.kind, title, body, true);
+    // Reconcile both lists even if a per-mod change event was missed.
+    void this.guard("Couldn't refresh mods", () => Promise.all([this.refreshMods(), this.refreshModUpdates()]));
+  }
 
   async checkModUpdates() {
     if (this.checkingModUpdates) return;

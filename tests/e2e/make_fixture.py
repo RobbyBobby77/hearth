@@ -555,6 +555,8 @@ def make_collection(out: Path, arch: Path):
     for name, version, options in [
         ("Winter Lanterns.zip", "old", warm + frost),
         ("Winter Lanterns 2.1.zip", "new", frost + warm),
+        # The old Frost choice is missing, so an update must ask again.
+        ("Winter Lanterns choices.zip", "new", warm + frost.replace("Frost", "Blue")),
     ]:
         installer = f"""<config><moduleName>Winter Lanterns</moduleName>
           <installSteps><installStep name="Light"><optionalFileGroups>

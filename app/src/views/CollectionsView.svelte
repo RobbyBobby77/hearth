@@ -263,14 +263,16 @@
           <article class="rounded-[12px] border border-line bg-surface" aria-labelledby="installed-collection-{i}">
             <div class="flex flex-wrap items-center gap-3 p-4">
               <div class="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-ember-lo text-ember"><LibraryBig size={19} /></div>
-              <div class="min-w-0 flex-1">
+              <div class="min-w-0 flex-1 basis-60">
                 <div class="flex min-w-0 items-center gap-2">
                   <span id="installed-collection-{i}" class="truncate font-display text-[15px] font-semibold">{c.name}</span>
                   {#if c.updateAvailable && !c.installing}
                     <span class="shrink-0 rounded bg-ember-lo px-1.5 py-0.5 text-[10.5px] font-semibold text-ember">Revision {c.latestRevision} available</span>
                   {/if}
                 </div>
-                <div class="text-[12px] text-mute">{summary(c)}</div>
+                <div class="mt-0.5 text-[12px] text-mute">
+                  {#if app.game}<span class="font-medium text-dim">{app.game.name}</span>{" · "}{/if}{summary(c)}
+                </div>
               </div>
               <div class="flex flex-wrap items-center justify-end gap-2">
                 {#if c.updateAvailable && c.onNexus && !c.installing}

@@ -591,11 +591,15 @@ async fn drive(
         return Outcome::Failed(DownloadError::io(&req.dest_dir, err).to_string());
     }
 
+    // A pause can happen before the server sends the first headers. There
+    // is no Started event yet, but the UI still needs to clear Paused.
+    let mut resuming = false;
     inner.update(id, |item| {
+        resuming = matches!(item.info.state, DownloadState::Paused | DownloadState::Failed);
         item.info.state = DownloadState::Running;
         item.info.error = None;
     });
-    if *announced {
+    if resuming {
         let (bytes, total) = inner.bytes(id);
         inner.emit(DownloadEvent::Resumed {
             id,

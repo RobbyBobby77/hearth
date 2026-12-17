@@ -14,6 +14,9 @@ const DOMAIN = "skyrimspecialedition";
 let premium = true;
 let releasedAt = null;
 let brokenUpdate = false;
+let askAgain = false;
+let holdUpdate = false;
+let failDownload = false;
 let collectionUpdate = false;
 // The revision a request without one (the latest) gets.
 let latestRevision = 1;
@@ -33,9 +36,11 @@ const UPDATE_MODS = {
 };
 const ALL_MODS = { ...MODS, ...UPDATE_MODS };
 const hasSuccessor = (mod) => releasedAt !== null && mod?.successor && (mod !== MODS[1234] || collectionUpdate);
-const fileFor = (mod, fileId) => hasSuccessor(mod) && Number(fileId) === mod.successor[0]
-  ? mod.successor[1]
-  : mod?.files[fileId];
+const fileFor = (mod, fileId) => {
+  if (!hasSuccessor(mod) || Number(fileId) !== mod.successor[0]) return mod?.files[fileId];
+  if (askAgain && mod === UPDATE_MODS[5555]) return "Winter Lanterns choices.zip";
+  return mod.successor[1];
+};
 const md5 = (f) => crypto.createHash("md5").update(fs.readFileSync(path.join(filesDir, f))).digest("hex");
 const size = (f) => fs.statSync(path.join(filesDir, f)).size;
 
@@ -91,6 +96,9 @@ const server = http.createServer((req, res) => {
       if (url.searchParams.has("collectionUpdate")) collectionUpdate = url.searchParams.get("collectionUpdate") === "1";
       if (url.searchParams.has("latestRevision")) latestRevision = Number(url.searchParams.get("latestRevision"));
       if (url.searchParams.has("broken")) brokenUpdate = url.searchParams.get("broken") === "1";
+      if (url.searchParams.has("askAgain")) askAgain = url.searchParams.get("askAgain") === "1";
+      if (url.searchParams.has("holdUpdate")) holdUpdate = url.searchParams.get("holdUpdate") === "1";
+      if (url.searchParams.has("failDownload")) failDownload = url.searchParams.get("failDownload") === "1";
       return json(res, 200, { premium, releasedAt });
     }
     if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
@@ -201,6 +209,10 @@ const server = http.createServer((req, res) => {
     }
     if (p.startsWith("/files/")) {
       const name = decodeURIComponent(p.slice(7));
+      if (name === "Woven Banners 1.3.zip") {
+        if (holdUpdate) return; // The fixture cancels while waiting for headers.
+        if (failDownload) return json(res, 404, { message: "File no longer available" });
+      }
       if (brokenUpdate && name === "Woven Banners 1.3.zip") {
         res.writeHead(200, { "content-type": "application/zip" });
         return res.end("invalid archive");

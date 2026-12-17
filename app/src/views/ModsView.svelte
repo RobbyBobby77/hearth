@@ -2,9 +2,14 @@
   import {
     ArrowDownToLine,
     ArrowUpFromLine,
+    CircleAlert,
+    CircleCheck,
+    CircleMinus,
     ExternalLink,
     FolderOpen,
     GripVertical,
+    History,
+    LoaderCircle,
     MoreHorizontal,
     PackagePlus,
     Pencil,
@@ -15,6 +20,7 @@
     Tags,
     Trash2,
     TriangleAlert,
+    X,
   } from "@lucide/svelte";
   import { onDestroy, tick } from "svelte";
   import { api, isTauri, type CategoryView, type ModView, type RemoveModsResult } from "../lib/api";
@@ -22,6 +28,7 @@
   import Toggle from "../lib/components/Toggle.svelte";
   import ConflictDetails from "./ConflictDetails.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
+  import { updateDetail, updateProgress, updateSummary } from "../lib/modUpdates";
   import { nudge, Reorder } from "../lib/reorder.svelte";
   import { app, formatBytes, timeAgo } from "../lib/state.svelte";
 
@@ -62,6 +69,11 @@
     conflicts: app.mods.filter((m) => m.overwrites || m.overwrittenBy).length,
     updates: app.bulkModUpdateCount,
   });
+
+  const progress = $derived(app.modUpdateProgress);
+  const paused = $derived(!!progress?.downloadId && app.downloads.some((d) => d.id === progress?.downloadId && d.state === "paused"));
+  const notice = $derived(app.modUpdateNotice?.run.game === app.game?.id ? app.modUpdateNotice : null);
+  const recent = $derived(new Map(notice?.run.items.map((item) => [item.modId, item])));
 
   const shownCollection = $derived(app.installedCollections.find((c) => c.key === app.modsCollectionFilter));
   const collectionMods = $derived(new Set(shownCollection?.modIds ?? []));
@@ -435,7 +447,10 @@
   <p id="mod-reorder-help" class="sr-only">Press Right to reach row controls. Press Alt plus Up or Down to change priority.</p>
   <header class="flex flex-wrap items-center gap-3 px-6 pt-5 pb-4">
     <div class="mr-auto">
-      <h1 class="font-display text-[22px] leading-tight font-semibold">Mods</h1>
+      <div class="flex flex-wrap items-baseline gap-x-2.5">
+        <h1 class="font-display text-[22px] leading-tight font-semibold">Mods</h1>
+        {#if app.game}<span class="text-[13px] font-medium text-dim">{app.game.name}</span>{/if}
+      </div>
       <p class="mt-0.5 text-[12.5px] text-mute">
         {#if shownCollection}
           {app.mods.filter((m) => m.enabled && collectionMods.has(m.id)).length} of {collectionMods.size} enabled in {shownCollection.name} ·
@@ -514,12 +529,58 @@
     <button type="button" class="btn btn-ghost h-7" onclick={openCategoryManager}>
       <Tags size={14} /> Categories
     </button>
+    {#if app.modUpdateHistory.length && !notice}
+      <button type="button" class="btn btn-ghost h-7" aria-haspopup="dialog" onclick={() => (app.modUpdateHistoryOpen = true)}>
+        <History size={14} /> Update history
+      </button>
+    {/if}
     {#if counts.updates > 0 || app.modUpdateRunning}
       <button class="btn btn-ghost ml-auto h-7 text-ember" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(null)}>
         <ArrowDownToLine size={14} /> {app.modUpdateRunning ? "Updating…" : "Update all"}
       </button>
     {/if}
   </div>
+
+  {#if progress}
+    <div class="mx-6 mb-3 flex shrink-0 items-center gap-2.5 rounded-[10px] border border-line bg-panel px-3 py-2 text-[12.5px]">
+      <LoaderCircle size={16} class="shrink-0 text-ember {paused ? '' : 'animate-spin'}" />
+      <div class="flex min-w-0 flex-1 items-center gap-2" role="status" aria-atomic="true">
+        <span class="shrink-0 font-medium tabular">{updateProgress(progress, paused)}</span>
+        <span class="truncate text-dim">{progress.name}</span>
+      </div>
+      {#if progress.stage === "waiting"}
+        <button class="btn btn-ghost h-7 text-ember" onclick={() => (app.view = "browse")}>Return to Nexus</button>
+      {:else if progress.stage === "downloading"}
+        <button class="btn btn-ghost h-7 text-ember" onclick={() => (app.view = "downloads")}>View downloads</button>
+      {/if}
+    </div>
+  {:else if notice}
+    {@const summary = updateSummary(notice.run)}
+    {@const single = notice.run.items.length === 1 ? notice.run.items[0] : null}
+    <section aria-label="Latest mod update" class="mx-6 mb-3 flex shrink-0 items-center gap-2.5 rounded-[10px] border border-line bg-panel px-3 py-2 text-[12.5px]">
+      {#if summary.kind === "ok"}
+        <CircleCheck size={16} class="shrink-0 text-ok" />
+      {:else if summary.kind === "error"}
+        <CircleAlert size={16} class="shrink-0 text-bad" />
+      {:else}
+        <CircleMinus size={16} class="shrink-0 text-mute" />
+      {/if}
+      <span class="shrink-0 font-semibold tabular">{summary.text}</span>
+      <span class="min-w-0 flex-1 truncate text-dim">
+        {#if single}
+          {single.name}{single.status === "updated" ? ` · ${updateDetail(single)}` : ""}
+        {:else}
+          {notice.run.items.map((item) => item.name).join(", ")}
+        {/if}
+      </span>
+      <button class="btn btn-ghost h-7 shrink-0 text-ember" aria-haspopup="dialog" onclick={() => (app.modUpdateHistoryOpen = true)}>
+        <History size={14} /> View results
+      </button>
+      <button class="btn btn-ghost h-7 w-7 shrink-0 p-0" aria-label="Dismiss update results" onclick={() => (app.modUpdateNotice = null)}>
+        <X size={14} />
+      </button>
+    </section>
+  {/if}
 
   {#if app.mods.length === 0}
     <div class="m-6 mt-2 grid flex-1 place-items-center rounded-[14px] border border-dashed border-line">
@@ -584,6 +645,7 @@
               {@const isDragging = reorder.dragging === mod.id}
               {@const isSelected = selectedIds.has(mod.id)}
               {@const update = app.currentModUpdates.get(mod.id)}
+              {@const result = recent.get(mod.id)}
               {#if !groupBy && filter === "updates" && update?.collection && (i === 0 || !app.currentModUpdates.get(group.mods[i - 1].id)?.collection)}
                 <div class="border-b border-line bg-panel px-3 py-2 text-[12px] font-semibold text-dim">In collections</div>
               {/if}
@@ -670,6 +732,11 @@
                       aria-label="Update {mod.name}" disabled={app.modUpdateRunning} onclick={() => app.startModUpdates(mod.id)}>
                       <ArrowDownToLine size={11} /> Update
                     </button>
+                  {:else if result?.status === "updated" && result.fileId === mod.nexus?.fileId}
+                    <span class="inline-flex items-center gap-1 rounded-md bg-ok-lo px-1.5 py-0.5 text-[11px] font-semibold text-ok"
+                      title={updateDetail(result)}>
+                      <CircleCheck size={11} /> Updated
+                    </span>
                   {/if}
                 </div>
                 <div class="flex items-center text-[12px] tabular">
@@ -704,7 +771,9 @@
           {/if}
         {/each}
         {#if shown.length === 0}
-          <div class="p-10 text-center text-mute">Nothing matches.</div>
+          <div class="p-10 text-center text-mute">
+            {filter === "updates" && !app.currentModUpdates.size ? "No pending mod updates." : "Nothing matches."}
+          </div>
         {/if}
       </div>
     </div>

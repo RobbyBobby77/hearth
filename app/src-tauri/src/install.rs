@@ -8,7 +8,7 @@ use crate::dto::{
     InstallOutcome, ModView, OptionStateView, SelectionsView,
 };
 use crate::error::{CmdError, CmdResult};
-use crate::mod_updates::Replacement;
+use crate::mod_updates::{Replacement, UpdateOutcome};
 use hearth_collections::{FomodChoices, FomodGroup, FomodStep};
 use hearth_core::store::{CollectionMembership, NewMod};
 use hearth_core::{GameFamily, GameId, ModRecord, ModSource, NexusRef};
@@ -488,8 +488,7 @@ async fn finalize(
             }
         }
         // The files changed: reinstall in place so the mod keeps its place and state.
-        let (finished, _) = tokio::sync::oneshot::channel();
-        meta.replacement = Some(Replacement { original: existing, finished, reinstall: false });
+        meta.replacement = Some(Replacement { original: existing, finished: None, reinstall: false });
     }
     if let Some(replacement) = meta.replacement.take() {
         return replace(ctx, active, plan, meta, replacement).await;
@@ -681,14 +680,14 @@ async fn replace(
         return Err(CmdError::user("The active game changed. Switch back before updating this mod."));
     }
     let active = current;
-    let (old, row) = {
+    let (old, row, categories) = {
         let store = ctx.store();
         let old = store.mod_by_id(expected.id)?
             .filter(|m| m.game == expected.game && m.source == expected.source && m.staging_dir == expected.staging_dir)
             .ok_or_else(|| CmdError::user("This mod changed while the update was downloading. Check for updates again."))?;
         let row = store.profile_mods(active.profile)?.into_iter().find(|row| row.mod_id == old.id)
             .ok_or_else(|| CmdError::user("This mod is missing from the active profile."))?;
-        (old, row)
+        (old, row, store.categories(&active.def.id)?)
     };
     let reserved =
         reserve_dir(&active.staging_root, &format!(".hearth-update-{}", old.id)).map_err(staging_error)?;
@@ -744,11 +743,13 @@ async fn replace(
         crate::health::check_setup(&c).await;
         crate::health::check_installed(&c, &a, &record, md5).await;
     });
-    let done = if replacement.reinstall { "Reinstalled" } else { "Updated" };
-    ctx.toast("ok", format!("{done} {}", new.name), new.version.clone());
-    let _ = replacement.finished.send(());
+    if let Some(finished) = replacement.finished {
+        let _ = finished.send(UpdateOutcome::Updated { version: new.version.clone(), enabled: row.enabled });
+    } else {
+        let done = if replacement.reinstall { "Reinstalled" } else { "Updated" };
+        ctx.toast("ok", format!("{done} {}", new.name), new.version.clone());
+    }
     let conflicts = lock(&ctx.conflicts).get(&new.id).copied().unwrap_or_default();
-    let categories = ctx.store().categories(&active.def.id)?;
     Ok(crate::mods::view(&new, &row, stats, conflicts, &categories))
 }
 
@@ -1142,8 +1143,7 @@ pub async fn install_resolve_duplicate(
     };
     match (choice, original) {
         (DuplicateChoice::Replace, Some(original)) => {
-            let (finished, _) = tokio::sync::oneshot::channel();
-            meta.replacement = Some(Replacement { original, finished, reinstall: true });
+            meta.replacement = Some(Replacement { original, finished: None, reinstall: true });
         }
         // The installed copy was removed meanwhile: this is a plain install now.
         (DuplicateChoice::Replace, None) => {}
@@ -1272,6 +1272,9 @@ pub(crate) fn session_waiting(ctx: &AppCtx, session: &str) -> bool {
 pub(crate) fn discard_session(ctx: &AppCtx, session: &str) {
     let removed = lock(&ctx.installs).remove(session);
     if let Some(s) = removed {
+        if let Some(finished) = s.meta.replacement.and_then(|r| r.finished) {
+            let _ = finished.send(UpdateOutcome::Cancelled);
+        }
         cleanup_work(ctx, s.work_dir);
     }
 }

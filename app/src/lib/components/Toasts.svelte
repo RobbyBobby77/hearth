@@ -20,8 +20,14 @@
           {/if}
         </div>
         <div class="min-w-0 flex-1">
-          <div class="font-medium">{t.title}</div>
+          <div class="break-words font-medium">{t.title}</div>
           {#if t.body}<div class="mt-0.5 text-[12.5px] break-words text-dim">{t.body}</div>{/if}
+          {#if t.updateResults}
+            <button type="button" class="mt-1 mr-3 text-[12px] font-medium text-ember underline-offset-2 hover:underline"
+              onclick={() => { app.dismiss(t.id); app.modUpdateHistoryOpen = true; }}>
+              View update history
+            </button>
+          {/if}
           {#if t.kind === "error"}
             <button type="button" class="mt-1 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => app.openReport()}>
               Report

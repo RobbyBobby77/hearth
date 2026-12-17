@@ -84,8 +84,8 @@ jobs:
         working-directory: app
         run: npm run build
 
-      - name: Vortex import, theme tool and intro tests
-        run: node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs app/src/lib/intro.test.mjs
+      - name: Vortex import, theme tool, intro and mod update tests
+        run: node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs
 
       # Builds the preview UI and checks it in headless Chromium with axe-core.
       # No desktop app; the page blocks all network requests.

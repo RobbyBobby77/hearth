@@ -8,7 +8,8 @@
 
 ## What Hearth does
 
-- **Install collections with one click.** Review the list, pick optional mods, and start the install. Premium downloads run automatically. Free users get a guide to each download page.
+- **Install collections with one click.** Review the list, pick optional mods, and start the install. Premium downloads run automatically. Free users get a guide to each download page. Each installed collection shows its game, revision and mod count.
+- **See what changed after an update.** Use **Update** or **Update all** in Mods, then **View results** to see which versions installed and which mods need another try. **Update history** keeps the last ten runs across games.
 - **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.
 - **Deploy with hardlinks.** Deploy quickly without duplicating mod files on the same drive. Hearth tracks what it puts in the game folder, backs up originals, and restores them when you purge.
 - **Catch problems before playing.** Health checks identify missing masters, script extenders, frameworks, and corrupted downloads, with a fix when Hearth can offer one.

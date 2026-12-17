@@ -202,8 +202,10 @@ Hearth checks declared lengths, existing partial files and each body write.
 A mirror that exceeds the limit loses its partial file. The next mirror starts
 with an empty partial.
 Pause and Cancel take effect while a request waits for headers as well as
-between body chunks. A mirror that sends no headers, or no body bytes, for 60
-seconds counts as failed; the next mirror resumes from the saved partial.
+between body chunks. A paused transfer emits `Resumed` when it starts running
+again, even if no response has arrived yet. A mirror that sends no headers or
+no body bytes for 60 seconds counts as failed. The next mirror resumes from
+the saved partial.
 There is no total time limit. The app's client adds a 30-second connect
 timeout.
 `redirect_policy()` follows up to ten redirects like reqwest's default, but
@@ -503,6 +505,11 @@ setting, in the background every six hours and from **Check for updates**,
 with one `collectionRevision` request per Nexus collection. Collections opened
 from a file (`local-*` slugs) are skipped.
 
+Each installed collection card shows the game's full name before its revision
+and counts. **View mods** keeps that name in the Mods header. The interface
+keeps the game ID with the list so changing games hides the previous cards
+until the new list arrives.
+
 `collection_remove` uninstalls `remove` through `remove_mod_batch`, so the
 deploy engine updates the game folder. It keeps a mod that another collection
 uses (from either table, or from a surviving session for installs older than
@@ -555,6 +562,26 @@ replace, copy or cancel. Collection updates match their own bundled archives
 and reuse identical staged files. Health results belong to one game and
 shared warnings carry all affected mod IDs. Deploy runs automatically
 (debounced) after enable/disable/reorder.
+
+### Mod update results
+
+**Update** and **Update all** share one queue in `mod_updates.rs`.
+`mod-update-progress` reports the game, mod, position, stage and active download
+ID. The queue waits for the installer, including any choices the player needs
+to make. A completed transfer alone never counts as an update. The replacement
+reports the installed version and enabled state after committing the change.
+Paused transfers can resume in Downloads. Failed updates restart from Mods so
+the new download has an installer waiting for it. When a retry installs the
+same Nexus file for the same game, Downloads groups earlier unsuccessful
+attempts under Finished and identifies the later success.
+
+`mod-update-finished` sends one summary for the whole run. Each item records
+success, a failed download or installation, cancellation, or a skipped update
+if the queue stopped early. `mod-updates-changed` still refreshes available
+offers. The `mod_update_history` setting keeps the last ten completed runs
+across games, with mod names, IDs, versions and outcomes. Detailed error text
+is only sent to the open window. `mod_update_activity` restores this history
+and current progress when the interface loads.
 
 ### Mod categories
 
@@ -1524,7 +1551,9 @@ that console session, so the app does not attach. Leave the suites manual.
 - `powershell -File tests/e2e/run.ps1`: builds and launches the real app
   against a fake game install and a fake Nexus API
   (`tests/e2e/mock-nexus.mjs`), drives the UI state over WebView2's debug port
-  and checks results on disk and on screen. Suites: Bethesda installs, deploy,
+  and checks results on disk and on screen. `e2e-mod-updates` covers single
+  and batch update results, pauses, cancellations, retries and saved history.
+  Other suites cover Bethesda installs, deploy,
   load order, health and purge; Oblivion Remastered mixed archives, plugin
   lists and Steam and Xbox deployment; Kingdom Come install, mod order and
   purge; Monster Hunter Wilds natives, scripts, pak deployment and

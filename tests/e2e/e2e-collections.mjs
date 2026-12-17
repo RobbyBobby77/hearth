@@ -354,8 +354,24 @@ check(JSON.stringify([...testCol.modIds].sort()) === JSON.stringify(testInstalle
 const testCard = page.getByRole("article", { name: "Test Collection" });
 const folderCard = page.getByRole("article", { name: "Folder Pick" });
 const cardText = (card) => card.innerText();
-check((await cardText(testCard)).includes(`Revision 1 · ${n} mods · ${n} enabled · 1 missing`),
-  "the card shows the revision, mod and enabled counts, and the skipped entry as missing");
+check(await testCard.getByText("Skyrim Special Edition", { exact: true }).isVisible()
+  && await folderCard.getByText("Skyrim Special Edition", { exact: true }).isVisible(),
+  "the Nexus and local collection cards both show the full game name");
+check((await cardText(testCard)).includes(`Skyrim Special Edition · Revision 1 · ${n} mods · ${n} enabled · 1 missing`),
+  "the game, revision and counts stay separated and the skipped entry shows as missing");
+check(await hearth(() => {
+  // Inspect the interval after the active game changes but before any
+  // list request for that game has returned.
+  const app = window.__hearth;
+  const previous = app.state;
+  const game = { ...app.game, id: "skyrimvr", name: "Skyrim VR" };
+  try {
+    app.state = { ...previous, activeGame: game.id, games: [game] };
+    return app.game.name === "Skyrim VR" && app.installedCollections.length === 0;
+  } finally {
+    app.state = previous;
+  }
+}), "a game switch never labels the previous game's collections with the new game");
 check((await cardText(folderCard)).includes("Revision 1 · 2 mods · 2 enabled"),
   "a collection that reused an installed mod counts it too");
 check(await page.getByRole("button", { name: /Install history/ }).getAttribute("aria-expanded") === "false",
@@ -363,6 +379,8 @@ check(await page.getByRole("button", { name: /Install history/ }).getAttribute("
 
 await testCard.getByRole("button", { name: "View mods" }).click();
 await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+check(await page.locator("main header").getByText("Skyrim Special Edition", { exact: true }).isVisible(),
+  "View mods keeps the game name next to the Mods heading");
 const shownMods = () => page.locator("[data-reorder-row] [id^=mod-name-]").allTextContents();
 const listed = await shownMods();
 check(JSON.stringify([...listed].sort()) === JSON.stringify(testInstalled.map((m) => m.name).sort()),

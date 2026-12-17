@@ -17,6 +17,8 @@ import type {
   InstalledCollection,
   SaveGapView,
   ModUpdate,
+  ModUpdateItem,
+  ModUpdateRun,
   ReportPreview,
   ModConflictGroup,
   ModView,
@@ -371,6 +373,7 @@ let modUpdates: ModUpdate[] = [
   { modId: 5, game: "skyrimse", fileId: 41004, version: "1.1", collection: null },
   { modId: 8, game: "skyrimse", fileId: 41007, version: "8.2", collection: { name: "Skyrim Essentials", testedVersion: "8.1" } },
 ];
+const updateHistory: ModUpdateRun[] = [];
 
 const pluginNames = [
   ["Skyrim.esm", true, false, true],
@@ -855,6 +858,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     }
     case "list_mod_updates":
       return structuredClone(modUpdates);
+    case "mod_update_activity":
+      return { progress: null, history: structuredClone(updateHistory) };
     case "check_mod_updates":
       await wait(500);
       return;
@@ -863,16 +868,28 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         && (args.modId === null
           ? !update.collection
           : update.modId === args.modId && (!update.collection || update.fileId === args.confirmedFileId)));
-      emit("mod-update-running", true);
-      await wait(500);
-      for (const update of selected) {
+      const items: ModUpdateItem[] = [];
+      for (const [index, update] of selected.entries()) {
         const mod = mods.find((m) => m.id === update.modId);
-        if (mod) mod.version = update.version;
+        if (!mod?.nexus?.fileId) continue;
+        emit("mod-update-progress", {
+          game: mod.game, modId: mod.id, name: mod.name, index: index + 1, count: selected.length, stage: "installing", downloadId: null,
+        });
+        await wait(350);
+        items.push({
+          modId: mod.id, name: mod.name, previousVersion: mod.version, previousFileId: mod.nexus.fileId,
+          fileId: update.fileId, status: "updated", version: update.version, enabled: mod.enabled,
+        });
+        mod.version = update.version;
+        mod.nexus.fileId = update.fileId;
       }
+      if (!items.length) throw new Error("There are no updates to install.");
       modUpdates = modUpdates.filter((update) => !selected.includes(update));
       emit("mods-changed", null);
       emit("mod-updates-changed", null);
-      emit("mod-update-running", false);
+      const run = { game: selected[0].game, finishedAt: Math.floor(Date.now() / 1000), items };
+      updateHistory.unshift(run);
+      emit("mod-update-finished", { run, errors: {}, saved: true });
       return;
     }
     case "set_mod_enabled":

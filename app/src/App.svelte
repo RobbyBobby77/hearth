@@ -17,6 +17,7 @@
   import FomodWizard from "./views/FomodWizard.svelte";
   import GamesView from "./views/GamesView.svelte";
   import HealthPanel from "./views/HealthPanel.svelte";
+  import ModUpdateHistory from "./views/ModUpdateHistory.svelte";
   import ModsView from "./views/ModsView.svelte";
   import NoGame from "./views/NoGame.svelte";
   import PluginsView from "./views/PluginsView.svelte";
@@ -202,6 +203,7 @@
 
 <FomodWizard />
 <HealthPanel />
+<ModUpdateHistory />
 <Modal open={!!app.launchWarning} onclose={() => app.answerLaunch(false)} labelledby="launch-warning" width="460px">
   <div class="p-5">
     <h2 id="launch-warning" class="font-display text-[16px] font-semibold">Check your latest save</h2>

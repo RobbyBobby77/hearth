@@ -246,6 +246,39 @@ export interface ModUpdate {
   collection: { name: string; testedVersion: string | null } | null;
 }
 
+export interface ModUpdateProgress {
+  game: string;
+  modId: number;
+  name: string;
+  index: number;
+  count: number;
+  stage: "starting" | "waiting" | "downloading" | "installing" | "choosing";
+  downloadId: number | null;
+}
+
+export type ModUpdateItem = {
+  modId: number;
+  name: string;
+  previousVersion: string | null;
+  previousFileId: number;
+  fileId: number;
+} & (
+  | { status: "updated"; version: string | null; enabled: boolean }
+  | { status: "downloadFailed" | "installFailed" | "cancelled" | "skipped" }
+);
+
+export interface ModUpdateRun {
+  game: string;
+  finishedAt: number;
+  items: ModUpdateItem[];
+}
+
+export interface ModUpdateFinished {
+  run: ModUpdateRun;
+  errors: Record<number, string>;
+  saved: boolean;
+}
+
 export interface DeploySummary {
   files: number;
   added: number;
@@ -536,6 +569,7 @@ export const api = {
   setModsCategory: (modIds: number[], categoryId: number) =>
     call<void>("set_mods_category", { modIds, categoryId }),
   listModUpdates: () => call<ModUpdate[]>("list_mod_updates"),
+  modUpdateActivity: () => call<{ progress: ModUpdateProgress | null; history: ModUpdateRun[] }>("mod_update_activity"),
   checkModUpdates: () => call<void>("check_mod_updates"),
   startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
     call<void>("start_mod_updates", { modId, confirmedFileId }),

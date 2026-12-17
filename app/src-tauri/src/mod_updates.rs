@@ -8,6 +8,7 @@ use crate::install::{self, Unattended};
 use hearth_core::store::{CollectionMembership, ModUpdateCheck, Store};
 use hearth_core::{GameId, ModId, ModRecord, ModSource, NexusRef};
 use hearth_nexus::{NexusClient, NexusError, NxmKey, NxmLink, UpdatePeriod};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,6 +19,8 @@ const DAY: u64 = 24 * 60 * 60;
 const INTERVAL: u64 = 6 * 60 * 60;
 const LAST_CHECK: &str = "mod_updates_last_check";
 const RETRY_AFTER: &str = "mod_updates_retry_after";
+const UPDATE_HISTORY: &str = "mod_update_history";
+const HISTORY_LIMIT: usize = 10;
 const OFFLINE: &str = "Couldn't check for updates right now";
 const RATE_LIMITED: &str = "Nexus Mods asked Hearth to slow down; it'll try again later";
 
@@ -29,8 +32,120 @@ pub struct ModUpdates {
 
 #[derive(Default)]
 struct Queue {
-    running: bool,
+    progress: Option<UpdateProgress>,
     waiting: Option<Waiting>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Stage {
+    Starting,
+    Waiting,
+    Downloading,
+    Installing,
+    Choosing,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgress {
+    game: GameId,
+    mod_id: ModId,
+    name: String,
+    index: usize,
+    count: usize,
+    stage: Stage,
+    download_id: Option<u64>,
+}
+
+impl UpdateProgress {
+    fn new(offer: &Offer, index: usize, count: usize) -> Self {
+        let record = &offer.candidate.record;
+        Self {
+            game: record.game.clone(),
+            mod_id: record.id,
+            name: record.name.clone(),
+            index,
+            count,
+            stage: Stage::Starting,
+            download_id: None,
+        }
+    }
+
+    fn advance(&mut self, ctx: &Ctx, stage: Stage) {
+        self.stage = stage;
+        lock(&ctx.app.state::<ModUpdates>().queue).progress = Some(self.clone());
+        ctx.emit("mod-update-progress", &*self);
+    }
+}
+
+/// Only the installer can report success, after committing the replacement.
+/// A downloaded archive, or even a closed wizard, doesn't mean it installed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum UpdateOutcome {
+    Updated { version: Option<String>, enabled: bool },
+    DownloadFailed,
+    InstallFailed,
+    Cancelled,
+    Skipped,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateItem {
+    mod_id: ModId,
+    name: String,
+    previous_version: Option<String>,
+    previous_file_id: u64,
+    file_id: u64,
+    #[serde(flatten)]
+    outcome: UpdateOutcome,
+}
+
+impl UpdateItem {
+    fn new(offer: &Offer, outcome: UpdateOutcome) -> Self {
+        let record = &offer.candidate.record;
+        Self {
+            mod_id: record.id,
+            name: record.name.clone(),
+            previous_version: record.version.clone(),
+            previous_file_id: offer.candidate.installed_id,
+            file_id: offer.file_id,
+            outcome,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateRun {
+    game: GameId,
+    finished_at: u64,
+    items: Vec<UpdateItem>,
+}
+
+/// Keep whole batches together. Raw download and installer errors may contain
+/// local paths, so history only records which part failed.
+fn remember(store: &Store, run: &UpdateRun) -> CmdResult<()> {
+    let mut history: Vec<UpdateRun> = store.get_setting(UPDATE_HISTORY)?.unwrap_or_default();
+    history.truncate(HISTORY_LIMIT - 1);
+    history.insert(0, run.clone());
+    store.set_setting(UPDATE_HISTORY, &history)?;
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct UpdateActivity {
+    progress: Option<UpdateProgress>,
+    history: Vec<UpdateRun>,
+}
+
+#[tauri::command]
+pub fn mod_update_activity(ctx: State<'_, Ctx>) -> CmdResult<UpdateActivity> {
+    let progress = lock(&ctx.app.state::<ModUpdates>().queue).progress.clone();
+    let history = ctx.store().get_setting(UPDATE_HISTORY)?.unwrap_or_default();
+    Ok(UpdateActivity { progress, history })
 }
 
 struct Waiting {
@@ -57,8 +172,9 @@ struct Offer {
 #[derive(Debug)]
 pub struct Replacement {
     pub original: ModRecord,
-    // Keeping this alive pauses the update queue while the install wizard is open.
-    pub finished: oneshot::Sender<()>,
+    /// Only queue-driven replacements have a waiting update. Keeping the
+    /// sender alive pauses that queue while the install wizard is open.
+    pub finished: Option<oneshot::Sender<UpdateOutcome>>,
     /// The player chose to reinstall a mod they already have, rather than
     /// update it: the wizard opens again and the toast says so.
     pub reinstall: bool,
@@ -454,7 +570,13 @@ async fn request_click(ctx: &Ctx, offer: &Offer, index: usize, count: usize) -> 
     result
 }
 
-async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> {
+async fn apply(
+    ctx: &Ctx,
+    offer: &Offer,
+    key: Option<&NxmKey>,
+    progress: &mut UpdateProgress,
+) -> CmdResult<UpdateOutcome> {
+    progress.advance(ctx, Stage::Downloading);
     let candidate = &offer.candidate;
     let id = downloads::start_nexus_file(
         ctx,
@@ -465,7 +587,13 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
         DownloadPurpose::Update(candidate.record.game.clone()),
     )
     .await?;
-    ctx.app.state::<Downloads>().wait_for_archive(id).await?;
+    progress.download_id = Some(id);
+    progress.advance(ctx, Stage::Downloading);
+    let archive = ctx.app.state::<Downloads>().wait_for_archive(id).await?;
+    if matches!(archive, downloads::ArchiveWait::Cancelled) {
+        return Ok(UpdateOutcome::Cancelled);
+    }
+    progress.advance(ctx, Stage::Installing);
     let active = ctx.active()?;
     let (archive, mut meta) = downloads::archive_for_install(ctx, &active, id)?;
     let (finished, wait) = oneshot::channel();
@@ -474,15 +602,76 @@ async fn apply(ctx: &Ctx, offer: &Offer, key: Option<&NxmKey>) -> CmdResult<()> 
     meta.version = offer.version.clone().or(meta.version);
     meta.replacement = Some(Replacement {
         original: candidate.record.clone(),
-        finished,
+        finished: Some(finished),
         reinstall: false,
     });
     let outcome = install::install_for(ctx.clone(), active, archive, meta, Unattended::No).await?;
     if !matches!(outcome, InstallOutcome::Installed { .. }) {
+        progress.advance(ctx, Stage::Choosing);
         ctx.emit("mod-update-install-outcome", outcome);
-        let _ = wait.await;
     }
-    Ok(())
+    wait.await.map_err(|_| {
+        CmdError::user("The installer closed without completing the update. Try again from Mods.")
+    })
+}
+
+#[derive(Clone, Serialize)]
+struct Finished {
+    run: UpdateRun,
+    // Keep the original explanation available for this session only.
+    errors: BTreeMap<ModId, String>,
+    saved: bool,
+}
+
+async fn run_queue(ctx: &Ctx, game: GameId, offers: Vec<Offer>) {
+    let state = ctx.app.state::<ModUpdates>();
+    let mut items = Vec::with_capacity(offers.len());
+    let mut errors = BTreeMap::new();
+    for (index, offer) in offers.iter().enumerate() {
+        if ctx.active_game_id().ok().flatten().as_ref() != Some(&game) {
+            break;
+        }
+        let mut progress = UpdateProgress::new(offer, index + 1, offers.len());
+        let key = if crate::nexus::is_premium(ctx) {
+            None
+        } else {
+            progress.advance(ctx, Stage::Waiting);
+            let Some(key) = request_click(ctx, offer, progress.index, progress.count).await else {
+                items.push(UpdateItem::new(offer, UpdateOutcome::Cancelled));
+                break;
+            };
+            Some(key)
+        };
+        let outcome = match apply(ctx, offer, key.as_ref(), &mut progress).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                errors.insert(progress.mod_id, error.to_string());
+                if matches!(progress.stage, Stage::Downloading) {
+                    UpdateOutcome::DownloadFailed
+                } else {
+                    UpdateOutcome::InstallFailed
+                }
+            }
+        };
+        items.push(UpdateItem::new(offer, outcome));
+        lock(&state.queue).waiting = None;
+    }
+    // A game switch or cancelling the browser guide ends the batch early.
+    // Leave unattempted offers available and account for them in the report.
+    for offer in &offers[items.len()..] {
+        items.push(UpdateItem::new(offer, UpdateOutcome::Skipped));
+    }
+    let run = UpdateRun {
+        game,
+        finished_at: seconds(),
+        items,
+    };
+    let saved = remember(&ctx.store(), &run)
+        .inspect_err(|error| tracing::warn!(%error, "couldn't save mod update history"))
+        .is_ok();
+    let mut queue = lock(&state.queue);
+    *queue = Queue::default();
+    ctx.emit("mod-update-finished", Finished { run, errors, saved });
 }
 
 #[tauri::command]
@@ -507,44 +696,72 @@ pub fn start_mod_updates(
     } else {
         offers.retain(|offer| offer.collection.is_none());
     }
-    if offers.is_empty() {
+    let Some(first) = offers.first() else {
         return Err(CmdError::user("There are no updates to install."));
-    }
+    };
+    let progress = UpdateProgress::new(first, 1, offers.len());
     {
         let state = ctx.app.state::<ModUpdates>();
         let mut queue = lock(&state.queue);
-        if queue.running {
+        if queue.progress.is_some() {
             return Err(CmdError::user("An update is already in progress."));
         }
-        queue.running = true;
+        queue.progress = Some(progress.clone());
     }
-    ctx.emit("mod-update-running", true);
-    tauri::async_runtime::spawn(async move {
-        let state = ctx.app.state::<ModUpdates>();
-        let count = offers.len();
-        for (index, offer) in offers.iter().enumerate() {
-            if ctx.active_game_id().ok().flatten().as_ref() != Some(&game) {
-                break;
-            }
-            let key = if crate::nexus::is_premium(&ctx) {
-                None
-            } else {
-                let Some(key) = request_click(&ctx, offer, index + 1, count).await else {
-                    break;
-                };
-                Some(key)
-            };
-            if let Err(error) = apply(&ctx, offer, key.as_ref()).await {
-                ctx.toast(
-                    "error",
-                    format!("Couldn't update {}", offer.candidate.record.name),
-                    Some(error.to_string()),
-                );
-            }
-            lock(&state.queue).waiting = None;
-        }
-        *lock(&state.queue) = Queue::default();
-        ctx.emit("mod-update-running", false);
-    });
+    ctx.emit("mod-update-progress", progress);
+    tauri::async_runtime::spawn(async move { run_queue(&ctx, game, offers).await });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(mod_id: ModId, outcome: UpdateOutcome) -> UpdateItem {
+        UpdateItem {
+            mod_id,
+            name: format!("Example {mod_id}"),
+            previous_version: Some("1.0".into()),
+            previous_file_id: 41,
+            file_id: 42,
+            outcome,
+        }
+    }
+
+    #[test]
+    fn history_keeps_whole_batches_newest_first_after_reopening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("store.db");
+        let store = Store::open(&db).unwrap();
+        for n in 1..=HISTORY_LIMIT + 1 {
+            let run = UpdateRun {
+                game: GameId::new("skyrimse"),
+                finished_at: n as u64,
+                items: vec![
+                    result(1, UpdateOutcome::Updated { version: Some("1.1".into()), enabled: false }),
+                    result(2, UpdateOutcome::InstallFailed),
+                    result(3, UpdateOutcome::DownloadFailed),
+                    result(4, UpdateOutcome::Cancelled),
+                    result(5, UpdateOutcome::Skipped),
+                ],
+            };
+            remember(&store, &run).unwrap();
+        }
+        drop(store);
+        let reopened = Store::open(&db).unwrap();
+        let history: Vec<UpdateRun> = reopened.get_setting(UPDATE_HISTORY).unwrap().unwrap();
+        assert_eq!(history.len(), HISTORY_LIMIT);
+        assert_eq!(history[0].finished_at, HISTORY_LIMIT as u64 + 1);
+        assert_eq!(history.last().unwrap().finished_at, 2);
+        let items = serde_json::to_value(&history[0].items).unwrap();
+        assert_eq!(items[0]["previousVersion"], "1.0");
+        assert_eq!(items[0]["version"], "1.1");
+        assert_eq!(items[0]["enabled"], false);
+        assert_eq!(items[0]["previousFileId"], 41);
+        assert_eq!(items[0]["fileId"], 42);
+        for (i, status) in ["updated", "installFailed", "downloadFailed", "cancelled", "skipped"].iter().enumerate() {
+            assert_eq!(items[i]["status"], *status);
+            assert_eq!(items[i].get("version").is_some(), i == 0);
+        }
+    }
 }

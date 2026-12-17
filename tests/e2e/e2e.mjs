@@ -558,12 +558,69 @@ await shot("08b-mod-updates-filtered");
 await fetch(`${mock}/__set?broken=1`);
 await page.getByRole("button", { name: "Update Woven Banners" }).click();
 await page.getByText("Couldn't update Woven Banners", { exact: true }).waitFor();
+const latestUpdate = page.getByRole("region", { name: "Latest mod update" });
+const updateHistory = page.getByRole("dialog", { name: "Mod update history" });
+check(await latestUpdate.getByText("1 failed", { exact: true }).isVisible()
+  && await page.getByRole("button", { name: "Update Woven Banners" }).isEnabled(),
+  "a failed update is visible and still available to retry");
+await page.getByRole("button", { name: "View update history" }).click();
+await updateHistory.getByText("Woven Banners", { exact: true }).waitFor();
+check(await updateHistory.getByText(/Installation failed/).isVisible()
+  && !await updateHistory.getByText("Updated", { exact: true }).count(), "downloading a broken archive never counts as installing it");
+await page.keyboard.press("Escape");
+await updateHistory.waitFor({ state: "hidden" });
 check(read(path.join(data, "textures", "banners", "banner.dds")) === "old banner"
   && JSON.stringify(await updateMods()) === JSON.stringify(before), "an invalid update archive leaves the previous version installed and deployed");
 await fetch(`${mock}/__set?broken=0`);
+// Hold a pre-update snapshot until the fresh rows have arrived. A slower
+// list request must never put old versions or pending offers back onscreen.
+await hearth(async () => {
+  const { api } = await import("/src/lib/api.ts");
+  const { listMods, listModUpdates, listDownloads } = api;
+  const [mods, offers, downloads] = await Promise.all([listMods(), listModUpdates(), listDownloads()]);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  try {
+    api.listMods = async () => { await gate; return mods; };
+    api.listModUpdates = async () => { await gate; return offers; };
+    api.listDownloads = async () => { await gate; return downloads; };
+    const pending = Promise.all([
+      window.__hearth.refreshMods(), window.__hearth.refreshModUpdates(), window.__hearth.refreshDownloads(),
+    ]);
+    window.__deliverOldRows = async () => { release(); await pending; };
+  } finally {
+    Object.assign(api, { listMods, listModUpdates, listDownloads });
+  }
+});
 await page.getByRole("button", { name: "Update all", exact: true }).click();
 await page.waitForFunction(() => [42, 52].every((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id))
-  && !window.__hearth.modUpdateRunning);
+  && !window.__hearth.modUpdateRunning && !window.__hearth.currentModUpdates.size);
+await hearth(() => window.__deliverOldRows());
+check(await hearth(() => !window.__hearth.currentModUpdates.size
+  && [42, 52].every((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id))),
+  "late list requests cannot restore stale update buttons or old installed versions");
+check(await hearth(() => window.__hearth.downloads.filter((d) => d.modUpdate && d.installed).length === 2),
+  "a late Downloads snapshot cannot hide newly installed updates");
+await latestUpdate.getByText("2 mods updated", { exact: true }).waitFor();
+check(await page.getByText("No pending mod updates.", { exact: true }).isVisible(),
+  "an empty Updates filter explains that no pending updates remain");
+await page.getByRole("region", { name: "Notifications" }).getByText("2 mods updated", { exact: true }).waitFor();
+await hearth(() => { for (const t of window.__hearth.toasts) window.__hearth.dismiss(t.id); });
+await latestUpdate.getByRole("button", { name: "View results" }).click();
+const newest = updateHistory.locator("section").first();
+check(await newest.getByRole("listitem").filter({ hasText: "Woven Banners" }).getByText("1.2 → 1.3").isVisible()
+  && await newest.getByRole("listitem").filter({ hasText: "Winter Lanterns" }).getByText("2.0 → 2.1 · Kept disabled").isVisible(),
+  "Update all keeps both version changes and the disabled state visible after the toast is gone");
+await shot("08c-update-history");
+await updateHistory.getByRole("button", { name: "Close update history" }).click();
+await page.getByRole("button", { name: /^All \d+/ }).click();
+check(await page.getByRole("group", { name: "Installed mods" }).getByText("Updated", { exact: true }).count() === 2,
+  "the two updated rows have a visible confirmation next to their new versions");
+await latestUpdate.getByRole("button", { name: "Dismiss update results" }).click();
+await page.getByRole("button", { name: "Update history", exact: true }).click();
+check(await updateHistory.getByRole("listitem").count() === 3, "dismissing the result keeps both attempts in history");
+await page.keyboard.press("Escape");
+await updateHistory.waitFor({ state: "hidden" });
 const after = await updateMods();
 check(after.length === 2 && before.every((old) => after.some((updated) =>
   old.id === updated.id && old.priority === updated.priority && old.enabled === updated.enabled)),
@@ -627,7 +684,10 @@ const about = page.getByRole("region", { name: "About & credits" });
 check(await about.getByText(/^Hearth \d+\.\d+\.\d+/).isVisible(), "About shows the running Hearth version");
 check((await about.getByRole("link", { name: "Get the source code on GitHub" }).getAttribute("href"))
   === "https://github.com/RobbyBobby77/hearth", "About links to the source code");
-await about.getByText("Third-party credits", { exact: true }).click();
+const credits = about.getByText("Third-party credits", { exact: true });
+// WebView2 can align this last row underneath the fixed status bar.
+await credits.evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));
+await credits.click();
 check(await about.getByRole("link", { name: "Vortex (Nexus Mods)", exact: true }).isVisible(), "third-party credits expand");
 const aboutA11y = await page.evaluate(async (source) => {
   (0, eval)(source);

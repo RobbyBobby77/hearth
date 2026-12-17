@@ -2,6 +2,7 @@
   import { CircleAlert, CircleCheck, Download, Pause, Play, RotateCcw, Trash2, X } from "@lucide/svelte";
   import { api, type DownloadView } from "../lib/api";
   import Progress from "../lib/components/Progress.svelte";
+  import { earlierUpdateAttempts } from "../lib/modUpdates";
   import { app, formatBytes } from "../lib/state.svelte";
 
   function eta(d: DownloadView) {
@@ -12,19 +13,26 @@
     return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m left`;
   }
 
-  // What needs the player comes first: failed, then paused, then ready to
-  // install. Running downloads follow, and finished ones sink to the bottom.
+  // What needs the player comes first. Don't count a downloaded update as
+  // installed until its replacement has been committed.
   // Newest first within each group.
   const groups = [
     { key: "failed", label: "Failed" },
+    { key: "notInstalled", label: "Updates not installed" },
     { key: "paused", label: "Paused" },
     { key: "ready", label: "Ready to install" },
     { key: "active", label: "Downloading" },
+    { key: "installing", label: "Installing" },
     { key: "done", label: "Finished" },
   ] as const;
   type GroupKey = (typeof groups)[number]["key"];
+  const earlier = $derived(earlierUpdateAttempts(app.downloads));
   const groupOf = (d: DownloadView): GroupKey => {
+    if (earlier.has(d.id)) return "done";
     if (d.state === "failed" || d.state === "paused") return d.state;
+    if (d.state === "completed" && d.modUpdate && !d.installed) {
+      return app.modUpdateProgress?.downloadId === d.id ? "installing" : "notInstalled";
+    }
     if (d.state === "completed" && !d.installed && !d.modUpdate) return "ready";
     return d.state === "downloading" || d.state === "queued" ? "active" : "done";
   };
@@ -110,11 +118,14 @@
           <h2 id="downloads-{section.key}" class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{section.label}</h2>
           <div class="flex flex-col gap-2">
             {#each section.items as d (d.id)}
+              {@const needsUpdate = section.key === "notInstalled" || (d.modUpdate && section.key === "failed")}
+              {@const complete = d.state === "completed" && (!d.modUpdate || d.installed)}
+              {@const needsAction = needsUpdate || section.key === "failed"}
               <div class="rounded-[12px] border border-line bg-surface p-3.5">
                 <div class="flex items-center gap-3">
                   <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg
-                    {d.state === 'completed' ? 'bg-ok-lo text-ok' : d.state === 'failed' ? 'bg-bad-lo text-bad' : 'bg-raised text-dim'}">
-                    {#if d.state === "completed"}<CircleCheck size={17} />{:else if d.state === "failed"}<CircleAlert size={17} />{:else}<Download size={17} />{/if}
+                    {needsAction ? 'bg-bad-lo text-bad' : complete ? 'bg-ok-lo text-ok' : 'bg-raised text-dim'}">
+                    {#if needsAction}<CircleAlert size={17} />{:else if complete}<CircleCheck size={17} />{:else}<Download size={17} />{/if}
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="flex min-w-0 items-baseline gap-2">
@@ -123,10 +134,17 @@
                       {#if d.modName && d.modName !== d.name}<span class="min-w-0 truncate text-[11.5px] text-mute" title={d.name}>{d.name}</span>{/if}
                     </div>
                     <div class="text-[12px] text-mute tabular">
-                      {#if d.state === "downloading"}
+                      {#if earlier.has(d.id)}
+                        A later attempt installed this update.
+                      {:else if d.state === "downloading"}
                         {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""} · {formatBytes(d.speed)}/s · {eta(d)}
                       {:else if d.state === "completed"}
-                        {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
+                        {formatBytes(d.total ?? d.received)} ·
+                        {#if d.modUpdate}
+                          {d.installed ? "Update installed" : needsUpdate ? "This download wasn’t installed. Check for updates in Mods." : "Installing update…"}
+                        {:else}
+                          {d.installed ? "Installed" : "Ready to install"}
+                        {/if}
                       {:else if d.state === "failed"}
                         {#if d.interrupted}
                           <span class="text-bad">Interrupted when Hearth closed.</span> {interruptedHint(d)}
@@ -148,7 +166,9 @@
                       <button class="btn btn-ghost h-8 px-2" aria-label="Pause {label(d)}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
                     {:else if d.state === "paused"}
                       <button class="btn btn-ghost h-8 px-2" aria-label="Resume {label(d)}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
-                    {:else if d.state === "failed"}
+                    {:else if needsUpdate}
+                      <button class="btn btn-ghost h-8 px-2" onclick={() => (app.view = "mods")}>Go to Mods</button>
+                    {:else if section.key === "failed"}
                       <button class="btn btn-ghost h-8 px-2" aria-label="Retry {label(d)}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
                     {/if}
                     {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
