@@ -62,7 +62,7 @@ fn untouched_for(meta: &fs::Metadata, age: std::time::Duration) -> bool {
 }
 
 /// `.hearth-<16 random alphanumerics>.part`, as written by hearth-download.
-fn download_partial_name(name: &str) -> bool {
+pub(crate) fn download_partial_name(name: &str) -> bool {
     name.strip_prefix(".hearth-")
         .and_then(|rest| rest.strip_suffix(".part"))
         .is_some_and(|random| {

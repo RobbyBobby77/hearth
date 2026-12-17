@@ -492,6 +492,8 @@ await hearth(() => {
     { ...base, id: 90003, name: "Sample Paused.zip", state: "paused" },
     { ...base, id: 90004, name: "Sample Failed.zip", state: "failed", error: "Link expired. Click \"Mod Manager Download\" on the Nexus page again." },
     { ...base, id: 90005, name: "Sample Ready Newer.zip", state: "completed" },
+    { ...base, id: 90006, name: "Sample Lanterns-5555-1-0.zip", modName: "Sample Lanterns", state: "failed",
+      error: "Interrupted when Hearth closed.", interrupted: true },
   ];
 });
 await page.getByText("Sample Failed.zip", { exact: true }).waitFor();
@@ -506,6 +508,15 @@ check(JSON.stringify(readySamples) === JSON.stringify(["Sample Ready Newer.zip",
   "ready-to-install downloads stay newest first");
 check(await page.getByRole("region", { name: "Failed" }).getByRole("button", { name: "Retry Sample Failed.zip" }).isVisible(),
   "a failed download keeps its Retry button at the top");
+// An interrupted download shows the mod's name, its file name, and what Retry does.
+const premium = await hearth(() => !!window.__hearth.state?.nexus?.isPremium);
+const interruptedRow = page.locator('[data-download-group="failed"] .rounded-\\[12px\\]').filter({ hasText: "Sample Lanterns-5555-1-0.zip" });
+const interruptedText = await interruptedRow.innerText();
+check(interruptedText.includes("Sample Lanterns") && await interruptedRow.getByRole("button", { name: "Retry Sample Lanterns", exact: true }).isVisible(),
+  "a download from Nexus is listed by its mod name, with the file name beside it");
+check(interruptedText.includes("Interrupted when Hearth closed.") && !interruptedText.includes("Download it again")
+  && interruptedText.includes(premium ? "Retry starts it over." : "Mod Manager Download"),
+  `an interrupted download says what Retry does for this account (${premium ? "premium" : "free"})`);
 await shot("10-downloads-needs-you");
 await hearth(() => window.__hearth.refreshDownloads());
 check(!(await page.getByText("Sample Failed.zip", { exact: true }).isVisible()), "the sample rows leave with the next refresh");
