@@ -386,6 +386,10 @@ pub struct DownloadView {
     pub mod_update: bool,
     /// The game it will install into ("A or B" when Hearth had to guess).
     pub game: Option<String>,
+    /// The mod's name on Nexus Mods, when known; `name` is the archive's.
+    pub mod_name: Option<String>,
+    /// Left unfinished when Hearth last closed; Retry starts it over.
+    pub interrupted: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

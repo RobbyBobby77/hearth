@@ -241,7 +241,32 @@ pub(crate) fn saved_download_paths(path: &Path) -> io::Result<HashSet<PathBuf>> 
 
 const MISSING_ARCHIVE: &str = "The downloaded file is missing.";
 
+/// On downloads the last session left unfinished. They can't continue where
+/// they stopped: the download links expire, and Hearth can't tell how much of
+/// the file on disk was written completely, so they start over.
+const INTERRUPTED: &str = "Interrupted when Hearth closed.";
+/// What versions up to 0.2.22 saved for the same case.
+const LEGACY_INTERRUPTED: &str = "Interrupted when Hearth closed. Download it again from Nexus Mods.";
+
 impl Record {
+    /// At startup: nothing from the last session is running any more.
+    fn mark_interrupted(&mut self) -> bool {
+        if matches!(self.state, RecState::Queued | RecState::Downloading | RecState::Paused) {
+            self.state = RecState::Failed;
+            self.error = Some(INTERRUPTED.into());
+            return true;
+        }
+        if self.state == RecState::Failed && self.error.as_deref() == Some(LEGACY_INTERRUPTED) {
+            self.error = Some(INTERRUPTED.into());
+            return true;
+        }
+        false
+    }
+
+    fn interrupted(&self) -> bool {
+        self.state == RecState::Failed && self.error.as_deref() == Some(INTERRUPTED)
+    }
+
     fn clear_missing_archive(&mut self) -> bool {
         let missing = match self.path.as_deref() {
             Some(path) => match path.metadata() {
@@ -345,6 +370,8 @@ fn view(r: &Record) -> DownloadView {
         installed: r.installed,
         mod_update: r.meta.as_ref().is_some_and(|m| m.mod_update),
         game: r.meta.as_ref().map(download_game_label),
+        mod_name: r.meta.as_ref().and_then(|m| m.mod_name.clone()),
+        interrupted: r.interrupted(),
     }
 }
 
@@ -386,15 +413,7 @@ impl Downloads {
         // Anything unfinished from the last session can't be resumed: Nexus
         // links expire. Mark it so the user can start it again.
         for r in book.items.values_mut() {
-            if matches!(
-                r.state,
-                RecState::Queued | RecState::Downloading | RecState::Paused
-            ) {
-                r.state = RecState::Failed;
-                r.error = Some(
-                    "Interrupted when Hearth closed. Download it again from Nexus Mods.".into(),
-                );
-            }
+            cleaned |= r.mark_interrupted();
             cleaned |= r.clear_missing_archive();
         }
         let downloads = Self {
@@ -1146,7 +1165,10 @@ pub async fn resume_download(
     };
     start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, purpose).await?;
     let mut book = lock(&dl.book);
-    book.items.remove(&id);
+    // The new download starts over, so nothing can use the old partial file.
+    if let Some(old) = book.items.remove(&id) {
+        dispose_partial(&book.items, &old, download_dir(&ctx.games, &ctx.paths, &old).as_deref());
+    }
     dl.save(&book);
     Ok(())
 }
@@ -1284,18 +1306,64 @@ fn download_dir(games: &[GameDef], paths: &hearth_core::AppPaths, rec: &Record) 
 
 /// Removes a record and disposes of its archive. A record whose archive is
 /// [`Disposal::Unproven`] is put back.
+/// Deletes a forgotten record's partial download, which nothing can resume:
+/// the record is gone, no other record names the file, and no job in this
+/// session owns it (cancelling a job deletes its own). Only a
+/// `.hearth-<16 alphanumerics>.part` file directly in the game's download
+/// folder qualifies. Returns the bytes freed.
+fn dispose_partial(items: &BTreeMap<u64, Record>, rec: &Record, download_dir: Option<&Path>) -> u64 {
+    let Some(path) = rec.partial_path.as_deref() else { return 0 };
+    if items.values().any(|r| r.partial_path.as_deref() == Some(path) || r.path.as_deref() == Some(path)) {
+        return 0;
+    }
+    let remove = || -> io::Result<u64> {
+        let Some(dir) = download_dir else { return Ok(0) };
+        let named = path.file_name().and_then(|name| name.to_str()).is_some_and(crate::temp_work::download_partial_name);
+        let metadata = path.symlink_metadata()?;
+        if !named
+            || !metadata.is_file()
+            || redirected(&metadata)
+            || redirected(&dir.symlink_metadata()?)
+            || path.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
+        {
+            return Ok(0);
+        }
+        std::fs::remove_file(path)?;
+        Ok(metadata.len())
+    };
+    match remove() {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "couldn't delete a partial download");
+            0
+        }
+    }
+}
+
 fn forget_record(
     book: &mut Book,
     id: u64,
     dir_for: &dyn Fn(&Record) -> Option<PathBuf>,
 ) -> Option<(Disposal, Option<DownloadId>)> {
     let rec = book.items.remove(&id)?;
-    let disposal = dispose_archive(&book.items, &rec, dir_for(&rec).as_deref());
+    let dir = dir_for(&rec);
+    let disposal = dispose_archive(&book.items, &rec, dir.as_deref());
     if disposal == Disposal::Unproven {
         book.items.insert(id, rec);
         return Some((disposal, None));
     }
-    Some((disposal, book.untrack(id)))
+    let job = book.untrack(id);
+    if job.is_some() {
+        return Some((disposal, job));
+    }
+    let partial = dispose_partial(&book.items, &rec, dir.as_deref());
+    let disposal = match disposal {
+        Disposal::Freed(bytes) => Disposal::Freed(bytes + partial),
+        _ if partial > 0 => Disposal::Freed(partial),
+        other => other,
+    };
+    Some((disposal, None))
 }
 
 /// Shown when Remove leaves an older download's file in place.
@@ -1890,5 +1958,91 @@ mod tests {
         std::fs::write(&gone, b"replacement").unwrap();
         assert_eq!(delete_unused_archive(&saved.items, &saved.items[&1], Some(dir.path())), 0);
         assert_eq!(std::fs::read(&gone).unwrap(), b"replacement");
+    }
+
+    fn failed_with_partial(id: u64, partial: &Path) -> Record {
+        Record {
+            id,
+            name: "Better Armor-1234-1-0.zip".into(),
+            state: RecState::Failed,
+            received: 0,
+            total: None,
+            error: Some(INTERRUPTED.into()),
+            path: None,
+            partial_path: Some(partial.to_path_buf()),
+            md5: None,
+            meta: None,
+            installed: false,
+            stamp: None,
+            speed: 0.0,
+        }
+    }
+
+    #[test]
+    fn interrupted_downloads_are_marked_once_and_show_the_mod_name() {
+        let mut rec = failed_with_partial(1, Path::new("downloads/.hearth-AbC123dEf456GhI7.part"));
+        rec.state = RecState::Downloading;
+        rec.error = None;
+        rec.received = 23;
+        rec.meta = Some(DlMeta {
+            game: GameId::new("skyrimse"),
+            domain: "skyrimspecialedition".into(),
+            mod_id: 1234,
+            file_id: 11,
+            mod_name: Some("Better Armor".into()),
+            version: None,
+            author: None,
+            collection: None,
+            auto_install: true,
+            install_profile: None,
+            mod_update: false,
+            nexus_category_id: None,
+            game_guessed: false,
+        });
+        assert!(rec.mark_interrupted());
+        assert!(!rec.mark_interrupted());
+        let shown = view(&rec);
+        assert!(shown.interrupted);
+        assert_eq!(shown.error.as_deref(), Some(INTERRUPTED));
+        assert_eq!(shown.mod_name.as_deref(), Some("Better Armor"));
+        assert_eq!(shown.name, "Better Armor-1234-1-0.zip");
+
+        // Saved by an older version: same meaning, current wording.
+        rec.error = Some(LEGACY_INTERRUPTED.into());
+        assert!(rec.mark_interrupted());
+        assert!(view(&rec).interrupted);
+        rec.error = Some("Link expired.".into());
+        assert!(!rec.mark_interrupted() && !view(&rec).interrupted);
+    }
+
+    #[test]
+    fn forgetting_an_interrupted_download_deletes_only_its_own_partial() {
+        let dir = tempfile::tempdir().unwrap();
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let partial = downloads.join(".hearth-AbC123dEf456GhI7.part");
+        let shared = downloads.join(".hearth-ZyX987wVu654TsR3.part");
+        let lookalike = downloads.join("notes.part");
+        let outside = dir.path().join(".hearth-QwE123rTy456UiO7.part");
+        for path in [&partial, &shared, &lookalike, &outside] {
+            std::fs::write(path, b"half").unwrap();
+        }
+        let mut book = Book::default();
+        book.items.insert(1, failed_with_partial(1, &partial));
+        book.items.insert(2, failed_with_partial(2, &shared));
+        let mut paused = failed_with_partial(3, &shared);
+        paused.state = RecState::Paused;
+        paused.error = None;
+        book.items.insert(3, paused);
+        book.items.insert(4, failed_with_partial(4, &lookalike));
+        book.items.insert(5, failed_with_partial(5, &outside));
+
+        let (cleared, jobs) = clear_book(&mut book, &|_| Some(downloads.clone()));
+        assert!(jobs.is_empty());
+        assert_eq!((cleared.count, cleared.bytes), (4, 4));
+        assert!(!partial.exists());
+        // Still named by a paused download, not Hearth's name, or elsewhere.
+        assert!(shared.exists() && lookalike.exists() && outside.exists());
+        assert_eq!(book.items.keys().copied().collect::<Vec<_>>(), [3]);
     }
 }

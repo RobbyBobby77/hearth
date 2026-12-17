@@ -523,6 +523,7 @@ const downloads: DownloadView[] = [
   {
     id: 1,
     name: "Skyland AIO 4K-3011-1-2.7z",
+    modName: "Skyland AIO 4K",
     state: "downloading",
     received: 612_000_000,
     total: 1_480_000_000,
@@ -533,10 +534,12 @@ const downloads: DownloadView[] = [
     installed: false,
     modUpdate: false,
     game: "Skyrim Special Edition",
+    interrupted: false,
   },
   {
     id: 2,
     name: "Simple Activity Overlay-1250.zip",
+    modName: "Simple Activity Overlay",
     state: "completed",
     received: 4_200_000,
     total: 4_200_000,
@@ -547,10 +550,12 @@ const downloads: DownloadView[] = [
     installed: false,
     modUpdate: false,
     game: "Skyrim Special Edition",
+    interrupted: false,
   },
   {
     id: 3,
     name: "Obsidian Weathers and Seasons-12125.7z",
+    modName: "Obsidian Weathers and Seasons",
     state: "failed",
     received: 2_000_000,
     total: 61_000_000,
@@ -561,10 +566,12 @@ const downloads: DownloadView[] = [
     installed: false,
     modUpdate: false,
     game: "Skyrim Special Edition",
+    interrupted: false,
   },
   {
     id: 4,
     name: "Northern Roads-77162-2-1.7z",
+    modName: "Northern Roads",
     state: "paused",
     received: 180_000_000,
     total: 410_000_000,
@@ -575,6 +582,7 @@ const downloads: DownloadView[] = [
     installed: false,
     modUpdate: false,
     game: "Skyrim Special Edition",
+    interrupted: false,
   },
 ];
 

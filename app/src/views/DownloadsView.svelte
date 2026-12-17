@@ -59,7 +59,18 @@
   async function remove(d: DownloadView) {
     const note = await app.guard("Couldn't remove download", () => api.removeDownload(d.id));
     await app.refreshDownloads();
-    if (note) app.toast("info", `Removed ${d.name} from Downloads`, note);
+    if (note) app.toast("info", `Removed ${label(d)} from Downloads`, note);
+  }
+
+  /** The mod's name when Nexus told us; otherwise the archive's file name. */
+  const label = (d: DownloadView) => d.modName ?? d.name;
+
+  /** What to do about a download the last session left unfinished. */
+  function interruptedHint(d: DownloadView) {
+    if (d.modUpdate) return "Start the update again from the Mods page.";
+    return app.state?.nexus?.isPremium
+      ? "Retry starts it over."
+      : "Click \"Mod Manager Download\" on its Nexus Mods page to get it again.";
   }
 </script>
 
@@ -107,8 +118,9 @@
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="flex min-w-0 items-baseline gap-2">
-                      <span class="truncate font-medium">{d.name}</span>
+                      <span class="truncate font-medium">{label(d)}</span>
                       {#if d.game}<span class="shrink-0 text-[11.5px] text-mute">for {d.game}</span>{/if}
+                      {#if d.modName && d.modName !== d.name}<span class="min-w-0 truncate text-[11.5px] text-mute" title={d.name}>{d.name}</span>{/if}
                     </div>
                     <div class="text-[12px] text-mute tabular">
                       {#if d.state === "downloading"}
@@ -116,7 +128,11 @@
                       {:else if d.state === "completed"}
                         {formatBytes(d.total ?? d.received)} · {d.installed ? "Installed" : d.modUpdate ? "Mod update" : "Ready to install"}
                       {:else if d.state === "failed"}
-                        <span class="text-bad">{d.error ?? "Failed"}</span>
+                        {#if d.interrupted}
+                          <span class="text-bad">Interrupted when Hearth closed.</span> {interruptedHint(d)}
+                        {:else}
+                          <span class="text-bad">{d.error ?? "Failed"}</span>
+                        {/if}
                       {:else if d.state === "paused"}
                         Paused · {formatBytes(d.received)}{d.total ? ` of ${formatBytes(d.total)}` : ""}
                       {:else}
@@ -129,21 +145,21 @@
                       <button class="btn btn-primary" onclick={() => app.installDownload(d.id)}>Install</button>
                     {/if}
                     {#if d.state === "downloading" || d.state === "queued"}
-                      <button class="btn btn-ghost h-8 px-2" aria-label="Pause {d.name}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Pause {label(d)}" onclick={() => act(() => api.pauseDownload(d.id))}><Pause size={15} /></button>
                     {:else if d.state === "paused"}
-                      <button class="btn btn-ghost h-8 px-2" aria-label="Resume {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Resume {label(d)}" onclick={() => act(() => api.resumeDownload(d.id))}><Play size={15} /></button>
                     {:else if d.state === "failed"}
-                      <button class="btn btn-ghost h-8 px-2" aria-label="Retry {d.name}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Retry {label(d)}" onclick={() => act(() => api.resumeDownload(d.id))}><RotateCcw size={15} /></button>
                     {/if}
                     {#if d.state === "downloading" || d.state === "queued" || d.state === "paused"}
-                      <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {d.name}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Cancel {label(d)}" onclick={() => act(() => api.cancelDownload(d.id))}><X size={15} /></button>
                     {:else}
-                      <button class="btn btn-ghost h-8 px-2" aria-label="Remove {d.name}" onclick={() => remove(d)}><Trash2 size={15} /></button>
+                      <button class="btn btn-ghost h-8 px-2" aria-label="Remove {label(d)}" onclick={() => remove(d)}><Trash2 size={15} /></button>
                     {/if}
                   </div>
                 </div>
                 {#if d.state === "downloading" || d.state === "paused" || d.state === "queued"}
-                  <div class="mt-3"><Progress label="Download progress for {d.name}" value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
+                  <div class="mt-3"><Progress label="Download progress for {label(d)}" value={d.received} total={d.total} tone={d.state === "paused" ? "mute" : "ember"} /></div>
                 {/if}
               </div>
             {/each}

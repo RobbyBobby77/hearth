@@ -1357,6 +1357,12 @@ well as the main ini.
   check. Otherwise it removes the entry, leaves the file, and tells the
   player where it is. Before a collection reuses a finished
   download, Hearth checks its size and hashes it again on a worker thread.
+  Downloads a closed session left unfinished are marked interrupted at
+  startup. They can't continue (links expire), so Retry starts a new job. When
+  Retry, Remove or Clear forgets such a record and no job of this session owns
+  it, its `.hearth-<16 alphanumerics>.part` file is deleted, but only when no
+  other record names it, the name matches, and it sits directly in the game's
+  download folder with no link or junction in the way.
   If it changed, Hearth downloads it again.
 - **Health**: per-mod checks run after each install; after every deploy the
   setup check runs and per-mod checks re-run for enabled mods, so framework

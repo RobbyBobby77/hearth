@@ -232,6 +232,10 @@ export interface DownloadView {
   modUpdate: boolean;
   /** The game it installs into ("A or B" when Hearth had to guess). */
   game: string | null;
+  /** The mod's name on Nexus Mods when known; `name` is the archive's file name. */
+  modName: string | null;
+  /** Left unfinished when Hearth last closed; Retry starts it over. */
+  interrupted: boolean;
 }
 
 export interface ModUpdate {
