@@ -4,13 +4,24 @@
 #   powershell -File tools/clean-build-cache.ps1 -Days 0      # everything not in use right now
 #   powershell -File tools/clean-build-cache.ps1 -WhatIf      # only list what would go
 #
+# Removes Cargo build folders in %LOCALAPPDATA%\hearth-build (a checkout's
+# target, and <name>-target folders kept beside checkouts), the target folder
+# of every other checkout of this repository (T3 Code's worktrees, for
+# example), end-to-end test sandboxes and their WebView folders, and temp
+# leftovers. A build folder is only removed if Cargo tagged it as a cache.
+#
 # Never touched: your installed Hearth and its data (%APPDATA%\Hearth and the
-# app's WebView folder), the project folder, git worktrees, the release and
-# merge checkouts, test builds kept for hand testing (linux-test), and
+# app's WebView folder), the project folder and its shared build folder
+# (hearth-build\target), the checkouts themselves (git worktrees, the release
+# and merge checkouts), test builds kept for hand testing (linux-test), and
 # Cargo's shared download cache.
 param(
   [double]$Days = 2,
-  [switch]$WhatIf
+  [switch]$WhatIf,
+  # Tests point these at a sandbox instead of this PC's folders and checkout.
+  [string]$LocalAppData = $env:LOCALAPPDATA,
+  [string]$TempPath = $env:TEMP,
+  [string]$Repo = ""
 )
 $ErrorActionPreference = "Continue"
 $cutoff = (Get-Date).AddDays(-$Days)
@@ -18,10 +29,21 @@ $cutoff = (Get-Date).AddDays(-$Days)
 $busy = (Get-Date).AddMinutes(-30)
 if ($cutoff -gt $busy) { $cutoff = $busy }
 function Get-PlainDirectory([string]$Path) {
+  if (-not $Path) { return }
   $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
   if ($item -is [IO.DirectoryInfo] -and -not $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
     $item
   }
+}
+
+# Cargo marks its build folders with a standard cache tag
+# (https://bford.info/cachedir/). Without one, a folder is not ours to remove.
+function Test-CacheTag($Dir) {
+  if (-not $Dir) { return $false }
+  $tag = Join-Path $Dir.FullName 'CACHEDIR.TAG'
+  if (-not (Test-Path -LiteralPath $tag -PathType Leaf)) { return $false }
+  $first = Get-Content -LiteralPath $tag -TotalCount 1 -ErrorAction SilentlyContinue
+  "$first" -like 'Signature: 8a477f597d28d172789f06886806bc55*'
 }
 
 # Inspect each level without following junctions or symlinks. Skip a tree
@@ -49,8 +71,8 @@ function Get-CacheUsage([IO.DirectoryInfo]$Dir) {
   @{ Last = $last; Bytes = $bytes }
 }
 
-$local = Get-PlainDirectory $env:LOCALAPPDATA
-$temp = Get-PlainDirectory $env:TEMP
+$local = Get-PlainDirectory $LocalAppData
+$temp = Get-PlainDirectory $TempPath
 $candidates = @()
 if ($local) {
   $build = Get-PlainDirectory (Join-Path $local.FullName "hearth-build")
@@ -64,10 +86,14 @@ if ($local) {
       # Release and other checkouts can have a Cargo target. Keep the checkout,
       # saved installers, and builds set aside for manual Linux testing.
       if ($entry.Name -in @('releases', 'hearth-releases-repo', 'linux-test')) { continue }
-      $target = Get-PlainDirectory (Join-Path $entry.FullName 'target')
-      if ($target -and (Test-Path -LiteralPath (Join-Path $target.FullName 'CACHEDIR.TAG') -PathType Leaf)) {
-        $candidates += $target
+      # A build folder kept beside its checkout, such as gx-themes-target. The
+      # shared "target" doesn't match: it is the project folder's build folder.
+      if ($entry.Name -like '?*-target') {
+        if (Test-CacheTag $entry) { $candidates += $entry }
+        continue
       }
+      $target = Get-PlainDirectory (Join-Path $entry.FullName 'target')
+      if (Test-CacheTag $target) { $candidates += $target }
     }
   }
   $candidates += Get-ChildItem -LiteralPath $local.FullName -Directory -Force |
@@ -78,6 +104,24 @@ if ($temp) {
   $candidates += Get-ChildItem -LiteralPath $temp.FullName -Directory -Force |
     Where-Object { $_.Name -match '^(hearth-7zip-[0-9a-f]{32}|hearth-ui-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' }
 }
+
+# Other checkouts of this repository, such as T3 Code's worktrees, build into
+# their own target folder. Git lists the project folder first; it is skipped.
+if (-not $Repo) { $Repo = Split-Path -Parent $PSScriptRoot }
+if (Get-Command git -ErrorAction SilentlyContinue) {
+  $listing = @(git -C $Repo worktree list --porcelain 2>$null)
+  if ($LASTEXITCODE -eq 0) {
+    $checkouts = @($listing | Where-Object { $_ -like 'worktree *' } | ForEach-Object { $_.Substring(9) })
+    foreach ($path in ($checkouts | Select-Object -Skip 1)) {
+      $checkout = Get-PlainDirectory $path
+      if (-not $checkout) { continue }
+      $target = Get-PlainDirectory (Join-Path $checkout.FullName 'target')
+      if (Test-CacheTag $target) { $candidates += $target }
+    }
+  }
+}
+# A checkout in hearth-build is found both ways.
+$candidates = @($candidates | Where-Object { $_ } | Sort-Object -Property FullName -Unique)
 
 $removed = 0
 $freedBytes = 0
