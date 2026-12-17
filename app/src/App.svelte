@@ -2,6 +2,7 @@
   import { CircleCheck, LoaderCircle, PackagePlus, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { isTauri } from "./lib/api";
+  import Intro from "./lib/components/Intro.svelte";
   import Modal from "./lib/components/Modal.svelte";
   import Progress from "./lib/components/Progress.svelte";
   import ReportDialog from "./lib/components/ReportDialog.svelte";
@@ -228,3 +229,5 @@
     </div>
   </div>
 {/if}
+
+<Intro />

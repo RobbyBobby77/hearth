@@ -12,7 +12,10 @@ Pop-Location
 node tools/ui-preview/inline.mjs $preview (Join-Path $preview 'mods.html') mods
 ```
 
-Open the resulting HTML at 1280 × 800. Pass `collections`, `plugins`,
+Open the resulting HTML at 1280 × 800. The intro plays for about three
+seconds first; take screenshots after it, or open the page with reduced
+motion (Playwright's `reducedMotion: "reduce"`), which skips it. Pass
+`collections`, `plugins`,
 `downloads`, `settings`, or `browse` instead of `mods` to open that view.
 For the first-run screen, pass an extra JavaScript argument.
 

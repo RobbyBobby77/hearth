@@ -36,6 +36,17 @@ it can sit on; `omarchy.test.mjs` also fails when a generated file is out of
 date. Theme ids from before the switch map to the closest new theme
 (`theme.ts`).
 
+Every launch opens with an intro (`app/src/lib/components/Intro.svelte`):
+the HEARTH wordmark drawn by one of seven terminal text effects
+(`app/src/lib/intro.ts`, the same effects as the website's
+`docs/assets/intro.js`) in the theme's colors, for about three seconds while
+the app loads underneath. A timer, not animation frames, ends it, so it also
+ends in a window that isn't being painted. Any key or click skips it, and
+that key or click goes no further. It doesn't play when the system asks for
+reduced motion or when Settings → Appearance turns it off (`hearth.intro` in
+localStorage). The e2e harness waits for it to finish before it drives the
+app (`tests/e2e/desktop.mjs`).
+
 See the [Linux port design](docs/linux-port.md) and
 [Linux testing guide](docs/linux-testing.md) for the WebKitGTK suite and the
 unsigned Ubuntu 22.04 test AppImage.

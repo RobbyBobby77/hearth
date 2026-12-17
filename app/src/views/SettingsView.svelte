@@ -8,6 +8,7 @@
   import { app, initials } from "../lib/state.svelte";
   import credits from "../lib/credits.generated.json";
   import { DEFAULT_THEME, loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
+  import { introEnabled, setIntroEnabled } from "../lib/intro";
   import { desktop, type TitleBarChoice, type TitleBarMode } from "../lib/desktop.svelte";
 
   const titleBarLabels: Record<TitleBarMode, string> = {
@@ -35,6 +36,12 @@
   function pickTheme(t: ThemeChoice) {
     theme = t;
     saveChoice(t);
+  }
+
+  let intro = $state(introEnabled());
+  function setIntro(on: boolean) {
+    intro = on;
+    setIntroEnabled(on);
   }
 
   // One Tab stop for the theme radio group; arrow keys move and choose.
@@ -149,6 +156,14 @@
             </div>
           </button>
         {/each}
+      </div>
+
+      <div class="mt-5 flex items-center gap-3 border-t border-line-soft pt-4">
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">Play the intro when Hearth opens</div>
+          <div class="text-[12.5px] text-mute">Shows the animated Hearth logo for about three seconds. Click or press any key to skip it. It doesn't play when {app.state?.linux ? "your desktop has animations turned off" : "animation effects are off in Windows"}.</div>
+        </div>
+        <Toggle checked={intro} label="Play the intro when Hearth opens" onchange={setIntro} />
       </div>
 
       {#if desktop.linux}

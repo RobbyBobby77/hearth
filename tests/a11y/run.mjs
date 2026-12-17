@@ -121,6 +121,75 @@ try {
   if (!process.argv.includes("--audit-only")) {
     await keyboardWalk();
     console.log("Keyboard flows passed");
+    await introChecks();
+    console.log("The intro plays, skips and turns off");
+  }
+
+  // The intro plays whenever Hearth opens, unless the system asks for less
+  // motion or it's turned off in Settings. A key or click skips it, and that
+  // key or click goes no further.
+  async function introChecks() {
+    await openView("mods");
+    assert.equal(await page.locator("[data-intro]").count(), 0, "no intro with reduced motion");
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "no-preference" });
+    const live = await context.newPage();
+    live.on("pageerror", (error) => { pageError ??= error; });
+    await live.route(/^https?:\/\//, (route) => route.abort());
+    const intro = live.locator("[data-intro]");
+    const open = async (name) => {
+      await live.goto(pathToFileURL(join(temp, name + ".html")).href);
+      await intro.waitFor({ state: "attached", timeout: 2000 });
+    };
+    const gone = (timeout) => intro.waitFor({ state: "detached", timeout });
+
+    await open("mods");
+    assert.equal(await intro.getAttribute("aria-hidden"), "true");
+    assert.equal(await intro.locator("a, button, input, select, textarea, [tabindex]").count(), 0);
+    await live.waitForFunction(() => {
+      const canvas = document.querySelector("[data-intro] canvas");
+      const pixels = canvas?.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+      return pixels.some((value, i) => i % 4 === 3 && value > 0);
+    }, null, { timeout: 2000 });
+    await gone(5000);
+
+    await open("mods");
+    await live.evaluate(() => {
+      window.__keys = 0;
+      addEventListener("keydown", () => window.__keys++);
+    });
+    await live.keyboard.press("Enter");
+    await gone(1000);
+    assert.equal(await live.evaluate(() => window.__keys), 0, "the key that skips the intro stays with it");
+    await live.keyboard.press("Enter");
+    assert.equal(await live.evaluate(() => window.__keys), 1, "keys reach the app after the intro");
+
+    await open("mods");
+    const selectAll = live.getByRole("checkbox", { name: "Select all visible mods" });
+    const box = await selectAll.boundingBox();
+    assert.equal(await intro.count(), 1);
+    await live.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await gone(1000);
+    assert.equal(await selectAll.isChecked(), false, "the click that skips the intro stays with it");
+    await selectAll.click();
+    assert.equal(await selectAll.isChecked(), true, "clicks reach the app after the intro");
+
+    await open("settings");
+    await live.keyboard.press("Escape");
+    await gone(1000);
+    const toggle = live.getByRole("switch", { name: "Play the intro when Hearth opens" });
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await live.evaluate(() => localStorage.getItem("hearth.intro")), "off");
+    await live.reload();
+    await live.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+    assert.equal(await intro.count(), 0, "no intro once it's turned off");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await live.evaluate(() => localStorage.getItem("hearth.intro")), "on");
+    await context.close();
+    if (pageError) throw pageError;
   }
 
   async function keyboardWalk() {

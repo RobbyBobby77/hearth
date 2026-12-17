@@ -34,6 +34,9 @@ export async function connectDesktop() {
       });
       try {
         await page.waitForFunction(() => window.__hearth?.ready === true, null, { timeout: 30_000 });
+        // The intro plays for about three seconds whenever Hearth opens and
+        // takes every key and click until it's gone.
+        await page.waitForFunction(() => !document.querySelector("[data-intro]"), null, { timeout: 15_000 });
         return { browser, page };
       } catch (error) {
         await browser.close();

@@ -20,7 +20,7 @@
 - **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
 - **Keep separate profiles.** Each profile has its own mods and load order. In the Bethesda games, a profile can also keep its own game settings (INI files) and its own save folder.
 - **See your saves.** The Saves tab lists a game’s saves, points out plugins a save needs that aren’t active, turns them on, and backs saves up. It covers the Skyrim, Fallout, Oblivion, Enderal, and Starfield games.
-- **Choose a theme.** Pick from 24 themes based on [Omarchy](https://github.com/basecamp/omarchy)'s, including Tokyo Night, Catppuccin, Gruvbox, Nord and Rosé Pine, or follow Windows light and dark mode.
+- **Choose a theme.** Pick from 24 themes based on [Omarchy](https://github.com/basecamp/omarchy)'s, including Tokyo Night, Catppuccin, Gruvbox, Nord and Rosé Pine, or follow Windows light and dark mode. Hearth opens with a short animated intro in your theme’s colors, which you can skip or turn off.
 
 ## Supported games
 
