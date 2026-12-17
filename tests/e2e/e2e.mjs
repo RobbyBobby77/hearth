@@ -445,6 +445,19 @@ try {
 }
 await hearth(() => window.__hearth.rescanHealth());
 await page.waitForFunction(() => window.__hearth.healthReady);
+// A deployed file removed outside Hearth (fixture game folder): a full check
+// names it, and Deploy again puts the mod's copy back.
+const ironDeployed = path.join(data, "textures", "armor", "iron.dds");
+const ironBytes = read(ironDeployed);
+check(ironBytes !== null, "iron.dds is deployed before the missing-file check");
+fs.rmSync(ironDeployed);
+await page.getByRole("button", { name: "Check again" }).click();
+await page.waitForFunction(() => window.__hearth.healthReady && window.__hearth.health.some((i) => i.id.startsWith("deployment-missing")));
+const missingFiles = page.getByRole("listitem").filter({ hasText: "Files missing from the game folder" });
+check(await missingFiles.getByText(/iron\.dds is gone from the game folder/).isVisible(), "a full check names the deployed file that went missing");
+await missingFiles.getByRole("button", { name: "Deploy again" }).click();
+await page.waitForFunction(() => window.__hearth.healthReady && !window.__hearth.health.some((i) => i.id.startsWith("deployment-")));
+check(read(ironDeployed) === ironBytes, "Deploy again puts the missing file back");
 // What the user actually sees: the panel lists it and the status bar isn't "Healthy".
 check(await page.getByText("Addon.esp needs MissingMaster.esp").first().isVisible(), "health panel shows the problem");
 check(!(await page.locator("footer").innerText()).includes("Healthy"), "status bar doesn't claim the setup is healthy");

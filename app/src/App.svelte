@@ -127,7 +127,7 @@
         title="Setup health"
       >
         <ShieldCheck size={12} />
-        {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking?" : !app.healthReady ? "Not checked" : errors ? `${errors} problem${errors > 1 ? "s" : ""}` : warnings ? `${warnings} to check` : "Healthy"}
+        {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking…" : !app.healthReady ? "Not checked" : errors ? `${errors} problem${errors > 1 ? "s" : ""}` : warnings ? `${warnings} to check` : "Healthy"}
       </button>
       <span class="max-w-[40%] truncate">{app.game.path}</span>
     {/if}

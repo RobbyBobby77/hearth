@@ -474,7 +474,7 @@ fn enrich(
         if c.update_available { details.push("a newer revision is available".into()); }
         if !details.is_empty() {
             let mut issue = finding("collection-state", if missing > 0 { Severity::Warning } else { Severity::Info },
-                c.name, &format!("{}. Review the collection before changing this profile.", details.join(", ")));
+                c.name, &format!("{}. Open Collections to see which mods.", capitalized(&details.join(", "))));
             issue.code = format!("collection-state-{}", c.key);
             issues.push(issue);
         }
@@ -500,15 +500,15 @@ fn enrich(
         let audit = crate::deploy::audit(ctx, active)?;
         let safe_to_restore = audit.changed.is_empty();
         for (id, (count, example)) in audit.missing {
-            let mut issue = finding("deployment-missing", Severity::Warning, format!("Missing deployed files: {count}"),
-                &format!("One missing file is {}. Deploy again to restore available files from staging.", example.display()));
+            let mut issue = finding("deployment-missing", Severity::Warning, "Files missing from the game folder".into(),
+                &missing_files_detail(count, &example, safe_to_restore));
             issue.mod_id = Some(id);
             if safe_to_restore { issue.fix = Some(Fix::Redeploy); }
             issues.push(issue);
         }
         for (id, (count, example)) in audit.changed {
-            let mut issue = finding("deployment-changed", Severity::Warning, format!("Changed deployed files: {count}"),
-                &format!("The identity, size or write time of {} changed. Back up edits before reinstalling this mod.", example.display()));
+            let mut issue = finding("deployment-changed", Severity::Warning, "Files changed outside Hearth".into(),
+                &changed_files_detail(count, &example));
             issue.mod_id = Some(id);
             issues.push(issue);
         }
@@ -517,6 +517,41 @@ fn enrich(
         issues.push(finding("save-plugins", Severity::Warning, "Check your latest save".into(), &message));
     }
     Ok(())
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// What a full check says about a mod's deployed files that are gone. The
+/// fix button is offered only when no file changed, so the text must not
+/// promise one otherwise.
+fn missing_files_detail(count: usize, example: &Path, can_fix: bool) -> String {
+    let (what, it) = if count == 1 {
+        (format!("{} is gone from the game folder.", example.display()), "it")
+    } else {
+        (format!("{count} of this mod's files are gone from the game folder, such as {}.", example.display()), "them")
+    };
+    let next = if can_fix {
+        format!("Deploy again to put {it} back.")
+    } else {
+        format!("Hearth puts {it} back the next time it deploys.")
+    };
+    format!("{what} A game update, repair or another tool may have removed {it}. {next}")
+}
+
+/// A changed file stops being Hearth's: deploy and purge leave it alone.
+fn changed_files_detail(count: usize, example: &Path) -> String {
+    let (what, it) = if count == 1 {
+        (format!("{} changed after Hearth deployed it", example.display()), "it")
+    } else {
+        (format!("{count} of this mod's files changed after Hearth deployed them, such as {}", example.display()), "them")
+    };
+    format!(
+        "{what}, by you, the game or another tool. Hearth won't overwrite or remove {it}. \
+         To go back to the mod's version, delete {it} and deploy again."
+    )
 }
 
 pub fn forget_mod(ctx: &AppCtx, mod_id: ModId) {
@@ -706,6 +741,22 @@ pub async fn health_fix(ctx: State<'_, Ctx>, id: String) -> CmdResult<()> {
 mod tests {
     use super::*;
     use hearth_health::SharedText;
+
+    #[test]
+    fn file_drift_details_match_the_count_and_the_offered_fix() {
+        let one = Path::new("Data/textures/iron.dds");
+        let missing = missing_files_detail(1, one, true);
+        assert!(missing.starts_with("Data/textures/iron.dds is gone from the game folder."), "{missing}");
+        assert!(missing.ends_with("Deploy again to put it back."), "{missing}");
+        let unfixable = missing_files_detail(3, one, false);
+        assert!(unfixable.starts_with("3 of this mod's files are gone"), "{unfixable}");
+        assert!(!unfixable.contains("Deploy again"), "no button is offered, so none is promised: {unfixable}");
+        let changed = changed_files_detail(2, one);
+        assert!(changed.contains("Hearth won't overwrite or remove them."), "{changed}");
+        assert!(!changed.contains("identity") && !changed.contains("staging"), "{changed}");
+        assert_eq!(capitalized("a newer revision is available"), "A newer revision is available");
+        assert_eq!(capitalized(""), "");
+    }
 
     #[test]
     fn missing_master_only_offers_an_unambiguous_disabled_provider() {

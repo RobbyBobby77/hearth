@@ -30,9 +30,9 @@
       <h2 id="health-title" class="font-display text-[16px] font-semibold">Setup health</h2>
       <p class="text-[12.5px] text-mute">
         {#if app.healthReady && app.healthScan?.checkedAt}
-          {app.healthScan.verified ? "Full check" : "Automatic check"} ? {new Date(app.healthScan.checkedAt * 1000).toLocaleString()}
+          {app.healthScan.verified ? "Full check" : "Automatic check"} · {new Date(app.healthScan.checkedAt * 1000).toLocaleString()}
         {:else}
-          {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking this profile?" : "Not checked yet"}
+          {app.healthFailed ? "Check failed" : app.checkingHealth ? "Checking this profile…" : "Not checked yet"}
         {/if}
       </p>
     </div>
@@ -41,7 +41,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling when there are no fix buttons.) -->
   <div class="focus-inset min-h-[200px] flex-1 overflow-y-auto p-5" role="region" aria-label="Health check results" tabindex="0">
     {#if !app.healthReady}
-      <p role="status" class="text-dim">{app.healthFailed ? "Hearth couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements?" : "Run a check for this profile."}</p>
+      <p role="status" class="text-dim">{app.healthFailed ? "Hearth couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements…" : "Run a check for this profile."}</p>
     {:else if app.health.length === 0}
       <div class="grid h-40 place-items-center text-center text-dim">
         <div>
