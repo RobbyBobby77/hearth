@@ -96,7 +96,23 @@ fn embedded_page(url: &Url) -> bool {
     nexus_page(url)
 }
 
+/// Web pages leave Hearth only over https. A plain http link opens as its
+/// https address, so neither a page nor a collection can send your browser
+/// anywhere in cleartext. Anything that isn't a web page stays closed.
+pub(crate) fn secure_link(url: &Url) -> Option<Url> {
+    match url.scheme() {
+        "https" => Some(url.clone()),
+        "http" => {
+            let mut secure = url.clone();
+            secure.set_scheme("https").ok()?;
+            Some(secure)
+        }
+        _ => None,
+    }
+}
+
 fn open_external(app: &AppHandle, url: &Url) -> CmdResult<()> {
+    let url = secure_link(url).ok_or_else(|| CmdError::user("Only web pages can be opened in your browser."))?;
     app.opener().open_url(url.as_str(), None::<&str>)
         .map_err(|_| CmdError::user("Couldn't open the link in your browser."))
 }
@@ -126,7 +142,7 @@ fn create(app: &AppHandle, url: Url, r: Rect) -> CmdResult<Webview> {
                 if source.as_ref().is_some_and(embedded_page) {
                     let link = url.to_string();
                     let app = nav_app.clone();
-                    tauri::async_runtime::spawn(async move { crate::nxm::handle(&app, &link).await });
+                    tauri::async_runtime::spawn(async move { crate::nxm::handle(&app, &link, crate::nxm::LinkSource::Browser).await });
                 } else {
                     tracing::warn!("ignored a mod download requested outside a Nexus Mods page");
                 }
@@ -238,6 +254,20 @@ mod tests {
             "blob:https://nexusmods.com/id", "data:text/html,test",
         ] {
             assert!(!nexus_page(&Url::parse(address).unwrap()), "{address}");
+        }
+    }
+
+    #[test]
+    fn links_leave_hearth_only_over_https() {
+        let secure = |address: &str| secure_link(&Url::parse(address).unwrap()).map(|url| url.to_string());
+        assert_eq!(secure("https://example.com/a?b=1#c").as_deref(), Some("https://example.com/a?b=1#c"));
+        assert_eq!(secure("http://example.com/a?b=1#c").as_deref(), Some("https://example.com/a?b=1#c"));
+        assert_eq!(secure("HTTP://Example.com:443/").as_deref(), Some("https://example.com/"));
+        for address in [
+            "file:///C:/Windows/notepad.exe", "javascript:alert(1)", "data:text/html,test",
+            "ftp://example.com/", "mailto:casey@example.com", "steam://run/1",
+        ] {
+            assert_eq!(secure(address), None, "{address}");
         }
     }
 

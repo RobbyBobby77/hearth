@@ -68,7 +68,7 @@ await hearth((p) => window.__hearth.installFiles([p]), path.join(archives, "Wrap
 await waitIdle();
 
 await new Promise((resolve, reject) => {
-  spawn(appExe, ["nxm://skyrimspecialedition/mods/4444/files/41"], { stdio: "ignore", env: sandboxEnv, windowsHide: true })
+  spawn(appExe, ["nxm://skyrimspecialedition/mods/4444/files/41?user_id=1"], { stdio: "ignore", env: sandboxEnv, windowsHide: true })
     .on("exit", resolve)
     .on("error", reject);
 });

@@ -10,9 +10,12 @@ mod read;
 
 use parse::{Parsed, Shot};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 /// Only the header, the screenshot (at most 8 MB) and the plugin tables are
 /// read, and compressed bodies are decoded only that far, so a save larger
@@ -20,6 +23,15 @@ use std::path::{Path, PathBuf};
 /// table of up to `parse::MAX_PLUGIN_TABLE` bytes with room to spare.
 const READ_LIMIT: u64 = 16 * 1024 * 1024;
 const _: () = assert!(READ_LIMIT as usize >= 8_000_000 + parse::MAX_PLUGIN_TABLE * 2);
+
+/// Saves usually hold their header, screenshot and plugin tables in the
+/// first MiB or so, however large the rest is. A save that needs more is
+/// read on, up to [`READ_LIMIT`].
+const FIRST_READ: u64 = 2 * 1024 * 1024;
+
+/// Saves read at once when a folder is listed: enough to keep a fast drive
+/// busy without sending a hard drive seeking between dozens of files.
+const READERS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -212,16 +224,93 @@ pub fn latest(kind: SaveKind, dir: &Path) -> Result<Option<SaveSummary>, SaveErr
     }
     let Some((_, path)) = newest else { return Ok(None) };
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    Ok(Some(inspect(kind, &name, &read_prefix(&path)?)))
+    Ok(Some(read_save(kind, &path, &name)?))
 }
 
 /// List saves in `dir`. An unreadable file is one entry; a missing directory is empty.
 /// Symlinks are skipped so a link cannot pull in a file outside the folder.
 pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave> {
+    SaveCache::default().list(kind, dir)
+}
+
+/// What each save held, kept until its size or write time changes. Opening
+/// the Saves tab lists every save, and reading hundreds of them again each
+/// time takes seconds.
+#[derive(Default)]
+pub struct SaveCache {
+    saves: HashMap<PathBuf, Cached>,
+}
+
+struct Cached {
+    kind: SaveKind,
+    bytes: u64,
+    modified: SystemTime,
+    summary: SaveSummary,
+}
+
+impl SaveCache {
+    /// [`list_saves`], reading only saves that are new or changed since the
+    /// last call. Saves gone from `dir` are forgotten.
+    pub fn list(&mut self, kind: SaveKind, dir: &Path) -> Vec<ListedSave> {
+        let found = find_saves(kind, dir);
+        let present: HashSet<&Path> = found.iter().map(|save| save.path.as_path()).collect();
+        self.saves.retain(|path, _| path.parent() != Some(dir) || present.contains(path.as_path()));
+        let stale: Vec<&Found> = found.iter().filter(|save| !self.holds(kind, save)).collect();
+        let mut read = HashMap::new();
+        for (save, summary) in stale.iter().zip(summarize_all(kind, &stale)) {
+            match save.modified {
+                // A save whose write time can't be read is read again every time.
+                None => {
+                    self.saves.remove(&save.path);
+                }
+                Some(modified) => {
+                    let cached = Cached { kind, bytes: save.bytes, modified, summary: summary.clone() };
+                    self.saves.insert(save.path.clone(), cached);
+                }
+            }
+            read.insert(save.path.clone(), summary);
+        }
+        let mut listed: Vec<ListedSave> = found
+            .into_iter()
+            .map(|save| {
+                let summary = read
+                    .remove(&save.path)
+                    .or_else(|| self.saves.get(&save.path).map(|cached| cached.summary.clone()))
+                    .unwrap_or_else(|| summarize(kind, &save));
+                ListedSave {
+                    modified: save.modified.and_then(unix_seconds),
+                    path: save.path,
+                    bytes: save.bytes,
+                    summary,
+                }
+            })
+            .collect();
+        listed.sort_by(|a, b| {
+            b.summary.saved_at.cmp(&a.summary.saved_at).then_with(|| a.summary.file_name.cmp(&b.summary.file_name))
+        });
+        listed
+    }
+
+    fn holds(&self, kind: SaveKind, save: &Found) -> bool {
+        self.saves.get(&save.path).is_some_and(|cached| {
+            cached.kind == kind && cached.bytes == save.bytes && Some(cached.modified) == save.modified
+        })
+    }
+}
+
+/// A save file in a folder, before it's read.
+struct Found {
+    path: PathBuf,
+    file_name: String,
+    bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+fn find_saves(kind: SaveKind, dir: &Path) -> Vec<Found> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut listed = Vec::new();
+    let mut found = Vec::new();
     for entry in entries.flatten() {
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -233,23 +322,87 @@ pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave> {
         if !extension_is(&path, kind.extension()) {
             continue;
         }
-        let file_name = entry.file_name().to_string_lossy().into_owned();
         let meta = entry.metadata().ok();
-        let bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-        let modified = meta.as_ref().and_then(modified_unix);
-        let mut summary = match read_prefix(&path) {
-            Ok(data) => inspect(kind, &file_name, &data),
-            Err(error) => SaveSummary::unreadable(&file_name, error.to_string()),
-        };
-        if summary.saved_at.is_none() {
-            summary.saved_at = modified;
-        }
-        listed.push(ListedSave { path, bytes, modified, summary });
+        found.push(Found {
+            file_name: entry.file_name().to_string_lossy().into_owned(),
+            path,
+            bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            modified: meta.as_ref().and_then(|m| m.modified().ok()),
+        });
     }
-    listed.sort_by(|a, b| {
-        b.summary.saved_at.cmp(&a.summary.saved_at).then_with(|| a.summary.file_name.cmp(&b.summary.file_name))
+    found
+}
+
+/// Reads `saves` [`READERS`] at a time, returning their summaries in order.
+fn summarize_all(kind: SaveKind, saves: &[&Found]) -> Vec<SaveSummary> {
+    let next = AtomicUsize::new(0);
+    let mut summaries: Vec<Option<SaveSummary>> = vec![None; saves.len()];
+    std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..READERS.min(saves.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut read = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(save) = saves.get(index) else { break };
+                        read.push((index, summarize(kind, save)));
+                    }
+                    read
+                })
+            })
+            .collect();
+        for reader in readers {
+            for (index, summary) in reader.join().unwrap_or_default() {
+                summaries[index] = Some(summary);
+            }
+        }
     });
-    listed
+    // Only a reader that panicked leaves a gap; the parsers never should.
+    summaries
+        .into_iter()
+        .zip(saves)
+        .map(|(summary, save)| {
+            summary.unwrap_or_else(|| SaveSummary::unreadable(&save.file_name, "Hearth couldn't read this save.".into()))
+        })
+        .collect()
+}
+
+fn summarize(kind: SaveKind, save: &Found) -> SaveSummary {
+    let mut summary = match read_save(kind, &save.path, &save.file_name) {
+        Ok(summary) => summary,
+        Err(error) => SaveSummary::unreadable(&save.file_name, error.to_string()),
+    };
+    if summary.saved_at.is_none() {
+        summary.saved_at = save.modified.and_then(unix_seconds);
+    }
+    summary
+}
+
+/// Reads the start of a save and, only when that doesn't hold everything
+/// shown about it, on up to [`READ_LIMIT`]. The parsers never take a cut-off
+/// table for a shorter one, so a first read that lists the plugins is final.
+fn read_save(kind: SaveKind, path: &Path, file_name: &str) -> Result<SaveSummary, SaveError> {
+    let mut file = File::open(path).map_err(|source| SaveError::io(path, source))?;
+    let mut data = Vec::new();
+    read_on(&mut file, &mut data, FIRST_READ, path)?;
+    let summary = inspect(kind, file_name, &data);
+    let complete = summary.readable && (summary.plugins.is_some() || !kind.lists_plugins());
+    // A first read shorter than asked for already holds the whole file.
+    if complete || (data.len() as u64) < FIRST_READ {
+        return Ok(summary);
+    }
+    read_on(&mut file, &mut data, READ_LIMIT - FIRST_READ, path)?;
+    Ok(inspect(kind, file_name, &data))
+}
+
+fn read_on(file: &mut File, data: &mut Vec<u8>, limit: u64, path: &Path) -> Result<(), SaveError> {
+    let before = data.len();
+    file.take(limit).read_to_end(data).map_err(|source| SaveError::io(path, source))?;
+    #[cfg(test)]
+    tests::READ.set(tests::READ.get() + (data.len() - before) as u64);
+    #[cfg(not(test))]
+    let _ = before;
+    Ok(())
 }
 
 pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<PluginGap> {
@@ -548,17 +701,8 @@ fn copy_backup(src: &Path, dest: &Path, dest_dir: &Path) -> Result<(), SaveError
     Ok(())
 }
 
-fn read_prefix(path: &Path) -> Result<Vec<u8>, SaveError> {
-    let file = File::open(path).map_err(|source| SaveError::io(path, source))?;
-    let mut limited = file.take(READ_LIMIT);
-    let mut buf = Vec::new();
-    limited.read_to_end(&mut buf).map_err(|source| SaveError::io(path, source))?;
-    Ok(buf)
-}
-
-fn modified_unix(meta: &std::fs::Metadata) -> Option<i64> {
-    let modified = meta.modified().ok()?;
-    let secs = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+fn unix_seconds(time: SystemTime) -> Option<i64> {
+    let secs = time.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     i64::try_from(secs).ok()
 }
 
@@ -568,6 +712,11 @@ mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
+
+    thread_local! {
+        /// Bytes read from save files on this thread.
+        pub(super) static READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
 
     fn wstr(text: &str) -> Vec<u8> {
         let bytes = text.as_bytes();
@@ -1225,6 +1374,101 @@ mod tests {
         assert_eq!(std::fs::read(&written[0]).unwrap(), b"save-bytes");
         assert_eq!(std::fs::read(&written[1]).unwrap(), b"co-bytes");
         assert!(save.exists());
+    }
+
+    /// `skyrim_with`'s Skyrim SE save with an uncompressed body, but with a
+    /// `width` x `height` screenshot that is really there.
+    fn skyrim_se_with_shot(width: u32, height: u32) -> Vec<u8> {
+        let small = skyrim_with(true, false, 0, 1, 1, &[]);
+        let size = u32::from_le_bytes(small[13..17].try_into().unwrap()) as usize;
+        let header_end = 17 + size;
+        let mut out = small[..header_end].to_vec();
+        // The header ends with the width, the height and the compression type.
+        out[header_end - 10..header_end - 6].copy_from_slice(&width.to_le_bytes());
+        out[header_end - 6..header_end - 2].copy_from_slice(&height.to_le_bytes());
+        out.extend(std::iter::repeat_n(0x3C, (width * height * 4) as usize));
+        // Past the 1x1 screenshot's four bytes: the body with the plugin table.
+        out.extend_from_slice(&small[header_end + 4..]);
+        out
+    }
+
+    fn write_with_time(path: &Path, bytes: &[u8], modified: SystemTime) {
+        let mut file = std::fs::OpenOptions::new().write(true).truncate(true).open(path).unwrap();
+        file.write_all(bytes).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(modified)).unwrap();
+    }
+
+    #[test]
+    fn a_save_is_read_only_as_far_as_its_plugin_tables() {
+        let bytes = skyrim_with(true, false, 2, 1, 1, &noise(10 * 1024 * 1024));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Quicksave.ess");
+        std::fs::write(&path, &bytes).unwrap();
+        READ.set(0);
+        assert_hearth(&read_save(SaveKind::SkyrimSe, &path, "Quicksave.ess").unwrap());
+        assert_eq!(READ.get(), FIRST_READ);
+    }
+
+    #[test]
+    fn a_save_with_tables_past_the_first_read_is_read_on() {
+        let bytes = skyrim_se_with_shot(1024, 640);
+        assert!(bytes.len() as u64 > FIRST_READ);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Big screenshot.ess"), &bytes).unwrap();
+        let listed = list_saves(SaveKind::SkyrimSe, dir.path());
+        assert_eq!(listed.len(), 1);
+        assert_hearth(&listed[0].summary);
+    }
+
+    #[test]
+    fn the_cache_reads_a_save_again_only_once_it_changes() {
+        let saves = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let path = saves.path().join("Save 1.ess");
+        let original = skyrim(true, false, 2, 1, 1);
+        std::fs::write(&path, &original).unwrap();
+        std::fs::write(other.path().join("Save 2.ess"), &original).unwrap();
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let mut cache = SaveCache::default();
+        assert_hearth(&cache.list(SaveKind::SkyrimSe, saves.path())[0].summary);
+        assert_eq!(cache.list(SaveKind::SkyrimSe, other.path()).len(), 1);
+
+        // The same size and write time: the earlier reading stands.
+        let at = find(&original, b"Hearth");
+        let mut renamed = original.clone();
+        renamed[at..at + 6].copy_from_slice(b"Embers");
+        write_with_time(&path, &renamed, written);
+        let listed = cache.list(SaveKind::SkyrimSe, saves.path());
+        assert_eq!(listed[0].summary.character.as_deref(), Some("Hearth"));
+
+        // A new write time means the save changed.
+        write_with_time(&path, &renamed, written + std::time::Duration::from_secs(60));
+        let listed = cache.list(SaveKind::SkyrimSe, saves.path());
+        assert_eq!(listed[0].summary.character.as_deref(), Some("Embers"));
+
+        // A deleted save is forgotten; saves in other folders are kept.
+        std::fs::remove_file(&path).unwrap();
+        assert!(cache.list(SaveKind::SkyrimSe, saves.path()).is_empty());
+        assert_eq!(cache.saves.len(), 1);
+        assert!(cache.saves.contains_key(&other.path().join("Save 2.ess")));
+    }
+
+    #[test]
+    fn many_saves_are_read_side_by_side_and_listed_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for index in 0..12u64 {
+            let path = dir.path().join(format!("Save {index:02}.ess"));
+            std::fs::write(&path, b"").unwrap();
+            // Unreadable saves fall back to the write time for their order.
+            write_with_time(&path, b"not a save", start + std::time::Duration::from_secs(index));
+        }
+        let mut cache = SaveCache::default();
+        let listed = cache.list(SaveKind::SkyrimSe, dir.path());
+        let names: Vec<&str> = listed.iter().map(|save| save.summary.file_name.as_str()).collect();
+        let expected: Vec<String> = (0..12).rev().map(|index| format!("Save {index:02}.ess")).collect();
+        assert_eq!(names, expected);
+        assert_eq!(cache.saves.len(), 12);
     }
 
     #[test]

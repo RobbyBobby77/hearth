@@ -502,11 +502,45 @@ pub(crate) fn link_file(
 #[cfg(test)]
 std::thread_local! {
     static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Filesystem flushes and state files written on this thread, in order.
+    static DURABLE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
 pub(crate) fn copies_on_thread() -> usize {
     COPIES.get()
+}
+
+#[cfg(test)]
+pub(crate) fn note_durable(event: impl Into<String>) {
+    DURABLE.with_borrow_mut(|events| events.push(event.into()));
+}
+
+#[cfg(test)]
+pub(crate) fn take_durable() -> Vec<String> {
+    DURABLE.take()
+}
+
+/// Whether each copy flushes its own bytes to disk. Linux copies don't:
+/// flushing file by file is slow on SD cards and hard drives, so the deploy
+/// engine flushes each filesystem that received copies once, before its
+/// journal names them.
+pub(crate) const COPIES_FLUSH_THEMSELVES: bool = !cfg!(target_os = "linux");
+
+/// Writes everything waiting in memory for the filesystem holding `dir` to
+/// disk. Linux 5.8 and later report a failed write here.
+pub(crate) fn flush_filesystem(dir: &Path) -> Result<()> {
+    #[cfg(test)]
+    note_durable("flush");
+    #[cfg(target_os = "linux")]
+    {
+        let handle = open_directory_guard(dir).map_err(|error| io(dir, error))?;
+        rustix::fs::syncfs(&handle).map_err(|error| io(dir, error.into()))?;
+    }
+    // Elsewhere each copy flushed itself.
+    #[cfg(not(target_os = "linux"))]
+    let _ = dir;
+    Ok(())
 }
 
 fn copy(_input: &mut File, _from: &Path, to: &Path) -> std_io::Result<()> {
@@ -535,7 +569,9 @@ fn copy(_input: &mut File, _from: &Path, to: &Path) -> std_io::Result<()> {
             .set_modified(info.modified()?)
             .set_accessed(info.accessed()?);
         output.set_times(times)?;
-        output.sync_all()?;
+        if COPIES_FLUSH_THEMSELVES {
+            output.sync_all()?;
+        }
     }
     Ok(())
 }

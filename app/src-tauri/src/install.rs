@@ -1452,6 +1452,16 @@ mod folder_name_tests {
 mod fomod_tests {
     use super::*;
 
+    /// FOMOD images get asset access per install: allowed for its own work
+    /// folder, forbidden again when it ends. A static scope in the config
+    /// would leave folders readable by the window for the whole session.
+    #[test]
+    fn asset_access_comes_only_from_installs() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let scope = &config["app"]["security"]["assetProtocol"]["scope"];
+        assert!(scope.as_array().is_some_and(Vec::is_empty), "static asset scope: {scope}");
+    }
+
     const HIDDEN_STEP: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <config>
   <moduleName>Hidden Step</moduleName>

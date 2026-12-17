@@ -348,6 +348,15 @@ A restore recreates its folder (as an owned directory) when a game repair or
 update deleted it. Replaying an older journal whose restore folder is gone
 keeps the backup, and the next plan restores it.
 
+Every copy the engine prepares (a mod file, a backup of an original, an
+original to restore) is on disk before the journal names it, so after a
+power cut recovery never publishes a half-written copy or removes an
+original whose backup never landed. Windows copies flush one by one. Linux
+copies don't, because flushing file by file crawls on SD cards and hard
+drives: the engine flushes each filesystem that received copies once
+(`syncfs`, which reports write errors from Linux 5.8) and shows "Saving
+copies to disk" meanwhile.
+
 Play takes the app's deploy lock and, when `has_pending` says a batch was
 interrupted, runs `recover` only (never a fresh deploy, which would undo a
 purge) before launching. If recovery fails, the game does not start and the
@@ -421,6 +430,7 @@ another save can't take that save with it.
 pub enum SaveKind { SkyrimLe, SkyrimSe, Fallout4, Fallout3, FalloutNv, Oblivion, Starfield, OblivionRemastered }
 pub fn inspect(kind: SaveKind, file_name: &str, bytes: &[u8]) -> SaveSummary;
 pub fn list_saves(kind: SaveKind, dir: &Path) -> Vec<ListedSave>;
+pub struct SaveCache; impl SaveCache { pub fn list(&mut self, kind: SaveKind, dir: &Path) -> Vec<ListedSave>; }
 pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<PluginGap>;
 pub fn gap_sentence(count: usize) -> Option<String>; // "This save needs N mods you don't have enabled"
 pub fn plugin_report(save_plugins: Option<&[String]>, known: &[KnownPlugin]) -> (Vec<PluginGap>, Option<String>);
@@ -449,8 +459,12 @@ and medium (`u32` count) masters from form 122, as in Wrye Bash's
 `StarfieldSaveHeader`, join the same flat list. Compressed bodies are
 decoded only as far as the plugin tables, like Wrye Bash's light header
 reads: Skyrim SE zlib/LZ4 up to 4 MiB of table, Starfield `BCPS` chunk by
-chunk until the table reads in full. So only the first 16 MiB of a save is
-read, and a larger save still lists its plugins.
+chunk until the table reads in full. A save is read in two steps: the first
+2 MiB, which holds the plugin tables of most saves, and only when the tables
+run past that, on to 16 MiB in all. So a larger save still lists its
+plugins. `SaveCache`, which the app keeps for the Saves tab, reads a save
+again only when its size or write time changes, reads up to four saves side
+by side, and forgets saves that left the folder.
 
 ### hearth-collections
 
@@ -535,9 +549,11 @@ FOMOD `choices`, install notes), `modRules` (`before`/`after` on a logical file
 name, Nexus repo id, md5, or file expression), and `plugins` (`name` plus
 `enabled`) in load order.
 
-Hearth's creator follows that layout. It exports a deflate zip (not an upload)
-with `collection.json` and `bundled/<fileExpression>` for mods that have no
-Nexus file id. The picture stays beside the local revision history, not inside
+Hearth's creator follows that layout. It exports a zip (not an upload) with a
+deflated `collection.json` and `bundled/<fileExpression>` for mods that have
+no Nexus file id. Bundles are the archives those mods were installed from,
+already compressed, so they are stored as they are: deflating them again
+took minutes for large ones and saved almost nothing. The picture stays beside the local revision history, not inside
 the archive, so Vortex does not deploy it as a collection file. Saving again
 bumps a local revision and keeps each zip. Uploading still needs Nexus's
 Collections upload API and an approved application, so Hearth stops at "Save
@@ -557,7 +573,16 @@ Vortex import and deployment, including plugin sequence, remains unverified.
 
 Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands
 are thin; events: `progress`, `download`, `mods-changed`, `nxm`. Single-instance
-plugin forwards `nxm://` argv to the running app. A repeated manual install returns a duplicate session for the player to
+plugin forwards `nxm://` argv to the running app. A link that arrives from
+outside Hearth installs by itself only when its `user_id` is the signed-in
+Nexus account's, the check Vortex makes. A link made for another account is
+refused. One without a `user_id`, or while Hearth can't tell the account,
+only downloads, and the player installs it from Downloads. Links the Browse
+view captures come from nexusmods.com pages and install as before, unless
+they name another account. Links leave Hearth for the system browser over
+https only: an http link opens as its https address, and other schemes are
+refused. The asset protocol has no static scope; an install allows its own
+work folder for FOMOD option images and forbids it again at cleanup. A repeated manual install returns a duplicate session for the player to
 replace, copy or cancel. Collection updates match their own bundled archives
 and reuse identical staged files. Health results belong to one game and
 shared warnings carry all affected mod IDs. Deploy runs automatically

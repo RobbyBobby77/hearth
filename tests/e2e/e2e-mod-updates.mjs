@@ -41,7 +41,7 @@ try {
   await page.evaluate((path) => window.__hearth.manageGame("skyrimse", path), game);
   await signIn(true);
   for (const file of [41, 51]) {
-    send(file === 41 ? "4444/files/41" : "5555/files/51");
+    send(file === 41 ? "4444/files/41?user_id=1" : "5555/files/51?user_id=1");
     if (file === 51) {
       await page.getByText("Frost", { exact: true }).click();
       await button("Install").click();

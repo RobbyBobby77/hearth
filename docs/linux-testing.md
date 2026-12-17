@@ -47,9 +47,10 @@ lower-priority bytes return. Enable it and check again. Purge and verify
 that the original file returns, external edits remain, and Hearth removes the
 empty directories it created.
 
-Repeat with Hearth's data on a different filesystem from Steam. Deployment
-should succeed using copies. Check disk space before taking a large loadout
-through this test.
+Repeat with Hearth's data on a different filesystem from Steam, such as a
+game on a Steam Deck's SD card. Deployment should succeed using copies, with
+a short "Saving copies to disk" step before the files appear. Check disk
+space before taking a large loadout through this test.
 
 ## Script extenders, Nexus links, and desktop services
 
@@ -66,9 +67,11 @@ through this test.
 3. In Hearth Settings, register Nexus links. Run
    `xdg-mime query default x-scheme-handler/nxm` and expect
    `app.hearth.modmanager-nxm.desktop`. With Hearth open, click **Mod Manager
-   Download** on a Nexus Mods file page in your system browser. Repeat with
-   Hearth closed to verify cold start. If you move the AppImage, register
-   Nexus links again.
+   Download** on a Nexus Mods file page in your system browser, signed in to
+   the same account as Hearth. The mod should download and install by
+   itself. If Hearth says "Downloading without installing" instead, report
+   it. Repeat with Hearth closed to verify cold start. If you move the
+   AppImage, register Nexus links again.
 4. In Hearth's **Browse** view, try the same button. If the page or link
    fails in WebKitGTK, use **Open in browser** and the registered link
    handler. Check the same flow on KDE Desktop Mode and GNOME if available.

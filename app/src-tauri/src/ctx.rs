@@ -98,6 +98,8 @@ pub struct AppCtx {
     pub profile_files_lock: Mutex<()>,
     pub stats: Mutex<HashMap<ModId, ModStats>>,
     pub conflicts: Mutex<Conflicts>,
+    /// What each save held, until it changes (the Saves tab lists them all).
+    pub saves: Mutex<hearth_saves::SaveCache>,
     seq: AtomicU64,
 }
 
@@ -122,6 +124,7 @@ impl AppCtx {
             profile_files_lock: Mutex::new(()),
             stats: Mutex::new(HashMap::new()),
             conflicts: Mutex::new(Conflicts::default()),
+            saves: Mutex::new(hearth_saves::SaveCache::default()),
             seq: AtomicU64::new(1),
         }
     }

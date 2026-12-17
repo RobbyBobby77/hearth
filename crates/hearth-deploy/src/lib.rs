@@ -706,6 +706,8 @@ fn save_json(path: &Path, value: &impl Serialize) -> Result<()> {
     fs::File::open(parent)
         .and_then(|dir| dir.sync_all())
         .map_err(|error| io(parent, error))?;
+    #[cfg(test)]
+    filesystem::note_durable(path.file_name().unwrap_or_default().to_string_lossy());
     Ok(())
 }
 

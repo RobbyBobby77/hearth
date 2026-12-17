@@ -501,6 +501,32 @@ fn unchanged_redeploy_never_copies_or_reads_file_contents() {
 }
 
 #[test]
+fn copies_reach_the_disk_before_the_journal_names_them() {
+    for force_copy in [false, true] {
+        let f = Fixture::new();
+        let plan = f.plan(vec![f.staged(1, &[("textures/a.dds", "a"), ("b.esp", "b")])]);
+        let stages = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let stages = stages.clone();
+            Arc::new(move |event: hearth_core::Progress| stages.lock().unwrap().push(event.stage))
+        };
+        filesystem::take_durable();
+        deploy_with_options(&plan, None, &f.backup, sink, DeployOptions { force_copy }).unwrap();
+
+        // Linux copies don't flush themselves: one flush of the game's
+        // filesystem has to land before the journal lists the batch.
+        let flushed = force_copy && !filesystem::COPIES_FLUSH_THEMSELVES;
+        let mut expected = vec!["pending.json", "pending.json"];
+        expected.extend(flushed.then_some("flush"));
+        expected.extend(["pending.json", "manifest.json", "pending.json"]);
+        assert_eq!(filesystem::take_durable(), expected, "force_copy: {force_copy}");
+        let saving = stages.lock().unwrap().iter().any(|stage| stage == "Saving copies to disk");
+        assert_eq!(saving, flushed);
+        assert_eq!(read(&f.root.join("Data/textures/a.dds")), "a");
+    }
+}
+
+#[test]
 fn edited_copy_is_preserved_even_when_its_source_changes() {
     let f = Fixture::new();
     let a = f.staged(1, &[("file", "one")]);

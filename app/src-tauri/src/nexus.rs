@@ -484,6 +484,15 @@ fn user_view(u: &hearth_nexus::User) -> NexusUserView {
     }
 }
 
+/// The signed-in account's Nexus Mods user id.
+pub fn account_id(ctx: &Ctx) -> Option<u64> {
+    ctx.store()
+        .get_setting::<NexusUserView>(NEXUS_USER_KEY)
+        .ok()
+        .flatten()
+        .map(|u| u.user_id)
+}
+
 /// Whether the signed-in account can download without site clicks.
 pub fn is_premium(ctx: &Ctx) -> bool {
     ctx.store()

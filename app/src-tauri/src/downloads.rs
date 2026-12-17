@@ -9,7 +9,6 @@ use crate::install::{InstallMeta, Unattended};
 use hearth_core::store::{CollectionMembership, Store};
 use hearth_core::{GameDef, GameId, ModSource, NexusRef};
 use hearth_download::{DownloadEvent, DownloadId, DownloadManager, DownloadRequest};
-use hearth_nexus::NxmLink;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -155,6 +154,8 @@ fn check_download_game(meta: &DlMeta, active: &GameDef, games: &[GameDef]) -> Cm
 
 pub enum DownloadPurpose {
     Install,
+    /// Download only; the player installs it from Downloads.
+    Download,
     Collection(CollectionTag),
     Update(GameId),
 }
@@ -988,19 +989,6 @@ pub fn mark_installed(ctx: &Ctx, id: u64) {
     dl.update(ctx, id, true, |r| r.installed = true);
 }
 
-/// Handles a Mod Manager Download (nxm) link: resolves real URLs and starts.
-pub async fn start_nxm(ctx: Ctx, link: NxmLink) -> CmdResult<u64> {
-    start_nexus_file(
-        &ctx,
-        &link.domain,
-        link.mod_id,
-        link.file_id,
-        link.key.as_ref(),
-        DownloadPurpose::Install,
-    )
-    .await
-}
-
 /// Starts downloading one Nexus file. `key` comes from an nxm link (free
 /// accounts); premium accounts may pass `None`.
 pub async fn start_nexus_file(
@@ -1169,11 +1157,7 @@ pub async fn resume_download(
             "Start this update again from the Mods page.",
         ));
     }
-    let purpose = match meta.collection {
-        Some(tag) => DownloadPurpose::Collection(tag),
-        None => DownloadPurpose::Install,
-    };
-    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, purpose).await?;
+    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, restart_purpose(&meta)).await?;
     let mut book = lock(&dl.book);
     // The new download starts over, so nothing can use the old partial file.
     if let Some(old) = book.items.remove(&id) {
@@ -1181,6 +1165,16 @@ pub async fn resume_download(
     }
     dl.save(&book);
     Ok(())
+}
+
+/// A restarted download does what it was started for: a link Hearth only
+/// downloaded still waits for the player to install it.
+fn restart_purpose(meta: &DlMeta) -> DownloadPurpose {
+    match &meta.collection {
+        Some(tag) => DownloadPurpose::Collection(tag.clone()),
+        None if meta.auto_install => DownloadPurpose::Install,
+        None => DownloadPurpose::Download,
+    }
 }
 
 #[tauri::command]
@@ -1731,6 +1725,18 @@ mod tests {
         // Started while another game was active: no profile was captured.
         meta.install_profile = None;
         assert_eq!(auto_install_decision(&meta, &skyrim, 4), AutoInstall::Install);
+    }
+
+    #[test]
+    fn a_restarted_download_does_what_it_was_started_for() {
+        let mut meta = meta_for("skyrimse", false);
+        assert!(matches!(restart_purpose(&meta), DownloadPurpose::Install));
+        // A link from outside Hearth that it only downloaded.
+        meta.auto_install = false;
+        assert!(matches!(restart_purpose(&meta), DownloadPurpose::Download));
+        let tag = CollectionTag { session: "s".into(), key: "k".into() };
+        meta.collection = Some(tag.clone());
+        assert!(matches!(restart_purpose(&meta), DownloadPurpose::Collection(t) if t == tag));
     }
 
     #[test]

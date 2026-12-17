@@ -262,6 +262,7 @@ fn work(
     batch.retained_slots.extend(retained_slots);
     // Empty directory cleanup can run again from the previous checkpoint.
     let has_jobs = !batch.jobs.is_empty() || !batch.new_dirs.is_empty();
+    flush_copies(&batch, &game_work, backup, progress)?;
     journal.ready = Some(batch);
     if has_jobs {
         save_json(&journal_path, &journal)?;
@@ -274,6 +275,68 @@ fn work(
     }
     finish(&journal, backup, &journal_path)?;
     Ok((manifest, report))
+}
+
+impl Batch {
+    /// Whether preparing this batch copied files onto the game's filesystem
+    /// (mod files and restored originals) and onto the backup folder's
+    /// (backups of originals). A hard link keeps its source's stamp; a copy
+    /// is a new file with its own.
+    fn copied(&self) -> (bool, bool) {
+        let mut game = false;
+        let mut backups = false;
+        for job in &self.jobs {
+            let change = &job.change;
+            game |= change
+                .desired
+                .as_ref()
+                .is_some_and(|file| file.method == DeployMethod::Copy);
+            game |= change.restore.is_some_and(|restore| {
+                job.before
+                    .backup
+                    .as_ref()
+                    .is_none_or(|backup| backup.stamp != restore)
+            });
+            backups |= change
+                .new_backup
+                .is_some_and(|(original, saved)| original != saved);
+        }
+        (game, backups)
+    }
+}
+
+/// Linux copies skip their own flush (`disk::COPIES_FLUSH_THEMSELVES`), so
+/// flush each filesystem that received one before the journal names them.
+/// After a power cut, recovery must never publish a half-written copy or
+/// remove an original whose backup never reached the disk.
+fn flush_copies(
+    batch: &Batch,
+    game_work: &Path,
+    backup: &Path,
+    progress: &ProgressSink,
+) -> Result<()> {
+    if disk::COPIES_FLUSH_THEMSELVES {
+        return Ok(());
+    }
+    let (game, backups) = batch.copied();
+    let filesystems: Vec<_> = [(game, game_work), (backups, backup)]
+        .into_iter()
+        .filter_map(|(copied, dir)| copied.then_some(dir))
+        .collect();
+    if filesystems.is_empty() {
+        return Ok(());
+    }
+    progress(Progress {
+        op: "deploy".into(),
+        stage: "Saving copies to disk".into(),
+        done: 0,
+        total: None,
+        detail: None,
+    });
+    for dir in filesystems {
+        disk::flush_filesystem(dir)?;
+    }
+    Ok(())
 }
 
 fn check_game(
@@ -1183,6 +1246,120 @@ impl<'a> Reporter<'a> {
             total: Some(self.total as u64),
             detail: None,
         });
+    }
+}
+
+#[cfg(test)]
+mod flush_tests {
+    use super::*;
+    use std::time::UNIX_EPOCH;
+
+    fn stamp(index: u64) -> Stamp {
+        Stamp {
+            identity: FileIdentity { volume: 1, index },
+            size: 4,
+            modified: UNIX_EPOCH.into(),
+        }
+    }
+
+    fn slot(backup: Option<Stamp>) -> Slot {
+        Slot {
+            path: "Data/file".into(),
+            file: None,
+            protected: false,
+            backup: backup.map(|stamp| Backup {
+                path: "Data/file".into(),
+                stamp,
+            }),
+        }
+    }
+
+    fn mod_file(method: DeployMethod) -> ManifestFile {
+        let source = stamp(1);
+        ManifestFile {
+            rel_path: "file".into(),
+            target: hearth_core::DeployTarget::ModDir,
+            mod_id: 1,
+            source: "staging/file".into(),
+            method,
+            size: source.size,
+            identity: source.identity,
+            modified: source.modified,
+            source_modified: None,
+        }
+    }
+
+    fn change() -> JobChange {
+        JobChange {
+            index: 0,
+            desired: None,
+            direct: None,
+            new_backup: None,
+            restore: None,
+        }
+    }
+
+    fn batch(jobs: Vec<(Slot, JobChange)>) -> Batch {
+        Batch {
+            jobs: jobs
+                .into_iter()
+                .map(|(before, change)| Job { before, change })
+                .collect(),
+            retained_slots: Vec::new(),
+            existing_dirs: Vec::new(),
+            new_dirs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_filesystems_that_received_copies_need_a_flush() {
+        let linked = batch(vec![
+            (
+                slot(None),
+                JobChange {
+                    desired: Some(mod_file(DeployMethod::Hardlink)),
+                    new_backup: Some((stamp(2), stamp(2))),
+                    ..change()
+                },
+            ),
+            (
+                slot(Some(stamp(3))),
+                JobChange {
+                    restore: Some(stamp(3)),
+                    ..change()
+                },
+            ),
+        ]);
+        assert_eq!(linked.copied(), (false, false));
+        assert_eq!(batch(Vec::new()).copied(), (false, false));
+
+        let mod_copy = batch(vec![(
+            slot(None),
+            JobChange {
+                desired: Some(mod_file(DeployMethod::Copy)),
+                ..change()
+            },
+        )]);
+        assert_eq!(mod_copy.copied(), (true, false));
+
+        let restored_copy = batch(vec![(
+            slot(Some(stamp(3))),
+            JobChange {
+                restore: Some(stamp(4)),
+                ..change()
+            },
+        )]);
+        assert_eq!(restored_copy.copied(), (true, false));
+
+        let backup_copy = batch(vec![(
+            slot(None),
+            JobChange {
+                desired: Some(mod_file(DeployMethod::Hardlink)),
+                new_backup: Some((stamp(2), stamp(5))),
+                ..change()
+            },
+        )]);
+        assert_eq!(backup_copy.copied(), (false, true));
     }
 }
 

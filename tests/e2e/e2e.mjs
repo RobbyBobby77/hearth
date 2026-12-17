@@ -166,6 +166,13 @@ const fomod = await hearth(() => {
 check(fomod.name === "Lighting Overhaul", "FOMOD module name shown");
 check(fomod.options.join(",") === "Standard:recommended,Dark:optional", `FOMOD options and states (${fomod.options})`);
 check(!!fomod.image, "FOMOD option image resolved");
+// The image loads through the asset protocol, which each install allows for
+// its own folder only.
+const imageShown = await page.waitForFunction(() => {
+  const img = document.querySelector('img[alt^="Preview of"]');
+  return !!img && img.complete && img.naturalWidth > 0;
+}, null, { timeout: 5000 }).then(() => true, () => false);
+check(imageShown, "FOMOD option image shows in the wizard");
 await page.getByText("Dark", { exact: true }).click();
 await page.getByText("Candle smoke").click();
 await settle(300);
@@ -464,9 +471,10 @@ check(!(await page.locator("footer").innerText()).includes("Healthy"), "status b
 await hearth(() => (window.__hearth.healthOpen = false));
 
 // Install through the Nexus path so Hearth knows the exact installed file IDs.
+// The site's links name the account they were made for (the mock's is 1).
 await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("nexus_set_api_key", { key: "e2e-key" }));
 for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
-  await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}`], {
+  await promisify(execFile)(appExe, [`nxm://skyrimspecialedition/mods/${modId}/files/${fileId}?user_id=1`], {
     env: sandboxDesktopEnv(fixture),
     timeout: 20000,
   });
@@ -477,6 +485,26 @@ for (const [modId, fileId] of [[4444, 41], [5555, 51]]) {
   await page.waitForFunction((id) => window.__hearth.mods.some((m) => m.nexus?.fileId === id), fileId);
   await waitIdle();
 }
+// A link from outside that names no account could come from any web page:
+// it downloads, but waits in Downloads. One made for another account is refused.
+const sendLink = (link) => promisify(execFile)(appExe, [link], { env: sandboxDesktopEnv(fixture), timeout: 20000 });
+const toastShown = (title) => page.waitForFunction((t) => window.__hearth.toasts.some((toast) => toast.title === t), title, { timeout: 20000 })
+  .then(() => true, () => false);
+const file41Downloads = () => hearth(() => window.__hearth.downloads.filter((d) => d.nexus?.fileId === 41));
+const earlier41 = (await file41Downloads()).length;
+await sendLink("nxm://skyrimspecialedition/mods/4444/files/41");
+check(await toastShown("Downloading without installing"), "a link that names no account says it won't install by itself");
+await page.waitForFunction((n) => {
+  const rows = window.__hearth.downloads.filter((d) => d.nexus?.fileId === 41);
+  return rows.length > n && rows.every((d) => d.state === "completed");
+}, earlier41, { timeout: 20000 });
+await waitIdle();
+const waiting41 = (await file41Downloads()).sort((a, b) => b.id - a.id)[0];
+check(!waiting41.installed && (await hearth(() => window.__hearth.mods.filter((m) => m.nexus?.fileId === 41).length)) === 1,
+  "that download waits in Downloads instead of installing");
+await sendLink("nxm://skyrimspecialedition/mods/4444/files/41?user_id=2");
+check(await toastShown("This download link is for another account"), "a link made for another account is refused");
+check((await file41Downloads()).length === earlier41 + 1, "a refused link downloads nothing");
 // 9a. Downloads list what needs the player first: failed, paused, ready to
 // install, then running and finished ones, newest first within each group.
 // Sample rows join the real (installed) downloads in the page's list only;

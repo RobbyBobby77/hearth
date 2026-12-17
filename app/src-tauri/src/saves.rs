@@ -255,7 +255,7 @@ fn plugin_names(dir: &Path) -> Vec<String> {
 fn save_views(ctx: &AppCtx, active: &ActiveGame, dir: &Path) -> CmdResult<Vec<SaveView>> {
     let kind = kind_for(active)?;
     let known = known_plugins(ctx, active);
-    let listed = hearth_saves::list_saves(kind, dir);
+    let listed = lock(&ctx.saves).list(kind, dir);
     Ok(listed
         .into_iter()
         .map(|save| {

@@ -268,7 +268,7 @@ check(await hearth(() => window.__hearth.mods.some((m) => m.name === "Better Arm
 await fetch(`${MOCK}/__set?premium=1`);
 st = await invoke("nexus_set_api_key", { key: "test-key" });
 await hearth((s) => (window.__hearth.state = s), st);
-await sendNxm("nxm://skyrimspecialedition/mods/4444/files/41");
+await sendNxm("nxm://skyrimspecialedition/mods/4444/files/41?user_id=1");
 await page.waitForFunction(() => window.__hearth.mods.some((m) => m.nexus?.fileId === 41)
   && !window.__hearth.deployDirty && !window.__hearth.deploying);
 await fetch(`${MOCK}/__set?updates=1&collectionUpdate=1`);

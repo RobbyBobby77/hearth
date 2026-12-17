@@ -206,13 +206,19 @@ fn write_zip<W: Write + Seek, B, R: std::io::Read>(
         bundle_path("collection", file_name)?;
     }
     let mut zip = zip::ZipWriter::new(writer);
-    let options = zip::write::SimpleFileOptions::default()
+    let manifest_options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
-    zip.start_file("collection.json", options).map_err(zip_error)?;
+    // Bundles are the zip, 7z or rar archives mods were installed from, so
+    // they're already compressed: deflating them again takes minutes for
+    // large ones and saves almost nothing.
+    let bundle_options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .large_file(true);
+    zip.start_file("collection.json", manifest_options).map_err(zip_error)?;
     serde_json::to_writer_pretty(&mut zip, manifest).map_err(|error| authoring(error.to_string()))?;
     for (file_name, source) in bundles {
         let mut file = open(source).map_err(|error| authoring(error.to_string()))?;
-        zip.start_file(format!("bundled/{file_name}"), options.large_file(true)).map_err(zip_error)?;
+        zip.start_file(format!("bundled/{file_name}"), bundle_options).map_err(zip_error)?;
         std::io::copy(&mut file, &mut zip).map_err(|error| authoring(error.to_string()))?;
     }
     zip.finish().map_err(zip_error)
@@ -534,6 +540,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bundled, b"fomod-bytes");
+    }
+
+    #[test]
+    fn bundles_are_stored_as_is_and_the_manifest_is_compressed() {
+        let manifest = manifest_from_draft(&sample()).unwrap();
+        let packed = write_collection_zip(
+            &manifest,
+            &[("Lighting FOMOD.zip", &[7_u8; 64 * 1024][..])],
+            Cursor::new(Vec::new()),
+        )
+        .unwrap()
+        .into_inner();
+        let mut archive = ZipArchive::new(Cursor::new(packed)).unwrap();
+        let bundle = archive.by_name("bundled/Lighting FOMOD.zip").unwrap();
+        assert_eq!(bundle.compression(), zip::CompressionMethod::Stored);
+        assert_eq!(bundle.compressed_size(), 64 * 1024);
+        drop(bundle);
+        let json = archive.by_name("collection.json").unwrap();
+        assert_eq!(json.compression(), zip::CompressionMethod::Deflated);
     }
 
     fn names_of(manifest: &Manifest, plan: &crate::InstallPlan) -> Vec<String> {

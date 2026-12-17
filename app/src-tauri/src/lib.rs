@@ -94,7 +94,7 @@ pub fn run() {
             }
             for link in nxm_args(&argv) {
                 let app = app.clone();
-                tauri::async_runtime::spawn(async move { nxm::handle(&app, &link).await });
+                tauri::async_runtime::spawn(async move { nxm::handle(&app, &link, nxm::LinkSource::System).await });
             }
         }))
         .plugin(tauri_plugin_dialog::init())

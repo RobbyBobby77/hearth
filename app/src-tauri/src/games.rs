@@ -589,9 +589,8 @@ pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdR
 #[tauri::command]
 pub fn open_url(ctx: State<'_, Ctx>, url: String) -> CmdResult<()> {
     let parsed = url::Url::parse(&url).map_err(|_| CmdError::user("Invalid link."))?;
-    if parsed.scheme() != "https" {
-        return Err(CmdError::user("Only https links can be opened."));
-    }
+    let parsed = crate::browser::secure_link(&parsed)
+        .ok_or_else(|| CmdError::user("Only web pages can be opened in your browser."))?;
     ctx.app
         .opener()
         .open_url(parsed.as_str(), None::<&str>)

@@ -30,13 +30,46 @@ pub fn parse_collection(link: &str) -> Option<(String, String, Option<u64>)> {
     }
 }
 
+/// Where a link came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkSource {
+    /// A Nexus Mods page in Hearth's own browser.
+    Browser,
+    /// The system: a web browser or another app, or Hearth started with it.
+    System,
+}
+
+/// What happens to a mod file link that nothing in Hearth is waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handling {
+    Install,
+    /// Download it, and let the player install it from Downloads.
+    DownloadOnly,
+    Refuse,
+}
+
+/// Nexus Mods puts the account's id in the download links it makes. A link
+/// from outside Hearth that names this account came from the site. One that
+/// names nobody could come from any web page, so it waits for the player
+/// instead of installing (and deploying) on its own. A link made for another
+/// account is refused, as Vortex does.
+fn handling(source: LinkSource, link_account: Option<u64>, account: Option<u64>) -> Handling {
+    match (link_account, account) {
+        (Some(link), Some(account)) if link != account => Handling::Refuse,
+        _ if source == LinkSource::Browser => Handling::Install,
+        (Some(_), Some(_)) => Handling::Install,
+        _ => Handling::DownloadOnly,
+    }
+}
+
 /// Routes a link: collections open the preview, mod files start downloading.
-pub async fn handle(app: &AppHandle, link: &str) {
-    tracing::info!(link = %redact(link), "nxm link");
+pub async fn handle(app: &AppHandle, link: &str, source: LinkSource) {
+    tracing::info!(link = %redact(link), ?source, "nxm link");
     if parse_collection(link).is_some() {
         let _ = tauri::Emitter::emit(app, "collection-link", CollectionLink { input: link.to_string() });
         return;
     }
+    // Only a link from the system can arrive before the app is ready.
     let Some(ctx) = app.try_state::<Ctx>().map(|s| s.inner().clone()) else {
         lock(&app.state::<PendingLinks>().0).push(link.to_string());
         return;
@@ -62,8 +95,27 @@ pub async fn handle(app: &AppHandle, link: &str) {
                 }
                 return;
             }
-            if let Err(e) = crate::downloads::start_nxm(ctx.clone(), nxm).await {
-                ctx.toast("error", "Couldn't start download", Some(e.to_string()));
+            let purpose = match handling(source, nxm.user_id, crate::nexus::account_id(&ctx)) {
+                Handling::Install => crate::downloads::DownloadPurpose::Install,
+                Handling::DownloadOnly => crate::downloads::DownloadPurpose::Download,
+                Handling::Refuse => {
+                    ctx.toast(
+                        "error",
+                        "This download link is for another account",
+                        Some("It was made for a different Nexus Mods account than the one Hearth uses. Sign in to nexusmods.com with the same account, then click the download button again.".into()),
+                    );
+                    return;
+                }
+            };
+            let only_download = matches!(purpose, crate::downloads::DownloadPurpose::Download);
+            match crate::downloads::start_nexus_file(&ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(), purpose).await {
+                Ok(_) if only_download => ctx.toast(
+                    "info",
+                    "Downloading without installing",
+                    Some("Hearth can't tell this link came from your Nexus Mods account, so it won't install the mod by itself. If you trust it, install it from Downloads when it finishes.".into()),
+                ),
+                Ok(_) => {}
+                Err(e) => ctx.toast("error", "Couldn't start download", Some(e.to_string())),
             }
         }
         Err(e) => ctx.toast("error", "Unsupported link", Some(e.to_string())),
@@ -116,7 +168,7 @@ pub fn register_nxm(ctx: State<'_, Ctx>) -> CmdResult<crate::dto::AppStateView> 
 pub async fn take_pending_links(app: AppHandle) -> CmdResult<()> {
     let links: Vec<String> = std::mem::take(&mut *lock(&app.state::<PendingLinks>().0));
     for l in links {
-        handle(&app, &l).await;
+        handle(&app, &l, LinkSource::System).await;
     }
     Ok(())
 }
@@ -132,5 +184,23 @@ mod tests {
             Some(("skyrimspecialedition".into(), "qdurkx".into(), Some(42)))
         );
         assert!(parse_collection("nxm://skyrimspecialedition/mods/1/files/2?key=a").is_none());
+    }
+
+    #[test]
+    fn links_from_outside_install_only_when_they_name_this_account() {
+        use Handling::*;
+        use LinkSource::*;
+        // The site's own links name the account they were made for.
+        assert_eq!(handling(System, Some(42), Some(42)), Install);
+        assert_eq!(handling(Browser, Some(42), Some(42)), Install);
+        // A link any page could make waits for the player.
+        assert_eq!(handling(System, None, Some(42)), DownloadOnly);
+        assert_eq!(handling(System, Some(42), None), DownloadOnly);
+        assert_eq!(handling(System, None, None), DownloadOnly);
+        // Hearth's browser only follows links from Nexus Mods pages.
+        assert_eq!(handling(Browser, None, Some(42)), Install);
+        // Another account's link is refused wherever it came from.
+        assert_eq!(handling(System, Some(7), Some(42)), Refuse);
+        assert_eq!(handling(Browser, Some(7), Some(42)), Refuse);
     }
 }
