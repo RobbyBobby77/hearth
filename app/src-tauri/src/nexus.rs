@@ -46,7 +46,9 @@ impl Default for NexusState {
     }
 }
 
-/// Optional overrides for development and tests.
+/// Optional overrides for development and tests. Debug builds only, like
+/// everything that reads them.
+#[cfg(debug_assertions)]
 fn env_override(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
