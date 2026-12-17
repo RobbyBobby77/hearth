@@ -4,66 +4,84 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Hearth is an independent Windows mod manager that works with Nexus Mods and Vortex collections.">
-  <meta name="theme-color" content="#0d0e11">
+  <meta name="theme-color" content="#1a1b26">
   <title>Hearth · A mod manager for Windows</title>
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <!-- The same 24 themes as the app, built from Omarchy's palettes by tools/themes/omarchy.mjs. -->
+  <link rel="stylesheet" href="assets/themes.css">
+  <script src="assets/theme.js"></script>
+  <script src="assets/intro.js" defer></script>
   <style>
     :root {
-      color-scheme: dark;
-      --bg: #0d0e11;
-      --panel: #13151a;
-      --surface: #191c22;
-      --line: #2a2f39;
-      --fg: #e8eaef;
-      --dim: #a4aab7;
-      --ember: #ff7a3d;
-      --ember-hi: #ff9a66;
-      --ember-lo: #3a2016;
+      --bg: var(--color-bg);
+      --panel: var(--color-panel);
+      --surface: var(--color-surface);
+      --line: var(--color-line);
+      --line-soft: var(--color-line-soft);
+      --fg: var(--color-fg);
+      --dim: var(--color-dim);
+      --mute: var(--color-mute);
+      --ember: var(--color-ember);
+      --ember-hi: var(--color-ember-hi);
+      --ember-lo: var(--color-ember-lo);
+      --on-accent: var(--color-on-accent);
+      --shade: light-dark(#14182024, #0009);
       font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     }
     *, *::before, *::after { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.6; }
     a { color: var(--ember-hi); text-underline-offset: .2em; }
-    a:focus-visible { outline: 2px solid var(--ember-hi); outline-offset: 5px; }
+    a:focus-visible, button:focus-visible { outline: 2px solid var(--ember-hi); outline-offset: 5px; }
     img { display: block; max-width: 100%; height: auto; }
     h1, h2, h3, p, figure { margin: 0; }
     h1, h2, h3 { line-height: 1.12; letter-spacing: -.036em; }
     h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); }
     h3 { font-size: 1.19rem; }
     p { color: var(--dim); }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .shell { width: min(1120px, calc(100% - 3rem)); margin-inline: auto; }
     .skip { position: absolute; left: 1rem; top: -5rem; z-index: 3; padding: .65rem 1rem; background: var(--surface); }
     .skip:focus { top: 1rem; }
-    .masthead { position: relative; z-index: 1; border-bottom: 1px solid #21252c; background: #0d0e11e6; }
+    .masthead { position: relative; z-index: 1; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg) 90%, transparent); }
     .bar { min-height: 72px; display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
     .brand { display: flex; gap: .7rem; align-items: center; color: var(--fg); text-decoration: none; font-weight: 700; font-size: 1.16rem; letter-spacing: -.02em; }
     nav { display: flex; flex-wrap: wrap; align-items: center; gap: clamp(.8rem, 3vw, 1.8rem); }
     nav a { text-decoration: none; color: var(--dim); font-size: .93rem; }
     nav a:hover { color: var(--fg); }
     .hero {
-      position: relative; overflow: clip; padding-block: clamp(3.5rem, 8vw, 7rem) 3rem;
-      background: radial-gradient(ellipse 48% 48% at 50% 36%, #3a211a 0%, transparent 100%);
+      position: relative; overflow: clip; padding-block: clamp(3.5rem, 8vw, 6rem) 3rem;
+      background: radial-gradient(ellipse 48% 48% at 50% 30%, color-mix(in srgb, var(--ember) 14%, transparent) 0%, transparent 100%);
     }
     .hero::before {
       content: ""; position: absolute; inset: 0; pointer-events: none;
-      background-image: linear-gradient(#ffffff06 1px, transparent 1px), linear-gradient(90deg, #ffffff06 1px, transparent 1px);
+      background-image: linear-gradient(color-mix(in srgb, var(--fg) 4%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--fg) 4%, transparent) 1px, transparent 1px);
       background-size: 44px 44px; mask-image: radial-gradient(ellipse at 50% 32%, #000, transparent 70%);
     }
     .hero-content { position: relative; text-align: center; }
     .hero .eyebrow { color: var(--ember-hi); font-size: .93rem; font-weight: 650; letter-spacing: .08em; }
-    .hero h1 { font-size: clamp(3.2rem, 8.8vw, 6.8rem); letter-spacing: -.077em; margin: .35rem 0 1.1rem; }
-    .hero p { max-width: 640px; margin-inline: auto; font-size: clamp(1.07rem, 2.4vw, 1.28rem); }
+    /* The wordmark: plain text, drawn by intro.js one character at a time. */
+    .ascii {
+      display: inline-block; margin: 1.3rem 0 .4rem; color: var(--ember);
+      font: clamp(6.5px, 1.85vw, 20px)/1.06 "Cascadia Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", Menlo, monospace;
+      text-align: left; white-space: pre; user-select: none;
+    }
+    .ascii[hidden] { display: none; }
+    .ascii-canvas { display: block; margin: 1.3rem auto .4rem; }
+    .ascii-toggle { display: block; margin: 0 auto 1.1rem; padding: .2rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--mute); font: inherit; font-size: .8rem; cursor: pointer; }
+    .ascii-toggle:hover { color: var(--fg); }
+    .ascii-toggle[hidden] { display: none; }
+    .hero p.lede { max-width: 640px; margin-inline: auto; font-size: clamp(1.07rem, 2.4vw, 1.28rem); }
     .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .8rem; margin: 1.8rem 0 2.9rem; }
-    .button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; border: 1px solid #424550; background: var(--surface); border-radius: 8px; color: var(--fg); padding: .55rem 1.05rem; text-decoration: none; font-weight: 650; }
+    .button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; color: var(--fg); padding: .55rem 1.05rem; text-decoration: none; font-weight: 650; }
     .button:hover { border-color: var(--ember-hi); }
-    .primary { background: var(--ember); color: #1a0d06; border-color: var(--ember); }
+    .primary { background: var(--ember); color: var(--on-accent); border-color: var(--ember); }
     .primary:hover { background: var(--ember-hi); }
-    .frame { border: 1px solid #36323a; border-radius: 15px; display: block; overflow: hidden; background: var(--panel); }
-    .hero .frame { box-shadow: 0 36px 92px #0009, 0 0 48px #ff7a3d14; max-width: 990px; margin-inline: auto; }
+    .frame { border: 1px solid var(--line); border-radius: 15px; display: block; overflow: hidden; background: var(--panel); }
+    .hero .frame { box-shadow: 0 36px 92px var(--shade), 0 0 48px color-mix(in srgb, var(--ember) 9%, transparent); max-width: 990px; margin-inline: auto; }
     .frame img { width: 100%; }
     figcaption { color: var(--dim); margin-top: .7rem; font-size: .94rem; }
-    .section { padding-block: clamp(3.2rem, 8vw, 5.7rem); border-top: 1px solid #21252c; }
+    .section { padding-block: clamp(3.2rem, 8vw, 5.7rem); border-top: 1px solid var(--line-soft); }
     .intro { max-width: 650px; margin-bottom: 2rem; }
     .intro p { margin-top: .65rem; font-size: 1.07rem; }
     .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--line); }
@@ -78,12 +96,31 @@
     .steps strong { color: var(--fg); }
     .gallery { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.7rem 1.25rem; }
     .gallery img { aspect-ratio: 8 / 5; }
+    /* Theme picker: native radios, styled as miniatures of the app. */
+    .theme-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: clamp(1.4rem, 4vw, 3rem); align-items: start; }
+    .themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+    .theme { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }
+    .theme:hover { border-color: var(--mute); }
+    .theme input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .theme:has(input:checked) { border-color: var(--ember); box-shadow: 0 0 0 1px var(--ember); }
+    .theme:has(input:focus-visible) { outline: 2px solid var(--ember-hi); outline-offset: 2px; }
+    .mini { position: relative; display: grid; grid-template-columns: 11px 1fr; gap: 4px; height: 40px; padding: 6px; background: var(--t-bg); }
+    .mini i { border-radius: 3px; background: var(--t-card); }
+    .mini i:nth-child(2) { background: linear-gradient(color-mix(in srgb, var(--t-text) 60%, transparent) 0 0) 6px 6px / 58% 3px no-repeat, linear-gradient(color-mix(in srgb, var(--t-text) 35%, transparent) 0 0) 6px 12px / 38% 3px no-repeat, var(--t-card); }
+    .mini i:nth-child(3) { position: absolute; left: 27px; bottom: 11px; width: 22px; height: 6px; border-radius: 2px; background: var(--t-accent); }
+    .theme-name { padding: .45rem .6rem 0; color: var(--fg); font-size: .86rem; font-weight: 600; line-height: 1.3; }
+    .theme-note { padding: .1rem .6rem .55rem; color: var(--dim); font-size: .76rem; line-height: 1.35; }
+    .theme-preview { position: sticky; top: 1.5rem; }
     .games { display: flex; flex-wrap: wrap; list-style: none; gap: .5rem; padding: 0; margin: 1.4rem 0 0; }
     .games li { padding: .35rem .75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; color: var(--fg); font-size: .94rem; }
-    .download { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: clamp(1.6rem, 5vw, 3.5rem); border-radius: 16px; border: 1px solid #4a342c; background: linear-gradient(125deg, #2d1d18, #15161b 70%); }
+    .download { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: clamp(1.6rem, 5vw, 3.5rem); border-radius: 16px; border: 1px solid color-mix(in srgb, var(--ember) 35%, var(--line)); background: linear-gradient(125deg, color-mix(in srgb, var(--ember-lo) 70%, var(--panel)), var(--panel) 70%); }
     .download p { margin-top: .7rem; max-width: 570px; }
-    footer { padding-block: 1.8rem 2.5rem; border-top: 1px solid #21252c; color: var(--dim); font-size: .92rem; }
+    footer { padding-block: 1.8rem 2.5rem; border-top: 1px solid var(--line-soft); color: var(--dim); font-size: .92rem; }
     footer .shell { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .8rem; }
+    @media (max-width: 900px) {
+      .theme-split { grid-template-columns: 1fr; }
+      .theme-preview { position: static; order: -1; }
+    }
     @media (max-width: 790px) {
       .grid { grid-template-columns: repeat(2, 1fr); }
       .split { grid-template-columns: 1fr; }
@@ -92,8 +129,9 @@
       .shell { width: calc(100% - 2rem); }
       .bar { min-height: 64px; }
       nav { gap: .85rem; }
-      nav a[href="#screenshots"] { display: none; }
+      nav a[href="#screenshots"], nav a[href="#themes"] { display: none; }
       .grid, .gallery { grid-template-columns: 1fr; }
+      .themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .download { align-items: flex-start; flex-direction: column; }
       .actions { margin-bottom: 2rem; }
     }
@@ -107,6 +145,7 @@
       <a class="brand" href="#"><img src="assets/logo.svg" alt="" width="35" height="35"> Hearth</a>
       <nav aria-label="Main navigation">
         <a href="#features">Features</a>
+        <a href="#themes">Themes</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#download">Download</a>
         <a href="privacy.html">Privacy</a>
@@ -117,14 +156,22 @@
     <section class="hero">
       <div class="shell hero-content">
         <p class="eyebrow">Windows mod manager</p>
-        <h1>Hearth</h1>
-        <p>Hearth works with Nexus Mods and Vortex collections. Browse mods, install collections, and manage your load order from one app.</p>
+        <h1 class="visually-hidden">Hearth</h1>
+        <pre class="ascii" aria-hidden="true">
+██╗  ██╗███████╗ █████╗ ██████╗ ████████╗██╗  ██╗
+██║  ██║██╔════╝██╔══██╗██╔══██╗╚══██╔══╝██║  ██║
+███████║█████╗  ███████║██████╔╝   ██║   ███████║
+██╔══██║██╔══╝  ██╔══██║██╔══██╗   ██║   ██╔══██║
+██║  ██║███████╗██║  ██║██║  ██║   ██║   ██║  ██║
+╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝</pre>
+        <button class="ascii-toggle" type="button" hidden>Pause animation</button>
+        <p class="lede">Hearth works with Nexus Mods and Vortex collections. Browse mods, install collections, and manage your load order from one app.</p>
         <div class="actions">
           <a class="button primary" href="https://github.com/RobbyBobby77/hearth/releases/latest">Download for Windows</a>
           <a class="button" href="#features">Explore features</a>
         </div>
         <figure>
-          <a class="frame" href="assets/mods.png"><img src="assets/mods.png" width="1280" height="800" alt="Hearth’s Mods view showing an enabled Skyrim mod list, file conflicts, and deployment controls."></a>
+          <a class="frame" href="assets/mods.png"><img src="assets/mods.png" data-theme-shot="assets/mods.png" width="1280" height="800" alt="Hearth’s Mods view showing an enabled Skyrim mod list, file conflicts, and deployment controls."></a>
           <figcaption>Hearth showing a sample Skyrim mod setup.</figcaption>
         </figure>
       </div>
@@ -158,6 +205,43 @@
         <figure><a class="frame" href="assets/collections.png"><img loading="lazy" src="assets/collections.png" width="1280" height="800" alt="The Hearth Collections view with a selection of example collections."></a></figure>
       </div>
     </section>
+    <section class="section" id="themes">
+      <div class="shell">
+        <div class="intro"><h2>24 themes, from Omarchy</h2><p>Hearth’s themes are built from <a href="https://github.com/basecamp/omarchy">Omarchy</a>’s palettes, including Tokyo Night, Catppuccin, Gruvbox, Nord and Rosé Pine, with every text color checked for contrast. Pick one to see this page and Hearth in it.</p></div>
+        <div class="theme-split">
+          <fieldset class="themes">
+            <legend class="visually-hidden">Theme for this website</legend>
+            <!-- themes:start -->
+            <label class="theme" style="--t-bg:#1a1b26;--t-card:#212535;--t-accent:#7aa2f7;--t-text:#c0caf5"><input type="radio" name="theme" value="tokyo-night"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Tokyo Night</span><span class="theme-note">Night blue, the default</span></label>
+            <label class="theme" style="--t-bg:#0a0b0c;--t-card:#17191b;--t-accent:#528aff;--t-text:#efeeea"><input type="radio" name="theme" value="anduril-bluechip"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Anduril Bluechip</span><span class="theme-note">Black with electric blue</span></label>
+            <label class="theme" style="--t-bg:#1e1e2e;--t-card:#272738;--t-accent:#89b4fa;--t-text:#cdd6f4"><input type="radio" name="theme" value="catppuccin"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Catppuccin</span><span class="theme-note">Soft mocha with pastels</span></label>
+            <label class="theme" style="--t-bg:#060b1e;--t-card:#111836;--t-accent:#8388db;--t-text:#ffcead"><input type="radio" name="theme" value="ethereal"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Ethereal</span><span class="theme-note">Inky blue with peach text</span></label>
+            <label class="theme" style="--t-bg:#2d353b;--t-card:#333d42;--t-accent:#86bfb7;--t-text:#e4ddcc"><input type="radio" name="theme" value="everforest"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Everforest</span><span class="theme-note">Calm forest green-gray</span></label>
+            <label class="theme" style="--t-bg:#282828;--t-card:#32302f;--t-accent:#80b0a5;--t-text:#dccaab"><input type="radio" name="theme" value="gruvbox"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Gruvbox</span><span class="theme-note">Retro warm browns</span></label>
+            <label class="theme" style="--t-bg:#0b0c16;--t-card:#171a2a;--t-accent:#82fb9c;--t-text:#ddf7ff"><input type="radio" name="theme" value="hackerman"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Hackerman</span><span class="theme-note">Terminal green on navy</span></label>
+            <label class="theme" style="--t-bg:#142620;--t-card:#193028;--t-accent:#8bcbb1;--t-text:#f0faf4"><input type="radio" name="theme" value="jade-horse"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Jade Horse</span><span class="theme-note">Deep jade green</span></label>
+            <label class="theme" style="--t-bg:#1f1f28;--t-card:#212939;--t-accent:#dcd7ba;--t-text:#dcd7ba"><input type="radio" name="theme" value="kanagawa"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Kanagawa</span><span class="theme-note">Ink wash, muted color</span></label>
+            <label class="theme" style="--t-bg:#0c0b0c;--t-card:#1a191a;--t-accent:#b59790;--t-text:#fafcfb"><input type="radio" name="theme" value="last-horizon"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Last Horizon</span><span class="theme-note">Near black, dusty rose</span></label>
+            <label class="theme" style="--t-bg:#16242d;--t-card:#1b2c3f;--t-accent:#8bc9eb;--t-text:#f2fcff"><input type="radio" name="theme" value="lumon"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Lumon</span><span class="theme-note">Cold office blues</span></label>
+            <label class="theme" style="--t-bg:#121212;--t-card:#1e1e1e;--t-accent:#e68e0d;--t-text:#bebebe"><input type="radio" name="theme" value="matte-black"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Matte Black</span><span class="theme-note">Matte black with amber</span></label>
+            <label class="theme" style="--t-bg:#222222;--t-card:#2b2b2b;--t-accent:#9aa664;--t-text:#c6c6b6"><input type="radio" name="theme" value="miasma"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Miasma</span><span class="theme-note">Murky olive and earth</span></label>
+            <label class="theme" style="--t-bg:#2e3440;--t-card:#353b4a;--t-accent:#9eb7cf;--t-text:#d8dee9"><input type="radio" name="theme" value="nord"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Nord</span><span class="theme-note">Arctic blue-gray</span></label>
+            <label class="theme" style="--t-bg:#05182e;--t-card:#09233d;--t-accent:#faa968;--t-text:#f6dcac"><input type="radio" name="theme" value="retro-82"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Retro 82</span><span class="theme-note">Midnight navy, 80s peach</span></label>
+            <label class="theme" style="--t-bg:#2c2525;--t-card:#382c29;--t-accent:#f38d70;--t-text:#e6d9db"><input type="radio" name="theme" value="ristretto"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Ristretto</span><span class="theme-note">Dark roast, warm coral</span></label>
+            <label class="theme" style="--t-bg:#101315;--t-card:#1c1f21;--t-accent:#8d9498;--t-text:#cacccc"><input type="radio" name="theme" value="solitude"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Solitude</span><span class="theme-note">Quiet slate gray</span></label>
+            <label class="theme" style="--t-bg:#1c1c1e;--t-card:#262628;--t-accent:#ff9f0a;--t-text:#ffffff"><input type="radio" name="theme" value="starship"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Starship</span><span class="theme-note">Graphite with orange</span></label>
+            <label class="theme" style="--t-bg:#000000;--t-card:#121212;--t-accent:#8d8d8d;--t-text:#ffffff"><input type="radio" name="theme" value="vantablack"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Vantablack</span><span class="theme-note">Pure black for OLED screens</span></label>
+            <label class="theme" style="--t-bg:#e5e6ea;--t-card:#eff1f5;--t-accent:#0a54e8;--t-text:#43465c"><input type="radio" name="theme" value="catppuccin-latte"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Catppuccin Latte</span><span class="theme-note">Light latte with blue</span></label>
+            <label class="theme" style="--t-bg:#f4f1e6;--t-card:#fffcf0;--t-accent:#205ea6;--t-text:#100f0f"><input type="radio" name="theme" value="flexoki-light"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Flexoki Light</span><span class="theme-note">Warm paper, ink blue</span></label>
+            <label class="theme" style="--t-bg:#efefef;--t-card:#fafafa;--t-accent:#2258e9;--t-text:#000000"><input type="radio" name="theme" value="lupine"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Lupine</span><span class="theme-note">Clean light gray</span></label>
+            <label class="theme" style="--t-bg:#efe9e3;--t-card:#faf4ed;--t-accent:#3e6b72;--t-text:#4a4566"><input type="radio" name="theme" value="rose-pine"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">Rosé Pine</span><span class="theme-note">Soft dawn with pine</span></label>
+            <label class="theme" style="--t-bg:#f4f4f4;--t-card:#ffffff;--t-accent:#696969;--t-text:#000000"><input type="radio" name="theme" value="white"><span class="mini" aria-hidden="true"><i></i><i></i><i></i></span><span class="theme-name">White</span><span class="theme-note">Plain white, black text</span></label>
+            <!-- themes:end -->
+          </fieldset>
+          <figure class="theme-preview"><a class="frame" href="assets/mods.png"><img loading="lazy" src="assets/mods.png" data-theme-shot="assets/mods.png" width="1280" height="800" alt="Hearth’s Mods view in the selected theme."></a></figure>
+        </div>
+      </div>
+    </section>
     <section class="section" id="screenshots">
       <div class="shell">
         <div class="intro"><h2>A look inside Hearth</h2><p>Manage downloads, choose a theme, and start from a detected game. These screens use sample data.</p></div>
@@ -165,7 +249,7 @@
           <figure><a class="frame" href="assets/welcome.png"><img loading="lazy" src="assets/welcome.png" width="1280" height="800" alt="First-run welcome screen offering to manage a detected Cyberpunk 2077 install."></a><figcaption>First-run setup</figcaption></figure>
           <figure><a class="frame" href="assets/plugins.png"><img loading="lazy" src="assets/plugins.png" width="1280" height="800" alt="Bethesda plugin load order with activation toggles and the Sort with LOOT button."></a><figcaption>Plugin load order</figcaption></figure>
           <figure><a class="frame" href="assets/downloads.png"><img loading="lazy" src="assets/downloads.png" width="1280" height="800" alt="Hearth’s download queue showing mods ready for install and completed downloads."></a><figcaption>Download queue</figcaption></figure>
-          <figure><a class="frame" href="assets/settings.png"><img loading="lazy" src="assets/settings.png" width="1280" height="800" alt="Hearth settings showing six available interface themes."></a><figcaption>Appearance and themes</figcaption></figure>
+          <figure><a class="frame" href="assets/settings.png"><img loading="lazy" src="assets/settings.png" width="1280" height="800" alt="Hearth’s Appearance settings with Tokyo Night chosen from the 24 themes."></a><figcaption>Appearance and themes</figcaption></figure>
         </div>
       </div>
     </section>

@@ -130,6 +130,61 @@
     ]
   },
   {
+    "title": "Color themes",
+    "entries": [
+      {
+        "name": "Omarchy (the 24 theme palettes)",
+        "license": "MIT",
+        "url": "https://github.com/basecamp/omarchy"
+      },
+      {
+        "name": "Tokyo Night",
+        "license": "Apache-2.0",
+        "url": "https://github.com/folke/tokyonight.nvim"
+      },
+      {
+        "name": "Catppuccin",
+        "license": "MIT",
+        "url": "https://github.com/catppuccin/catppuccin"
+      },
+      {
+        "name": "Everforest",
+        "license": "MIT",
+        "url": "https://github.com/sainnhe/everforest"
+      },
+      {
+        "name": "Gruvbox Material",
+        "license": "MIT",
+        "url": "https://github.com/sainnhe/gruvbox-material"
+      },
+      {
+        "name": "Kanagawa",
+        "license": "MIT",
+        "url": "https://github.com/rebelot/kanagawa.nvim"
+      },
+      {
+        "name": "Miasma",
+        "license": "CC0-1.0",
+        "url": "https://github.com/xero/miasma.nvim"
+      },
+      {
+        "name": "Nord",
+        "license": "MIT",
+        "url": "https://github.com/nordtheme/nord"
+      },
+      {
+        "name": "Rosé Pine",
+        "license": "MIT",
+        "url": "https://github.com/rose-pine/rose-pine-theme"
+      },
+      {
+        "name": "Flexoki",
+        "license": "MIT",
+        "url": "https://github.com/kepano/flexoki"
+      }
+    ]
+  },
+  {
     "title": "Selected Rust and npm dependencies",
     "entries": [
       {

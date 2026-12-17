@@ -1,7 +1,5 @@
-:root { --bg: #0d0e11; --surface: #191c22; --line: #2a2f39; --fg: #e8eaef; --dim: #a4aab7; --ember: #ff7a3d; }
-@media (prefers-color-scheme: light) {
-  :root { --bg: #f7f6f3; --surface: #ffffff; --line: #dedad3; --fg: #1d1f24; --dim: #4f5560; --ember: #ae4218; }
-}
+/* Colors come from the site's theme (themes.css, chosen on the home page). */
+:root { --bg: var(--color-bg); --surface: var(--color-surface); --line: var(--color-line); --fg: var(--color-fg); --dim: var(--color-dim); --ember: var(--color-ember); }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.65 "Segoe UI", system-ui, sans-serif; }
 a { color: var(--ember); }

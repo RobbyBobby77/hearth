@@ -1,0 +1,29 @@
+{
+  "default": "tokyo-night",
+  "themes": [
+    {"id": "tokyo-night", "name": "Tokyo Night", "description": "Night blue, the default", "light": false, "swatch": ["#1a1b26", "#212535", "#7aa2f7", "#c0caf5"], "backgrounds": ["#1a1b26", "#1d1f2d", "#212535", "#262a3e", "#2c3044"]},
+    {"id": "anduril-bluechip", "name": "Anduril Bluechip", "description": "Black with electric blue", "light": false, "swatch": ["#0a0b0c", "#17191b", "#528aff", "#efeeea"], "backgrounds": ["#0a0b0c", "#111213", "#17191b", "#1e2022", "#252628"]},
+    {"id": "catppuccin", "name": "Catppuccin", "description": "Soft mocha with pastels", "light": false, "swatch": ["#1e1e2e", "#272738", "#89b4fa", "#cdd6f4"], "backgrounds": ["#1e1e2e", "#222233", "#272738", "#2b2c3e", "#313244"]},
+    {"id": "ethereal", "name": "Ethereal", "description": "Inky blue with peach text", "light": false, "swatch": ["#060b1e", "#111836", "#8388db", "#ffcead"], "backgrounds": ["#060b1e", "#0b1129", "#111836", "#191e3d", "#212541"]},
+    {"id": "everforest", "name": "Everforest", "description": "Calm forest green-gray", "light": false, "swatch": ["#2d353b", "#333d42", "#86bfb7", "#e4ddcc"], "backgrounds": ["#2d353b", "#2f383e", "#333d42", "#374246", "#3e474a"]},
+    {"id": "gruvbox", "name": "Gruvbox", "description": "Retro warm browns", "light": false, "swatch": ["#282828", "#32302f", "#80b0a5", "#dccaab"], "backgrounds": ["#282828", "#2c2c2b", "#32302f", "#383433", "#3e3a37"]},
+    {"id": "hackerman", "name": "Hackerman", "description": "Terminal green on navy", "light": false, "swatch": ["#0b0c16", "#171a2a", "#82fb9c", "#ddf7ff"], "backgrounds": ["#0b0c16", "#101220", "#171a2a", "#1c2030", "#222636"]},
+    {"id": "jade-horse", "name": "Jade Horse", "description": "Deep jade green", "light": false, "swatch": ["#142620", "#193028", "#8bcbb1", "#f0faf4"], "backgrounds": ["#142620", "#162a23", "#193028", "#1d352c", "#203b31"]},
+    {"id": "kanagawa", "name": "Kanagawa", "description": "Ink wash, muted color", "light": false, "swatch": ["#1f1f28", "#212939", "#dcd7ba", "#dcd7ba"], "backgrounds": ["#1f1f28", "#202430", "#212939", "#212e43", "#25344b"]},
+    {"id": "last-horizon", "name": "Last Horizon", "description": "Near black, dusty rose", "light": false, "swatch": ["#0c0b0c", "#1a191a", "#b59790", "#fafcfb"], "backgrounds": ["#0c0b0c", "#131213", "#1a191a", "#201f20", "#272627"]},
+    {"id": "lumon", "name": "Lumon", "description": "Cold office blues", "light": false, "swatch": ["#16242d", "#1b2c3f", "#8bc9eb", "#f2fcff"], "backgrounds": ["#16242d", "#182835", "#1b2c3f", "#203245", "#26374a"]},
+    {"id": "matte-black", "name": "Matte Black", "description": "Matte black with amber", "light": false, "swatch": ["#121212", "#1e1e1e", "#e68e0d", "#bebebe"], "backgrounds": ["#121212", "#181818", "#1e1e1e", "#242424", "#2a2a2a"]},
+    {"id": "miasma", "name": "Miasma", "description": "Murky olive and earth", "light": false, "swatch": ["#222222", "#2b2b2b", "#9aa664", "#c6c6b6"], "backgrounds": ["#222222", "#262626", "#2b2b2b", "#30302f", "#363635"]},
+    {"id": "nord", "name": "Nord", "description": "Arctic blue-gray", "light": false, "swatch": ["#2e3440", "#353b4a", "#9eb7cf", "#d8dee9"], "backgrounds": ["#2e3440", "#313744", "#353b4a", "#39404f", "#3e4555"]},
+    {"id": "retro-82", "name": "Retro 82", "description": "Midnight navy, 80s peach", "light": false, "swatch": ["#05182e", "#09233d", "#faa968", "#f6dcac"], "backgrounds": ["#05182e", "#071d35", "#09233d", "#102a43", "#172f46"]},
+    {"id": "ristretto", "name": "Ristretto", "description": "Dark roast, warm coral", "light": false, "swatch": ["#2c2525", "#382c29", "#f38d70", "#e6d9db"], "backgrounds": ["#2c2525", "#322827", "#382c29", "#3f312c", "#453732"]},
+    {"id": "solitude", "name": "Solitude", "description": "Quiet slate gray", "light": false, "swatch": ["#101315", "#1c1f21", "#8d9498", "#cacccc"], "backgrounds": ["#101315", "#15181a", "#1c1f21", "#212426", "#282b2d"]},
+    {"id": "starship", "name": "Starship", "description": "Graphite with orange", "light": false, "swatch": ["#1c1c1e", "#262628", "#ff9f0a", "#ffffff"], "backgrounds": ["#1c1c1e", "#202022", "#262628", "#2b2b2d", "#313133"]},
+    {"id": "vantablack", "name": "Vantablack", "description": "Pure black for OLED screens", "light": false, "swatch": ["#000000", "#121212", "#8d8d8d", "#ffffff"], "backgrounds": ["#000000", "#080808", "#121212", "#191919", "#212121"]},
+    {"id": "catppuccin-latte", "name": "Catppuccin Latte", "description": "Light latte with blue", "light": true, "swatch": ["#e5e6ea", "#eff1f5", "#0a54e8", "#43465c"], "backgrounds": ["#e5e6ea", "#dee0e4", "#eff1f5", "#e9eaee", "#e1e2e6"]},
+    {"id": "flexoki-light", "name": "Flexoki Light", "description": "Warm paper, ink blue", "light": true, "swatch": ["#f4f1e6", "#fffcf0", "#205ea6", "#100f0f"], "backgrounds": ["#f4f1e6", "#ece9df", "#fffcf0", "#f8f5ea", "#f0ede2"]},
+    {"id": "lupine", "name": "Lupine", "description": "Clean light gray", "light": true, "swatch": ["#efefef", "#fafafa", "#2258e9", "#000000"], "backgrounds": ["#efefef", "#e7e7e7", "#fafafa", "#f3f3f3", "#ebebeb"]},
+    {"id": "rose-pine", "name": "Rosé Pine", "description": "Soft dawn with pine", "light": true, "swatch": ["#efe9e3", "#faf4ed", "#3e6b72", "#4a4566"], "backgrounds": ["#efe9e3", "#e8e2dd", "#faf4ed", "#f3ede7", "#ebe5df"]},
+    {"id": "white", "name": "White", "description": "Plain white, black text", "light": true, "swatch": ["#f4f4f4", "#ffffff", "#696969", "#000000"], "backgrounds": ["#f4f4f4", "#ececec", "#ffffff", "#f8f8f8", "#efefef"]}
+  ]
+}

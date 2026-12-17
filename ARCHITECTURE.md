@@ -22,7 +22,19 @@ Title bar overrides this. The **Match my desktop** theme, the Linux default,
 reads `color-scheme` and `accent-color` from the XDG settings portal (KDE,
 GNOME, and the GTK portal on wlroots and Hyprland desktops), follows
 `SettingChanged` live, and adjusts the accent until it has 4.5:1 contrast on
-Hearth's cards.
+every background of the theme in use.
+
+The 24 themes are generated, not written by hand: `tools/themes/omarchy.mjs`
+turns Omarchy's `colors.toml` palettes (copied with Omarchy's MIT license
+into `tools/themes/omarchy/`) into Hearth's color tokens
+(`app/src/themes.generated.css`, `app/src/lib/themes.generated.json`, the
+default theme's tokens in `app/src/app.css`) and the website's copy
+(`docs/assets/themes.css` and the picker in `docs/index.html`). It keeps
+error, warning, success and info colors recognisable when a palette's own
+slots aren't, and fails if any text color falls below 4.5:1 on any background
+it can sit on; `omarchy.test.mjs` also fails when a generated file is out of
+date. Theme ids from before the switch map to the closest new theme
+(`theme.ts`).
 
 See the [Linux port design](docs/linux-port.md) and
 [Linux testing guide](docs/linux-testing.md) for the WebKitGTK suite and the

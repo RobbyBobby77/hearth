@@ -1,122 +1,42 @@
 @import "tailwindcss";
+@import "./themes.generated.css";
 
-/* Design tokens. Dark is the default; light is opt-in via [data-theme="light"]. */
+/* Design tokens. The colors here are the default theme, Tokyo Night; the
+   others override them through [data-theme] on <html>. All 24 themes are
+   built from Omarchy's palettes by tools/themes/omarchy.mjs, which also
+   writes the block between the markers below. */
 @theme {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 
-  --color-bg: #0d0e11;
-  --color-panel: #13151a;
-  --color-surface: #191c22;
-  --color-raised: #20242c;
-  --color-hover: #262a33;
-  --color-line: #2a2f39;
-  --color-line-soft: #20242b;
-  --color-fg: #e8eaef;
-  --color-dim: #a4aab7;
-  --color-mute: #8b93a1;
-  --color-ember: #ff7a3d;
-  --color-ember-hi: #ff9a66;
-  --color-ember-lo: #3a2016;
-  --color-ok: #3ccf8e;
-  --color-ok-lo: #12301f;
-  --color-warn: #f4b740;
-  --color-warn-lo: #352a10;
-  --color-bad: #ff5c6c;
-  --color-bad-lo: #3a1419;
-  --color-info: #6aa8ff;
-  --color-info-lo: #142540;
-
-  --color-on-accent: #1a0d06;
+  /* themes:default:start */
+  --color-fg: #c0caf5;
+  --color-dim: #a9b1d6;
+  --color-mute: #8f98c3;
+  --color-bg: #1a1b26;
+  --color-panel: #1d1f2d;
+  --color-surface: #212535;
+  --color-raised: #262a3e;
+  --color-hover: #2c3044;
+  --color-line: #31364b;
+  --color-line-soft: #262a3e;
+  --color-ember: #7aa2f7;
+  --color-ember-hi: #92b3f8;
+  --color-ember-lo: #2b334c;
+  --color-on-accent: #1a1b26;
+  --color-ok: #9ece6a;
+  --color-ok-lo: #323b32;
+  --color-warn: #e0af68;
+  --color-warn-lo: #3e3632;
+  --color-bad: #f7768e;
+  --color-bad-lo: #422b39;
+  --color-info: #7aa2f7;
+  --color-info-lo: #2b334c;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
+  /* themes:default:end */
 
   --radius-card: 10px;
-  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.04);
-}
-
-/* ---- Dark accent themes: same surfaces family, different accent and tint ---- */
-[data-theme="frost"] {
-  --color-bg: #0b0e13;
-  --color-panel: #10141b;
-  --color-surface: #161b23;
-  --color-raised: #1c222c;
-  --color-hover: #222a35;
-  --color-line: #273040;
-  --color-line-soft: #1d2430;
-  --color-ember: #5aa9ff;
-  --color-ember-hi: #84c0ff;
-  --color-ember-lo: #13263d;
-}
-
-[data-theme="moss"] {
-  --color-bg: #0c0f0d;
-  --color-panel: #111512;
-  --color-surface: #171c18;
-  --color-raised: #1d231e;
-  --color-hover: #232b25;
-  --color-line: #29332b;
-  --color-line-soft: #1f2621;
-  --color-ember: #5ccf8a;
-  --color-ember-hi: #80dda4;
-  --color-ember-lo: #143222;
-}
-
-[data-theme="dusk"] {
-  --color-bg: #0e0c13;
-  --color-panel: #13111a;
-  --color-surface: #1a1722;
-  --color-raised: #211d2b;
-  --color-hover: #282334;
-  --color-line: #2f2a3d;
-  --color-line-soft: #231f2e;
-  --color-ember: #b48cff;
-  --color-ember-hi: #c9abff;
-  --color-ember-lo: #2a1f42;
-}
-
-/* Pure black for OLED screens; accent stays ember. */
-[data-theme="midnight"] {
-  --color-bg: #000000;
-  --color-panel: #070707;
-  --color-surface: #0e0e0f;
-  --color-raised: #151516;
-  --color-hover: #1c1c1e;
-  --color-line: #232325;
-  --color-line-soft: #171718;
-}
-
-/* Text on accent-colored buttons must stay readable on every accent. */
-[data-theme="frost"],
-[data-theme="moss"],
-[data-theme="dusk"] {
-  --color-on-accent: #0b0e13;
-}
-
-[data-theme="light"] {
-  --color-on-accent: #ffffff;
-  /* Darker status colors: the dark-theme values fail contrast on white. */
-  --color-ok: #177a4d;
-  --color-warn: #965c00;
-  --color-bad: #c0283a;
-  --color-info: #2a66c9;
-  --color-bg: #f3f4f7;
-  --color-panel: #eceef2;
-  --color-surface: #ffffff;
-  --color-raised: #f7f8fa;
-  --color-hover: #eef0f4;
-  --color-line: #d9dde4;
-  --color-line-soft: #e6e9ee;
-  --color-fg: #16181d;
-  --color-dim: #4b5260;
-  --color-mute: #646a78;
-  --color-ember: #ae4218;
-  --color-ember-hi: #b5471f;
-  --color-ember-lo: #fde6da;
-  --color-ok-lo: #dcf5e9;
-  --color-warn-lo: #fbf0d6;
-  --color-bad-lo: #fde0e3;
-  --color-info-lo: #e0ecff;
-  --shadow-pop: 0 12px 32px -8px rgb(20 24 32 / 0.18), 0 0 0 1px rgb(20 24 32 / 0.06);
 }
 
 html,

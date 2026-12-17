@@ -3,7 +3,7 @@
 // node tests/a11y/run.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ const repo = fileURLToPath(new URL("../../", import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), "hearth-a11y-"));
 const buildArg = process.argv.find((arg) => arg.startsWith("--build="));
 const build = buildArg ? buildArg.slice("--build=".length) : join(temp, "build");
-const themes = ["ember", "frost", "moss", "dusk", "midnight", "light"];
+const themes = JSON.parse(await readFile(join(repo, "app/src/lib/themes.generated.json"), "utf8")).themes.map(({ id }) => id);
 const views = {
   mods: ["mods", "Mods"],
   settings: ["settings", "Settings"],
@@ -108,6 +108,16 @@ try {
   await focusIs(removeCollection);
   console.log(`Serious or critical element findings: ${failures}`);
   if (failures) process.exitCode = 1;
+
+  // Whoever picked one of Hearth's retired themes gets the closest new one.
+  await page.evaluate(() => localStorage.setItem("hearth.theme", "frost"));
+  await openView("settings");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "nord");
+  assert.equal(await page.getByRole("radio", { name: /^Nord\b/ }).getAttribute("aria-checked"), "true");
+  await page.evaluate(() => localStorage.removeItem("hearth.theme"));
+  await openView("settings");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "tokyo-night");
+  console.log("Retired theme choices carry over");
   if (!process.argv.includes("--audit-only")) {
     await keyboardWalk();
     console.log("Keyboard flows passed");

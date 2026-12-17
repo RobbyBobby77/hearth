@@ -52,6 +52,18 @@ export function writeCredits(extensions) {
       { name: "7-Zip, www.7-zip.org (26.06, separate console program)", license: "LGPL-2.1-or-later, BSD-2-Clause, BSD-3-Clause, and the unRAR restriction for RAR code", url: "https://www.7-zip.org/" },
       { name: "rars repository (solid RAR4 test fixture only)", license: "Apache-2.0", url: "https://github.com/bitplane/rars/blob/v0.13.1/crates/rars/tests/fixtures/rar15_40/rar300/solid_simple_rar300.rar" },
     ] },
+    { title: "Color themes", entries: [
+      { name: "Omarchy (the 24 theme palettes)", license: "MIT", url: "https://github.com/basecamp/omarchy" },
+      { name: "Tokyo Night", license: "Apache-2.0", url: "https://github.com/folke/tokyonight.nvim" },
+      { name: "Catppuccin", license: "MIT", url: "https://github.com/catppuccin/catppuccin" },
+      { name: "Everforest", license: "MIT", url: "https://github.com/sainnhe/everforest" },
+      { name: "Gruvbox Material", license: "MIT", url: "https://github.com/sainnhe/gruvbox-material" },
+      { name: "Kanagawa", license: "MIT", url: "https://github.com/rebelot/kanagawa.nvim" },
+      { name: "Miasma", license: "CC0-1.0", url: "https://github.com/xero/miasma.nvim" },
+      { name: "Nord", license: "MIT", url: "https://github.com/nordtheme/nord" },
+      { name: "Rosé Pine", license: "MIT", url: "https://github.com/rose-pine/rose-pine-theme" },
+      { name: "Flexoki", license: "MIT", url: "https://github.com/kepano/flexoki" },
+    ] },
     { title: "Selected Rust and npm dependencies", entries: [
       ...["tauri", "tokio", "reqwest", "rusqlite", "serde"].map(rustCredit),
       ...npmCredits(),

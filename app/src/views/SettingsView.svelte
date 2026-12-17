@@ -7,7 +7,7 @@
   import { updates } from "../lib/updates.svelte";
   import { app, initials } from "../lib/state.svelte";
   import credits from "../lib/credits.generated.json";
-  import { loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
+  import { DEFAULT_THEME, loadChoice, saveChoice, THEMES, type ThemeChoice } from "../lib/theme";
   import { desktop, type TitleBarChoice, type TitleBarMode } from "../lib/desktop.svelte";
 
   const titleBarLabels: Record<TitleBarMode, string> = {
@@ -114,12 +114,12 @@
       <div class="flex items-center">
         <h2 id="s-look" class="flex-1 font-display text-[15px] font-semibold">Appearance</h2>
         <label class="flex cursor-pointer items-center gap-2 text-[12.5px] text-dim">
-          <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" title={app.state?.linux ? "Follows your desktop's light or dark mode and its accent colour" : undefined} checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : "ember")} />
+          <input type="checkbox" class="h-4 w-4 accent-[var(--color-ember)]" title={app.state?.linux ? "Follows your desktop's light or dark mode and its accent colour" : undefined} checked={theme === "system"} onchange={(e) => pickTheme(e.currentTarget.checked ? "system" : DEFAULT_THEME)} />
           {app.state?.linux ? "Match my desktop" : "Match Windows light/dark"}
         </label>
       </div>
       <!-- svelte-ignore a11y_interactive_supports_focus (Its radios take focus; the group handles their arrow keys.) -->
-      <div class="mt-4 grid grid-cols-3 gap-3" role="radiogroup" aria-label="Theme" bind:this={themeGroup} onkeydown={onThemeKey}>
+      <div class="mt-4 grid grid-cols-4 gap-3" role="radiogroup" aria-label="Theme" bind:this={themeGroup} onkeydown={onThemeKey}>
         {#each THEMES as t, i (t.id)}
           {@const on = theme === t.id}
           <button
@@ -132,11 +132,11 @@
             onclick={() => pickTheme(t.id)}
           >
             <!-- Miniature of the app in this theme -->
-            <div class="flex h-16 gap-1.5 p-2" style="background: {t.swatch[0]}">
-              <div class="w-6 rounded" style="background: {t.swatch[1]}"></div>
+            <div class="flex h-14 gap-1.5 p-2" style="background: {t.swatch[0]}">
+              <div class="w-5 rounded" style="background: {t.swatch[1]}"></div>
               <div class="flex flex-1 flex-col gap-1.5 rounded p-1.5" style="background: {t.swatch[1]}">
-                <div class="h-1.5 w-3/4 rounded-full opacity-40" style="background: {t.id === 'light' ? '#16181d' : '#e8eaef'}"></div>
-                <div class="h-1.5 w-1/2 rounded-full opacity-25" style="background: {t.id === 'light' ? '#16181d' : '#e8eaef'}"></div>
+                <div class="h-1.5 w-3/4 rounded-full opacity-60" style="background: {t.swatch[3]}"></div>
+                <div class="h-1.5 w-1/2 rounded-full opacity-35" style="background: {t.swatch[3]}"></div>
                 <div class="mt-auto h-2.5 w-8 rounded-sm" style="background: {t.swatch[2]}"></div>
               </div>
             </div>
