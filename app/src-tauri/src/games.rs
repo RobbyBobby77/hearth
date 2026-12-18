@@ -50,7 +50,8 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             (Some(i), Some(se)) => hearth_games::game_path(&i.path, se).is_file(),
             _ => false,
         };
-        let manages_local_saves = hearth_games::manages_local_saves(def.id.as_str());
+        let xbox = install.is_some_and(|i| crate::saves::xbox_install(&def.id, i.store, &i.path));
+        let manages_local_saves = hearth_games::manages_local_saves(def.id.as_str(), xbox);
         games.push(GameView {
             id: def.id.to_string(),
             name: def.name.clone(),

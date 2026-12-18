@@ -1193,7 +1193,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const removed = saveRows.find((save) => save.path === args.path);
       if (!removed) throw new Error("that save is outside the saves folder");
       saveRows = saveRows.filter((save) => save.path !== args.path);
-      return;
+      return null;
     }
     case "backup_save": {
       const save = saveRows.find((row) => row.path === args.path);
@@ -1207,7 +1207,8 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       if (!iniListing(String(args.game ?? "")).some((file) => file.storage === args.storage)) {
         throw new Error(`this game has no settings file named ${args.storage}`);
       }
-      return iniBodies.get(key) ?? "[General]\n";
+      const text = iniBodies.get(key) ?? "[General]\n";
+      return { text, revision: iniRevision(key, text) };
     }
     case "write_game_ini": {
       const game = String(args.game ?? "");
@@ -1217,8 +1218,12 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         throw new Error(`this game has no settings file named ${storage}`);
       }
       validateIni(text);
-      iniBodies.set(iniKey(game, storage), text);
-      return;
+      const key = iniKey(game, storage);
+      if (args.revision !== iniRevision(key, iniBodies.get(key) ?? "[General]\n")) {
+        throw new Error(`${storage} changed outside Hearth after you opened it, so Hearth didn't save. Select it again to load the new version, then redo your edit.`);
+      }
+      iniBodies.set(key, text);
+      return iniRevision(key, text);
     }
     case "set_profile_separate_inis":
     case "set_profile_local_saves": {
@@ -1318,6 +1323,13 @@ const iniBodies = new Map<string, string>([
 
 function iniKey(game: string, storage: string) {
   return `${game}\0${storage}`;
+}
+
+// Opaque like the real one: it changes whenever the text does.
+function iniRevision(key: string, text: string) {
+  let hash = 0;
+  for (const char of `${key}\0${text}`) hash = (hash * 31 + char.charCodeAt(0)) | 0;
+  return (hash >>> 0).toString(16);
 }
 
 function iniListing(game: string): IniFileView[] {

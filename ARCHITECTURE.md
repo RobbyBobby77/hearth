@@ -1333,16 +1333,23 @@ per profile. The toggle is off until the user turns on "Use separate game
 settings for this profile". Hearth has no virtual filesystem, so the swap is
 a real copy. The first time it runs, the live files are backed up under
 `game-settings/<game>/originals` and that backup is never overwritten.
+Whenever a profile takes over while no profile owns the live files, those
+files are the shared settings, so Hearth also copies them to
+`game-settings/<game>/shared`. Edits made to the shared settings since the
+first enable, by the player or the game, are what comes back later.
 Profile copies live in `game-settings/<game>/profiles/<id>`. Switching
 profile or pressing Play writes the files that are live now back to the
 profile that owns them, then installs the destination profile. Turning the
-toggle off does that save-back and then restores the originals. Each
-replacement syncs a temp file in the same directory and renames it over the
-destination. `state.json` records the current phase so an interrupted swap
-can replay it. Hearth keeps any live INI that differs from the incoming
-file, the saved outgoing copy, and the originals under
-`game-settings/<game>/kept` before replacing it. On Windows Hearth checks
-that the game and its script extender have closed before changing the INIs.
+toggle off, or switching to a profile without it, does that save-back and
+then restores the latest shared copy (the originals until there is one). A
+profile that turns the toggle on while another profile owns the live files
+starts from that copy too. Each replacement syncs a temp file in the same
+directory and renames it over the destination. `state.json` records the
+current phase so an interrupted swap can replay it. Hearth keeps any live INI
+that matches neither the incoming file, the saved outgoing copy, nor a backup
+of the shared files under `game-settings/<game>/kept` before replacing it. On
+Windows Hearth checks that the game and its script extender have closed
+before changing the INIs.
 
 "Keep this profile's saves in their own folder" writes `SLocalSavePath` to
 an absolute path with a trailing backslash,
@@ -1353,7 +1360,11 @@ overrides the main INI. Hearth records each affected file before applying
 the override. It restores that file when the override comes off and keeps
 unrelated edits made while the override was in use. It removes an unchanged
 override file that it created. Oblivion Remastered has no such key, so the
-toggle is hidden. The desktop harness sets `HEARTH_DOCUMENTS_DIR` on every
+toggle is hidden. Starfield from the Xbox app keeps its saves in the app's
+own storage (`Packages\…\SystemAppData\wgs`), which the key can't move, so
+the toggle is hidden for that install too; an override that an earlier build
+wrote there comes off at the next profile switch or Play, and the Saves tab
+lists the normal folder. The desktop harness sets `HEARTH_DOCUMENTS_DIR` on every
 launch and restart and skips store install discovery.
 
 Oblivion Remastered keeps its INIs in `Documents\My Games\Oblivion
@@ -1390,7 +1401,7 @@ INIs, including live edits if the source owns the live files. Hearth strips
 its save path override from the copied INIs. A copy with local saves enabled
 starts with a new empty save folder, and selecting it writes its own
 `SLocalSavePath`. Deleting a profile switches to the next profile's INIs
-or the shared originals if the deleted profile owns the live files. Hearth
+or the shared settings if the deleted profile owns the live files. Hearth
 then removes that profile's INI copies and save path bookkeeping. Any saves
 and co-saves under `saves/<game>/<id>` stay there. Profile IDs are never reused.
 
@@ -1399,7 +1410,10 @@ When a save's plugin list can't be read, the row says so instead of showing
 no missing mods. Oblivion Remastered metadata comes from the save filename,
 and its plugin list is never read, so its rows always carry that sentence. Back up copies a
 save and its co-save into `backups/<game>/saves`. Deleting an individual save
-uses the Recycle Bin on Windows and the system trash elsewhere.
+uses the Recycle Bin on Windows and the system trash elsewhere. The save goes
+first; if it can't move, nothing has moved and the delete fails. If only the
+co-save can't move, the save is already gone, so the Saves tab drops the row
+and names the co-save that stayed in the saves folder.
 
 **Mod Organizer 2.** Local INIs are on by default for a new profile. The
 profile directory holds the authoritative ini files, and USVFS redirects

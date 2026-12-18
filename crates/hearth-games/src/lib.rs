@@ -34,7 +34,7 @@ mod winutil;
 pub use defs::{
     StoreLayout, builtin_games, find_game, local_app_data_dir, my_games_dir, store_layout,
 };
-pub use ini_profile::{ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
+pub use ini_profile::{IniText, ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
 pub use launch::{game_is_running, launch, launch_for_store, verify_install};

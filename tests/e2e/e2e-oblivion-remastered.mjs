@@ -46,12 +46,13 @@ try {
   check(game?.managesInis === true && game?.managesLocalSaves === false, "remaster has separate INIs and one shared save folder");
   check(await page.getByRole("navigation").getByText("Saves", { exact: true }).isVisible(), "Saves tab is available for Oblivion Remastered");
   const engine = await invoke("read_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini" });
-  check(engine.includes("fixture=documents"), "INI editor reads Engine.ini from Documents\\My Games\\Oblivion Remastered\\Saved");
+  check(engine.text.includes("fixture=documents"), "INI editor reads Engine.ini from Documents\\My Games\\Oblivion Remastered\\Saved");
   const saves = await invoke("list_saves");
   check(saves.length === 1 && saves[0].character === "Casey" && saves[0].path.includes(path.join("documents", "My Games", "Oblivion Remastered", "Saved", "SaveGames")),
     "saves are listed from Documents\\My Games\\Oblivion Remastered\\Saved\\SaveGames");
   await invoke("set_profile_separate_inis", { enabled: true });
-  await invoke("write_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini", text: "[Core.System]\nfixture=profile\n" });
+  const { revision } = await invoke("read_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini" });
+  await invoke("write_game_ini", { game: "oblivionremastered", storage: "Saved/Config/Windows/Engine.ini", revision, text: "[Core.System]\nfixture=profile\n" });
   check(fs.readFileSync(path.join(documents, "Config", "Windows", "Engine.ini"), "utf8").includes("fixture=profile")
     && !exists(steam, "Saved"), "per-profile INIs change the Documents file and nothing in the install");
   await invoke("set_profile_separate_inis", { enabled: false });

@@ -60,6 +60,14 @@ pub struct IniFileView {
     pub name: String,
 }
 
+/// An INI's text and the revision that `write_game_ini` must send back.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IniTextView {
+    pub text: String,
+    pub revision: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveGapView {

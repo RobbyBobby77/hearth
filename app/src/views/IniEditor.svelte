@@ -7,6 +7,9 @@
   let storage = $state("");
   let text = $state("");
   let saved = $state("");
+  // What the file looked like when it was read. Save sends it back, so an
+  // edit never lands on a file the game or another program changed since.
+  let revision = "";
   let fault = $state<string | null>(null);
   let busy = $state(false);
   // Bumped by every load and by a game change, so a late read can't land on
@@ -48,6 +51,7 @@
     storage = "";
     text = "";
     saved = "";
+    revision = "";
   }
 
   // The file, its text and the saved baseline change together, and only after
@@ -61,8 +65,9 @@
       const body = await api.readGameIni(id, next);
       if (ticket !== request || id !== gameId) return;
       storage = next;
-      text = body;
-      saved = body;
+      text = body.text;
+      saved = body.text;
+      revision = body.revision;
     } catch (error) {
       if (ticket !== request) return;
       clear();
@@ -77,9 +82,10 @@
     if (!id || !storage) return;
     fault = null;
     busy = true;
+    const submitted = text;
     try {
-      await api.writeGameIni(id, storage, text);
-      saved = text;
+      revision = await api.writeGameIni(id, storage, revision, submitted);
+      saved = submitted;
     } catch (error) {
       fault = errorText(error);
     } finally {

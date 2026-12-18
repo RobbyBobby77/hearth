@@ -478,20 +478,43 @@ fn is_regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
 }
 
-/// Recycle `save` and its co-save through `deleter`. `deleter` is the Recycle Bin;
-/// this function does not delete permanently.
+/// What a confirmed delete moved to the Recycle Bin.
+#[derive(Debug)]
+pub struct Recycled {
+    pub moved: Vec<PathBuf>,
+    /// The co-save that is still in the saves folder because it couldn't be
+    /// moved after its save was.
+    pub co_save_left: Option<CoSaveLeft>,
+}
+
+#[derive(Debug)]
+pub struct CoSaveLeft {
+    pub path: PathBuf,
+    pub source: std::io::Error,
+}
+
+/// Recycle `save`, then its co-save, through `deleter`. `deleter` is the
+/// Recycle Bin; this function does not delete permanently. A save that can't
+/// be moved is an error and nothing has moved. A co-save that can't be moved
+/// is reported in the result instead, because its save is already in the
+/// Recycle Bin and the player must not be told it is still there.
 pub fn recycle_save(
     saves_dir: &Path,
     save: &Path,
     kind: SaveKind,
     confirm: bool,
     mut deleter: impl FnMut(&Path) -> std::io::Result<()>,
-) -> Result<Vec<PathBuf>, SaveError> {
+) -> Result<Recycled, SaveError> {
     let paths = deletion_paths(saves_dir, save, kind, confirm)?;
-    for path in &paths {
-        deleter(path).map_err(|source| SaveError::io(path, source))?;
+    let mut recycled = Recycled { moved: Vec::new(), co_save_left: None };
+    for path in paths {
+        match deleter(&path) {
+            Ok(()) => recycled.moved.push(path),
+            Err(source) if recycled.moved.is_empty() => return Err(SaveError::io(path, source)),
+            Err(source) => recycled.co_save_left = Some(CoSaveLeft { path, source }),
+        }
     }
-    Ok(paths)
+    Ok(recycled)
 }
 
 /// Copy a save and its co-save into `dest_dir` as `{stamp}-{file name}`.
@@ -1310,6 +1333,28 @@ mod tests {
         assert_eq!(calls, 1);
         assert!(save.is_file());
         assert!(extra.is_file());
+    }
+
+    #[test]
+    fn a_co_save_that_stays_behind_is_reported_once_its_save_has_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = dir.path().join("Quick.ess");
+        let extra = save.with_extension("skse");
+        std::fs::write(&save, b"save").unwrap();
+        std::fs::write(&extra, b"companion").unwrap();
+        let recycled = recycle_save(dir.path(), &save, SaveKind::SkyrimSe, true, |path| {
+            if extension_is(path, "skse") {
+                return Err(std::io::Error::other("the co-save is open in another program"));
+            }
+            std::fs::remove_file(path)
+        })
+        .expect("the save moved, so the delete succeeded");
+        assert!(!save.exists());
+        assert_eq!(recycled.moved.len(), 1);
+        let left = recycled.co_save_left.expect("the co-save that stayed is named");
+        assert_eq!(left.path, std::fs::canonicalize(&extra).unwrap());
+        assert!(left.source.to_string().contains("open in another program"));
+        assert_eq!(std::fs::read(&extra).unwrap(), b"companion");
     }
 
     fn file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {

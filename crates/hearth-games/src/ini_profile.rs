@@ -3,10 +3,12 @@
 //! Mod Organizer 2 keeps a profile's INIs authoritative and lets USVFS redirect
 //! `Documents\My Games\…` at the game. Vortex stores a per-profile fragment and
 //! merges it into the live INI. Hearth has no virtual filesystem, so it swaps
-//! copies on disk: the first enable backs up the shared files, switching
-//! profiles copies one profile's set in, and turning the feature off puts the
-//! backup back. Every write is a temp file plus a rename, with a journal so a
-//! crash between files resumes instead of mixing two profiles.
+//! copies on disk: the first enable backs up the shared files, every time a
+//! profile takes over from the shared files they are copied aside again,
+//! switching profiles copies one profile's set in, and turning the feature off
+//! puts the latest shared copy back. Every write is a temp file plus a rename,
+//! with a journal so a crash between files resumes instead of mixing two
+//! profiles.
 //!
 //! File names follow Vortex's gamebryo `iniFileNames` / MO2's gamebryo INI list
 //! and the store folder overlays already in [`crate::store_layout`]. The folder
@@ -39,6 +41,14 @@ pub struct IniSpec {
 pub struct IniListing {
     pub storage: String,
     pub name: String,
+}
+
+/// One INI as the editor sees it. `revision` changes whenever the file does,
+/// so a save can't overwrite a change made after the editor read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IniText {
+    pub text: String,
+    pub revision: String,
 }
 
 type DeployOwned = dyn Fn(&Path) -> bool + Send + Sync;
@@ -104,8 +114,9 @@ pub fn manages_inis(game_id: &str) -> bool {
     catalog(game_id, false).is_some()
 }
 
-pub fn manages_local_saves(game_id: &str) -> bool {
-    catalog(game_id, false).is_some_and(|game| game.local_saves)
+/// `xbox` is the same flag [`ProfileFiles::open`] takes for this install.
+pub fn manages_local_saves(game_id: &str, xbox: bool) -> bool {
+    catalog(game_id, xbox).is_some_and(|game| game.local_saves)
 }
 
 impl ProfileFiles {
@@ -275,12 +286,14 @@ impl ProfileFiles {
         }
     }
 
-    /// Turn separate settings on: back up the shared files once, seed this
-    /// profile, and make its copies the live files.
+    /// Turn separate settings on: back up the shared files once, copy them
+    /// aside again when no profile owns them, seed this profile, and make its
+    /// copies the live files.
     pub fn engage(&self, profile: i64) -> Result<()> {
         self.recover_atomics()?;
         self.resume()?;
         self.ensure_originals()?;
+        self.snapshot_shared()?;
         self.seed(profile)?;
         if self.load()?.live_owner != Some(profile) {
             self.check_swap_writable(Some(profile))?;
@@ -289,7 +302,7 @@ impl ProfileFiles {
     }
 
     /// Turn separate settings off for whoever currently owns the live files.
-    /// The shared originals are restored. Profile copies are kept.
+    /// The latest copy of the shared files is restored. Profile copies are kept.
     pub fn disarm(&self) -> Result<()> {
         self.recover_atomics()?;
         self.resume()?;
@@ -304,34 +317,33 @@ impl ProfileFiles {
         Ok(())
     }
 
-    pub fn read_ini(&self, profile: i64, separate: bool, storage: &str) -> Result<String> {
+    pub fn read_ini(&self, profile: i64, separate: bool, storage: &str) -> Result<IniText> {
         self.recover_atomics()?;
         self.resume()?;
         let spec = self.spec(storage)?;
-        let state = self.load()?;
-        let path = if !separate || state.live_owner == Some(profile) {
-            self.live_path(spec)
-        } else {
-            self.stored(profile, spec)
-        };
-        if !path.is_file() {
-            return Ok(String::new());
-        }
-        let bytes = fs::read(&path).map_err(|e| Error::io(&path, e))?;
-        Ok(decode_ini(&bytes))
+        let bytes = editor_bytes(&self.editor_path(profile, separate, spec)?)?;
+        Ok(IniText {
+            text: bytes.as_deref().map(decode_ini).unwrap_or_default(),
+            revision: revision_of(profile, separate, storage, bytes.as_deref()),
+        })
     }
 
-    pub fn write_ini(&self, profile: i64, separate: bool, storage: &str, text: &str) -> Result<()> {
+    /// Save the editor's text. `revision` comes from [`Self::read_ini`]; if
+    /// the game or another program changed the file since, nothing is
+    /// written. Returns the file's new revision for the next save.
+    pub fn write_ini(&self, profile: i64, separate: bool, storage: &str, revision: &str, text: &str) -> Result<String> {
         validate_ini(text).map_err(|e| Error::Other(format!("line {}: {}", e.line, e.message)))?;
         self.recover_atomics()?;
         self.resume()?;
         let spec = self.spec(storage)?.clone();
+        let source = self.editor_path(profile, separate, &spec)?;
+        if revision != revision_of(profile, separate, storage, editor_bytes(&source)?.as_deref()) {
+            let name = spec.relative.rsplit(['/', '\\']).next().unwrap_or(&spec.relative);
+            return Err(Error::Other(format!(
+                "{name} changed outside Hearth after you opened it, so Hearth didn't save. Select it again to load the new version, then redo your edit."
+            )));
+        }
         let state = self.load()?;
-        let source = if state.live_owner == Some(profile) || !separate {
-            self.live_path(&spec)
-        } else {
-            self.stored(profile, &spec)
-        };
         let original = read_optional(&source)?;
         let bytes = ini_encoding(original.as_deref().unwrap_or_default()).encode(text);
         let writes_live = !separate || state.live_owner == Some(profile) || state.live_owner.is_none();
@@ -346,7 +358,15 @@ impl ProfileFiles {
         if writes_live {
             replace_file(&self.live_path(&spec), &bytes)?;
         }
-        Ok(())
+        // The source is always one of the files just written.
+        Ok(revision_of(profile, separate, storage, Some(&bytes)))
+    }
+
+    /// The file the editor shows and saves: the live one, unless this profile
+    /// keeps its own copy and another profile's files are live.
+    fn editor_path(&self, profile: i64, separate: bool, spec: &IniSpec) -> Result<PathBuf> {
+        let owner = self.load()?.live_owner;
+        Ok(if !separate || owner == Some(profile) { self.live_path(spec) } else { self.stored(profile, spec) })
     }
 
     /// Point `SLocalSavePath` at `absolute` (with a trailing backslash), or put
@@ -390,6 +410,9 @@ impl ProfileFiles {
     }
 
     /// Remove the current overlay before changing which set of INIs is live.
+    /// When this install has no per-profile save folders (Starfield from the
+    /// Xbox app), every overlay comes off, including one an earlier build
+    /// wrote for `profile`.
     pub fn prepare_local_saves(&self, profile: i64, separate: bool) -> Result<()> {
         self.recover_atomics()?;
         self.resume()?;
@@ -397,7 +420,7 @@ impl ProfileFiles {
         let target = profile.to_string();
         let mut restored = Vec::new();
         for (key, overlay) in &state.save_path_overlays {
-            if key == &target && overlay.separate == separate {
+            if self.local_saves && key == &target && overlay.separate == separate {
                 continue;
             }
             let owner = key.parse().map_err(|error| Error::Other(format!("invalid save path owner: {error}")))?;
@@ -495,21 +518,62 @@ impl ProfileFiles {
         }
     }
 
+    /// While no profile owns the live files they are the shared settings, and
+    /// the player or the game may have changed them since the first enable.
+    /// Copy them aside before a profile takes over, so turning separate
+    /// settings off, or switching to a profile without them, brings back these
+    /// and not the first-enable backup. That backup itself never changes.
+    ///
+    /// The copy is read only once a profile owns the live files, and the next
+    /// engage copies everything again before it lets a profile take over, so
+    /// an interrupted copy needs no journal.
+    fn snapshot_shared(&self) -> Result<()> {
+        if self.load()?.live_owner.is_some() {
+            return Ok(());
+        }
+        for spec in &self.specs {
+            self.snapshot_one(spec)?;
+        }
+        Ok(())
+    }
+
+    fn snapshot_one(&self, spec: &IniSpec) -> Result<()> {
+        let dest = self.shared_copy(spec);
+        match read_optional(&self.live_path(spec))? {
+            Some(bytes) => {
+                replace_file(&dest, &bytes)?;
+                remove_file(&marker(&dest))
+            }
+            None => {
+                write_bytes(&marker(&dest), b"absent")?;
+                remove_file(&dest)
+            }
+        }
+    }
+
+    /// The shared settings to put back: the copy taken when a profile last
+    /// took over from them, or the first-enable backup before there is one.
+    fn shared_ini(&self, spec: &IniSpec) -> Result<Option<Vec<u8>>> {
+        let copy = self.shared_copy(spec);
+        let bytes = read_optional(&copy)?;
+        if bytes.is_some() || marker(&copy).is_file() {
+            return Ok(bytes);
+        }
+        read_optional(&self.original(spec))
+    }
+
     fn seed(&self, profile: i64) -> Result<()> {
         let state = self.load()?;
-        let from_originals = state.live_owner.is_some_and(|owner| owner != profile);
+        let from_shared = state.live_owner.is_some_and(|owner| owner != profile);
         for spec in &self.specs {
             let dest = self.stored(profile, spec);
             if dest.is_file() || marker(&dest).is_file() {
                 continue;
             }
-            if from_originals {
-                let orig = self.original(spec);
-                if orig.is_file() {
-                    let bytes = fs::read(&orig).map_err(|e| Error::io(&orig, e))?;
-                    replace_file(&dest, &bytes)?;
-                } else {
-                    write_bytes(&marker(&dest), b"absent")?;
+            if from_shared {
+                match self.shared_ini(spec)? {
+                    Some(bytes) => replace_file(&dest, &bytes)?,
+                    None => write_bytes(&marker(&dest), b"absent")?,
                 }
             } else {
                 self.save_one(profile, spec)?;
@@ -581,7 +645,7 @@ impl ProfileFiles {
                 return Ok(bytes);
             }
         }
-        read_optional(&self.original(spec))
+        self.shared_ini(spec)
     }
 
     fn check_swap_writable(&self, profile: Option<i64>) -> Result<()> {
@@ -630,23 +694,19 @@ impl ProfileFiles {
     }
 
     fn restore_one(&self, spec: &IniSpec, saved_owner: Option<i64>) -> Result<()> {
-        let orig = self.original(spec);
         let live = self.live_path(spec);
-        if orig.is_file() {
-            let bytes = fs::read(&orig).map_err(|e| Error::io(&orig, e))?;
-            self.guard_game_root(spec, Some(&bytes))?;
-            self.keep_divergent(spec, Some(&bytes), saved_owner)?;
-            replace_file(&live, &bytes)
-        } else {
-            self.guard_game_root(spec, None)?;
-            self.keep_divergent(spec, None, saved_owner)?;
-            remove_file(&live)
+        let incoming = self.shared_ini(spec)?;
+        self.guard_game_root(spec, incoming.as_deref())?;
+        self.keep_divergent(spec, incoming.as_deref(), saved_owner)?;
+        match incoming {
+            Some(bytes) => replace_file(&live, &bytes),
+            None => remove_file(&live),
         }
     }
 
-    /// Keep a live file that matches neither the incoming profile nor the
-    /// first-enable backup, so an edit made while separate settings were off
-    /// is not thrown away. Turning the feature off still restores the backup.
+    /// Keep a live file that matches neither the incoming file, the saved
+    /// outgoing copy, nor a backup of the shared files, so an edit that Hearth
+    /// has no other copy of is not thrown away.
     fn keep_divergent(&self, spec: &IniSpec, incoming: Option<&[u8]>, saved_owner: Option<i64>) -> Result<()> {
         let live = self.live_path(spec);
         if !live.is_file() {
@@ -659,6 +719,9 @@ impl ProfileFiles {
         if let Some(owner) = saved_owner
             && read_optional(&self.stored(owner, spec))?.as_deref() == Some(&live_bytes)
         {
+            return Ok(());
+        }
+        if self.shared_ini(spec)?.as_deref() == Some(&live_bytes) {
             return Ok(());
         }
         let orig = self.original(spec);
@@ -709,6 +772,7 @@ impl ProfileFiles {
         for spec in &self.specs {
             recover_file(&self.live_path(spec))?;
             recover_file(&self.original(spec))?;
+            recover_file(&self.shared_copy(spec))?;
         }
         let profiles = self.storage.join("profiles");
         if let Ok(entries) = fs::read_dir(&profiles) {
@@ -823,6 +887,11 @@ impl ProfileFiles {
         join(&self.storage.join("originals"), &spec.storage)
     }
 
+    /// The shared files as they were when a profile last took over from them.
+    fn shared_copy(&self, spec: &IniSpec) -> PathBuf {
+        join(&self.storage.join("shared"), &spec.storage)
+    }
+
     fn state_path(&self) -> PathBuf {
         self.storage.join("state.json")
     }
@@ -846,16 +915,18 @@ impl ProfileFiles {
     }
 
     /// The recorded files were in the wrong folder, which the game never read.
-    /// Set aside the backup of that folder so it is never restored over the
+    /// Set aside the backups of that folder so they are never restored over the
     /// real files, and drop "file was absent" markers that described it.
     /// Profile copies with contents stay. Nothing in the game folder changes.
     /// The next profile switch or Play secures the real files and re-engages.
     fn migrate_legacy_layout(&self, old: DiskState) -> Result<DiskState> {
         let aside = self.storage.join(format!("install-folder-layout-{}", stamp()));
-        let originals = self.storage.join("originals");
-        if originals.exists() {
-            fs::create_dir_all(&aside).map_err(|e| Error::io(&aside, e))?;
-            fs::rename(&originals, aside.join("originals")).map_err(|e| Error::io(&originals, e))?;
+        for folder in ["originals", "shared"] {
+            let backup = self.storage.join(folder);
+            if backup.exists() {
+                fs::create_dir_all(&aside).map_err(|e| Error::io(&aside, e))?;
+                fs::rename(&backup, aside.join(folder)).map_err(|e| Error::io(&backup, e))?;
+            }
         }
         if let Ok(entries) = fs::read_dir(self.storage.join("profiles")) {
             for entry in entries.flatten() {
@@ -1028,7 +1099,10 @@ fn catalog(game_id: &str, xbox: bool) -> Option<GameCatalog> {
                 // over it, and the game folder belongs to the deploy engine.
                 save_path: vec!["StarfieldCustom.ini".into(), "Starfield.ini".into()],
                 default_saves: "Saves",
-                local_saves: true,
+                // The Xbox app version keeps its saves in the app's own
+                // storage (`Packages\…\SystemAppData\wgs`), not in a folder
+                // that `SLocalSavePath` can move.
+                local_saves: !xbox,
             }
         }
         "oblivionremastered" => {
@@ -1380,6 +1454,24 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// What the editor reads: a missing file, or a folder in its place, is empty.
+fn editor_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    fs::read(path).map(Some).map_err(|e| Error::io(path, e))
+}
+
+/// Names one file's contents as one profile's editor saw them. Revisions are
+/// only compared within one run of the app, so the std hasher, whose output
+/// may change between Rust releases, is enough.
+fn revision_of(profile: i64, separate: bool, storage: &str, bytes: Option<&[u8]>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    (profile, separate, storage, bytes).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -1511,6 +1603,46 @@ mod tests {
         fs::read_to_string(dir.path().join("docs").join("My Games").join("Skyrim Special Edition").join(name)).unwrap()
     }
 
+    /// Save the way the editor does: with the revision of a fresh read.
+    fn edit(files: &ProfileFiles, profile: i64, separate: bool, storage: &str, text: &str) {
+        let revision = files.read_ini(profile, separate, storage).unwrap().revision;
+        files.write_ini(profile, separate, storage, &revision, text).unwrap();
+    }
+
+    #[test]
+    fn the_editor_never_saves_over_a_change_made_after_it_read_the_file() {
+        let (dir, files) = sandbox();
+        let opened = files.read_ini(1, false, "Skyrim.ini").unwrap();
+        let path = files.my_games.join("Skyrim.ini");
+        fs::write(&path, "[General]\r\nsTest=from the game\r\n").unwrap();
+        let error = files.write_ini(1, false, "Skyrim.ini", &opened.revision, "[General]\nsTest=edited\n").unwrap_err();
+        assert!(error.to_string().starts_with("Skyrim.ini changed outside Hearth"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[General]\r\nsTest=from the game\r\n");
+
+        let fresh = files.read_ini(1, false, "Skyrim.ini").unwrap();
+        assert!(fresh.text.contains("from the game"));
+        let saved = files.write_ini(1, false, "Skyrim.ini", &fresh.revision, "[General]\nsTest=edited\n").unwrap();
+        assert!(live(&dir, "Skyrim.ini").contains("sTest=edited"));
+        assert_eq!(saved, files.read_ini(1, false, "Skyrim.ini").unwrap().revision);
+        // The next save needs the revision this save returned.
+        assert!(files.write_ini(1, false, "Skyrim.ini", &fresh.revision, "[General]\nsTest=again\n").is_err());
+        files.write_ini(1, false, "Skyrim.ini", &saved, "[General]\nsTest=again\n").unwrap();
+    }
+
+    #[test]
+    fn a_revision_only_fits_the_file_and_profile_it_was_read_for() {
+        let (_dir, files) = sandbox();
+        files.engage(1).unwrap();
+        let revision = files.read_ini(1, true, "Skyrim.ini").unwrap().revision;
+        assert!(files.write_ini(1, true, "SkyrimPrefs.ini", &revision, "[Display]\n").is_err());
+        assert!(files.write_ini(2, true, "Skyrim.ini", &revision, "[General]\n").is_err());
+        // A file that appears after the editor found none is not overwritten either.
+        let absent = files.read_ini(1, true, "SkyrimCustom.ini").unwrap();
+        assert!(absent.text.is_empty());
+        fs::write(files.my_games.join("SkyrimCustom.ini"), "[General]\r\nsMine=yes\r\n").unwrap();
+        assert!(files.write_ini(1, true, "SkyrimCustom.ini", &absent.revision, "[General]\n").is_err());
+    }
+
     #[test]
     fn copying_an_ini_owner_keeps_its_edits_and_uses_a_new_empty_save_folder() {
         let (dir, files) = sandbox();
@@ -1519,7 +1651,7 @@ mod tests {
         fs::create_dir_all(&from).unwrap();
         fs::write(from.join("First.ess"), b"fixture").unwrap();
         files.engage(1).unwrap();
-        files.write_ini(1, true, "Skyrim.ini", "[General]\nsTest=first\n").unwrap();
+        edit(&files, 1, true, "Skyrim.ini", "[General]\nsTest=first\n");
         files.set_local_saves(1, true, true, &from).unwrap();
         fs::OpenOptions::new().append(true).open(files.my_games.join("Skyrim.ini"))
             .unwrap().write_all(b"sEditedInGame=yes\n").unwrap();
@@ -1528,7 +1660,7 @@ mod tests {
 
         assert_eq!(files.owner().unwrap(), Some(1));
         assert!(live(&dir, "SkyrimCustom.ini").contains(&windows_dir(&from)));
-        let copy = files.read_ini(2, true, "Skyrim.ini").unwrap();
+        let copy = files.read_ini(2, true, "Skyrim.ini").unwrap().text;
         assert!(copy.contains("sTest=first") && copy.contains("sEditedInGame=yes"));
         assert!(!copy.contains("SLocalSavePath"));
         assert!(to.is_dir() && fs::read_dir(&to).unwrap().next().is_none());
@@ -1549,7 +1681,7 @@ mod tests {
         fs::write(saves.join("First.ess"), b"fixture").unwrap();
         fs::write(saves.join("First.skse"), b"co-save").unwrap();
         files.engage(2).unwrap();
-        files.write_ini(2, true, "Skyrim.ini", "[General]\nsTest=second\n").unwrap();
+        edit(&files, 2, true, "Skyrim.ini", "[General]\nsTest=second\n");
         files.engage(1).unwrap();
         files.set_local_saves(1, true, true, &saves).unwrap();
         assert!(files.remove_profile(1).is_err());
@@ -1623,7 +1755,7 @@ mod tests {
         files.engage(1).unwrap();
         files.engage(2).unwrap();
         for spec in &files.specs {
-            files.write_ini(2, true, &spec.storage, &format!("[General]\r\nsProfile=two\r\n{body}")).unwrap();
+            edit(&files, 2, true, &spec.storage, &format!("[General]\r\nsProfile=two\r\n{body}"));
         }
         let mut switches = Vec::new();
         for profile in [1, 2].into_iter().cycle().take(30) {
@@ -1643,8 +1775,8 @@ mod tests {
         let (_dir, files) = sandbox();
         files.engage(1).unwrap();
         files.engage(2).unwrap();
-        files.write_ini(2, true, "SkyrimPrefs.ini", "[Display]\niSize W=800\n").unwrap();
-        files.write_ini(2, true, "Skyrim.ini", "[General]\nsTest=two\n").unwrap();
+        edit(&files, 2, true, "SkyrimPrefs.ini", "[Display]\niSize W=800\n");
+        edit(&files, 2, true, "Skyrim.ini", "[General]\nsTest=two\n");
         files.engage(1).unwrap();
         let prefs = files.my_games.join("SkyrimPrefs.ini");
         let original_permissions = fs::metadata(&prefs).unwrap().permissions();
@@ -1724,9 +1856,9 @@ mod tests {
             [0xff, 0xfe].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect::<Vec<_>>()
         };
         fs::write(&path, utf16(text)).unwrap();
-        let edited = files.read_ini(1, false, "Skyrim.ini").unwrap().replace("shared", "edited");
+        let edited = files.read_ini(1, false, "Skyrim.ini").unwrap().text.replace("shared", "edited");
         assert_eq!(edited, text.replace("shared", "edited"));
-        files.write_ini(1, false, "Skyrim.ini", &edited).unwrap();
+        edit(&files, 1, false, "Skyrim.ini", &edited);
         assert_eq!(fs::read(path).unwrap(), utf16(&edited));
     }
 
@@ -1738,7 +1870,7 @@ mod tests {
         assert_eq!(backup, b"[General]\r\nsTest=shared\r\n");
         assert_eq!(files.owner().unwrap(), Some(1));
 
-        files.write_ini(1, true, "Skyrim.ini", "[General]\r\nsTest=alpha\r\n").unwrap();
+        edit(&files, 1, true, "Skyrim.ini", "[General]\r\nsTest=alpha\r\n");
         files.engage(1).unwrap();
         let stored = dir.path().join("settings").join("profiles").join("1").join("Skyrim.ini");
         assert_eq!(fs::read_to_string(&stored).unwrap(), "[General]\r\nsTest=alpha\r\n");
@@ -1756,26 +1888,65 @@ mod tests {
     }
 
     #[test]
-    fn edits_made_while_off_are_kept_before_a_profile_overwrites_them() {
+    fn edits_made_while_off_come_back_when_separate_settings_turn_off() {
         let (dir, files) = sandbox();
         files.engage(1).unwrap();
         files.disarm().unwrap();
         let ini = dir.path().join("docs").join("My Games").join("Skyrim Special Edition").join("Skyrim.ini");
         fs::write(&ini, "[General]\r\nsTest=tweaked\r\n").unwrap();
         files.engage(1).unwrap();
-        let kept = fs::read_dir(dir.path().join("settings").join("kept")).unwrap();
-        let saved: Vec<_> = kept.map(|e| e.unwrap().path()).collect();
-        assert_eq!(saved.len(), 1);
-        assert!(fs::read_to_string(&saved[0]).unwrap().contains("tweaked"));
-        assert!(live(&dir, "Skyrim.ini").contains("sTest=shared"));
+        assert!(live(&dir, "Skyrim.ini").contains("sTest=shared"), "profile 1 keeps its own copy");
+
+        files.disarm().unwrap();
+        assert!(live(&dir, "Skyrim.ini").contains("sTest=tweaked"));
+        let backup = fs::read(dir.path().join("settings").join("originals").join("Skyrim.ini")).unwrap();
+        assert_eq!(backup, b"[General]\r\nsTest=shared\r\n", "the first-enable backup never changes");
+        // The edit is in the shared copy, so nothing piles up in kept/ on each switch.
+        files.engage(1).unwrap();
+        files.disarm().unwrap();
+        assert!(!dir.path().join("settings").join("kept").exists());
+    }
+
+    #[test]
+    fn a_profile_seeded_while_another_owns_the_files_gets_the_latest_shared_settings() {
+        let (dir, files) = sandbox();
+        files.engage(1).unwrap();
+        files.disarm().unwrap();
+        let ini = dir.path().join("docs").join("My Games").join("Skyrim Special Edition").join("Skyrim.ini");
+        fs::write(&ini, "[General]\r\nsTest=tweaked\r\n").unwrap();
+        files.engage(1).unwrap();
+        files.engage(2).unwrap();
+        assert_eq!(files.owner().unwrap(), Some(2));
+        assert!(live(&dir, "Skyrim.ini").contains("sTest=tweaked"));
+    }
+
+    #[test]
+    fn a_shared_save_folder_set_while_off_survives_a_separate_settings_round_trip() {
+        let (dir, files) = sandbox();
+        let saves = dir.path().join("saves").join("1");
+        let ini = files.my_games.join("Skyrim.ini");
+        let round_trip = || {
+            // The order apply_profile_files uses: on with local saves, then off.
+            files.prepare_local_saves(1, true).unwrap();
+            files.engage(1).unwrap();
+            files.set_local_saves(1, true, true, &saves).unwrap();
+            files.prepare_local_saves(1, false).unwrap();
+            files.disarm().unwrap();
+        };
+        round_trip();
+        let shared = b"[General]\r\nSLocalSavePath=SharedCustomSave\\\r\n";
+        fs::write(&ini, shared).unwrap();
+        round_trip();
+        assert_eq!(fs::read(&ini).unwrap(), shared);
+        assert!(!files.my_games.join("SkyrimCustom.ini").exists());
     }
 
     #[test]
     fn journal_resumes_a_half_finished_install() {
         let (dir, files) = sandbox();
         files.engage(1).unwrap();
-        files.write_ini(1, true, "Skyrim.ini", "[General]\r\nsTest=alpha\r\n").unwrap();
-        files.write_ini(1, true, "SkyrimPrefs.ini", "[Display]\r\niSize W=800\r\n").unwrap();
+        edit(&files, 1, true, "Skyrim.ini", "[General]\r\nsTest=alpha\r\n");
+        edit(&files, 1, true, "SkyrimPrefs.ini", "[Display]\r\niSize W=800\r\n");
         files.engage(1).unwrap();
 
         let p2 = dir.path().join("settings").join("profiles").join("2");
@@ -1900,8 +2071,11 @@ mod tests {
     #[test]
     fn store_folders_change_the_directory_not_the_file_names() {
         assert!(manages_inis("skyrimse"));
-        assert!(manages_local_saves("fallout4"));
-        assert!(!manages_local_saves("oblivionremastered"));
+        assert!(manages_local_saves("fallout4", false));
+        assert!(manages_local_saves("fallout4", true), "Fallout 4 from the Xbox app keeps saves in My Games");
+        assert!(!manages_local_saves("oblivionremastered", false));
+        assert!(manages_local_saves("starfield", false));
+        assert!(!manages_local_saves("starfield", true));
         assert!(manages_inis("oblivionremastered"));
         assert!(!manages_inis("cyberpunk2077"));
         let xbox = ProfileFiles::open("oblivionremastered", true, PathBuf::from("s"), PathBuf::from("m"), PathBuf::from("g")).unwrap();
@@ -1930,10 +2104,10 @@ mod tests {
     fn oblivion_remastered_settings_and_saves_live_under_documents_saved() {
         let dir = tempfile::tempdir().unwrap();
         let (docs, install, files) = obr_sandbox(&dir);
-        assert!(files.read_ini(1, false, OBR_ENGINE).unwrap().contains("real=engine"));
+        assert!(files.read_ini(1, false, OBR_ENGINE).unwrap().text.contains("real=engine"));
         assert_eq!(files.saves_directory(1, false, None), docs.join("Saved").join("SaveGames"));
         files.engage(1).unwrap();
-        files.write_ini(1, true, OBR_ENGINE, "[Core.System]\nprofile=one\n").unwrap();
+        edit(&files, 1, true, OBR_ENGINE, "[Core.System]\nprofile=one\n");
         assert!(fs::read_to_string(docs.join(OBR_ENGINE)).unwrap().contains("profile=one"));
         assert!(!install.join("Saved").exists(), "nothing is written into the install");
         let xbox = ProfileFiles::open("oblivionremastered", true, dir.path().join("x"), docs.clone(), install).unwrap();
@@ -2017,6 +2191,24 @@ mod tests {
     }
 
     #[test]
+    fn starfield_from_the_xbox_app_takes_back_a_save_folder_an_earlier_build_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let (docs, install) = starfield_sandbox(&dir);
+        let saves = dir.path().join("saves").join("1");
+        // Earlier builds offered the toggle for every Starfield install.
+        starfield(&dir, &docs, &install).set_local_saves(1, false, true, &saves).unwrap();
+        assert!(docs.join("StarfieldCustom.ini").is_file());
+
+        let xbox = ProfileFiles::open("starfield", true, dir.path().join("settings"), docs.clone(), install.clone()).unwrap();
+        assert!(!xbox.allows_local_saves());
+        assert!(xbox.set_local_saves(1, false, true, &saves).is_err());
+        xbox.prepare_local_saves(1, false).unwrap();
+        assert!(!docs.join("StarfieldCustom.ini").exists(), "Hearth removes the override file it created");
+        assert!(xbox.load().unwrap().save_path_overlays.is_empty());
+        assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), b"[General]\r\nsLanguage=en\r\n");
+    }
+
+    #[test]
     fn starfield_takes_back_the_save_folder_an_older_build_wrote_into_the_game_folder() {
         let dir = tempfile::tempdir().unwrap();
         let (docs, install) = starfield_sandbox(&dir);
@@ -2063,10 +2255,11 @@ mod tests {
         let files = starfield(&dir, &docs, &install)
             .with_deploy_owner(|relative| relative == Path::new("Starfield.ini"));
         let deployed = fs::read(install.join("Starfield.ini")).unwrap();
-        let error = files.write_ini(1, false, "game-root/Starfield.ini", "[General]\nsLanguage=fr\n").unwrap_err();
+        let revision = files.read_ini(1, false, "game-root/Starfield.ini").unwrap().revision;
+        let error = files.write_ini(1, false, "game-root/Starfield.ini", &revision, "[General]\nsLanguage=fr\n").unwrap_err();
         assert!(error.to_string().contains("belongs to a deployed mod"), "{error}");
         assert_eq!(fs::read(install.join("Starfield.ini")).unwrap(), deployed);
-        files.write_ini(1, false, "StarfieldPrefs.ini", "[Display]\niSize W=800\n").unwrap();
+        edit(&files, 1, false, "StarfieldPrefs.ini", "[Display]\niSize W=800\n");
 
         // Swapping in a profile whose copy matches the mod's file is fine.
         files.engage(1).unwrap();

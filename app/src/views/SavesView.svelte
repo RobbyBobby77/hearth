@@ -73,10 +73,11 @@
     if (!save) return;
     acting = save.path;
     try {
-      await api.deleteSave(save.path, true);
+      const note = await api.deleteSave(save.path, true);
       saves = saves.filter((row) => row.path !== save.path);
       pendingDelete = null;
-      app.toast("ok", "Save moved to the Recycle Bin", save.fileName);
+      if (note) app.toast("info", "Save moved to the Recycle Bin, but not its co-save", note);
+      else app.toast("ok", "Save moved to the Recycle Bin", save.fileName);
     } catch (error) {
       app.toast("error", "Couldn't move that save to the Recycle Bin", errorText(error));
     } finally {

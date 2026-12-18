@@ -214,6 +214,31 @@ for (let i = 0; i < 50 && !reloaded; i++) {
   if (!reloaded) await settle(100);
 }
 check(reloaded, "after the game closes the editor loads the file again");
+
+// The game or another program changes the file while it is open: Save must
+// not write over that change.
+const outside = "[General]\r\nsTest=alpha\r\nsOutside=game\r\n";
+fs.writeFileSync(liveIni, outside);
+await textbox.fill("[General]\nsTest=stale\n");
+await editor.getByRole("button", { name: "Save", exact: true }).click();
+await editor.getByRole("alert").filter({ hasText: "changed outside Hearth" }).waitFor();
+check(read(liveIni) === outside && !(read(profileIni) ?? "").includes("sTest=stale"),
+  "Save refuses to overwrite an INI that changed after the editor read it");
+await editor.getByRole("tab", { name: "Skyrim.ini", exact: true }).click();
+let showsOutside = false;
+for (let i = 0; i < 50 && !showsOutside; i++) {
+  showsOutside = await textbox.isEnabled() && (await textbox.inputValue()).includes("sOutside=game");
+  if (!showsOutside) await settle(100);
+}
+check(showsOutside, "selecting the file again loads the outside change");
+await textbox.fill("[General]\nsTest=alpha\n");
+await editor.getByRole("button", { name: "Save", exact: true }).click();
+let savedAgain = false;
+for (let i = 0; i < 50 && !savedAgain; i++) {
+  savedAgain = !(read(liveIni) ?? "").includes("sOutside") && (read(liveIni) ?? "").includes("sTest=alpha");
+  if (!savedAgain) await settle(100);
+}
+check(savedAgain, "after reloading, Save writes the edit");
 await editor.getByRole("button", { name: "Close", exact: true }).click();
 
 await call(() => window.__hearth.createProfile("Second"));

@@ -61,6 +61,12 @@ export interface IniFileView {
   name: string;
 }
 
+/** An INI's text and the revision its next save must send back. */
+export interface IniText {
+  text: string;
+  revision: string;
+}
+
 export interface SaveGapView {
   name: string;
   kind: "missing" | "disabled";
@@ -612,11 +618,14 @@ export const api = {
 
   listSaves: () => call<SaveView[]>("list_saves"),
   enableSavePlugins: (names: string[]) => call<SaveView[]>("enable_save_plugins", { names }),
-  deleteSave: (path: string, confirm: boolean) => call<void>("delete_save", { path, confirm }),
+  /** Resolves to a note when the save moved but its co-save stayed behind. */
+  deleteSave: (path: string, confirm: boolean) => call<string | null>("delete_save", { path, confirm }),
   backupSave: (path: string) => call<string[]>("backup_save", { path }),
   listGameInis: (game: string) => call<IniFileView[]>("list_game_inis", { game }),
-  readGameIni: (game: string, storage: string) => call<string>("read_game_ini", { game, storage }),
-  writeGameIni: (game: string, storage: string, text: string) => call<void>("write_game_ini", { game, storage, text }),
+  readGameIni: (game: string, storage: string) => call<IniText>("read_game_ini", { game, storage }),
+  /** Refuses when the file changed since `revision` was read; resolves to the new revision. */
+  writeGameIni: (game: string, storage: string, revision: string, text: string) =>
+    call<string>("write_game_ini", { game, storage, revision, text }),
   setSeparateSettings: (enabled: boolean) => call<AppState>("set_profile_separate_inis", { enabled }),
   setLocalSaves: (enabled: boolean) => call<AppState>("set_profile_local_saves", { enabled }),
 

@@ -5,10 +5,10 @@
 //! permanently: removal goes to the Recycle Bin.
 
 use crate::ctx::{ActiveGame, AppCtx, Ctx, blocking, lock};
-use crate::dto::{AppStateView, IniFileView, SaveGapView, SaveView};
+use crate::dto::{AppStateView, IniFileView, IniTextView, SaveGapView, SaveView};
 use crate::error::{CmdError, CmdResult};
 use crate::games;
-use hearth_core::{GameId, Profile};
+use hearth_core::{GameId, GameStore, Profile};
 use hearth_games::ProfileFiles;
 use hearth_saves::{KnownPlugin, PluginGapKind, SaveKind, plugin_report};
 use std::path::{Path, PathBuf};
@@ -47,8 +47,18 @@ fn deploy_owner(ctx: &AppCtx, game: &GameId) -> impl Fn(&Path) -> bool + Send + 
 }
 
 fn xbox_config(active: &ActiveGame) -> bool {
-    active.def.id.as_str() == "oblivionremastered"
-        && hearth_core::oblivion_remastered::is_xbox(&active.install.path)
+    xbox_install(&active.def.id, active.install.store, &active.install.path)
+}
+
+/// Whether an install needs the Xbox app's settings layout. Oblivion
+/// Remastered reads its INIs from `WinGDK`, and Starfield keeps its saves in
+/// the Xbox app's own storage, so it has no per-profile save folder.
+pub fn xbox_install(game: &GameId, store: GameStore, path: &Path) -> bool {
+    match game.as_str() {
+        "oblivionremastered" => hearth_core::oblivion_remastered::is_xbox(path),
+        "starfield" => store == GameStore::Xbox,
+        _ => false,
+    }
 }
 
 fn settings_dir(ctx: &AppCtx, game: &GameId) -> PathBuf {
@@ -100,9 +110,9 @@ fn apply_profile_files(
     discarded_owner: Option<i64>,
 ) -> CmdResult<()> {
     let game = &active.def.id;
-    if files.allows_local_saves() {
-        files.prepare_local_saves(profile.id, profile.separate_inis)?;
-    }
+    // Also where an install without per-profile save folders takes back an
+    // override that an earlier build wrote.
+    files.prepare_local_saves(profile.id, profile.separate_inis)?;
     if let Some(owner) = discarded_owner {
         files.replace_owner(owner, profile.separate_inis.then_some(profile.id))?;
     } else if profile.separate_inis {
@@ -191,7 +201,8 @@ fn saves_dir(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PathBuf> {
         .into_iter()
         .find(|profile| profile.id == active.profile);
     let separate = profile.as_ref().is_some_and(|profile| profile.separate_inis);
-    let local = profile.as_ref().is_some_and(|profile| profile.local_saves);
+    // A profile can keep the flag from a build that offered the toggle here.
+    let local = files.allows_local_saves() && profile.as_ref().is_some_and(|profile| profile.local_saves);
     let override_dir = local.then(|| local_save_dir(ctx, &active.def.id, active.profile));
     Ok(files.saves_directory(active.profile, separate, override_dir.as_deref()))
 }
@@ -417,19 +428,26 @@ pub async fn enable_save_plugins(ctx: State<'_, Ctx>, names: Vec<String>) -> Cmd
     blocking(move || active_save_views(&ctx)).await
 }
 
+/// Moves a save and its co-save to the Recycle Bin. Returns a note when the
+/// save moved but its co-save stayed in the saves folder.
 #[tauri::command]
-pub async fn delete_save(ctx: State<'_, Ctx>, path: String, confirm: bool) -> CmdResult<()> {
+pub async fn delete_save(ctx: State<'_, Ctx>, path: String, confirm: bool) -> CmdResult<Option<String>> {
     let ctx = ctx.inner().clone();
     blocking(move || {
         let _files = lock(&ctx.profile_files_lock);
         let active = ctx.active()?;
         let kind = kind_for(&active)?;
         let dir = saves_dir(&ctx, &active)?;
-        hearth_saves::recycle_save(dir.as_path(), Path::new(&path), kind, confirm, crate::recycle_bin::recycle)
-        .map_err(|error| CmdError::user(error.to_string()))?;
-        Ok(())
+        let recycled = hearth_saves::recycle_save(dir.as_path(), Path::new(&path), kind, confirm, crate::recycle_bin::recycle)
+            .map_err(|error| CmdError::user(error.to_string()))?;
+        Ok(recycled.co_save_left.as_ref().map(co_save_note))
     })
     .await
+}
+
+fn co_save_note(left: &hearth_saves::CoSaveLeft) -> String {
+    let name = left.path.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name} couldn't be moved ({}), so it's still in the saves folder. Delete it there if you don't need it.", left.source)
 }
 
 #[tauri::command]
@@ -478,12 +496,12 @@ fn list_game_inis_blocking(ctx: Ctx, game: String) -> CmdResult<Vec<IniFileView>
 }
 
 #[tauri::command]
-pub async fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdResult<String> {
+pub async fn read_game_ini(ctx: State<'_, Ctx>, game: String, storage: String) -> CmdResult<IniTextView> {
     let ctx = ctx.inner().clone();
     blocking(move || read_game_ini_blocking(ctx, game, storage)).await
 }
 
-fn read_game_ini_blocking(ctx: Ctx, game: String, storage: String) -> CmdResult<String> {
+fn read_game_ini_blocking(ctx: Ctx, game: String, storage: String) -> CmdResult<IniTextView> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
     ensure_game_closed(&active)?;
@@ -494,16 +512,19 @@ fn read_game_ini_blocking(ctx: Ctx, game: String, storage: String) -> CmdResult<
         .into_iter()
         .find(|profile| profile.id == active.profile)
         .is_some_and(|profile| profile.separate_inis);
-    Ok(files.read_ini(active.profile, separate, &storage)?)
+    let ini = files.read_ini(active.profile, separate, &storage)?;
+    Ok(IniTextView { text: ini.text, revision: ini.revision })
 }
 
+/// Saves the editor's text. `revision` is the one `read_game_ini` (or the
+/// previous save) returned; the new one comes back for the next save.
 #[tauri::command]
-pub async fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, text: String) -> CmdResult<()> {
+pub async fn write_game_ini(ctx: State<'_, Ctx>, game: String, storage: String, revision: String, text: String) -> CmdResult<String> {
     let ctx = ctx.inner().clone();
-    blocking(move || write_game_ini_blocking(ctx, game, storage, text)).await
+    blocking(move || write_game_ini_blocking(ctx, game, storage, revision, text)).await
 }
 
-fn write_game_ini_blocking(ctx: Ctx, game: String, storage: String, text: String) -> CmdResult<()> {
+fn write_game_ini_blocking(ctx: Ctx, game: String, storage: String, revision: String, text: String) -> CmdResult<String> {
     let _files = lock(&ctx.profile_files_lock);
     let active = ctx.active_for(&GameId::new(game))?;
     ensure_game_closed(&active)?;
@@ -514,8 +535,7 @@ fn write_game_ini_blocking(ctx: Ctx, game: String, storage: String, text: String
         .into_iter()
         .find(|profile| profile.id == active.profile)
         .is_some_and(|profile| profile.separate_inis);
-    files.write_ini(active.profile, separate, &storage, &text)?;
-    Ok(())
+    Ok(files.write_ini(active.profile, separate, &storage, &revision, &text)?)
 }
 
 #[tauri::command]
@@ -562,4 +582,20 @@ fn set_profile_local_saves_blocking(ctx: Ctx, enabled: bool) -> CmdResult<AppSta
     apply_profile(&ctx, &active, &profile, &profiles)?;
     ctx.store().set_profile_local_saves(active.profile, enabled)?;
     games::build_state(&ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_co_save_note_names_the_file_not_its_folder() {
+        let left = hearth_saves::CoSaveLeft {
+            path: PathBuf::from("home").join("casey").join("Saves").join("Quick.skse"),
+            source: std::io::Error::other("the file is open in another program"),
+        };
+        let note = co_save_note(&left);
+        assert!(note.starts_with("Quick.skse couldn't be moved (the file is open in another program)"), "{note}");
+        assert!(!note.contains("casey"), "{note}");
+    }
 }
