@@ -1925,7 +1925,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-app"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "arboard",
  "dirs",
@@ -1975,7 +1975,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-bg3"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "flate2",
  "lz4_flex",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-collections"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "globset",
  "hearth-core",
@@ -2004,7 +2004,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-core"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "dirs",
  "json5",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-deploy"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "fs4",
  "hearth-core",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-download"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "hearth-core",
  "md-5",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-games"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "dirs",
  "hearth-core",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-health"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "esplugin",
  "globset",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-install"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "crc32fast",
  "hearth-core",
@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-libarchive-sys"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "cc",
  "sha2 0.10.9",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-nexus"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "dirs",
  "futures-util",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "hearth-plugins"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "esplugin",
  "hearth-core",
@@ -2148,14 +2148,14 @@ dependencies = [
 
 [[package]]
 name = "hearth-redarchive"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "hearth-saves"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "flate2",
  "lz4_flex",
