@@ -131,7 +131,16 @@ check(preview?.canAutoDownload === true, "premium preview says downloads are aut
 await settle(300);
 await shot("c01-preview");
 
+// The first link Hearth asks for meets a spent allowance: the install waits
+// for it to come back instead of failing the mod.
+const armorLink = "/v1/games/skyrimspecialedition/mods/1234/files/11/download_link.json";
+const armorLinkRequests = async () => (await fetch(`${MOCK}/__requests`).then((r) => r.json()))[armorLink] ?? 0;
+const armorLinksBefore = await armorLinkRequests();
+await fetch(`${MOCK}/__set?rateLimit=1&rateLimitSeconds=5&rateLimitPath=${encodeURIComponent(armorLink)}`);
 await hearth(() => window.__hearth.installCollection([])); // no optional mods
+check(await page.getByText(/Nexus Mods is limiting requests from your account, so downloads are waiting\. Hearth continues at .+\. You can leave Hearth open\./)
+  .waitFor({ timeout: 15000 }).then(() => true, () => false), "a spent Nexus Mods allowance pauses downloads and says when they continue");
+await shot("c01b-request-limit");
 let s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser", "the ENB item to wait for the user");
 check(true, "external ENB item waits for the user instead of guessing");
 check(s.items.find((i) => i.name === "ENB Binaries").needsClick === false, "an outside download is not a Nexus click");
@@ -142,6 +151,13 @@ check(await page.getByRole("button", { name: /Open next download/ }).count() ===
 check(await page.getByText(/^(Downloading|Deploying|Applying load order) · phase \d+ of \d+ · \d+ of \d+ mods installed/).first().waitFor({ timeout: 5000 }).then(() => true, () => false),
   "the progress line keeps a space on both sides of each dot");
 s = await waitFor((s) => state(s, "Better Armor") === "installed", "the first Nexus mod to install");
+check(await armorLinkRequests() - armorLinksBefore === 2 && s.limitedUntil === null,
+  "the install asked again once the allowance came back, instead of failing the mod");
+const armorFiles = "/v1/games/skyrimspecialedition/mods/1234/files.json";
+check(!(await fetch(`${MOCK}/__requests`).then((r) => r.json()))[armorFiles],
+  "a collection download doesn't ask for the mod's file list");
+const armorVersion = (await invoke("list_mods", {})).find((m) => m.name === "Better Armor")?.version;
+check(armorVersion === "1.0", `the mod's version comes from the collection (${armorVersion})`);
 const interrupted = s.session;
 const beforeRestart = await downloadedFiles();
 await restart(interrupted, "Better Armor", "installed", () => {

@@ -280,6 +280,9 @@ pub(crate) fn saved_oauth_secrets() -> Vec<String> {
 
 /// Turns API errors into messages a user can act on.
 pub fn friendly(e: NexusError) -> CmdError {
+    if let NexusError::RateLimited { retry_at } = e {
+        return limit_error(retry_at);
+    }
     CmdError::user(match e {
         NexusError::Unauthorized => {
             "Nexus Mods didn't accept your API key. Reconnect your account in Settings.".to_string()
@@ -294,12 +297,48 @@ pub fn friendly(e: NexusError) -> CmdError {
         NexusError::PremiumRequired => "This download needs a click on the Nexus Mods page \
             (free accounts can't download directly). Use \"Mod Manager Download\" on the file's page."
             .to_string(),
-        NexusError::RateLimited => {
-            "Nexus Mods is limiting requests right now. Wait a few minutes and try again.".to_string()
-        }
         NexusError::NotFound(_) => "Nexus Mods couldn't find that file. It may have been removed.".to_string(),
         other => format!("Nexus Mods request failed: {other}"),
     })
+}
+
+/// How many times one download waits out Nexus Mods' request limit before
+/// Hearth stops and leaves the rest for later.
+pub(crate) const LIMIT_WAITS: usize = 3;
+
+/// The error for a request Nexus Mods' request limit held back.
+pub(crate) fn limit_error(retry_at: Option<u64>) -> CmdError {
+    CmdError::RateLimited {
+        message: rate_limited(retry_at, unix_now()),
+        retry_at,
+    }
+}
+
+/// What to tell the user when Nexus Mods' request limit stops a request.
+pub(crate) fn rate_limited(retry_at: Option<u64>, now: u64) -> String {
+    match retry_at.filter(|&at| at > now) {
+        Some(at) => format!(
+            "Your Nexus Mods account has used up its requests for now. Try again {}.",
+            wait_phrase(at - now)
+        ),
+        None => "Nexus Mods is limiting requests right now. Wait a few minutes and try again.".to_string(),
+    }
+}
+
+/// "in about 12 minutes", rounded up so it's never too soon.
+pub(crate) fn wait_phrase(seconds: u64) -> String {
+    match seconds.div_ceil(60) {
+        0 | 1 => "in about a minute".to_string(),
+        minutes if minutes >= 60 => "in about an hour".to_string(),
+        minutes => format!("in about {minutes} minutes"),
+    }
+}
+
+pub(crate) fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or_default()
 }
 
 /// Same as [`friendly`], and signs the user out when the refresh token is dead.
@@ -349,6 +388,12 @@ impl NexusState {
             _ => return,
         };
         *lock(&self.client) = Some(new_client(key));
+    }
+
+    /// While Nexus Mods' request limit holds requests back: when they can
+    /// start again.
+    pub fn paused_until(&self) -> Option<u64> {
+        lock(&self.client).as_ref()?.paused_until()
     }
 
     /// True while some login is live. What Hearth shows as signed in follows
@@ -833,6 +878,30 @@ mod tests {
 
         fn as_any(&self) -> &dyn std::any::Any {
             self
+        }
+    }
+
+    #[test]
+    fn a_spent_request_limit_says_when_to_try_again() {
+        let now = 1_000_000;
+        assert_eq!(
+            rate_limited(Some(now + 12 * 60), now),
+            "Your Nexus Mods account has used up its requests for now. Try again in about 12 minutes."
+        );
+        assert!(rate_limited(Some(now + 61), now).ends_with("in about 2 minutes."));
+        assert!(rate_limited(Some(now + 30), now).ends_with("in about a minute."));
+        assert!(rate_limited(Some(now + 3600), now).ends_with("in about an hour."));
+        // Callers can tell the limit apart from other failures, and when it ends.
+        assert!(matches!(
+            friendly(NexusError::RateLimited { retry_at: Some(now) }),
+            CmdError::RateLimited { retry_at: Some(at), .. } if at == now
+        ));
+        // No time, or one already past: the general advice.
+        for retry_at in [None, Some(now), Some(now - 5)] {
+            assert_eq!(
+                rate_limited(retry_at, now),
+                "Nexus Mods is limiting requests right now. Wait a few minutes and try again."
+            );
         }
     }
 

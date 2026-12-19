@@ -2,7 +2,7 @@
 
 use crate::ctx::{Ctx, lock};
 use crate::downloads::{self, DownloadPurpose, Downloads};
-use crate::dto::{BrowserGuide, CollectionUpdateView, InstallOutcome, ModUpdateView};
+use crate::dto::{AppStateView, BrowserGuide, CollectionUpdateView, InstallOutcome, ModUpdateView};
 use crate::error::{CmdError, CmdResult};
 use crate::install::{self, Unattended};
 use hearth_core::store::{CollectionMembership, ModUpdateCheck, Store};
@@ -11,29 +11,58 @@ use hearth_nexus::{NexusClient, NexusError, NxmKey, NxmLink, UpdatePeriod};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{Manager, State};
 use tokio::sync::oneshot;
 
 const DAY: u64 = 24 * 60 * 60;
+/// The automatic check asks Nexus at most this often.
 const INTERVAL: u64 = 6 * 60 * 60;
 const LAST_CHECK: &str = "mod_updates_last_check";
+/// When Nexus Mods' request limit lets checks start again.
 const RETRY_AFTER: &str = "mod_updates_retry_after";
 const UPDATE_HISTORY: &str = "mod_update_history";
 const HISTORY_LIMIT: usize = 10;
 const OFFLINE: &str = "Couldn't check for updates right now";
-const RATE_LIMITED: &str = "Nexus Mods asked Hearth to slow down; it'll try again later";
+/// Settings key for the player's choice: check Nexus Mods automatically (mod
+/// updates when Hearth opens, and missing categories). On unless turned off.
+pub const AUTOMATIC: &str = "nexus_automatic_checks";
 
 #[derive(Default)]
 pub struct ModUpdates {
     check: tokio::sync::Mutex<()>,
     queue: Mutex<Queue>,
+    /// The last check stopped at Nexus Mods' request limit.
+    limited: AtomicBool,
+}
+
+/// Whether Hearth may check Nexus Mods without being asked.
+pub fn automatic(store: &Store) -> bool {
+    store
+        .get_setting::<bool>(AUTOMATIC)
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
+#[tauri::command]
+pub fn set_automatic_checks(ctx: State<'_, Ctx>, on: bool) -> CmdResult<AppStateView> {
+    ctx.store().set_setting(AUTOMATIC, &on)?;
+    crate::games::build_state(&ctx)
+}
+
+/// Whether six hours have passed since the last check.
+fn due(last: u64, now: u64) -> bool {
+    now.saturating_sub(last) >= INTERVAL
 }
 
 #[derive(Default)]
 struct Queue {
     progress: Option<UpdateProgress>,
     waiting: Option<Waiting>,
+    /// The player stopped the queue while it waited for the request limit.
+    stop: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -44,6 +73,8 @@ enum Stage {
     Downloading,
     Installing,
     Choosing,
+    /// Waiting for Nexus Mods' request limit to come back.
+    Limited,
 }
 
 #[derive(Clone, Serialize)]
@@ -56,6 +87,8 @@ struct UpdateProgress {
     count: usize,
     stage: Stage,
     download_id: Option<u64>,
+    /// While `Limited`: the Unix time the download can start.
+    resumes_at: Option<u64>,
 }
 
 impl UpdateProgress {
@@ -69,6 +102,7 @@ impl UpdateProgress {
             count,
             stage: Stage::Starting,
             download_id: None,
+            resumes_at: None,
         }
     }
 
@@ -260,25 +294,6 @@ fn period(now: u64, last: u64) -> Option<UpdatePeriod> {
     }
 }
 
-async fn quota(client: &NexusClient) -> Result<(), NexusError> {
-    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
-    let limits = client.rate_limits().await;
-    let now = seconds();
-    let low = |remaining: Option<u64>, reset: Option<&str>| {
-        let end = reset
-            .and_then(|s| OffsetDateTime::parse(s, &Rfc3339).ok())
-            .and_then(|time| u64::try_from(time.unix_timestamp()).ok());
-        remaining.is_some_and(|n| n <= 2) && end.is_some_and(|end| now < end)
-    };
-    // When the daily allowance runs out Nexus falls back to the hourly one.
-    if low(limits.daily_remaining, limits.daily_reset.as_deref())
-        && low(limits.hourly_remaining, limits.hourly_reset.as_deref())
-    {
-        return Err(NexusError::RateLimited);
-    }
-    Ok(())
-}
-
 async fn check_domain(
     ctx: &Ctx,
     client: &NexusClient,
@@ -293,7 +308,6 @@ async fn check_domain(
         .min();
     let recent: Option<HashMap<_, _>> =
         if let Some(window) = oldest.and_then(|last| period(now, last)) {
-            quota(client).await.map_err(|e| check_error(ctx, e))?;
             let updates = client
                 .recently_updated(domain, window)
                 .await
@@ -324,7 +338,6 @@ async fn check_domain(
             _ => true,
         };
         let files = if variants.iter().any(needs_files) {
-            quota(client).await.map_err(|e| check_error(ctx, e))?;
             let files = match client.mod_files_with_updates(domain, mod_id).await {
                 Ok(files) => files,
                 Err(NexusError::NotFound(_) | NexusError::Forbidden(_)) => Default::default(),
@@ -377,9 +390,14 @@ async fn check_domain(
 
 fn check_error(ctx: &Ctx, error: NexusError) -> CmdError {
     tracing::warn!(%error, "mod update check failed");
-    if matches!(error, NexusError::RateLimited) {
-        let _ = ctx.store().set_setting(RETRY_AFTER, &(seconds() + 300));
-        return CmdError::user(RATE_LIMITED);
+    if let NexusError::RateLimited { retry_at } = error {
+        ctx.app.state::<ModUpdates>().limited.store(true, Ordering::Release);
+        // Only a real pause is remembered. A background check that stopped
+        // to leave requests for the player says nothing about later checks.
+        if let Some(at) = retry_at {
+            let _ = ctx.store().set_setting(RETRY_AFTER, &at);
+        }
+        return crate::nexus::limit_error(retry_at);
     }
     if matches!(error, NexusError::Unauthorized | NexusError::SessionExpired) {
         return crate::nexus::map_nexus(ctx, error);
@@ -396,8 +414,11 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
     } else {
         return Ok(());
     };
+    state.limited.store(false, Ordering::Release);
     let client = match ctx.app.state::<crate::nexus::NexusState>().client() {
-        Ok(client) => client,
+        Ok(client) if manual => client,
+        // Nobody asked for this one: it leaves the last requests to the player.
+        Ok(client) => client.background(),
         Err(e) if manual => return Err(e),
         Err(_) => return Ok(()),
     };
@@ -405,12 +426,13 @@ async fn check(ctx: &Ctx, manual: bool) -> CmdResult<()> {
     let (domains, slugs) = {
         let store = ctx.store();
         let last: u64 = store.get_setting(LAST_CHECK)?.unwrap_or_default();
-        if !manual && now.saturating_sub(last) < INTERVAL {
+        if !manual && !due(last, now) {
             return Ok(());
         }
         let retry_after: u64 = store.get_setting(RETRY_AFTER)?.unwrap_or_default();
         if now < retry_after {
-            return Err(CmdError::user(RATE_LIMITED));
+            state.limited.store(true, Ordering::Release);
+            return Err(crate::nexus::limit_error(Some(retry_after)));
         }
         let mut domains = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
         let mut slugs = BTreeSet::new();
@@ -467,10 +489,6 @@ async fn check_collections(ctx: &Ctx, client: &NexusClient, slugs: BTreeSet<Stri
     latest.retain(|slug, _| slugs.contains(slug));
     let mut result = Ok(());
     for slug in slugs {
-        if let Err(error) = quota(client).await {
-            result = Err(check_error(ctx, error));
-            break;
-        }
         match client.collection_revision(&slug, None, true).await {
             Ok(revision) => {
                 if let Some(number) = revision.revision_number {
@@ -491,22 +509,22 @@ async fn check_collections(ctx: &Ctx, client: &NexusClient, slugs: BTreeSet<Stri
     result
 }
 
+/// The automatic check, once when Hearth opens: only when the player left
+/// automatic checks on and the last check (automatic or not) is six hours old.
+/// There's no timer while Hearth stays open; Check for updates asks any time.
 pub async fn background(ctx: Ctx) {
     tokio::time::sleep(Duration::from_secs(3)).await;
-    loop {
-        if let Err(error) = check(&ctx, false).await {
+    if !automatic(&ctx.store()) {
+        return;
+    }
+    if let Err(error) = check(&ctx, false).await {
+        if ctx.app.state::<ModUpdates>().limited.load(Ordering::Acquire) {
+            // Nexus's limit, or the reserve left for the player: not worth
+            // interrupting them about a check they didn't ask for.
+            tracing::info!(%error, "automatic update check stopped at the request limit");
+        } else {
             ctx.toast("info", error.to_string(), None);
         }
-        // Load the persisted timestamp on every pass so a manual check or a
-        // restart counts toward the six-hour interval.
-        let last = ctx
-            .store()
-            .get_setting::<u64>(LAST_CHECK)
-            .ok()
-            .flatten()
-            .unwrap_or(0);
-        let wait = INTERVAL.saturating_sub(seconds().saturating_sub(last));
-        tokio::time::sleep(Duration::from_secs(wait.max(60))).await;
     }
 }
 
@@ -533,6 +551,17 @@ pub fn claim_nxm(ctx: &Ctx, nxm: &NxmLink) -> bool {
         let _ = sender.send(key);
     }
     true
+}
+
+/// Stops Update all while it waits for Nexus Mods' request limit. Updates
+/// that haven't started stay available.
+#[tauri::command]
+pub fn stop_mod_updates(ctx: State<'_, Ctx>) {
+    let state = ctx.app.state::<ModUpdates>();
+    let mut queue = lock(&state.queue);
+    if queue.progress.is_some() {
+        queue.stop = true;
+    }
 }
 
 #[tauri::command]
@@ -578,15 +607,29 @@ async fn apply(
 ) -> CmdResult<UpdateOutcome> {
     progress.advance(ctx, Stage::Downloading);
     let candidate = &offer.candidate;
-    let id = downloads::start_nexus_file(
-        ctx,
-        &candidate.nexus.domain,
-        candidate.nexus.mod_id,
-        offer.file_id,
-        key,
-        DownloadPurpose::Update(candidate.record.game.clone()),
-    )
-    .await?;
+    let mut waits = 0;
+    let id = loop {
+        let started = downloads::start_nexus_file(
+            ctx,
+            &candidate.nexus.domain,
+            candidate.nexus.mod_id,
+            offer.file_id,
+            key,
+            DownloadPurpose::Update(candidate.record.game.clone()),
+            // The update check already found the new file's version.
+            offer.version.clone(),
+        )
+        .await;
+        match started {
+            Err(CmdError::RateLimited { .. }) if waits < crate::nexus::LIMIT_WAITS => {
+                waits += 1;
+                if !wait_for_allowance(ctx, &candidate.record.game, progress).await {
+                    return Ok(UpdateOutcome::Skipped);
+                }
+            }
+            started => break started?,
+        }
+    };
     progress.download_id = Some(id);
     progress.advance(ctx, Stage::Downloading);
     let archive = ctx.app.state::<Downloads>().wait_for_archive(id).await?;
@@ -615,6 +658,28 @@ async fn apply(
     })
 }
 
+/// Waits while Nexus Mods' request limit holds requests back, showing when
+/// the update continues. False when the player stopped the queue or switched
+/// games meanwhile.
+async fn wait_for_allowance(ctx: &Ctx, game: &GameId, progress: &mut UpdateProgress) -> bool {
+    let state = ctx.app.state::<ModUpdates>();
+    let nexus = ctx.app.state::<crate::nexus::NexusState>();
+    let carry_on = || !lock(&state.queue).stop && ctx.active_game_id().ok().flatten().as_ref() == Some(game);
+    while let Some(until) = nexus.paused_until() {
+        if !carry_on() {
+            return false;
+        }
+        if progress.resumes_at != Some(until) {
+            progress.resumes_at = Some(until);
+            progress.advance(ctx, Stage::Limited);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    progress.resumes_at = None;
+    progress.advance(ctx, Stage::Downloading);
+    carry_on()
+}
+
 #[derive(Clone, Serialize)]
 struct Finished {
     run: UpdateRun,
@@ -628,7 +693,7 @@ async fn run_queue(ctx: &Ctx, game: GameId, offers: Vec<Offer>) {
     let mut items = Vec::with_capacity(offers.len());
     let mut errors = BTreeMap::new();
     for (index, offer) in offers.iter().enumerate() {
-        if ctx.active_game_id().ok().flatten().as_ref() != Some(&game) {
+        if ctx.active_game_id().ok().flatten().as_ref() != Some(&game) || lock(&state.queue).stop {
             break;
         }
         let mut progress = UpdateProgress::new(offer, index + 1, offers.len());
@@ -642,11 +707,13 @@ async fn run_queue(ctx: &Ctx, game: GameId, offers: Vec<Offer>) {
             };
             Some(key)
         };
+        let mut limited = false;
         let outcome = match apply(ctx, offer, key.as_ref(), &mut progress).await {
             Ok(outcome) => outcome,
             Err(error) => {
+                limited = matches!(error, CmdError::RateLimited { .. });
                 errors.insert(progress.mod_id, error.to_string());
-                if matches!(progress.stage, Stage::Downloading) {
+                if matches!(progress.stage, Stage::Downloading | Stage::Limited) {
                     UpdateOutcome::DownloadFailed
                 } else {
                     UpdateOutcome::InstallFailed
@@ -655,8 +722,12 @@ async fn run_queue(ctx: &Ctx, game: GameId, offers: Vec<Offer>) {
         };
         items.push(UpdateItem::new(offer, outcome));
         lock(&state.queue).waiting = None;
+        // Nexus Mods kept holding requests back: the rest would only wait too.
+        if limited {
+            break;
+        }
     }
-    // A game switch or cancelling the browser guide ends the batch early.
+    // A game switch, Stop or cancelling the browser guide ends the batch early.
     // Leave unattempted offers available and account for them in the report.
     for offer in &offers[items.len()..] {
         items.push(UpdateItem::new(offer, UpdateOutcome::Skipped));
@@ -726,6 +797,26 @@ mod tests {
             file_id: 42,
             outcome,
         }
+    }
+
+    #[test]
+    fn automatic_checks_stay_on_until_the_player_turns_them_off() {
+        let store = Store::open_in_memory().unwrap();
+        assert!(automatic(&store));
+        store.set_setting(AUTOMATIC, &false).unwrap();
+        assert!(!automatic(&store));
+        store.set_setting(AUTOMATIC, &true).unwrap();
+        assert!(automatic(&store));
+    }
+
+    #[test]
+    fn the_automatic_check_waits_six_hours_after_any_check() {
+        let now = 10 * DAY;
+        assert!(due(0, now));
+        assert!(due(now - INTERVAL, now));
+        assert!(!due(now - INTERVAL + 1, now));
+        // A check recorded "in the future" (the clock went back) isn't due.
+        assert!(!due(now + 60, now));
     }
 
     #[test]

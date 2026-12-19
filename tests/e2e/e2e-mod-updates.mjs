@@ -37,8 +37,34 @@ const close = async () => {
   await history.waitFor({ state: "hidden" });
 };
 
+const requests = () => fetch(`${mockNexusUrl}/__requests`).then((r) => r.json());
+const limitLink = (modId, fileId, seconds) => set(`rateLimit=1&rateLimitSeconds=${seconds}&rateLimitPath=${
+  encodeURIComponent(`/v1/games/skyrimspecialedition/mods/${modId}/files/${fileId}/download_link.json`)}`);
+
 try {
   await page.evaluate((path) => window.__hearth.manageGame("skyrimse", path), game);
+  // Signing in looks up the game's category list, unless automatic checks are off.
+  const categoryList = "/v1/games/skyrimspecialedition.json";
+  const automatic = page.getByRole("switch", { name: "Check for mod updates automatically", exact: true });
+  await page.evaluate(() => (window.__hearth.view = "settings"));
+  assert.equal(await automatic.getAttribute("aria-checked"), "true");
+  await automatic.click();
+  await page.waitForFunction(() => window.__hearth.state?.automaticChecks === false);
+  await page.reload();
+  await page.waitForFunction(() => window.__hearth?.ready && !document.querySelector("[data-intro]"));
+  await page.evaluate(() => (window.__hearth.view = "settings"));
+  assert.equal(await automatic.getAttribute("aria-checked"), "false");
+  await signIn(true);
+  await page.waitForTimeout(1500);
+  assert.equal((await requests())[categoryList], undefined);
+  await automatic.click();
+  await page.waitForFunction(() => window.__hearth.state?.automaticChecks === true);
+  await signIn(true);
+  for (let tries = 0; !((await requests())[categoryList] > 0); tries++) {
+    assert.ok(tries < 50, "with automatic checks on, signing in looks up the category list");
+    await page.waitForTimeout(200);
+  }
+  console.log("PASS  automatic checks start on, stay off once turned off, and while off signing in asks Nexus Mods nothing more");
   await signIn(true);
   for (const file of [41, 51]) {
     send(file === 41 ? "4444/files/41?user_id=1" : "5555/files/51?user_id=1");
@@ -120,8 +146,13 @@ try {
   console.log("PASS  a failed transfer can only be restarted through Mods so the update will be installed");
 
   await set("failDownload=0&broken=1");
+  const lanternsLink = "/v1/games/skyrimspecialedition/mods/5555/files/52/download_link.json";
+  const lanternsLinksBefore = (await requests())[lanternsLink] ?? 0;
+  await limitLink(5555, 52, 4);
   await button("Update all").click();
+  await page.getByRole("status").filter({ hasText: /Waiting for the Nexus Mods request limit · \d of 2/ }).waitFor();
   await results("1 mod updated · 1 failed");
+  assert.equal((await requests())[lanternsLink] - lanternsLinksBefore, 2);
   assert.equal(await newest.getByRole("listitem").filter({ hasText: "Woven Banners" }).getByText("Failed", { exact: true }).count(), 1);
   assert.equal(await newest.getByRole("listitem").filter({ hasText: "Winter Lanterns" }).getByText("2.0 → 2.1").count(), 1);
   assert.equal(read("banners/banner.dds"), "old banner");
@@ -130,7 +161,20 @@ try {
     mask: [page.getByText(/[a-z]:[\\/]/i)] });
   await close();
   await button("Updates (1)").waitFor();
-  console.log("PASS  a partial batch reports each outcome and leaves only the failed update pending");
+  console.log("PASS  a partial batch waits out the request limit, reports each outcome and leaves only the failed update pending");
+
+  await set("broken=0");
+  await limitLink(4444, 42, 60);
+  await button("Update Woven Banners").click();
+  const waiting = page.getByRole("status").filter({ hasText: "Waiting for the Nexus Mods request limit · 1 of 1" });
+  await waiting.waitFor();
+  assert.match(await waiting.innerText(), /Woven Banners · continues at \S/);
+  await button("Stop").click();
+  await results("1 skipped");
+  await close();
+  await button("Updates (1)").waitFor();
+  assert.equal(read("banners/banner.dds"), "old banner");
+  console.log("PASS  Stop ends an update waiting for the request limit and leaves it available");
 
   await set("broken=0");
   await signIn(false);
@@ -154,7 +198,7 @@ try {
   await page.waitForFunction(() => window.__hearth?.ready && !document.querySelector("[data-intro]"));
   await button("Update history").click();
   await newest.getByText("1.2 → 1.3", { exact: true }).waitFor();
-  assert.equal(await history.locator("section").count(), 6);
+  assert.equal(await history.locator("section").count(), 7);
   assert.equal(await history.getByText("1 mod updated · 1 failed", { exact: true }).count(), 1);
   assert.equal(await page.evaluate(() => window.__hearth.modUpdateHistory.every((r) => !Object.keys(r.errors).length)), true);
   console.log("PASS  reopening the interface restores outcomes in order without keeping raw error messages");

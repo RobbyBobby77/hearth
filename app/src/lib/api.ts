@@ -105,6 +105,8 @@ export interface AppState {
   nexusOauth: boolean;
   nxmRegistered: boolean;
   linux: boolean;
+  /** Hearth may check Nexus Mods without being asked: mod updates when it opens, and missing categories. */
+  automaticChecks: boolean;
 }
 
 /** How the desktop Hearth runs on looks and arranges windows (Linux only; elsewhere all off). */
@@ -258,8 +260,10 @@ export interface ModUpdateProgress {
   name: string;
   index: number;
   count: number;
-  stage: "starting" | "waiting" | "downloading" | "installing" | "choosing";
+  stage: "starting" | "waiting" | "downloading" | "installing" | "choosing" | "limited";
   downloadId: number | null;
+  /** While `limited`: the Unix time the download can start. */
+  resumesAt: number | null;
 }
 
 export type ModUpdateItem = {
@@ -512,6 +516,8 @@ export interface CollectionProgress {
   stage: "paused" | "downloading" | "deploying" | "ordering" | "done" | "failed" | "cancelled";
   error: string | null;
   items: CollectionItemProgress[];
+  /** While Nexus Mods' request limit holds downloads back: the Unix time they continue. */
+  limitedUntil: number | null;
 }
 
 export interface BrowserRect {
@@ -580,6 +586,9 @@ export const api = {
   startModUpdates: (modId: number | null, confirmedFileId: number | null = null) =>
     call<void>("start_mod_updates", { modId, confirmedFileId }),
   cancelModUpdateGuide: () => call<void>("cancel_mod_update_guide"),
+  /** Stops Update all while it waits for the Nexus Mods request limit. */
+  stopModUpdates: () => call<void>("stop_mod_updates"),
+  setAutomaticChecks: (on: boolean) => call<AppState>("set_automatic_checks", { on }),
   setModEnabled: (modId: number, enabled: boolean) =>
     call<void>("set_mod_enabled", { modId, enabled }),
   reorderMods: (order: number[]) => call<void>("reorder_mods", { order }),

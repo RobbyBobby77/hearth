@@ -2,6 +2,7 @@ use crate::collections::{self, CollectionRevision, CollectionSearch};
 use crate::error::{NexusError, message_from_body};
 use crate::nxm::NxmKey;
 use crate::oauth::{self, OAuthTokens};
+use crate::quota::Quota;
 use crate::types::{DownloadLink, FileInfo, GameInfo, Md5Match, ModInfo, RateLimits, User};
 use crate::updates::{ModFiles, RecentUpdate, UpdatePeriod};
 use reqwest::StatusCode;
@@ -26,6 +27,12 @@ pub const NEXUS_API_BASE: &str = "https://api.nexusmods.com/v1";
 /// the access token once and retries the request. Rate-limit headers on REST
 /// and GraphQL responses update [`NexusClient::rate_limits`].
 ///
+/// Every copy shares one view of the account's allowance (see
+/// [`crate::quota`]): once Nexus says it is spent, no copy sends a request
+/// until it comes back, and each fails at once with
+/// [`NexusError::RateLimited`] instead. A [`NexusClient::background`] copy
+/// also stops before the reserve the user's own requests need.
+///
 /// Credentials only ever go to the API origin the client was built with: each
 /// request is checked before its key or token is attached, and redirects are
 /// followed only within that origin. Downloads from Nexus's CDN use a separate
@@ -36,7 +43,9 @@ pub struct NexusClient {
     base: String,
     /// `base` parsed, for the same-origin check on every request.
     api_url: reqwest::Url,
-    limits: Arc<tokio::sync::Mutex<RateLimits>>,
+    quota: Arc<Mutex<Quota>>,
+    /// Background work: refused near the end of the allowance.
+    background: bool,
     auth: Auth,
     /// Set by [`NexusClient::end_session`] and shared by every copy of this
     /// client, so a background task holding a copy stops too.
@@ -130,7 +139,8 @@ impl NexusClient {
             http,
             base: base_url.trim_end_matches('/').to_owned(),
             api_url,
-            limits: Arc::new(tokio::sync::Mutex::new(RateLimits::default())),
+            quota: Arc::default(),
+            background: false,
             auth: Auth::ApiKey(api_key),
             ended: Arc::new(AtomicBool::new(false)),
         })
@@ -172,7 +182,8 @@ impl NexusClient {
             http,
             base: base_url.trim_end_matches('/').to_owned(),
             api_url,
-            limits: Arc::new(tokio::sync::Mutex::new(RateLimits::default())),
+            quota: Arc::default(),
+            background: false,
             auth: Auth::OAuth(Arc::new(OAuthSession {
                 client_id: client_id.to_owned(),
                 issuer: issuer.trim_end_matches('/').to_owned(),
@@ -520,7 +531,7 @@ impl NexusClient {
         // The path can carry a signature, so only the operation is logged.
         tracing::debug!("nexus collection download lookup");
         let (status, body) = self.send(self.http.get(&url)).await?;
-        if let Some(err) = classify(status, &body, false) {
+        if let Some(err) = self.classify(status, &body, false) {
             tracing::debug!(%status, "nexus collection download failed");
             return Err(err);
         }
@@ -553,7 +564,41 @@ impl NexusClient {
 
     /// Quotas observed from `x-rl-hourly-*` and `x-rl-daily-*` response headers.
     pub async fn rate_limits(&self) -> RateLimits {
-        self.limits.lock().await.clone()
+        self.quota().limits.clone()
+    }
+
+    /// A copy for work the user didn't ask for, such as automatic checks.
+    ///
+    /// It shares this login and allowance, but its requests fail with
+    /// [`NexusError::RateLimited`] (no `retry_at`) once the day's allowance is
+    /// down to [`crate::quota::BACKGROUND_RESERVE`], leaving the rest to the
+    /// user's own downloads and installs.
+    pub fn background(&self) -> NexusClient {
+        NexusClient {
+            background: true,
+            ..self.clone()
+        }
+    }
+
+    /// The Unix time requests can start again, while Nexus has paused them.
+    pub fn paused_until(&self) -> Option<u64> {
+        self.quota().paused_until(now())
+    }
+
+    /// [`classify`], with the time a 429's pause ends.
+    fn classify(&self, status: StatusCode, body: &str, premium_if_forbidden: bool) -> Option<NexusError> {
+        match classify(status, body, premium_if_forbidden)? {
+            NexusError::RateLimited { .. } => Some(NexusError::RateLimited {
+                retry_at: self.paused_until(),
+            }),
+            other => Some(other),
+        }
+    }
+
+    fn quota(&self) -> std::sync::MutexGuard<'_, Quota> {
+        // Nothing panics while holding it, but a poisoned lock still holds
+        // usable numbers.
+        self.quota.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     async fn get_json<T: DeserializeOwned>(
@@ -569,7 +614,7 @@ impl NexusClient {
         }
         tracing::debug!(%path, "nexus request");
         let (status, body) = self.send(request).await?;
-        if let Some(err) = classify(status, &body, premium_if_forbidden) {
+        if let Some(err) = self.classify(status, &body, premium_if_forbidden) {
             tracing::debug!(%path, %status, "nexus request failed");
             return Err(err);
         }
@@ -594,7 +639,7 @@ impl NexusClient {
                 "variables": variables,
             })))
             .await?;
-        if let Some(err) = classify(status, &body, false) {
+        if let Some(err) = self.classify(status, &body, false) {
             tracing::debug!(%field, %status, "nexus graphql request failed");
             return Err(err);
         }
@@ -615,6 +660,7 @@ impl NexusClient {
                 request.url().host_str().unwrap_or("another site")
             )));
         }
+        self.quota().admit(self.background, now())?;
         let stamped = self.stamp_auth(&mut request).await?;
         let retry = request.try_clone();
         let (status, body) = self.execute(request).await?;
@@ -704,8 +750,8 @@ impl NexusClient {
             .execute(request)
             .await
             .map_err(|err| NexusError::Network(err.without_url().to_string()))?;
-        self.observe_limits(response.headers()).await;
         let status = response.status();
+        self.observe_limits(response.headers(), status);
         let body = response
             .text()
             .await
@@ -713,8 +759,9 @@ impl NexusClient {
         Ok((status, body))
     }
 
-    async fn observe_limits(&self, headers: &HeaderMap) {
-        let mut limits = self.limits.lock().await;
+    fn observe_limits(&self, headers: &HeaderMap, status: StatusCode) {
+        let mut quota = self.quota();
+        let limits = &mut quota.limits;
         if let Some(value) = header_u64(headers, "x-rl-hourly-remaining") {
             limits.hourly_remaining = Some(value);
         }
@@ -733,7 +780,12 @@ impl NexusClient {
         if let Some(value) = header_string(headers, "x-rl-daily-reset") {
             limits.daily_reset = Some(value);
         }
+        quota.after_response(status == StatusCode::TOO_MANY_REQUESTS, now());
     }
+}
+
+fn now() -> u64 {
+    u64::try_from(oauth::unix_now()).unwrap_or_default()
 }
 
 #[derive(Debug, Deserialize)]
@@ -771,7 +823,7 @@ fn classify(status: StatusCode, body: &str, premium_if_forbidden: bool) -> Optio
         }
         403 => Some(NexusError::Forbidden(message)),
         404 => Some(NexusError::NotFound(message)),
-        429 => Some(NexusError::RateLimited),
+        429 => Some(NexusError::RateLimited { retry_at: None }),
         code if (200..300).contains(&code) => None,
         code => Some(NexusError::Status {
             status: code,

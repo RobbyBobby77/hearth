@@ -36,6 +36,7 @@ const pausedCollection: CollectionProgress = {
   phases: 3,
   stage: "paused",
   error: null,
+  limitedUntil: null,
   items: Array.from({ length: 426 }, (_, i) => ({
     key: `paused-${i}`,
     name: ["Unofficial Skyrim Special Edition Patch", "SkyUI", "SSE Engine Fixes", "Address Library", "Nordic UI", "Cathedral Weathers"][i]
@@ -66,6 +67,7 @@ const state: AppState = {
   nxmRegistered: true,
   nexusOauth: false,
   linux: false,
+  automaticChecks: true,
   nexus: { name: "Dovahkiin", userId: 1, isPremium: false, avatar: null, profileUrl: null },
   games: [
     {
@@ -863,6 +865,11 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
     case "check_mod_updates":
       await wait(500);
       return;
+    case "stop_mod_updates":
+      return;
+    case "set_automatic_checks":
+      state.automaticChecks = args.on as boolean;
+      return structuredClone(state);
     case "start_mod_updates": {
       const selected = modUpdates.filter((update) => update.game === state.activeGame
         && (args.modId === null
@@ -873,7 +880,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         const mod = mods.find((m) => m.id === update.modId);
         if (!mod?.nexus?.fileId) continue;
         emit("mod-update-progress", {
-          game: mod.game, modId: mod.id, name: mod.name, index: index + 1, count: selected.length, stage: "installing", downloadId: null,
+          game: mod.game, modId: mod.id, name: mod.name, index: index + 1, count: selected.length, stage: "installing", downloadId: null, resumesAt: null,
         });
         await wait(350);
         items.push({
@@ -1165,6 +1172,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         phases: 2,
         stage: "downloading",
         error: null,
+        limitedUntil: null,
         items: names.map(([name], i) => ({
           key: `k${i}`,
           name,

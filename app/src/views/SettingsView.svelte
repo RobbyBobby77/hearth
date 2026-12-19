@@ -101,6 +101,11 @@
     if (typeof dir === "string") await app.manageGame(g.id, dir);
   }
 
+  async function setAutomaticChecks(on: boolean) {
+    const s = await app.guard("Couldn't save that setting", () => api.setAutomaticChecks(on));
+    if (s) app.state = s;
+  }
+
   async function registerNxm() {
     const s = await app.guard("Couldn't register link handler", () => api.registerNxm());
     if (s) {
@@ -238,6 +243,15 @@
         {:else}
           <span class="text-[12.5px] text-ok">Active</span>
         {/if}
+      </div>
+
+      <div class="mt-4 flex items-center gap-3 border-t border-line-soft pt-4">
+        <RefreshCw size={16} class="text-mute" />
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">Check for mod updates automatically</div>
+          <div class="text-[12.5px] text-mute">When Hearth opens, it asks Nexus Mods for new versions of your mods (at most every six hours) and fills in missing categories. When this is off, Hearth contacts Nexus Mods only for things you do, like installing a mod or clicking Check for updates.</div>
+        </div>
+        <Toggle checked={app.state?.automaticChecks ?? true} label="Check for mod updates automatically" onchange={setAutomaticChecks} />
       </div>
     </section>
 

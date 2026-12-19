@@ -205,6 +205,8 @@ pub fn run() {
             mod_updates::list_mod_updates,
             mod_updates::mod_update_activity,
             mod_updates::check_mod_updates,
+            mod_updates::set_automatic_checks,
+            mod_updates::stop_mod_updates,
             mod_updates::start_mod_updates,
             mod_updates::cancel_mod_update_guide,
             install::install_archive,

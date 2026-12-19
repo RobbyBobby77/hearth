@@ -990,7 +990,9 @@ pub fn mark_installed(ctx: &Ctx, id: u64) {
 }
 
 /// Starts downloading one Nexus file. `key` comes from an nxm link (free
-/// accounts); premium accounts may pass `None`.
+/// accounts); premium accounts may pass `None`. A caller that already knows
+/// the file's version (a collection lists it, an update check found it)
+/// passes it in `known_version`, which saves one request per download.
 pub async fn start_nexus_file(
     ctx: &Ctx,
     domain: &str,
@@ -998,6 +1000,7 @@ pub async fn start_nexus_file(
     file_id: u64,
     key: Option<&hearth_nexus::NxmKey>,
     purpose: DownloadPurpose,
+    known_version: Option<String>,
 ) -> CmdResult<u64> {
     let session_game = match &purpose {
         DownloadPurpose::Collection(tag) => crate::collections::session_game(ctx, &tag.session),
@@ -1043,10 +1046,22 @@ pub async fn start_nexus_file(
     };
     let client = ctx.app.state::<crate::nexus::NexusState>().client()?;
     // Links first (they expire), details in parallel; details are optional.
+    // The file list only adds the version and a file-name hint (downloads name
+    // themselves from the server's answer), so it's skipped when the version
+    // is known. Mod details stay: they're the only source of the category.
+    let known_version = known_version.filter(|version| !version.trim().is_empty());
+    let skip_files = known_version.is_some();
+    let files = async {
+        if skip_files {
+            None
+        } else {
+            client.mod_files(domain, mod_id).await.ok()
+        }
+    };
     let (links, info, files) = tokio::join!(
         client.download_links(domain, mod_id, file_id, key),
         client.mod_info(domain, mod_id),
-        client.mod_files(domain, mod_id),
+        files,
     );
     let links = links.map_err(|error| crate::nexus::map_nexus(ctx, error))?;
     if links.is_empty() {
@@ -1055,18 +1070,15 @@ pub async fn start_nexus_file(
         ));
     }
     let info = info.ok();
-    let file = files
-        .ok()
-        .and_then(|fs| fs.into_iter().find(|f| f.file_id == file_id));
+    let file = files.and_then(|fs| fs.into_iter().find(|f| f.file_id == file_id));
     let meta = DlMeta {
         game: game.id.clone(),
         domain: domain.to_lowercase(),
         mod_id,
         file_id,
         mod_name: info.as_ref().map(|i| i.name.clone()),
-        version: file
-            .as_ref()
-            .and_then(|f| f.version.clone())
+        version: known_version
+            .or_else(|| file.as_ref().and_then(|f| f.version.clone()))
             .or_else(|| info.as_ref().and_then(|i| i.version.clone())),
         author: info.as_ref().and_then(|i| i.author.clone()),
         nexus_category_id: info.as_ref().and_then(|i| i.category_id).filter(|id| *id > 0),
@@ -1157,7 +1169,7 @@ pub async fn resume_download(
             "Start this update again from the Mods page.",
         ));
     }
-    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, restart_purpose(&meta)).await?;
+    start_nexus_file(&ctx, &meta.domain, meta.mod_id, meta.file_id, None, restart_purpose(&meta), meta.version.clone()).await?;
     let mut book = lock(&dl.book);
     // The new download starts over, so nothing can use the old partial file.
     if let Some(old) = book.items.remove(&id) {

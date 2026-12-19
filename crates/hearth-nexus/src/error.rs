@@ -20,9 +20,12 @@ pub enum NexusError {
     /// HTTP 404.
     #[error("not found{}", Self::suffix(.0))]
     NotFound(String),
-    /// HTTP 429. Hourly or daily quota is spent.
+    /// HTTP 429, or a request Hearth held back because the account's
+    /// allowance is spent. `retry_at` is the Unix time requests can start
+    /// again, when known. A background copy of the client also gets this,
+    /// with no `retry_at`, when it would dig into the reserve.
     #[error("nexus rate limit reached")]
-    RateLimited,
+    RateLimited { retry_at: Option<u64> },
     /// Any other non-success HTTP status.
     #[error("nexus api returned {status}{}", Self::suffix(.message))]
     Status { status: u16, message: String },

@@ -18,6 +18,11 @@ let askAgain = false;
 let holdUpdate = false;
 let failDownload = false;
 let collectionUpdate = false;
+// The next `rateLimit` API requests (only those to `rateLimitPath`, when set)
+// meet a spent allowance that comes back after `rateLimitSeconds`.
+let rateLimit = 0;
+let rateLimitPath = null;
+let rateLimitSeconds = 4;
 // The revision a request without one (the latest) gets.
 let latestRevision = 1;
 const requests = new Map();
@@ -43,6 +48,18 @@ const fileFor = (mod, fileId) => {
 };
 const md5 = (f) => crypto.createHash("md5").update(fs.readFileSync(path.join(filesDir, f))).digest("hex");
 const size = (f) => fs.statSync(path.join(filesDir, f)).size;
+
+// Nexus's answer once an account's allowance is spent: both limits at zero,
+// and the reset in the "2026-11-22 01:00:00 +0000" form Nexus uses.
+function spent(res) {
+  const reset = new Date(Date.now() + rateLimitSeconds * 1000).toISOString()
+    .replace("T", " ").replace(/\.\d+Z$/, " +0000");
+  res.writeHead(429, {
+    "content-type": "application/json", "x-rl-hourly-remaining": "0", "x-rl-daily-remaining": "0",
+    "x-rl-hourly-reset": reset, "x-rl-daily-reset": reset,
+  });
+  res.end(JSON.stringify({ message: "Rate limit exceeded" }));
+}
 
 const json = (res, status, body) => {
   res.writeHead(status, { "content-type": "application/json", "x-rl-hourly-remaining": "99", "x-rl-daily-remaining": "999" });
@@ -99,6 +116,11 @@ const server = http.createServer((req, res) => {
       if (url.searchParams.has("askAgain")) askAgain = url.searchParams.get("askAgain") === "1";
       if (url.searchParams.has("holdUpdate")) holdUpdate = url.searchParams.get("holdUpdate") === "1";
       if (url.searchParams.has("failDownload")) failDownload = url.searchParams.get("failDownload") === "1";
+      if (url.searchParams.has("rateLimit")) {
+        rateLimit = Number(url.searchParams.get("rateLimit"));
+        rateLimitPath = url.searchParams.get("rateLimitPath");
+        rateLimitSeconds = Number(url.searchParams.get("rateLimitSeconds") ?? 4);
+      }
       return json(res, 200, { premium, releasedAt });
     }
     if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
@@ -109,6 +131,10 @@ const server = http.createServer((req, res) => {
       authorization: req.headers.authorization ?? null,
       apikey: req.headers.apikey ?? null,
     };
+    if (rateLimit > 0 && /^\/v\d\//.test(p) && (!rateLimitPath || p === rateLimitPath)) {
+      rateLimit--;
+      return spent(res);
+    }
     if (p === "/oauth/authorize" && req.method === "GET") {
       const clientId = url.searchParams.get("client_id");
       const redirect = url.searchParams.get("redirect_uri") || "";

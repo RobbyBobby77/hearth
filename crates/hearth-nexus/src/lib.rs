@@ -10,6 +10,7 @@ mod collections;
 mod error;
 mod nxm;
 pub mod oauth;
+pub mod quota;
 mod registry;
 #[cfg(target_os = "linux")]
 mod xdg;

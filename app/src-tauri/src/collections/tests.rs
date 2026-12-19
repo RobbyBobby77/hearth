@@ -66,6 +66,7 @@ fn session(id: &str) -> Session {
         notify: Arc::new(Notify::new()),
         cancel: Arc::default(),
         guide_total: 0,
+        limited_until: None,
     }
 }
 

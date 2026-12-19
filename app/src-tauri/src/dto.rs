@@ -129,6 +129,8 @@ pub struct AppStateView {
     pub nexus_oauth: bool,
     pub nxm_registered: bool,
     pub linux: bool,
+    /// The player lets Hearth check Nexus Mods without being asked.
+    pub automatic_checks: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -644,4 +646,7 @@ pub struct CollectionProgress {
     pub stage: CollectionStage,
     pub error: Option<String>,
     pub items: Vec<CollectionItemProgress>,
+    /// While Nexus Mods' request limit holds the collection's downloads back:
+    /// the Unix time they continue.
+    pub limited_until: Option<u64>,
 }

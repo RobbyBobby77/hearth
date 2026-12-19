@@ -81,9 +81,11 @@ pub async fn handle(app: &AppHandle, link: &str, source: LinkSource) {
             }
             // A collection waiting on exactly this file takes the download.
             if let Some(tag) = crate::collections::claim_nxm(&ctx, &nxm) {
+                let version = crate::collections::planned_version(&ctx, &tag);
                 let res = crate::downloads::start_nexus_file(
                     &ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(),
                     crate::downloads::DownloadPurpose::Collection(tag.clone()),
+                    version,
                 )
                 .await;
                 match res {
@@ -108,7 +110,7 @@ pub async fn handle(app: &AppHandle, link: &str, source: LinkSource) {
                 }
             };
             let only_download = matches!(purpose, crate::downloads::DownloadPurpose::Download);
-            match crate::downloads::start_nexus_file(&ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(), purpose).await {
+            match crate::downloads::start_nexus_file(&ctx, &nxm.domain, nxm.mod_id, nxm.file_id, nxm.key.as_ref(), purpose, None).await {
                 Ok(_) if only_download => ctx.toast(
                     "info",
                     "Downloading without installing",

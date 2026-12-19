@@ -120,6 +120,9 @@ struct Session {
     /// Total site clicks needed in the current phase (for "N of M").
     #[serde(skip)]
     guide_total: usize,
+    /// While Nexus Mods' request limit holds downloads back: when they continue.
+    #[serde(skip)]
+    limited_until: Option<u64>,
 }
 
 pub struct Collections {
@@ -215,6 +218,7 @@ fn progress(s: &Session) -> CollectionProgress {
             s.stage
         },
         error: s.error.clone(),
+        limited_until: s.limited_until.filter(|_| s.running()),
         items: s
             .items
             .iter()
@@ -276,6 +280,72 @@ fn with_session<R>(ctx: &Ctx, id: &str, f: impl FnOnce(&mut Session) -> R) -> Op
 
 fn with_running<R>(ctx: &Ctx, id: &str, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
     with_session(ctx, id, |s| s.running().then(|| f(s))).flatten()
+}
+
+/// Checks without telling the UI, unlike [`with_running`].
+fn is_running(ctx: &Ctx, id: &str) -> bool {
+    lock(&ctx.app.state::<Collections>().sessions)
+        .get(id)
+        .is_some_and(Session::running)
+}
+
+/// The version the collection lists for an item, when it names one.
+pub(crate) fn planned_version(ctx: &Ctx, tag: &CollectionTag) -> Option<String> {
+    lock(&ctx.app.state::<Collections>().sessions)
+        .get(&tag.session)?
+        .items
+        .iter()
+        .find(|i| i.key == tag.key)
+        .map(|i| i.planned.version.trim().to_string())
+        .filter(|version| !version.is_empty())
+}
+
+/// Waits while Nexus Mods' request limit holds requests back, showing the
+/// player when the collection continues. False if the session stopped.
+async fn wait_for_allowance(ctx: &Ctx, id: &str) -> bool {
+    let nexus = ctx.app.state::<crate::nexus::NexusState>();
+    let mut shown = None;
+    let running = loop {
+        let until = nexus.paused_until();
+        if until != shown {
+            shown = until;
+            if with_running(ctx, id, |s| s.limited_until = until).is_none() {
+                break false;
+            }
+        } else if !is_running(ctx, id) {
+            break false;
+        }
+        if until.is_none() {
+            break true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    if shown.is_some() {
+        with_session(ctx, id, |s| s.limited_until = None);
+    }
+    running
+}
+
+/// Nexus Mods kept holding requests back after several waits: pause rather
+/// than fail the rest. Resume picks up every mod that hasn't installed.
+fn pause_for_limit(ctx: &Ctx, id: &str, retry_at: Option<u64>) {
+    let now = crate::nexus::unix_now();
+    let when = match retry_at.filter(|&at| at > now) {
+        Some(at) => crate::nexus::wait_phrase(at - now),
+        None => "in a few minutes".to_string(),
+    };
+    let message = format!(
+        "Nexus Mods is still limiting requests from your account, so Hearth paused this collection. Resume it {when}."
+    );
+    let paused = with_running(ctx, id, |s| {
+        s.paused = true;
+        s.active = None;
+        s.error = Some(message.clone());
+    });
+    if paused.is_some() {
+        ctx.emit("browser-guide", Option::<crate::dto::BrowserGuide>::None);
+        ctx.toast("info", "Collection paused", Some(message));
+    }
 }
 
 fn staged_mods(ctx: &Ctx, game: &GameId) -> CmdResult<Vec<ModRecord>> {
@@ -578,6 +648,7 @@ pub async fn collection_install(
             notify: Arc::new(Notify::new()),
             cancel: Arc::default(),
             guide_total: 0,
+            limited_until: None,
         };
         let p = progress(&session);
         lock(&cols.sessions).insert(id.clone(), session);
@@ -671,10 +742,7 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
     };
     let mut clicks = 0;
     for (key, m) in pending {
-        if !lock(&ctx.app.state::<Collections>().sessions)
-            .get(id)
-            .is_some_and(Session::running)
-        {
+        if !is_running(ctx, id) {
             return;
         }
         let tag = CollectionTag {
@@ -722,13 +790,32 @@ async fn start_phase(ctx: &Ctx, id: &str, active: &ActiveGame) {
                 if !set_item(ctx, &tag, |i| i.state = CollectionItemState::Downloading) {
                     return;
                 }
-                let purpose = crate::downloads::DownloadPurpose::Collection(tag.clone());
-                match crate::downloads::start_nexus_file(
-                    ctx, &domain, *mod_id, *file_id, None, purpose,
-                )
-                .await
-                {
+                // The collection lists each file's version, so the download
+                // needn't ask Nexus Mods for the mod's file list.
+                let version = Some(m.version.trim().to_string()).filter(|v| !v.is_empty());
+                let mut waits = 0;
+                let started = loop {
+                    let purpose = crate::downloads::DownloadPurpose::Collection(tag.clone());
+                    match crate::downloads::start_nexus_file(
+                        ctx, &domain, *mod_id, *file_id, None, purpose, version.clone(),
+                    )
+                    .await
+                    {
+                        Err(CmdError::RateLimited { .. }) if waits < crate::nexus::LIMIT_WAITS => {
+                            waits += 1;
+                            if !wait_for_allowance(ctx, id).await {
+                                return;
+                            }
+                        }
+                        started => break started,
+                    }
+                };
+                match started {
                     Ok(dl) => record_download(ctx, &tag, dl),
+                    Err(CmdError::RateLimited { retry_at, .. }) => {
+                        pause_for_limit(ctx, id, retry_at);
+                        return;
+                    }
                     Err(e) => fail(ctx, &tag, e.to_string()),
                 }
             }

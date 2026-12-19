@@ -132,7 +132,7 @@ folders / `ModifiableWindowsApps`). Reference:
 ### hearth-nexus
 
 ```rust
-pub struct NexusClient;  // reqwest, rate-limit aware (reads x-rl-* headers)
+pub struct NexusClient;  // reqwest; clones share one request-limit record (x-rl-* headers)
 impl NexusClient {
   pub fn new(api_key: String, app_name: &str, app_version: &str) -> Self;
   pub async fn validate(&self) -> Result<User, NexusError>;  // name, user_id, is_premium, profile_url
@@ -142,6 +142,8 @@ impl NexusClient {
                               key: Option<&NxmKey>) -> Result<Vec<DownloadLink>, NexusError>;
   pub async fn file_by_md5(&self, domain: &str, md5: &str) -> Result<Vec<Md5Match>, NexusError>;
   pub async fn rate_limits(&self) -> RateLimits;
+  pub fn background(&self) -> NexusClient;      // a copy for requests nobody asked for
+  pub fn paused_until(&self) -> Option<u64>;    // while the limit holds requests back
 }
 pub struct NxmLink { domain, mod_id, file_id, key: Option<NxmKey>, user_id: Option<u64> }
 impl FromStr for NxmLink;  // nxm://skyrimspecialedition/mods/12604/files/35407?key=..&expires=..&user_id=..
@@ -155,6 +157,16 @@ a 401 refreshes the access token once. Free accounts can only download via
 `wss://sso.nexusmods.com` and needs an app slug registered with Nexus.
 API-key paste is the always-available fallback. Never impersonate Vortex's
 slug or user agent.
+
+Every copy of a client shares one record of the account's request limit
+(`quota.rs`). After a response whose `x-rl-*` headers show both the daily and
+the hourly allowance at zero, or a 429, the client holds back every request
+until the hourly reset those headers give (at most 61 minutes; one minute for
+a 429 without spent allowances). Each request made meanwhile fails at once with
+`NexusError::RateLimited { retry_at }` and never reaches Nexus. Requests Hearth
+makes without the player asking go through `background()`, a copy that also
+stops while 500 or fewer requests are left for the day (`retry_at: None`), so
+automatic work never takes what the player's own downloads need.
 
 OAuth stays off until Nexus issues Hearth a client id (`HEARTH_NEXUS_CLIENT_ID`
 at build time). Debug builds may set that variable for tests. The redirect to
@@ -489,7 +501,13 @@ direct; free: user clicks per mod on the site, each arriving as an `nxm://`
 link matched to the plan by mod/file id) → extract archive → `parse_manifest` →
 `plan` → per phase: download, install (FOMOD choices applied without UI;
 `bundle` mods come from the archive's `bundled/` folder), deploy → apply mod
-order and plugin order/rules. An archive whose layout needs the player to pick
+order and plugin order/rules. A Nexus download passes the version the
+collection lists, so it needs two requests (download link and mod details)
+instead of three; mod details stay because only they name the category. When
+Nexus Mods' request limit holds a premium download back, the item waits and
+the card says when downloads continue (`limitedUntil`). After three waits for
+one mod the collection pauses with a message, and Resume picks up every mod
+that hasn't installed. An archive whose layout needs the player to pick
 the mod folder keeps its install session on the item, which waits with
 **Choose folder** (`collection_root_choice`, `collection_install_with_root`)
 and blocks its phase until the player installs or skips it. Closing the picker
@@ -515,7 +533,7 @@ makes no network requests. `missing` counts entries of the collection's last
 finished install session that aren't installed now. It is `None` once that
 session has been pruned. `latestRevision` comes from the
 `collection_latest_revisions` setting. The regular mod update check fills that
-setting, in the background every six hours and from **Check for updates**,
+setting, when Hearth opens (see Automatic Nexus checks) and from **Check for updates**,
 with one `collectionRevision` request per Nexus collection. Collections opened
 from a file (`local-*` slugs) are skipped.
 
@@ -588,6 +606,18 @@ and reuse identical staged files. Health results belong to one game and
 shared warnings carry all affected mod IDs. Deploy runs automatically
 (debounced) after enable/disable/reorder.
 
+### Automatic Nexus checks
+
+The `nexus_automatic_checks` setting (Settings, **Check for mod updates
+automatically**; `automaticChecks` in the app state) covers every request
+Hearth makes without being asked. It is on unless the player turns it off.
+While it's on, the mod update check runs once when Hearth opens, if six hours
+have passed since the last check of either kind; there is no timer while
+Hearth stays open. The category backfill runs as described under Mod
+categories. Both use the background client and stop quietly at the request
+limit. While it's off, Hearth contacts Nexus Mods only for things the player
+does: **Check for updates**, downloads, installs and collections.
+
 ### Mod update results
 
 **Update** and **Update all** share one queue in `mod_updates.rs`.
@@ -602,7 +632,12 @@ attempts under Finished and identifies the later success.
 
 `mod-update-finished` sends one summary for the whole run. Each item records
 success, a failed download or installation, cancellation, or a skipped update
-if the queue stopped early. `mod-updates-changed` still refreshes available
+if the queue stopped early. When Nexus Mods' request limit holds a download
+back, the queue waits (stage `limited`, with `resumesAt`) and asks again, up
+to three times per mod. **Stop** (`stop_mod_updates`) ends the run during the
+wait. A mod still held back after its waits fails and stops the run, so the
+remaining updates stay available. Downloads the queue starts pass the version
+the update check found, which saves the file-list request. `mod-updates-changed` still refreshes available
 offers. The `mod_update_history` setting keeps the last ten completed runs
 across games, with mod names, IDs, versions and outcomes. Detailed error text
 is only sent to the open window. `mod_update_activity` restores this history
@@ -614,7 +649,12 @@ and current progress when the interface loads.
 mods with no category pending. The app caches the Nexus category list per game
 for 24 hours and matches by Nexus ID, preserving user renames and rows that
 disappear from the remote list. The backfill in `categories.rs` starts after
-two seconds, runs every 15 minutes and also runs when the user connects Nexus.
+two seconds, runs every 15 minutes and also runs when the user connects Nexus,
+but only while automatic checks are on, and through the background client.
+A Nexus mod installed before Hearth had the game's category list still gets
+its category whatever that setting: fetching the list is part of the install
+(one request per game, one fetch at a time), and the mod is filed under the
+category its details named, with no further lookup.
 It reserves 20 requests against the tighter known quota and budgets one
 request when both quotas are unknown. It rotates past record-level failures
 and updates only rows that are still pending, so an assignment made during a

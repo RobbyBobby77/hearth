@@ -60,4 +60,5 @@ test("progress distinguishes browser and installer choices from a running instal
   assert.equal(updateProgress({ index: 2, count: 4, stage: "downloading" }, true), "Download paused · 2 of 4");
   assert.equal(stage("installing"), "Installing · 2 of 4");
   assert.equal(stage("choosing"), "Waiting for installer choices · 2 of 4");
+  assert.equal(stage("limited"), "Waiting for the Nexus Mods request limit · 2 of 4");
 });

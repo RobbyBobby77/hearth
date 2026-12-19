@@ -27,6 +27,7 @@ export function updateProgress(progress: ModUpdateProgress, paused = false): str
     downloading: paused ? "Download paused" : "Downloading",
     installing: "Installing",
     choosing: "Waiting for installer choices",
+    limited: "Waiting for the Nexus Mods request limit",
   };
   return `${stages[progress.stage]} · ${progress.index} of ${progress.count}`;
 }

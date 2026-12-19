@@ -7,6 +7,10 @@ use serde::{Serialize, Serializer};
 pub enum CmdError {
     #[error("{0}")]
     User(String),
+    /// Nexus Mods' request limit held the request back. `retry_at` is the
+    /// Unix time requests can start again, when known.
+    #[error("{message}")]
+    RateLimited { message: String, retry_at: Option<u64> },
     #[error(transparent)]
     Core(#[from] hearth_core::Error),
     #[error(transparent)]

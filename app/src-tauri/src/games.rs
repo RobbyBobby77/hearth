@@ -120,6 +120,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
         nexus_oauth: hearth_nexus::oauth::configured_client_id().is_some(),
         nxm_registered: crate::nxm::is_registered(),
         linux: cfg!(target_os = "linux"),
+        automatic_checks: crate::mod_updates::automatic(&store),
     })
 }
 

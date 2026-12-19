@@ -30,7 +30,7 @@
   import { menuKeyboard } from "../lib/components/menuKeyboard";
   import { updateDetail, updateProgress, updateSummary } from "../lib/modUpdates";
   import { nudge, Reorder } from "../lib/reorder.svelte";
-  import { app, formatBytes, timeAgo } from "../lib/state.svelte";
+  import { app, formatBytes, formatClock, timeAgo } from "../lib/state.svelte";
 
   type Filter = "all" | "enabled" | "disabled" | "conflicts" | "updates";
   let filter = $state<Filter>("all");
@@ -546,10 +546,12 @@
       <LoaderCircle size={16} class="shrink-0 text-ember {paused ? '' : 'animate-spin'}" />
       <div class="flex min-w-0 flex-1 items-center gap-2" role="status" aria-atomic="true">
         <span class="shrink-0 font-medium tabular">{updateProgress(progress, paused)}</span>
-        <span class="truncate text-dim">{progress.name}</span>
+        <span class="truncate text-dim">{progress.name}{progress.stage === "limited" && progress.resumesAt ? ` · continues at ${formatClock(progress.resumesAt)}` : ""}</span>
       </div>
       {#if progress.stage === "waiting"}
         <button class="btn btn-ghost h-7 text-ember" onclick={() => (app.view = "browse")}>Return to Nexus</button>
+      {:else if progress.stage === "limited"}
+        <button class="btn btn-ghost h-7" onclick={() => app.guard("Couldn't stop the updates", () => api.stopModUpdates())}>Stop</button>
       {:else if progress.stage === "downloading"}
         <button class="btn btn-ghost h-7 text-ember" onclick={() => (app.view = "downloads")}>View downloads</button>
       {/if}

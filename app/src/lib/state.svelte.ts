@@ -1179,6 +1179,11 @@ export function initials(name: string): string {
   return w.slice(0, 1).toUpperCase() + w.slice(1, 2).toLowerCase();
 }
 
+/** A Unix time as a local clock time, like "3:05 PM". */
+export function formatClock(unix: number): string {
+  return new Date(unix * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB"];

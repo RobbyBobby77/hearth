@@ -542,6 +542,13 @@ async fn finalize(
     tauri::async_runtime::spawn(async move {
         crate::health::check_installed(&c, &a, &r, md5).await;
     });
+    // Nexus named the mod's category, but Hearth hadn't fetched the game's
+    // category list yet.
+    if record.category_id.is_none()
+        && let Some(nexus_category) = meta.nexus_category_id.filter(|id| *id > 0)
+    {
+        crate::categories::after_install(ctx.clone(), active.def.id.clone(), record.id, nexus_category);
+    }
     Ok(crate::mods::view(&record, &row, stats, Default::default(), &categories))
 }
 

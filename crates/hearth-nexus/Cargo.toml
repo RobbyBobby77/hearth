@@ -10,6 +10,8 @@ hearth-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Reads the reset times in Nexus rate-limit headers. Already in the workspace.
+time = { version = "0.3", features = ["parsing"] }
 tokio.workspace = true
 tracing.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

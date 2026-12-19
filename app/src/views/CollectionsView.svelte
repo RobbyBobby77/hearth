@@ -28,7 +28,7 @@
   import Modal from "../lib/components/Modal.svelte";
   import Progress from "../lib/components/Progress.svelte";
   import CollectionAuthor from "./CollectionAuthor.svelte";
-  import { app, formatBytes } from "../lib/state.svelte";
+  import { app, formatBytes, formatClock } from "../lib/state.svelte";
 
   let input = $state("");
   let creating = $state((globalThis as { __HEARTH_AUTHORING?: boolean }).__HEARTH_AUTHORING === true);
@@ -335,6 +335,11 @@
         </div>
         <div class="px-4 pb-3"><Progress value={installed + (paused ? 0 : skipped)} total={c.items.length} tone={c.stage === "failed" ? "bad" : c.stage === "done" ? "ok" : "ember"} /></div>
         {#if c.error}<p class="mx-4 mb-3 text-[12.5px] text-bad">{c.error}</p>{/if}
+        {#if live && c.limitedUntil}
+          <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info" role="status">
+            Nexus Mods is limiting requests from your account, so downloads are waiting. Hearth continues at {formatClock(c.limitedUntil)}. You can leave Hearth open.
+          </p>
+        {/if}
         {#if live && w.length}
           <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info">
             Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.

@@ -405,13 +405,6 @@ async fn http_errors_map_to_distinct_variants_and_429_keeps_headers() {
         NexusError::NotFound(_)
     ));
     assert!(matches!(
-        client.mod_files("fallout4", 1).await.unwrap_err(),
-        NexusError::RateLimited
-    ));
-    let limits = client.rate_limits().await;
-    assert_eq!(limits.hourly_remaining, Some(0));
-    assert_eq!(limits.hourly_reset.as_deref(), Some("soon"));
-    assert!(matches!(
         client.mod_info("fallout4", 2).await.unwrap_err(),
         NexusError::Forbidden(_)
     ));
@@ -422,6 +415,87 @@ async fn http_errors_map_to_distinct_variants_and_429_keeps_headers() {
         } => assert!(message.contains("boom"), "{message}"),
         other => panic!("{other:?}"),
     }
+    // Last: a 429 pauses the client. One that doesn't say the allowance is
+    // spent backs off for a minute.
+    let before = now();
+    let Err(NexusError::RateLimited { retry_at: Some(retry_at) }) = client.mod_files("fallout4", 1).await else {
+        panic!("a 429 reports when requests can start again");
+    };
+    assert!((before + 60..=now() + 60).contains(&retry_at), "{retry_at}");
+    let limits = client.rate_limits().await;
+    assert_eq!(limits.hourly_remaining, Some(0));
+    assert_eq!(limits.hourly_reset.as_deref(), Some("soon"));
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[tokio::test]
+async fn a_spent_allowance_holds_every_copy_of_the_client_until_it_comes_back() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/fallout4/mods/1.json"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("x-rl-hourly-remaining", "0")
+                .insert_header("x-rl-daily-remaining", "0")
+                .insert_header("x-rl-hourly-reset", "2099-01-01T00:00:00+00:00")
+                .set_body_json(json!({"message": "Rate limit exceeded"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    // Nothing else may reach Nexus while the allowance is spent.
+    Mock::given(method("GET"))
+        .and(path("/v1/games/fallout4/mods/2.json"))
+        .respond_with(limits().set_body_json(json!({"mod_id": 2, "name": "B"})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = client(&server).await;
+    let before = now();
+    let Err(NexusError::RateLimited { retry_at: Some(retry_at) }) = client.mod_info("fallout4", 1).await else {
+        panic!("a spent allowance reports when it comes back");
+    };
+    // A reset time that far away is capped at an hour and a minute.
+    assert!((before + 3660..=now() + 3660).contains(&retry_at), "{retry_at}");
+    assert_eq!(client.paused_until(), Some(retry_at));
+    for copy in [client.clone(), client.background()] {
+        assert_eq!(
+            copy.mod_info("fallout4", 2).await.unwrap_err(),
+            NexusError::RateLimited { retry_at: Some(retry_at) }
+        );
+    }
+}
+
+#[tokio::test]
+async fn background_copies_leave_the_last_requests_to_the_user() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/games/fallout4/mods/1.json"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-rl-hourly-remaining", "400")
+                .insert_header("x-rl-daily-remaining", crate::quota::BACKGROUND_RESERVE.to_string().as_str())
+                .set_body_json(json!({"mod_id": 1, "name": "A"})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let client = client(&server).await;
+    let background = client.background();
+    // Until Nexus has said how much is left, background work may ask.
+    assert_eq!(background.mod_info("fallout4", 1).await.unwrap().name, "A");
+    assert_eq!(
+        background.mod_info("fallout4", 1).await.unwrap_err(),
+        NexusError::RateLimited { retry_at: None }
+    );
+    assert_eq!(client.paused_until(), None, "the reserve isn't a pause");
+    assert_eq!(client.mod_info("fallout4", 1).await.unwrap().name, "A");
 }
 
 #[tokio::test]
