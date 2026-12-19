@@ -26,6 +26,7 @@ Windows is the main platform:
 - Stable Rust with the MSVC toolchain
 - Node.js 22
 - Visual Studio Build Tools with C++ support
+- Python 3, only for the end-to-end tests (they build their fake game with it)
 
 For Linux, see [docs/linux-testing.md](docs/linux-testing.md).
 
@@ -44,14 +45,26 @@ npx tauri dev
 Run these from the repository root before you open a pull request:
 
 ```powershell
+$env:HEARTH_7ZIP = & .\tools\fetch-7zip.ps1
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-privacy.ps1
 ```
 
-If you changed the interface (`app/src`), also run this in `app/`:
+`HEARTH_7ZIP` points the archive tests at the pinned 7-Zip helper; without it
+they skip. The privacy check fails on real email addresses and home folder
+paths in tracked files. Use the fake account in the tests (Casey Quinn,
+`casey`, `example.com`).
+
+If you changed the interface (`app/src`), also run these. The accessibility
+check opens the interface in a headless browser and needs `npm ci` in
+`tests/e2e` first:
 
 ```powershell
-npx svelte-check --threshold error
+cd app; npx svelte-check --threshold warning; npm run build; cd ..
+node tests/e2e/node_modules/playwright-core/cli.js install chromium   # once
+node tests/a11y/run.mjs
 ```
 
 If you changed anything that installs, deploys, downloads or touches a game
@@ -65,8 +78,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e\run.ps1
 ```
 
 Pass a suite name to run one suite, for example `tests\e2e\run.ps1 e2e-saves`.
-Continuous integration also runs the Linux tests and a privacy check
-(`tools/check-privacy.ps1`) on every push.
+Continuous integration runs the other checks above on Windows, plus the Linux
+tests, on every push. It can't run the Windows end-to-end tests, so run them
+yourself.
 
 ## Pull requests
 
@@ -86,6 +100,29 @@ and mod folder needs a source: the Vortex extension it came from, the game's
 store page, or a modding wiki. Follow the comments in `imported.rs` and
 `community_imported.rs`. Open a game request issue first if you're not sure
 which level of support a game needs.
+
+## Nexus Mods requests
+
+Hearth follows the Nexus Mods
+[API acceptable use policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy):
+
+- Requests the player didn't ask for, like update checks and category
+  lookups, go through `NexusClient::background()` and run only while
+  **Check for mod updates automatically** is on in Settings. Don't add new
+  timers that poll Nexus Mods.
+- When an account reaches its request limit, wait for the reset
+  (`NexusClient::paused_until`); never retry in a loop.
+- Never automate the "Slow download" button, and never use another app's API
+  key or OAuth client id.
+
+## Themes
+
+The themes come from [Omarchy](https://github.com/basecamp/omarchy).
+`tools/themes/omarchy.mjs` generates `app/src/themes.generated.css`,
+`app/src/lib/themes.generated.json` and the website's copy from the palettes
+in `tools/themes/omarchy/`. Change the generator or a palette, then run
+`node tools/themes/omarchy.mjs`; don't edit the generated files. Its test
+fails when they're out of date.
 
 ## AI-assisted contributions
 
