@@ -544,6 +544,23 @@ export interface BrowserGuide {
   modName: string;
 }
 
+export interface AssistantMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface SetupInput {
+  game: string;
+  archive: string;
+  instructions: string;
+}
+
+export interface SetupAdvice {
+  decision: "suggest" | "review";
+  folder: string | null;
+  reason: string;
+}
+
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -560,6 +577,10 @@ export async function listen<T>(event: string, cb: (payload: T) => void): Promis
 
 export const api = {
   appState: () => call<AppState>("app_state"),
+  assistantEnabled: () => call<boolean>("assistant_enabled"),
+  assistantSetEnabled: (enabled: boolean) => call<void>("assistant_set_enabled", { enabled }),
+  assistantChat: (messages: AssistantMessage[]) => call<string>("assistant_chat", { messages }),
+  assistantSetup: (input: SetupInput) => call<SetupAdvice>("assistant_setup", { input }),
   desktopAppearance: () => call<DesktopAppearance>("desktop_appearance"),
   detectGames: () => call<AppState>("detect_games"),
   gamesOverview: () => call<GameOverview[]>("games_overview"),

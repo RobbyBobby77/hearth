@@ -44,7 +44,7 @@ pub enum Error {
     #[error("Enter a question and keep the last 12 messages under 12,000 characters in total.")]
     ChatInput,
     #[error(
-        "Enter the game and archive listings. Keep the combined text within 12,000 characters."
+        "Enter the game and archive listings. Keep at most 64 game folders and 12,000 characters in total."
     )]
     SetupInput,
 }
@@ -71,6 +71,12 @@ pub struct LocalModel {
 impl LocalModel {
     pub async fn connect() -> Result<Self, Error> {
         Self::on_port(11434).await
+    }
+
+    /// The baseline and optional desktop experiment use their own offline
+    /// instance so neither sends prompts to the player's Ollama server.
+    pub async fn experiment() -> Result<Self, Error> {
+        Self::on_port(11439).await
     }
 
     async fn on_port(port: u16) -> Result<Self, Error> {
@@ -116,8 +122,8 @@ impl LocalModel {
     /// Returns the model's original decision for the benchmark. The desktop
     /// always calls Advice::checked before displaying a folder.
     pub async fn setup(&self, input: &SetupInput) -> Result<Advice, Error> {
-        let messages = input.messages()?;
-        let content = self.complete(messages, Some(setup::schema())).await?;
+        let (messages, schema) = input.request()?;
+        let content = self.complete(messages, Some(schema)).await?;
         Advice::parse(&content)
     }
 

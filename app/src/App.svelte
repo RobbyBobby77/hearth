@@ -11,6 +11,7 @@
   import { desktop } from "./lib/desktop.svelte";
   import { app } from "./lib/state.svelte";
   import { updates } from "./lib/updates.svelte";
+  import AssistantPanel from "./views/AssistantPanel.svelte";
   import BrowseView from "./views/BrowseView.svelte";
   import CollectionsView from "./views/CollectionsView.svelte";
   import DownloadsView from "./views/DownloadsView.svelte";
@@ -38,6 +39,11 @@
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
       unlisten = await getCurrentWebview().onDragDropEvent((e) => {
+        // Dropping an archive into a read-only setup check must never install it.
+        if (app.assistantOpen) {
+          dropping = false;
+          return;
+        }
         const t = e.payload.type;
         if (t === "enter" || t === "over") dropping = !!app.game;
         else if (t === "leave") dropping = false;
@@ -202,6 +208,7 @@
 </Modal>
 
 <FomodWizard />
+<AssistantPanel />
 <HealthPanel />
 <ModUpdateHistory />
 <Modal open={!!app.launchWarning} onclose={() => app.answerLaunch(false)} labelledby="launch-warning" width="460px">

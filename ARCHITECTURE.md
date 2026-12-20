@@ -84,6 +84,7 @@ families decide install rules, plugin handling and health checks.
 ```
 crates/
   hearth-core      shared types, SQLite store, paths, progress
+  hearth-assistant local chat and read-only setup suggestions (experiment)
   hearth-games     game definitions + install detection
   hearth-nexus     Nexus API client, nxm:// links, SSO
   hearth-download  resumable download manager
@@ -605,6 +606,30 @@ replace, copy or cancel. Collection updates match their own bundled archives
 and reuse identical staged files. Health results belong to one game and
 shared warnings carry all affected mod IDs. Deploy runs automatically
 (debounced) after enable/disable/reorder.
+
+### Ask Hearth experiment
+
+`assistant_enabled` and `assistant_set_enabled` read and write the single
+`assistant.local_enabled` preference. It starts off, independently of any old
+provider settings. The Svelte panel holds the conversation and setup form in
+memory. Turning the feature off clears both, interrupts the active request
+and blocks new requests in the backend. Only one request runs at a time.
+
+`assistant_chat` sends recent messages and `assistant_setup` sends only the
+entered listings and notes. Both apply the report redactor first. Neither reads
+chats from disk, uses the keyring, queries Nexus or accesses the active game.
+`hearth-assistant` talks to Ollama on `127.0.0.1:11434` without redirects or
+proxies. It checks the local tag and pinned manifest digest at `/api/tags`
+before sending text to `/api/chat`. It never downloads a model. The operator
+must trust the local server. Fixtures block inference unless explicitly
+enabled with `HEARTH_E2E_ASK_LOCAL=1`, then use port 11439 like the benchmark.
+
+Chat is plain text without tools. A setup request lists up to 64 relative
+folder choices and an option to defer. The desktop passes the result through
+`Advice::checked`, which requires corroborating path evidence and suppresses
+generated instructions. These checks cannot establish that a mod will work.
+The result is never a game definition, install plan or permission to deploy.
+See the [fixtures, scores and reproduction steps](tools/ask-hearth/README.md).
 
 ### Automatic Nexus checks
 

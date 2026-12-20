@@ -3,7 +3,7 @@
   // account and settings, and the window buttons. Empty space drags the window.
   // Under a tiling window manager or the desktop's own title bar (Linux) there
   // are no window buttons and nothing drags; see desktop.svelte.ts.
-  // `setup` is the first-run variant: just the brand and window buttons.
+  // `setup` is the first-run variant, with no game-specific controls.
 
   import {
     ArrowLeft,
@@ -23,6 +23,7 @@
     Save,
     Settings,
     SlidersHorizontal,
+    Sparkles,
     Square,
     UserRound,
     X,
@@ -366,6 +367,19 @@
   {/if}
 
   <div bind:this={spacer} class="flex-1" data-tauri-drag-region={drag}></div>
+
+  {#if app.ready}
+    <button
+      class="btn btn-ghost mr-1.5 self-center px-2"
+      title="Ask Hearth"
+      aria-label="Ask Hearth"
+      aria-haspopup="dialog"
+      onclick={() => (app.assistantOpen = true)}
+    >
+      <Sparkles size={16} class="text-ember" />
+      <span class={setup ? "" : "hidden min-[1440px]:inline"}>Ask Hearth</span>
+    </button>
+  {/if}
 
   {#if !setup}
     <div class="flex items-center gap-1.5 pr-2">

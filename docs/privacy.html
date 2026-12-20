@@ -24,7 +24,7 @@
     <header><a href="./"><img src="assets/logo.svg" alt="" width="28" height="28"> Hearth</a></header>
 
     <h1>Privacy</h1>
-    <p class="updated">Last updated 5 December 2026</p>
+    <p class="updated">Last updated 19 December 2026</p>
 
     <div class="summary">
       <p><strong>Short version:</strong> Hearth runs on your PC. There is no Hearth account, no Hearth server, no analytics and no tracking. Hearth only talks to the services listed below, and only to do what you asked.</p>
@@ -37,6 +37,7 @@
         <tr><td><strong>Nexus Mods</strong></td><td>Browsing mods, downloads, collections, update checks</td><td>Your Nexus Mods API key or sign-in, and the ids of the mods and files you look at or download. The built-in browser is the Nexus Mods website itself, and its cookies stay on your PC.</td></tr>
         <tr><td><strong>GitHub</strong></td><td>Checking for Hearth updates; downloading the LOOT masterlist for load-order sorting</td><td>A normal web request for the update file or masterlist. No personal details.</td></tr>
         <tr><td><strong>Steam's image server</strong></td><td>Game artwork</td><td>A request for a game's public header image.</td></tr>
+        <tr><td><strong>Ollama on this PC</strong></td><td>Ask Hearth on the test branch, only if you turn it on and send a request</td><td>Recent chat messages or the game and mod paths and notes you enter, including folder choices derived from those paths. Hearth never sends your library or Nexus account details to the model.</td></tr>
       </tbody>
     </table>
     <p>Mods themselves come from the download servers Nexus Mods hands Hearth for each file.</p>
@@ -50,7 +51,8 @@
       <li><strong>The built-in browser</strong> keeps its cookies and cache in Hearth's local app-data folder, like any browser.</li>
     </ul>
     <p>Uninstalling Hearth removes the program. To remove your data too, delete <code>%APPDATA%\Hearth</code>, and remove the Hearth entries from Windows Credential Manager. Copy out any profile saves or save backups you want to keep first.</p>
-    <p>Earlier versions offered Ask Hearth, an optional AI assistant. It has been removed. If you saved a key for it, you can delete the 'Hearth Mod Manager' entries ending in '-api-key' in Windows Credential Manager. Keep the <code>nexus-api-key</code> entry for Nexus Mods. To remove old chats, delete the <code>assistant</code> folder inside <code>%APPDATA%\Hearth</code>.</p>
+    <p>Ask Hearth is off by default. Hearth saves your on/off choice and keeps the conversation and form in memory until you clear them, turn it off or quit. You install Ollama and download the model separately. Only use a local server you trust. Leave out passwords, keys, personal paths and content from Nexus Mods.</p>
+    <p>The local experiment doesn't use old Ask Hearth keys or conversations. If you saved a key for an earlier version, you can delete the 'Hearth Mod Manager' entries ending in '-api-key' in Windows Credential Manager. Keep the <code>nexus-api-key</code> entry for Nexus Mods. To remove old chats, delete the <code>assistant</code> folder inside <code>%APPDATA%\Hearth</code>.</p>
 
 
     <h2>Problem reports</h2>

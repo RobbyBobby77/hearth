@@ -85,6 +85,7 @@ try {
     await openView(name);
     await audit(name);
   }
+  await assistantChecks();
   await openView("mods");
   await page.getByRole("checkbox", { name: "Select all visible mods" }).click();
   await audit("mods-selection");
@@ -142,6 +143,78 @@ try {
     console.log("Keyboard flows passed");
     await introChecks();
     console.log("The intro plays, skips and turns off");
+  }
+
+  // Start before a game is set up. The preview backend never calls a model.
+  async function assistantChecks() {
+    await openView("welcome");
+    const opener = page.getByRole("button", { name: "Ask Hearth", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Ask Hearth" });
+    const button = (name) => dialog.getByRole("button", { name, exact: true });
+    const enable = button("Turn on Ask Hearth");
+    const question = dialog.getByRole("textbox", { name: "Your question" });
+    await opener.focus();
+    await press("Enter");
+    await focusIs(button("Close Ask Hearth"));
+    assert.equal(await question.count(), 0);
+    await audit("ask-hearth-opt-in");
+    await press("Shift+Tab");
+    await focusIs(enable);
+    await press("Enter");
+    await focusIs(question);
+    await question.fill("What does this warning mean?");
+    await press("Shift+Enter");
+    await page.keyboard.type("Missing loader");
+    await press("Enter");
+    const chat = dialog.getByRole("log");
+    await chat.getByText(/Preview reply/).waitFor();
+    assert.match(await chat.textContent(), /warning mean\?\nMissing loader/);
+    await audit("ask-hearth-chat");
+    await press("Escape");
+    await focusIs(opener);
+    await press("Enter");
+    await chat.getByText(/Preview reply/).waitFor();
+    // The mock enforces both request limits. The visible transcript should
+    // survive when older exchanges stop fitting in the model's context.
+    for (let i = 0; i < 7; i++) {
+      await question.fill(i === 6 ? "a".repeat(12000) : "What should I check next?");
+      await press("Enter");
+      await chat.getByText(/Preview reply/).nth(i + 1).waitFor({ timeout: 3000 });
+    }
+    assert.match(await chat.textContent(), /Missing loader/);
+    await question.fill("a".repeat(12001));
+    assert.equal(await button("Send").isDisabled(), true);
+    await button("Check a setup").click();
+    const check = button("Check folders");
+    assert.equal(await check.isDisabled(), true);
+    await button("Use an example").click();
+    await check.click();
+    const suggestion = dialog.getByRole("heading", { name: "Suggested folder" });
+    await suggestion.waitFor();
+    await audit("ask-hearth-setup");
+    await dialog.getByRole("textbox", { name: "Mod archive" }).fill("unknown.dat");
+    await suggestion.waitFor({ state: "detached" });
+    await check.click();
+    await dialog.getByRole("heading", { name: "Check manually" }).waitFor();
+    await button("Clear all").click();
+    assert.equal(await check.isDisabled(), true);
+    await button("Chat").click();
+    assert.doesNotMatch(await chat.textContent(), /Preview reply|Missing loader/);
+    assert.equal(await question.inputValue(), "");
+    await question.fill("Discard this draft");
+    await button("Turn off Ask Hearth").click();
+    await enable.waitFor();
+    await enable.click();
+    await focusIs(question);
+    assert.equal(await question.inputValue(), "");
+    await press("Escape");
+    await focusIs(opener);
+    await openView("mods");
+    await opener.click();
+    await enable.waitFor();
+    await press("Escape");
+    await focusIs(opener);
+    console.log("Ask Hearth opt-in, chat, setup advice and clearing passed");
   }
 
   // The intro plays whenever Hearth opens, unless the system asks for less

@@ -8,6 +8,10 @@
 
 ## What Hearth does
 
+This test branch adds [Ask Hearth](tools/ask-hearth/README.md). You can opt in to
+chat locally or check a mod's folder layout before adding a game. The assistant
+only sees text you enter and can't install mods or change game files.
+
 - **Install collections with one click.** Review the list, pick optional mods, and start the install. Premium downloads run automatically. Free users get a guide to each download page. Each installed collection shows its game, revision and mod count.
 - **See what changed after an update.** Use **Update** or **Update all** in Mods, then **View results** to see which versions installed and which mods need another try. **Update history** keeps the last ten runs across games.
 - **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.

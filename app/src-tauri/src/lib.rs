@@ -1,5 +1,6 @@
 //! Hearth desktop app: wires the subsystem crates to the UI.
 
+mod assistant;
 mod baldurs_gate_3;
 mod authoring;
 mod categories;
@@ -102,6 +103,7 @@ pub fn run() {
         // Self-updates: signed installers from the Hearth repo's GitHub releases.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(assistant::AssistantGate::default())
         .manage(nxm::PendingLinks::default())
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
@@ -159,6 +161,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            assistant::assistant_enabled,
+            assistant::assistant_set_enabled,
+            assistant::assistant_chat,
+            assistant::assistant_setup,
             games::app_state,
             desktop::desktop_appearance,
             games::detect_games,

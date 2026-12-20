@@ -4,6 +4,8 @@
 
 import type {
   AppState,
+  AssistantMessage,
+  SetupInput,
   AuthoredCollectionView,
   SaveCollectionInput,
   CategoryView,
@@ -646,12 +648,33 @@ const fomod: FomodView = {
 };
 
 const instant = "__HEARTH_VIEW" in globalThis;
+let assistantEnabled = false;
 const wait = (ms: number) =>
   instant ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
 
 export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(60);
   switch (cmd) {
+    case "assistant_enabled":
+      return assistantEnabled;
+    case "assistant_set_enabled":
+      assistantEnabled = args.enabled === true;
+      return;
+    case "assistant_chat": {
+      if (!assistantEnabled) throw new Error("Turn on Ask Hearth first.");
+      const messages = args.messages as AssistantMessage[];
+      if (messages.length > 12 || messages.reduce((total, m) => total + m.content.length, 0) > 12000) {
+        throw new Error("Chat is too long.");
+      }
+      return "Preview reply. Check whether the mod needs a loader and whether it matches your game version.";
+    }
+    case "assistant_setup": {
+      if (!assistantEnabled) throw new Error("Turn on Ask Hearth first.");
+      const input = args.input as SetupInput;
+      return input.game.includes("Mods/") && input.archive.startsWith("Mods/")
+        ? { decision: "suggest", folder: "Mods", reason: "The archive matches the game's Mods folder." }
+        : { decision: "review", folder: null, reason: "Check the installation instructions for the right folder." };
+    }
     case "app_state":
     case "detect_games":
     case "register_nxm":

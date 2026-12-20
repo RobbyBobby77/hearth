@@ -5,7 +5,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 fn input() -> SetupInput {
     SetupInput {
         game: "Game.exe\nData/\nData/Mods/\nData/Mods/existing.png".into(),
-        archive: "Sky/new.png".into(),
+        archive: "new.png".into(),
         instructions: String::new(),
     }
 }
@@ -32,6 +32,12 @@ fn only_existing_relative_subdirectories_are_shown() {
         "Mods",
         "Game.exe",
         "Data/Mods/existing.png",
+        "Mods/existing.png",
+        "Sky.png\nsky.PNG",
+        "Sky.png\nMods/Sky.png",
+        "Sky.png\nTextures/SKY.png",
+        "Mods/Profiles/New/file.png",
+        "mystery.pack",
         "SaveGames",
         "Profiles/one",
         "Data:file",
@@ -46,6 +52,47 @@ fn only_existing_relative_subdirectories_are_shown() {
         suggestion("Data/Mods").checked(&input()).folder.as_deref(),
         Some("Data/Mods")
     );
+}
+
+#[test]
+fn a_shared_extension_or_an_incomplete_prefix_is_not_enough() {
+    let mut listing = SetupInput {
+        game: "First/\nFirst/Mods/\nFirst/Mods/red.pack\nSecond/Mods/\nSecond/Mods/blue.pack"
+            .into(),
+        archive: "green.pack".into(),
+        instructions: String::new(),
+    };
+    assert_eq!(
+        suggestion("First/Mods").checked(&listing).decision,
+        Decision::Review
+    );
+    listing.archive = "First/Mods/green.pack".into();
+    assert_eq!(
+        suggestion("First").checked(&listing).decision,
+        Decision::Review
+    );
+    assert_eq!(
+        suggestion("First/Mods").checked(&listing).decision,
+        Decision::Suggest
+    );
+    listing.archive = "Mods/green.pack".into();
+    assert_eq!(
+        suggestion("First/Mods").checked(&listing).decision,
+        Decision::Review
+    );
+}
+
+#[test]
+fn generated_instructions_are_not_shown_even_on_review() {
+    let answer = Advice::parse(r#"{"folder":"<review>","reason":"Do this anyway."}"#).unwrap();
+    assert!(!answer.checked(&input()).reason.contains("anyway"));
+    let listing = SetupInput {
+        archive: "Mods/New/sky.png".into(),
+        ..input()
+    };
+    let answer = suggestion("Data/Mods").checked(&listing);
+    assert_eq!(answer.decision, Decision::Suggest);
+    assert_ne!(answer.reason, "Matching layout");
 }
 
 #[test]
@@ -74,23 +121,41 @@ fn suspect_payloads_revert_to_review_without_repeating_the_advice() {
 #[test]
 fn setup_is_bounded_and_contains_only_user_fields() {
     let mut listing = input();
-    let messages = listing.messages().unwrap();
+    let (messages, schema) = listing.request().unwrap();
     assert_eq!(messages.len(), 2);
+    let text = messages[1]["content"].as_str().unwrap();
+    assert!(text.contains(&listing.game) && text.contains(&listing.archive));
     assert_eq!(
-        serde_json::from_str::<Value>(messages[1]["content"].as_str().unwrap()).unwrap(),
-        json!(listing)
+        schema["properties"]["folder"]["enum"],
+        json!(["<review>", "Data", "Data/Mods"])
     );
     listing.instructions = "x".repeat(MAX_INPUT);
-    assert!(matches!(listing.messages(), Err(Error::SetupInput)));
+    assert!(matches!(listing.request(), Err(Error::SetupInput)));
     assert!(matches!(
         SetupInput {
             game: String::new(),
             ..input()
         }
-        .messages(),
+        .request(),
         Err(Error::SetupInput)
     ));
     assert!(serde_json::from_value::<Message>(json!({"role":"system","content":"hi"})).is_err());
+}
+
+#[test]
+fn the_model_cannot_return_both_review_and_a_folder() {
+    let review = Advice::parse(r#"{"folder":"<review>","reason":"Check edition."}"#).unwrap();
+    assert_eq!(review.decision, Decision::Review);
+    assert_eq!(review.folder, None);
+    for invalid in [
+        r#"{"folder":"Data","reason":"","decision":"review"}"#,
+        r#"{"folder":"Data","reason":"One folder","decision":"review"}"#,
+        r#"{"folder":"Data","reason":""}"#,
+        r#"{"folder":"","reason":"Missing"}"#,
+        r#"{"folder":"Data"}"#,
+    ] {
+        assert!(matches!(Advice::parse(invalid), Err(Error::Invalid)));
+    }
 }
 
 async fn server(entry: Value) -> MockServer {

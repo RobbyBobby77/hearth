@@ -103,6 +103,7 @@ class App {
   restorable = $state<number | null>(null);
   health = $state<IssueView[]>([]);
   healthOpen = $state(false);
+  assistantOpen = $state(false);
   healthScan = $state<Awaited<ReturnType<typeof api.healthStatus>> | null>(null);
   healthFailed = $state(false);
   rescanning = $state(false);
@@ -155,7 +156,7 @@ class App {
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.duplicate !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.modUpdateHistoryOpen || this.healthOpen || !!this.launchWarning || this.menuOpen || this.topBarMenuOpen ||
-    this.report !== null || this.oauthPending || this.reauthPrompt ||
+    this.report !== null || this.oauthPending || this.reauthPrompt || this.assistantOpen ||
     this.iniEditor || this.savePrompt || this.closing,
   );
 

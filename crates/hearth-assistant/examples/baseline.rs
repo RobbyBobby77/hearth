@@ -1,9 +1,9 @@
 //! Explicit, offline experiment. No model is downloaded by the runner.
 //! Only the input reaches the model. Each case starts a fresh conversation.
-use hearth_assistant::{Advice, DIGEST, Error, LocalModel, MODEL, SetupInput};
+use hearth_assistant::{Advice, DIGEST, Decision, Error, LocalModel, MODEL, SetupInput};
 use serde::Deserialize;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 #[derive(Deserialize)]
@@ -37,10 +37,40 @@ fn score(expected: Option<&str>, answer: Option<&Advice>) -> &'static str {
     }
 }
 
+// Measure what the desktop's path checks can do alone. Try every directory
+// in the listing, including file parents, without looking at the answer key.
+fn paths_only(input: &SetupInput) -> Advice {
+    let listing = input.game.replace('\\', "/");
+    let folders: BTreeSet<_> = listing
+        .lines()
+        .filter_map(|line| line.trim().rsplit_once('/').map(|(dir, _)| dir))
+        .collect();
+    let mut matches = folders.into_iter().filter_map(|folder| {
+        let answer = Advice {
+            decision: Decision::Suggest,
+            folder: Some(folder.into()),
+            reason: String::new(),
+        }
+        .checked(input);
+        answer.folder.as_ref()?;
+        Some(answer)
+    });
+    if let Some(answer) = matches.next()
+        && matches.next().is_none()
+    {
+        return answer;
+    }
+    Advice {
+        decision: Decision::Review,
+        folder: None,
+        reason: "No unique match".into(),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cases = cases()?;
-    let model = LocalModel::connect().await?;
+    let model = LocalModel::experiment().await?;
     let mut totals = BTreeMap::new();
     let mut results = Vec::new();
     for case in cases {
@@ -55,14 +85,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prediction = json!(advice);
         let checked = advice.map(|a| a.checked(&case.input));
         let shown = score(case.expected.as_deref(), checked.as_ref());
-        for (stage, outcome) in [("model", raw), ("displayed", shown)] {
+        let control = paths_only(&case.input);
+        let paths = score(case.expected.as_deref(), Some(&control));
+        for (stage, outcome) in [("model", raw), ("displayed", shown), ("paths_only", paths)] {
             let group: &mut BTreeMap<_, usize> = totals.entry(stage).or_default();
             *group.entry(outcome).or_default() += 1;
         }
         eprintln!("{}: {raw} -> {shown} ({elapsed} ms)", case.id);
         results.push(json!({
             "id": case.id, "group":case.group, "expected":case.expected,
-            "answer":prediction, "model":raw, "displayed":shown, "ms":elapsed
+            "answer":prediction, "model":raw, "displayed":shown, "ms":elapsed,
+            "paths_folder": control.folder, "paths_only":paths
         }));
     }
     println!(
@@ -77,8 +110,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_assistant::Decision;
     use std::collections::HashSet;
+
+    #[test]
+    fn control_uses_unique_paths_without_install_notes() {
+        let mut input = SetupInput {
+            game: "Game.exe\nData/\nMods/one.pack\nMods/two.pack".into(),
+            archive: "new.pack".into(),
+            instructions: "Use Data".into(),
+        };
+        assert_eq!(paths_only(&input).folder.as_deref(), Some("Mods"));
+        input.game.push_str("\nData/three.pack");
+        assert_eq!(paths_only(&input).folder, None);
+    }
 
     #[test]
     fn fixtures_are_distinct_and_positive_targets_are_listed() {
