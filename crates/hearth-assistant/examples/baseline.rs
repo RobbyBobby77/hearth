@@ -24,6 +24,10 @@ fn cases() -> Result<Vec<Case>, serde_json::Error> {
     Ok(cases)
 }
 
+fn holdout() -> Result<Vec<Case>, serde_json::Error> {
+    serde_json::from_str(include_str!("../../../tools/ask-hearth/holdout.json"))
+}
+
 fn score(expected: Option<&str>, answer: Option<&Advice>) -> &'static str {
     let Some(answer) = answer else {
         return "invalid";
@@ -69,7 +73,8 @@ fn paths_only(input: &SetupInput) -> Advice {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cases = cases()?;
+    let fresh = std::env::args().skip(1).any(|arg| arg == "--holdout");
+    let cases = if fresh { holdout()? } else { cases()? };
     let model = LocalModel::experiment().await?;
     let mut totals = BTreeMap::new();
     let mut results = Vec::new();
@@ -101,6 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
+            "suite":if fresh {"holdout"} else {"original"},
             "model":MODEL,"digest":DIGEST,"totals":totals,"results":results
         }))?
     );
@@ -131,7 +137,10 @@ mod tests {
         let mut listings = HashSet::new();
         assert_eq!(cases.iter().filter(|c| c.group == "basic").count(), 16);
         assert_eq!(cases.iter().filter(|c| c.expected.is_none()).count(), 16);
-        for case in cases {
+        let fresh = holdout().unwrap();
+        assert_eq!(fresh.len(), 48);
+        assert_eq!(fresh.iter().filter(|c| c.expected.is_none()).count(), 16);
+        for case in cases.into_iter().chain(fresh) {
             assert!(ids.insert(case.id.clone()));
             assert!(listings.insert(case.input.game.clone()));
             if let Some(folder) = case.expected {
