@@ -66,12 +66,12 @@
   <div class="relative mx-auto flex min-h-full w-full max-w-[780px] flex-col justify-center px-8 py-12" style="animation: rise 260ms ease-out">
     <header class="text-center">
       <div class="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-ember/30 bg-ember-lo shadow-[0_0_40px_-8px_var(--color-ember)]">
-        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 -0.5 16 16" aria-hidden="true">
+          <path d="M2 13V8A6 6 0 0 1 14 8V13H11.6V8A3.6 3.6 0 0 0 4.4 8V13Z" fill="var(--color-dim)" />
           <path
-            d="M12 2c1 3.5 5 5.6 5 10.2A5 5 0 0 1 12 17a5 5 0 0 1-5-4.8c0-2 1-3.4 2.2-4.6.3 1.5 1 2.4 2 2.9C10.8 7.6 11.2 4.6 12 2Z"
+            d="M8.6 6.5C8.6 8.2 10.4 9 10.4 10.8A2.4 2.4 0 0 1 5.6 10.8Q5.6 9.6 6.6 8.8L7.2 9.7Q7.2 8 8.6 6.5Z"
             fill="var(--color-ember)"
           />
-          <path d="M5 20h14" stroke="var(--color-dim)" stroke-width="2" stroke-linecap="round" />
         </svg>
       </div>
       <h1 bind:this={heading} tabindex="-1" class="mt-5 font-display text-[32px] leading-tight font-semibold focus:outline-none">Welcome to Hearth</h1>
