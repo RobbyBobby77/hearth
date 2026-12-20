@@ -1929,6 +1929,7 @@ version = "0.2.29"
 dependencies = [
  "arboard",
  "dirs",
+ "hearth-assistant",
  "hearth-bg3",
  "hearth-collections",
  "hearth-core",
@@ -1971,6 +1972,18 @@ dependencies = [
  "wiremock",
  "zbus 5.19.0",
  "zip 9.9.0",
+]
+
+[[package]]
+name = "hearth-assistant"
+version = "0.2.29"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]

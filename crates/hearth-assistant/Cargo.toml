@@ -1,0 +1,17 @@
+[package]
+name = "hearth-assistant"
+description = "Read-only local chat and setup advice for Hearth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+
+[dev-dependencies]
+tokio.workspace = true
+wiremock = "0.6"
