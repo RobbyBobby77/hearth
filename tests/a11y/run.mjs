@@ -85,6 +85,7 @@ try {
     await openView(name);
     await audit(name);
   }
+  await assistantChecks();
   await openView("mods");
   await page.getByRole("checkbox", { name: "Select all visible mods" }).click();
   await audit("mods-selection");
@@ -142,6 +143,117 @@ try {
     console.log("Keyboard flows passed");
     await introChecks();
     console.log("The intro plays, skips and turns off");
+  }
+
+  // Ask Hearth with the keyboard alone, from no service to a game Hearth didn't
+  // know. The preview's services are scripted: no key is checked and no model
+  // is called.
+  async function assistantChecks() {
+    const opener = page.getByRole("button", { name: "Ask Hearth", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Ask Hearth" });
+    const button = (name) => dialog.getByRole("button", { name, exact: true });
+    const service = (name) => dialog.getByRole("button", { name });
+    const title = (name) => dialog.getByRole("heading", { name, exact: true });
+    const question = dialog.getByRole("textbox", { name: "Message Ask Hearth" });
+    const chat = dialog.getByRole("log", { name: "Chat" });
+    /** Goes back from the message box to the buttons of the card above it. */
+    const answerCard = async (name) => {
+      await focusIs(question);
+      await press("Shift+Tab");
+      await focusIs(button("Not now"));
+      await press("Shift+Tab");
+      await focusIs(button(name));
+      await press("Enter");
+    };
+
+    await openView("welcome");
+    await opener.focus();
+    await press("Enter");
+    await focusIs(button("Close Ask Hearth"));
+    assert.equal(await question.count(), 0, "there's nothing to type in before a service is connected");
+    await audit("ask-hearth-services");
+    await press("Shift+Tab");
+    await focusIs(service(/^Another server/));
+    await press("Tab");
+    await focusIs(button("Close Ask Hearth"));
+    await press("Tab");
+    await focusIs(service(/^Claude/));
+    await press("Enter");
+    await focusIs(title("Claude"));
+    await audit("ask-hearth-key");
+    await dialog.getByLabel("Claude API key").fill("preview-key");
+    await press("Enter");
+    await focusIs(question);
+    await title("What can I help with?").waitFor();
+    await audit("ask-hearth-start");
+
+    await button("Set up a game Hearth doesn't support").focus();
+    await press("Enter");
+    await focusIs(question);
+    await page.keyboard.type("Example Quest");
+    await press("Shift+Enter");
+    await page.keyboard.type("It's on Steam");
+    await press("Enter");
+    await title("Choose a mod to look at").waitFor();
+    assert.match(await chat.textContent(), /Set up a game for me: Example Quest\nIt's on Steam/);
+    await chat.getByText("Read the game setup guide", { exact: true }).waitFor();
+    await answerCard("Choose a file…");
+    await title("Set up Example Quest?").waitFor();
+    await audit("ask-hearth-setup");
+    await answerCard("Save this setup");
+    const openGame = button("Open game");
+    await openGame.waitFor();
+    await focusIs(question);
+    await openGame.focus();
+    await press("Enter");
+    await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+    await chat.getByText("Open in Hearth now").waitFor();
+    await focusIs(question);
+    await press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await focusIs(opener);
+
+    // A service with many models gets a search box, and the answer's buttons
+    // lead into the app.
+    await openView("mods");
+    await opener.click();
+    await service(/^OpenRouter/).click();
+    await dialog.getByLabel("OpenRouter API key").fill("preview-key");
+    await press("Enter");
+    await focusIs(title("OpenRouter"));
+    await dialog.getByRole("searchbox", { name: "Search models" }).fill("model 48");
+    await audit("ask-hearth-models");
+    await service(/^Example Model 48/).focus();
+    await press("Enter");
+    await focusIs(question);
+    await question.fill("My game crashes when I open the map");
+    await press("Enter");
+    const warning = button("the warning about it");
+    await warning.waitFor();
+    await audit("ask-hearth-answer");
+    await warning.focus();
+    await press("Enter");
+    const health = page.locator("dialog[open]");
+    await health.waitFor();
+    await press("Escape");
+    await health.waitFor({ state: "hidden" });
+    await focusIs(warning);
+
+    // With room to spare it sits beside the page and lets the keyboard go.
+    await page.setViewportSize({ width: 1500, height: 800 });
+    const docked = page.getByRole("complementary", { name: "Ask Hearth" });
+    await docked.waitFor();
+    await press("Control+f");
+    await focusIs(page.getByRole("textbox", { name: "Search mods" }));
+    await press("Escape");
+    assert.equal(await docked.count(), 1, "Escape in the page leaves the panel open");
+    await audit("ask-hearth-docked");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await dialog.waitFor();
+    await button("New chat").click();
+    await title("What can I help with?").waitFor();
+    await focusIs(question);
+    console.log("Ask Hearth works with the keyboard alone");
   }
 
   // The intro plays whenever Hearth opens, unless the system asks for less

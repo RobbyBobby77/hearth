@@ -89,6 +89,12 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
     if input.mods.is_empty() {
         return Err(CmdError::user("Pick at least one mod."));
     }
+    if active.def.nexus_domain.is_empty() {
+        return Err(CmdError::user(format!(
+            "A collection needs the game's page on Nexus Mods, and Hearth doesn't know the one for {} yet. Download a mod for it from Nexus Mods, then try again.",
+            active.def.name
+        )));
+    }
 
     let plugins = plugins::load_for(ctx.clone(), active.clone())
         .await

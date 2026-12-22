@@ -95,6 +95,42 @@ pub(crate) fn trim_path(raw: &str) -> Option<PathBuf> {
     Some(PathBuf::from(trimmed))
 }
 
+/// Letters and digits only, in lower case, for comparing names people type.
+pub(crate) fn normalized(name: &str) -> String {
+    name.chars().filter(|character| character.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A path inside a folder, with `/` between its parts. `None` when it could
+/// lead out of that folder or has a name Windows can't store.
+pub(crate) fn inside(text: &str) -> Option<String> {
+    let text = text.trim();
+    let fits = |part: &&str| {
+        !part.ends_with(['.', ' '])
+            && !part.chars().any(|character| character.is_control() || "<>:\"|?*".contains(character))
+            && !reserved_device(part)
+    };
+    let parts: Vec<&str> = text.split(['/', '\\']).filter(|part| !matches!(*part, "" | ".")).collect();
+    (!text.starts_with(['/', '\\']) && !parts.is_empty() && parts.iter().all(fits)).then(|| parts.join("/"))
+}
+
+/// Names such as `NUL` and `COM1.txt`, which Windows treats as devices.
+fn reserved_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|port| {
+            stem.strip_prefix(port).is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
+        })
+}
+
+/// Whether any folder in this path is for saves or personal files.
+pub(crate) fn personal(path: &str) -> bool {
+    const NAMES: [&str; 12] = [
+        "save", "saves", "saved", "savegame", "savegames", "savedata", "savedgames", "savefiles", "profiles", "documents",
+        "mydocuments", "appdata",
+    ];
+    path.split('/').any(|part| part.is_ascii() && NAMES.contains(&part.to_ascii_lowercase().replace([' ', '_', '-'], "").as_str()))
+}
+
 pub(crate) fn push_unique(paths: &mut Vec<PathBuf>, path: PathBuf) {
     let key = path_key(&path);
     if paths.iter().any(|existing| path_key(existing) == key) {

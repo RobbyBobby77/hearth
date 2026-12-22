@@ -84,6 +84,7 @@ families decide install rules, plugin handling and health checks.
 ```
 crates/
   hearth-core      shared types, SQLite store, paths, progress
+  hearth-assistant Ask Hearth: AI services, skills and the tool loop
   hearth-games     game definitions + install detection
   hearth-nexus     Nexus API client, nxm:// links, SSO
   hearth-download  resumable download manager
@@ -128,6 +129,26 @@ Detection: Steam (registry `HKCU\Software\Valve\Steam\SteamPath` →
 folders / `ModifiableWindowsApps`). Reference:
 `vortex/extensions/games/game-skyrimse`, `game-fallout4`,
 `vortex/src/renderer/src/util/{Steam,GOG,EpicGamesLauncher}*`.
+
+Games Hearth doesn't know can be set up on the player's PC, today only with
+Ask Hearth:
+
+```rust
+pub fn installed_titles() -> Vec<InstalledTitle>;      // everything the stores installed, supported or not
+pub fn probe_game(install: &Path) -> GameFindings;     // engine, programs, mod loaders, mod folders, anti-cheat
+pub fn list_folder(install: &Path, folder: &str) -> Result<FolderListing, FolderProblem>;
+pub fn custom_game(request: &SetupRequest, install: &Path, findings: &GameFindings, store_ids: StoreIds,
+                   known: &[GameDef], replaces: Option<&GameId>) -> Result<GameDef, SetupProblem>;
+pub fn is_custom(id: &GameId) -> bool;                 // "custom-<name>": no built-in game's id starts like that
+```
+The first three only read. `custom_game` checks a request against the real
+folder and returns an ordinary `GameDef` (family `generic`), so everything after
+that works as it does for any other game. A request names one of five layouts
+(`ModLayout`: a mods folder, the game's own folders, BepInEx, MelonLoader, or
+Unreal `.pak` files) and never writes install rules itself: `custom.rs` builds
+them. The program has to exist and not be a crash reporter or an installer. Mod
+folders have to be inside the game folder, not behind a link, and not a folder
+for saves or personal files. `SetupProblem` says how to put a request right.
 
 ### hearth-nexus
 
@@ -331,6 +352,14 @@ or `meshes|textures|scripts|interface|sound|skse|f4se|...`; a `Data/` folder
 means "root is parent". Script extender / ENB / `*.dll` loaders target
 `GameRoot`. Reference: `vortex/src/renderer/src/extensions/installer_fomod_*`,
 `mod_management/InstallManager.ts`, `extensions/common-interpreters`.
+
+`inspect_mod` describes an unpacked mod without a game definition: its files,
+the mod loader its DLLs were built for, and whether it is a loader itself or
+has an installer. `read_mod_text` reads the start of one text file in it. Two
+matchers in `hearth_core::install_rules` exist for custom games.
+`UnwrappedFolder` is a `TopFolder` that also sees through one folder around the
+whole archive. `Rest` takes every file no other rule did, except top-level
+documentation.
 
 ### hearth-deploy
 
@@ -587,6 +616,51 @@ then applies the enabled flags when importing. The synthetic export was
 checked against Vortex's generated validator and reference matcher. A live
 Vortex import and deployment, including plugin sequence, remains unverified.
 
+### hearth-assistant
+
+```rust
+pub enum Preset { Anthropic, OpenAi, OpenCode, Ollama, OllamaCloud, Gemini, OpenRouter, LmStudio, Custom }
+pub enum Wire { Messages, Responses, ChatCompletions }
+impl Client {  // implements Provider
+  pub fn new(preset: Preset, base: Option<&str>, key: Option<&str>) -> Result<Self, AssistantError>;
+  pub async fn models(&self) -> Result<Vec<ModelOption>, AssistantError>;
+}
+pub fn system_prompt(game: Option<&str>) -> String;
+pub fn skills() -> &'static [Skill];     // skills/<name>/SKILL.md, built in
+pub fn tools() -> &'static [ToolSpec];   // sorted by name; `confirm` marks the ones that ask the player
+pub async fn run_turn(client: &dyn Provider, model: &str, system: &str, messages: &mut Vec<Message>, tool_rounds: &mut u32,
+                      host: &(dyn Fn(String, Value) -> ToolFuture + Send + Sync),
+                      on_event: &mut (dyn FnMut(StreamPiece) + Send)) -> Result<RunOutcome, AssistantError>;
+```
+This crate knows the AI services and nothing about Hearth's data. The app runs
+the tools and decides what a model gets to see.
+
+`preset.rs` holds each service's address, and the check that keeps a key for one
+company from being sent to another. A service speaks one of three formats, each
+in its own module: Anthropic Messages, OpenAI Responses, or OpenAI Chat
+Completions, which nearly everything else copies. `Client` follows no redirects,
+uses no proxy for services on this PC, and accepts plain `http` only for this PC.
+It retries a busy service twice and waits out a rate limit of up to a minute, but
+only while nothing of the answer has been shown.
+
+The tool loop runs read-only tools right away. When the model calls a tool marked
+`confirm`, `run_turn` returns `NeedsConfirm` with the calls still open. After 20
+rounds of tools it stops until the player writes again. Signatures and
+encrypted reasoning go back to the model that wrote them, unchanged. `detach`
+drops them when the model, the instructions or the tools change, so a chat can
+move from one service to another.
+
+**Skills** are guides the model opens when it needs them, written like other
+agent skills: a `SKILL.md` with a name and a description in its front matter.
+Only those two go into every request, and `read_skill` returns the rest.
+`game-setup` covers games Hearth doesn't support, `fix-a-problem` covers crashes
+and mods that do nothing. Tests check that a skill names only tools that exist and
+that the setup guide covers every layout.
+
+The instructions, tools and skills are the same bytes for every request about a
+game, so services can cache them. What changes (the mod list, warnings, the time)
+belongs in a tool result or the first message.
+
 ## App (`app/src-tauri`)
 
 Owns `Store`, `NexusClient`, `DownloadManager`, and a job queue. Tauri commands
@@ -605,6 +679,70 @@ replace, copy or cancel. Collection updates match their own bundled archives
 and reuse identical staged files. Health results belong to one game and
 shared warnings carry all affected mod IDs. Deploy runs automatically
 (debounced) after enable/disable/reorder.
+
+### Ask Hearth
+
+Off until the player connects a service with their own key, or an app on their PC
+such as Ollama. `assistant/connection.rs` keeps the choice in the
+`assistant.connection` setting and each key in the keyring as
+`<service>-api-key`. Nothing is sent before the player connects a service, and no
+question before they press **Send**. Settings from Hearth 0.2.13 don't turn it
+on, but a key saved back then is offered again.
+
+**What the model can do** is the list in `hearth-assistant/src/tools.rs`. Tools
+that look run by themselves. Anything that changes something, or needs a file or
+folder from the player, goes through `Host::prepare`. That checks it and turns it
+into a card plus an `Action`, both filled in from Hearth's own data. A change that
+can't work goes back to the model as an error and never becomes a card. Saying yes
+runs the saved `Action`, so nothing the model writes afterwards can change what
+the player agreed to. Every change uses the same code as the matching button in
+the interface. No tool runs programs, writes files, deletes mods or touches
+saves.
+
+A card counts only for the game, folder, profile and `assistant.scope` revision it
+was made for. `expire_approvals` changes that revision when another game or profile
+is opened, a profile is created or deleted, or a game's folder or setup changes.
+The answer to a card is on disk before anything happens, so a crash can't lead to
+doing it twice. **Stop** ends the model's turn, but a change that already started
+finishes.
+
+**What leaves the PC** goes through `assistant/privacy.rs`. It hides folders, the
+account and PC name, email addresses, web addresses and saved keys, with the same
+rules as problem reports. Links to Nexus Mods keep the game and the mod id. The
+model never sees where anything is: games and mods it may look into have handles
+(`game-1`, `mod-1`, or `open` for the open game). What was said to a model on this PC
+isn't sent to a service somewhere else. The chat starts over for that service,
+and the player is told.
+
+There are no tools that read Nexus Mods for the model. Its terms don't allow
+automated analysis of the site to generate information with AI. The model can
+write a search button instead, which opens the Browse tab for the player.
+
+Each game has its own chat in `assistant/<game>.json` under Hearth's data folder
+(`_no-game.json` before the first game). **New chat** deletes it.
+
+### Games set up with Ask Hearth
+
+`assistant/setup.rs` finds the game, looks at its folder and at a mod the player
+picks, and turns the model's suggestion into a card. The mod is unpacked into
+`temp/assistant`, never installed, and removed with the chat or at the next start.
+Before the player sees a card, Hearth builds the game definition with
+`custom_game`, plans an install of that mod with the normal installer, and refuses
+the setup if the mod needs another loader or nothing in it lands where the game
+looks. `find_page` looks up the game's Nexus Mods page, only while automatic checks
+are on and through the background client.
+
+`custom_games.rs` stores approved setups in the `custom_games` setting.
+`AppCtx::games` is the built-in list plus these. They show as **Experimental**. A
+download link from a page Hearth doesn't know is matched to a setup without a page
+by the game's name (`claim_page`), and remembered. One folder never belongs to two
+games when one of them is a custom one (`folder_conflict`), because each would take
+the other's mod files for changes to the game. When Hearth later supports a game
+that was set up here, the setup keeps working. It is never converted, because its
+mods were installed under other rules.
+
+**Remove from Hearth** on the Games page (`remove_custom_game`) works once the game
+has no mods and no deployed files, and leaves the game folder alone.
 
 ### Automatic Nexus checks
 
@@ -1566,8 +1704,9 @@ well as the main ini.
   and extraction during resume. Hearth checks the signal before publishing
   a rebuilt cache, selecting the resumed game, staging, or recording a mod.
   Recent terminal sessions remain available as history.
-- **Secrets**: the Nexus API key (`nexus-api-key`) and, once a client id is
-  configured, the OAuth access and refresh tokens (`nexus-oauth`) live in
+- **Secrets**: the Nexus API key (`nexus-api-key`), keys for AI services
+  (`<service>-api-key`) and, once a client id is configured, the OAuth access
+  and refresh tokens (`nexus-oauth`) live in
   Windows Credential Manager (`keyring`), never in the database. Logout
   first ends the session for every copy of the client, waiting for a refresh
   already in flight so it can't store tokens afterwards. It then revokes the
@@ -1598,7 +1737,8 @@ well as the main ini.
   download link is accepted only on the API origin. Downloads from the CDN use
   `hearth-download`'s client, which carries no credentials. A failed mirror is
   logged and saved by host only, because a signed CDN URL works for anyone
-  until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_KEYRING_SERVICE`, the
+  until it expires. `HEARTH_NEXUS_API_BASE`, `HEARTH_ASSISTANT_API_BASE`,
+  `HEARTH_KEYRING_SERVICE`, the
   OAuth issuer override and `HEARTH_E2E_FIXTURE` exist only in debug builds,
   so in a release build nothing in the environment can redirect a saved
   login. A release build started with `HEARTH_E2E_FIXTURE` set prints why and
@@ -1674,9 +1814,13 @@ that console session, so the app does not attach. Leave the suites manual.
   order and framework checks; collections on premium and free accounts, including a
   force-stop and restart with the same data directory; collection authoring;
   basic game support; profile INI switching, copying and deletion plus
-  Skyrim save management (`e2e-saves`); and OAuth login against the same fake Nexus server
+  Skyrim save management (`e2e-saves`); OAuth login against the same fake Nexus server
   (`e2e-oauth`), which sets `HEARTH_NEXUS_CLIENT_ID` to the test id
-  `hearth-e2e-client`.
+  `hearth-e2e-client`; and Ask Hearth (`e2e-assistant`): connecting services, setting
+  up a game Hearth doesn't know and installing a mod for it, approvals, Stop, and
+  what is sent. The AI services are scripted (`tests/e2e/mock-ai.mjs`, served by the
+  mock Nexus server). They refuse malformed chats like the real ones do, and
+  `HEARTH_ASSISTANT_API_BASE` keeps every request on this PC.
   Vite stays running across desktop restarts. The runner redirects app data
   with `HEARTH_DATA_DIR`, redirects Documents with `HEARTH_DOCUMENTS_DIR`,
   skips game discovery with

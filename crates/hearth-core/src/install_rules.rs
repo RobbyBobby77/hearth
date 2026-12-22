@@ -25,6 +25,26 @@ pub enum RuleMatch {
     FileName(String),
     /// Matches files in the same subtree as this marker file.
     MarkerFile(String),
+    /// Like `TopFolder`, and also sees through one folder around the whole
+    /// archive, as in `My Mod 1.2/BepInEx/plugins/MyMod.dll`.
+    UnwrappedFolder(String),
+    /// Matches every file except top-level documentation. With the highest
+    /// priority value it takes whatever no other rule did.
+    Rest,
+}
+
+impl RuleMatch {
+    /// The extension, file or folder name this looks for.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Extension(name)
+            | Self::TopFolder(name)
+            | Self::FileName(name)
+            | Self::MarkerFile(name)
+            | Self::UnwrappedFolder(name) => Some(name),
+            Self::Rest => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +89,6 @@ pub enum Framework {
 impl Framework {
     pub fn details(self) -> (&'static str, &'static [&'static str], &'static str) {
         match self {
-            Self::MelonLoader => ("MelonLoader", &["MelonLoader/net6/MelonLoader.dll", "MelonLoader/net35/MelonLoader.dll"], "https://github.com/LavaGang/MelonLoader"),
             Self::REFramework => ("REFramework", &["dinput8.dll"], "https://github.com/praydog/REFramework"),
             Self::UE4SS => ("UE4SS", &["ue4ss/UE4SS.dll", "UE4SS.dll"], "https://docs.ue4ss.com/"),
             Self::AsiLoader => ("ASI Loader", &["dinput8.dll", "version.dll"], "https://github.com/ThirteenAG/Ultimate-ASI-Loader"),
@@ -77,6 +96,15 @@ impl Framework {
                 "BepInEx",
                 &["BepInEx/core/BepInEx.dll", "BepInEx/core/BepInEx.Core.dll"],
                 "https://docs.bepinex.dev/articles/user_guide/installation/",
+            ),
+            Self::MelonLoader => (
+                "MelonLoader",
+                &[
+                    "MelonLoader/net6/MelonLoader.dll",
+                    "MelonLoader/net35/MelonLoader.dll",
+                    "MelonLoader/MelonLoader.dll",
+                ],
+                "https://melonwiki.xyz/",
             ),
         }
     }

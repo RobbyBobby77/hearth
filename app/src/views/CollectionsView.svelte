@@ -93,7 +93,7 @@
   }
 
   function browseCollections() {
-    app.browserTarget = app.game
+    app.browserTarget = app.game?.nexusDomain
       ? `https://www.nexusmods.com/games/${app.game.nexusDomain}/collections`
       : "https://www.nexusmods.com/collections";
     app.view = "browse";

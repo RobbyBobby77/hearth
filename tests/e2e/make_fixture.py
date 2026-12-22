@@ -179,6 +179,7 @@ def main():
     make_elden_ring(out)
     make_hogwarts_legacy(out)
     make_basic_games(out)
+    make_example_quest(out)
     make_skyrim_documents(out)
     print(out)
 
@@ -234,6 +235,23 @@ def skyrim_se_save() -> bytes:
     info += struct.pack("<H", 1) + wstr("Ghost.esl")
     body = bytes([78]) + struct.pack("<I", len(info)) + info
     return b"TESV_SAVEGAME" + struct.pack("<I", len(fields)) + fields + bytes([0x3C, 0x3C, 0x3C, 0x3C]) + body
+
+
+def make_example_quest(out: Path):
+    """A Unity game Hearth doesn't know, in Steam, and a BepInEx mod for it."""
+    steamapps = out / "Steam" / "steamapps"
+    game = steamapps / "common" / "Example Quest"
+    (game / "ExampleQuest_Data" / "Managed").mkdir(parents=True)
+    (game / "ExampleQuest.exe").write_bytes(b"MZ fake unity game")
+    (game / "UnityPlayer.dll").write_bytes(b"MZ fake unity player")
+    (game / "ExampleQuest_Data" / "globalgamemanagers").write_bytes(b"\0")
+    (steamapps / "appmanifest_999999.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"999999"\n\t"name"\t\t"Example Quest"\n'
+        '\t"StateFlags"\t\t"4"\n\t"installdir"\t\t"Example Quest"\n}\n', encoding="utf-8")
+    write_zip(out / "nexusfiles" / "Better Lanterns 1.2.zip", {
+        "BetterLanterns.dll": b"MZ\0BepInEx\0",
+        "README.txt": b"Needs BepInEx 5. Put the dll in BepInEx/plugins.",
+    })
 
 
 def make_skyrim_documents(out: Path):

@@ -1,6 +1,6 @@
 # Hearth end-to-end tests: drive the real app through its UI state
-# over WebView2's debug port, against a fake game install and a fake Nexus API.
-# Nothing touches real games, real Nexus accounts, or your Hearth data.
+# over WebView2's debug port, against a fake game install, a fake Nexus API and
+# fake AI services. Nothing touches real games, real accounts, or your Hearth data.
 #
 #   powershell -File tests/e2e/run.ps1                 # all suites
 #   powershell -File tests/e2e/run.ps1 e2e-cyberpunk   # one suite
@@ -16,7 +16,7 @@
 #
 # First run: `npm ci` in app and tests/e2e.
 param(
-  [string[]]$Suites = @("e2e", "e2e-mod-updates", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-monster-hunter-wilds", "e2e-game-packages", "e2e-elden-ring", "e2e-hogwarts-legacy", "e2e-basic", "e2e-oauth", "e2e-saves"),
+  [string[]]$Suites = @("e2e", "e2e-mod-updates", "e2e-cyberpunk", "e2e-collections", "e2e-authoring", "e2e-oblivion-remastered", "e2e-kcd2", "e2e-monster-hunter-wilds", "e2e-game-packages", "e2e-elden-ring", "e2e-hogwarts-legacy", "e2e-basic", "e2e-oauth", "e2e-saves", "e2e-assistant"),
   [string]$Exe
 )
 $ErrorActionPreference = "Stop"
@@ -135,6 +135,7 @@ function Start-App([switch]$OAuth) {
     WEBVIEW2_USER_DATA_FOLDER = Join-Path $Fixture "webview"
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $webviewArgs
     HEARTH_NEXUS_API_BASE = "$MockUrl/v1"
+    HEARTH_ASSISTANT_API_BASE = "$MockUrl/ai"
     # Other suites must not inherit a client id from the parent shell.
     HEARTH_NEXUS_CLIENT_ID = $null
     HEARTH_NEXUS_OAUTH_ISSUER = $null

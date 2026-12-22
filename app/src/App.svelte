@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { CircleCheck, LoaderCircle, PackagePlus, ShieldCheck, TriangleAlert } from "@lucide/svelte";
+  import { CircleCheck, FileArchive, LoaderCircle, PackagePlus, ShieldCheck, TriangleAlert } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { isTauri } from "./lib/api";
+  import { assistant } from "./lib/assistant.svelte";
   import Intro from "./lib/components/Intro.svelte";
   import Modal from "./lib/components/Modal.svelte";
   import Progress from "./lib/components/Progress.svelte";
@@ -11,6 +12,7 @@
   import { desktop } from "./lib/desktop.svelte";
   import { app } from "./lib/state.svelte";
   import { updates } from "./lib/updates.svelte";
+  import AssistantPanel from "./views/AssistantPanel.svelte";
   import BrowseView from "./views/BrowseView.svelte";
   import CollectionsView from "./views/CollectionsView.svelte";
   import DownloadsView from "./views/DownloadsView.svelte";
@@ -27,7 +29,15 @@
   import SettingsView from "./views/SettingsView.svelte";
   import Welcome from "./views/Welcome.svelte";
 
-  let dropping = $state(false);
+  /** What a file held over the window would do: install, or answer Ask Hearth. */
+  let dropping = $state<"install" | "ask" | null>(null);
+
+  // Files dropped on the Ask Hearth panel are only for its own question about
+  // a mod. They must never be installed into the game that happens to be open.
+  function overAssistant(position: { x: number; y: number }) {
+    const target = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
+    return !!target?.closest("[data-assistant]");
+  }
 
   onMount(() => {
     app.init().then(() => {
@@ -38,11 +48,20 @@
     let unlisten: (() => void) | undefined;
     import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
       unlisten = await getCurrentWebview().onDragDropEvent((e) => {
-        const t = e.payload.type;
-        if (t === "enter" || t === "over") dropping = !!app.game;
-        else if (t === "leave") dropping = false;
-        else if (t === "drop") {
-          dropping = false;
+        if (e.payload.type === "leave") {
+          dropping = null;
+          return;
+        }
+        const ask = overAssistant(e.payload.position);
+        const card = assistant.card?.pick === "archive" && !assistant.busy ? assistant.card : null;
+        if (e.payload.type !== "drop") dropping = ask ? (card ? "ask" : null) : app.game ? "install" : null;
+        else if (ask) {
+          dropping = null;
+          const archive = e.payload.paths.find((p) => /\.(zip|7z|rar)$/i.test(p));
+          if (card && archive) void assistant.approve(card, archive);
+          else app.toast("info", card ? "Choose a .zip, .7z or .rar file" : "Ask Hearth isn't waiting for a file", card ? undefined : "Drop mods on the rest of the window to install them.");
+        } else {
+          dropping = null;
           const files = e.payload.paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)
             || (app.game?.family === "baldurs_gate3" && /\.pak$/i.test(p))
             || (app.game?.family === "sims4" && /\.(package|ts4script)$/i.test(p))
@@ -76,6 +95,7 @@
 <div class="flex h-full flex-col">
   <TopBar setup={!app.ready || setup} />
 
+  <div class="relative flex min-h-0 flex-1">
   {#if !app.ready}
     <div class="grid flex-1 place-items-center"><LoaderCircle class="animate-spin text-mute" /></div>
   {:else if setup && app.view !== "browse" && app.view !== "settings"}
@@ -93,6 +113,8 @@
       {:else}<SettingsView />{/if}
     </main>
   {/if}
+  <AssistantPanel />
+  </div>
 
   <!-- Status bar (hidden on the welcome screen unless something is running) -->
   {#if !setup || busy}
@@ -140,9 +162,15 @@
 {#if dropping}
   <div class="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-bg/70 backdrop-blur-[2px]">
     <div class="rounded-[18px] border-2 border-dashed border-ember px-14 py-10 text-center" style="animation: rise 120ms ease-out">
-      <PackagePlus size={34} class="mx-auto text-ember" />
-      <div class="mt-3 font-display text-[18px] font-semibold">Drop to install</div>
-      <div class="mt-1 text-dim">into {app.game?.name}</div>
+      {#if dropping === "ask"}
+        <FileArchive size={34} class="mx-auto text-ember" />
+        <div class="mt-3 font-display text-[18px] font-semibold">Drop to let Ask Hearth look inside</div>
+        <div class="mt-1 text-dim">Nothing gets installed</div>
+      {:else}
+        <PackagePlus size={34} class="mx-auto text-ember" />
+        <div class="mt-3 font-display text-[18px] font-semibold">Drop to install</div>
+        <div class="mt-1 text-dim">into {app.game?.name}</div>
+      {/if}
     </div>
   </div>
 {/if}

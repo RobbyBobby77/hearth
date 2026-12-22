@@ -100,6 +100,31 @@ pub(crate) fn scan_installed(defs: &[GameDef]) -> Vec<DetectedInstall> {
     }
 }
 
+/// Games in `XboxGames` folders: the folder's name, where the game is, and
+/// the package's identity. `WindowsApps` doesn't let other programs look.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn titles_in(root: &Path) -> Vec<(String, PathBuf, Option<String>)> {
+    let entries = std::fs::read_dir(root).into_iter().flatten().filter_map(Result::ok);
+    entries
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let content = entry.path().join("Content");
+            let manifest = content.join("appxmanifest.xml");
+            let identity = manifest.is_file().then(|| read_identity(&manifest)).flatten();
+            Some((entry.file_name().into_string().ok()?, content.is_dir().then_some(content)?, identity))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+pub(crate) fn installed_titles() -> Vec<(String, PathBuf, Option<String>)> {
+    xbox_roots()
+        .iter()
+        .filter(|root| !is_windows_apps(root))
+        .flat_map(|root| titles_in(root))
+        .collect()
+}
+
 #[cfg(windows)]
 fn xbox_roots() -> Vec<PathBuf> {
     use crate::util::push_unique;
