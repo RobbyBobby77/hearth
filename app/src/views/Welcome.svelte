@@ -219,6 +219,9 @@
       <ShieldCheck size={14} class="shrink-0 text-ok" />
       Your game folder isn't changed until you turn a mod on, and Hearth can put it back exactly as it was.
     </p>
+    <p class="mx-auto mt-2 max-w-xl text-center text-[12.5px] text-mute">
+      Mods can get you banned from online games. Hearth's developers aren't responsible for bans, and Hearth comes with no warranty.
+    </p>
 
     <div class="mt-6 flex justify-center">
       <button class="btn btn-ghost text-dim" onclick={() => app.skipWelcome()}>

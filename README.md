@@ -66,6 +66,18 @@ shows *Restart to update*. Every update is signed, and Hearth refuses any
 that isn't. On first launch, select a detected game or choose its install
 folder. Connect a Nexus Mods account when you’re ready to download mods.
 
+## Use at your own risk
+
+- **Bans.** Mods can get you banned from online games. Check a game's rules
+  before you play online with mods installed. Hearth warns you about some
+  games, but it can't check every game's rules. Hearth's developers aren't
+  responsible for any ban, whether it comes from a game, a platform such as
+  Steam, or Nexus Mods.
+- **No warranty.** Hearth comes with no warranty. As far as the law allows, its
+  developers aren't responsible for any damage, such as lost saves or a broken
+  game. The full terms are in sections 15 and 16 of the
+  [GNU GPL v3](LICENSE.md).
+
 ## Developing
 
 Hearth uses Rust, Tauri 2, and Svelte 5. On Windows, install stable Rust with

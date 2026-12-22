@@ -47,6 +47,7 @@ await shot("01-welcome");
 const text = (sel) => page.locator(sel).allInnerTexts().then((t) => t.join("\n"));
 check(await page.getByRole("heading", { name: "Welcome to Hearth" }).isVisible(), "first run shows the welcome screen");
 check((await page.locator('nav[aria-label="Main"]').count()) === 0, "no navigation before a game is set up");
+check(/developers aren't responsible for bans, and Hearth comes with no warranty/.test(await text("main")), "the welcome screen has the ban and no-warranty notice");
 // A supported game that isn't installed on this PC (which one depends on the machine).
 const hidden = await hearth(() => window.__hearth.state.games.find((g) => !g.detected.length)?.name);
 check(!(await text("main")).includes(hidden), `supported games stay hidden until asked for (${hidden})`);
@@ -712,6 +713,10 @@ const about = page.getByRole("region", { name: "About & credits" });
 check(await about.getByText(/^Hearth \d+\.\d+\.\d+/).isVisible(), "About shows the running Hearth version");
 check((await about.getByRole("link", { name: "Get the source code on GitHub" }).getAttribute("href"))
   === "https://github.com/RobbyBobby77/hearth", "About links to the source code");
+const ownRisk = await about.innerText();
+check(ownRisk.includes("aren't responsible for any ban") && ownRisk.includes("Hearth comes with no warranty")
+  && (await about.getByRole("link", { name: "GNU GPL v3", exact: true }).getAttribute("href")) === "https://github.com/RobbyBobby77/hearth/blob/main/LICENSE.md",
+  "About has the ban and no-warranty notice and links to the full terms");
 const credits = about.getByText("Third-party credits", { exact: true });
 // WebView2 can align this last row underneath the fixed status bar.
 await credits.evaluate((row) => row.scrollIntoView({ block: "center", behavior: "instant" }));

@@ -28,6 +28,7 @@
   const autoLabels: Record<TitleBarMode, string> = { hearth: "Hearth's", system: "your desktop's", none: "no buttons" };
 
   const sourceUrl = "https://github.com/RobbyBobby77/hearth";
+  const licenseUrl = `${sourceUrl}/blob/main/LICENSE.md`;
 
   function openCreditLink(event: MouseEvent, url: string) {
     if (!isTauri) return;
@@ -413,6 +414,15 @@
       </p>
       <p class="mt-2 text-dim">
         Hearth works with Nexus Mods and Vortex collections. Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.
+      </p>
+      <h3 class="mt-4 font-medium">Use at your own risk</h3>
+      <p class="mt-1 text-dim">
+        Mods can get you banned from online games. Check a game's rules before you play online with mods installed. Hearth warns you about some games, but it can't check every game's rules. Hearth's developers aren't responsible for any ban, whether it comes from a game, a platform such as Steam, or Nexus Mods.
+      </p>
+      <p class="mt-2 text-dim">
+        Hearth comes with no warranty. As far as the law allows, its developers aren't responsible for any damage, such as lost saves or a broken game. The full terms are in sections 15 and 16 of the
+        <a href={licenseUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
+          onclick={(event) => openCreditLink(event, licenseUrl)}>GNU GPL v3</a>.
       </p>
       <details class="mt-4 border-t border-line-soft pt-3">
         <summary class="cursor-pointer font-medium">Third-party credits</summary>
