@@ -157,7 +157,7 @@ impl Details {
     }
 
     fn bad_key(&self) -> bool {
-        self.says(&["api key not valid", "invalid api key", "incorrect api key"])
+        self.says(&["api key not valid", "pass a valid api key", "invalid api key", "incorrect api key"])
     }
 
     /// Claude keys can cover a whole organization. Those need a header that
@@ -215,6 +215,7 @@ mod tests {
         let cases = [
             (401, body("invalid x-api-key"), AssistantError::Unauthorized),
             (400, json!([{ "error": { "code": 400, "message": "API key not valid. Please pass a valid API key." } }]).to_string(), AssistantError::Unauthorized),
+            (400, json!({ "error": { "code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT" } }).to_string(), AssistantError::Unauthorized),
             (400, body("This API key is not scoped to a workspace, so this request must include the anthropic-workspace-id header."), AssistantError::KeyNeedsWorkspace),
             (402, String::new(), AssistantError::NoCredit),
             (400, body("Your credit balance is too low to access the API."), AssistantError::NoCredit),

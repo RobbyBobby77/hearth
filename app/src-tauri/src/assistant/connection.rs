@@ -507,6 +507,9 @@ mod tests {
 
         let wrong = server(401, json!({ "error": { "message": "invalid x-api-key" } })).await;
         assert!(look(&wrong, Preset::Anthropic).await.unwrap_err().to_string().contains("didn't accept your API key"));
+        // Google's own words for it, with a status that usually means something else.
+        let google = server(400, json!({ "error": { "code": 400, "message": "Please pass a valid API key", "status": "INVALID_ARGUMENT" } })).await;
+        assert!(look(&google, Preset::Gemini).await.unwrap_err().to_string().contains("didn't accept your API key"));
         let unscoped = server(400, json!({ "error": { "message": "This API key is not scoped to a workspace" } })).await;
         assert!(look(&unscoped, Preset::Anthropic).await.unwrap_err().to_string().contains("workspace"));
 

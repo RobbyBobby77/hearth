@@ -172,10 +172,18 @@ fn usable(preset: Preset, id: &str, item: &Value) -> bool {
                 && !free
         }
         Preset::Gemini => id.starts_with("gemini-") && !has(NOT_FOR_CHAT),
-        Preset::Ollama | Preset::OllamaCloud | Preset::LmStudio | Preset::Custom => !has(&["embed"]),
-        // Asked to list only models that use tools.
-        Preset::OpenRouter => true,
+        Preset::OllamaCloud => !has(&["embed"]) && lists(&item["capabilities"], "tools"),
+        Preset::Ollama | Preset::LmStudio | Preset::Custom => !has(&["embed"]),
+        // Asked to list only models that use tools, but that includes some
+        // that only take work in bulk.
+        Preset::OpenRouter => lists(&item["endpoints"], "/api/v1/chat/completions"),
     }
+}
+
+/// Whether `list` names `wanted`. A service that doesn't say gets the benefit
+/// of the doubt.
+fn lists(list: &Value, wanted: &str) -> bool {
+    list.as_array().is_none_or(|names| names.iter().any(|name| name == wanted))
 }
 
 const NOT_FOR_CHAT: &[&str] = &[
@@ -208,7 +216,9 @@ fn opencode_wire(item: &Value) -> Option<Wire> {
 /// Words instead of prices per million tokens, which mean little to players.
 fn cost_hint(output_price: f64) -> &'static str {
     match output_price {
-        price if price <= 0.0 => "Free, with limits",
+        // OpenRouter's way of saying the price depends on the model it picks.
+        price if price < 0.0 => "",
+        0.0 => "Free, with limits",
         price if price <= 1.0 => "Very low cost",
         price if price <= 6.0 => "Low cost",
         price if price <= 20.0 => "Medium cost",
@@ -333,8 +343,16 @@ mod tests {
         assert_eq!(models[2].hint, "Runs in Ollama's cloud");
         assert!(models.iter().all(|model| !model.recommended));
         assert_eq!(parse_models(Preset::Ollama, &json!({ "object": "list", "data": null })).unwrap(), []);
-        let cloud = parse_models(Preset::OllamaCloud, &json!({ "models": [{ "name": "gemma4:31b", "model": "gemma4:31b" }] })).unwrap();
-        assert_eq!(ids(&cloud), ["gemma4:31b"]);
+        let cloud = parse_models(
+            Preset::OllamaCloud,
+            &json!({ "models": [
+                { "name": "gemma4:31b", "model": "gemma4:31b" },
+                { "name": "clef:27b", "model": "clef:27b", "capabilities": ["decision", "vision"] },
+                { "name": "glm-5.4", "model": "glm-5.4", "capabilities": ["completion", "thinking", "tools"] },
+            ] }),
+        )
+        .unwrap();
+        assert_eq!(ids(&cloud), ["gemma4:31b", "glm-5.4"], "a model that can't use tools can't use Hearth's");
     }
 
     #[test]
@@ -348,12 +366,17 @@ mod tests {
         assert_eq!(gemini[1].name, "Gemini 4 Neon");
         let router = json!({ "data": [
             { "id": "z/model", "name": "Zed", "pricing": { "completion": "0.000015" } },
-            { "id": "a/model:free", "name": "alpha", "pricing": { "completion": "0" } },
+            { "id": "a/model:free", "name": "alpha", "pricing": { "completion": "0" }, "endpoints": ["/api/v1/chat/completions", "/api/v1/messages"] },
+            // Half price, but only for work that's handed in to be done later.
+            { "id": "a/model:batch", "name": "alpha (batch)", "pricing": { "completion": "0.000005" }, "endpoints": ["/api/v1/batches"] },
+            // Costs whatever the model it picks costs.
+            { "id": "openrouter/auto", "name": "Auto Router", "pricing": { "completion": "-1" } },
         ] });
         let router = parse_models(Preset::OpenRouter, &router).unwrap();
-        assert_eq!(ids(&router), ["a/model:free", "z/model"]);
+        assert_eq!(ids(&router), ["a/model:free", "openrouter/auto", "z/model"]);
         assert_eq!(router[0].hint, "Free, with limits");
-        assert_eq!(router[1].hint, "Medium cost");
+        assert_eq!(router[1].hint, "");
+        assert_eq!(router[2].hint, "Medium cost");
         assert_eq!(parse_models(Preset::Custom, &json!({ "nope": [] })), Err(AssistantError::Incomplete));
     }
 

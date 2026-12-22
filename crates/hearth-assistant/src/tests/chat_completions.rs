@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::{AssistantError, Block, Provider, RunOutcome, StopKind, StopReason, StreamPiece, run_turn};
-use wiremock::matchers::{header, path, query_param};
+use wiremock::matchers::{body_json, header, path, query_param};
 
 const PRESETS: [Preset; 6] =
     [Preset::OpenRouter, Preset::Gemini, Preset::Ollama, Preset::OllamaCloud, Preset::LmStudio, Preset::Custom];
@@ -245,6 +245,32 @@ async fn openrouter_keys_are_checked_because_its_list_is_public() {
     assert_eq!(client(Preset::OpenRouter).check_key().await.unwrap_err(), AssistantError::Unauthorized);
     // Everyone else's list already needs a working key.
     client(Preset::OpenAi).check_key().await.unwrap();
+}
+
+#[tokio::test]
+async fn ollama_cloud_keys_are_checked_because_its_list_is_public() {
+    // What ollama.com answers to a wrong key, and to a good one with nothing to say.
+    let wrong = json!({ "error": { "message": "Unauthorized", "type": "api_error", "param": null, "code": null } });
+    let empty = json!({ "error": { "message": "[] is too short - 'messages'", "type": "invalid_request_error" } });
+    for (status, body, expected) in [(401, wrong, Err(AssistantError::Unauthorized)), (400, empty, Ok(()))] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/tags"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "models": [{ "name": "glm-5.4" }] })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", format!("Bearer {KEY}")))
+            // A real model and no messages, so nothing runs and nothing is charged.
+            .and(body_json(json!({ "model": "glm-5.4", "messages": [] })))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = Client::new(Preset::OllamaCloud, Some(&server.uri()), Some(KEY)).unwrap();
+        assert_eq!(client.check_key().await, expected);
+    }
 }
 
 #[tokio::test]

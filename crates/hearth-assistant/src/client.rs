@@ -11,7 +11,7 @@ use crate::{AssistantError, chat_completions, history, messages, responses, tool
 use futures_util::StreamExt;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use reqwest::{RequestBuilder, Response, Url};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::time::Duration;
 
 const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
@@ -136,11 +136,27 @@ impl Client {
     }
 
     /// Checks a key without spending anything. Loading the model list does
-    /// that for most providers, but OpenRouter shows its list to anyone.
-    /// https://openrouter.ai/docs/api_reference/limits
+    /// that for most providers, but these two show their lists to anyone.
     pub async fn check_key(&self) -> Result<(), AssistantError> {
-        if self.preset == Preset::OpenRouter {
-            accepted(self.identify(self.http.get(self.url("key")).timeout(LIST_TIMEOUT)).send().await).await?;
+        match self.preset {
+            // https://openrouter.ai/docs/api_reference/limits
+            Preset::OpenRouter => {
+                accepted(self.identify(self.http.get(self.url("key")).timeout(LIST_TIMEOUT)).send().await).await?;
+            }
+            // Ollama has no address for this, but it looks at the key before
+            // anything else. Without messages there's nothing to run.
+            Preset::OllamaCloud => {
+                let models = self.models().await?;
+                let Some(model) = models.first() else { return Ok(()) };
+                let ask = self.http.post(self.url(self.preset.chat_path(self.wire))).timeout(LIST_TIMEOUT);
+                let ask = ask.json(&json!({ "model": model.id, "messages": [] }));
+                let answer = accepted(self.identify(ask).send().await).await;
+                // Complaining about the missing messages means the key is fine.
+                if answer.is_err_and(|error| error == AssistantError::Unauthorized) {
+                    return Err(AssistantError::Unauthorized);
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
