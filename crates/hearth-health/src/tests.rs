@@ -236,6 +236,33 @@ fn imported_bepinex_plugins_warn_until_a_core_file_is_present() {
     assert!(check_mod(&check).is_empty());
 }
 
+#[test]
+fn nested_ue4ss_checks_only_the_configured_binary_directory() {
+    use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, RuleMatch, RuleTarget, StripFolders};
+    let mut fixture = Fixture::new("stardewvalley");
+    fixture.game.id = GameId::new("test-ue4ss");
+    fixture.game.support = GameSupport::Community;
+    fixture.game.install_rules.rules = vec![InstallRule {
+        priority: 10,
+        matcher: RuleMatch::TopFolder("Mods".into()),
+        target: RuleTarget::Fixed(InstallLocation {
+            base: DeployTarget::GameRoot,
+            path: "Sample/Binaries/Win64/ue4ss/Mods".into(),
+        }),
+        strip: StripFolders::Through("Mods".into()),
+        framework: Some(Framework::UE4SS),
+    }];
+    let mut input = fixture.check_mod();
+    input.target = DeployTarget::GameRoot;
+    write(&fixture.staging, "Sample/Content/Paks/~mods/Example.pak", []);
+    assert!(check_mod(&input).is_empty());
+    write(&fixture.staging, "Sample/Binaries/Win64/ue4ss/Mods/Example/Scripts/main.lua", []);
+    write(&fixture.game_root, "ue4ss/UE4SS.dll", []);
+    assert_eq!(codes(&check_mod(&input)), ["missing-ue4ss"]);
+    write(&fixture.game_root, "Sample/Binaries/Win64/ue4ss/UE4SS.dll", []);
+    assert!(check_mod(&input).is_empty());
+}
+
 impl Fixture {
     fn new(id: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();

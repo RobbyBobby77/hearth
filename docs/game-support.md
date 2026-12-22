@@ -59,6 +59,14 @@ Play passes the five base modules and enabled Hearth modules to Bannerlord.exe.
 It leaves LauncherData.xml alone. See [TaleWorlds’ module guide](https://moddocs.bannerlord.com/asset-management/quickguide_create_a_mod/)
 and the [single-player launch example](https://github.com/Atria-Bannerlord-Modding/BannerlordModdingDocumentation/blob/master/docs/_tutorials/basic-csharp-mod.md).
 
+## Community games
+
+Check the [game list and supported loaders](community-games.md) before
+downloading a mod. For games with two loaders, use an archive containing
+either BepInEx/plugins or Mods at its top level. If the author ships both
+versions, select the folder containing just the version you need. A loose
+DLL alone cannot tell Hearth which version to install.
+
 ## Contribute a Community definition
 
 [Lethal Company](https://steamdb.info/app/1966720/config/) is the first
@@ -75,12 +83,39 @@ build time. No game or account data belongs in a definition.
 | --- | --- | --- |
 | bepinex | Plugin DLLs | BepInEx/plugins |
 | melon_loader | Mod DLLs | Mods |
+| unity_plugins | DLLs in BepInEx/plugins or Mods | Keep the named plugin tree |
 | re_framework | Lua scripts | reframework/autorun |
 | unreal_pak | Single-file PAK mods | Content/Paks/~mods |
 | ue4ss | A Mods tree | ue4ss/Mods |
+| unreal | PAK files and a Mods tree | Both Unreal destinations above |
 | asi | ASI plugins | Game folder |
 
-Only use a preset when the game uses those exact paths. The executable must
-be at the root. A game that needs different paths, game-specific setup or
-special loading rules needs its own integration. Frameworks are installed
-separately. No framework downloads run in the background.
+### Unreal Engine project folders
+
+For `unreal_pak`, `ue4ss` or `unreal`, set `unreal_project` when the
+game keeps its content in a subfolder. This fictional example accepts
+both mod types.
+
+```json
+{
+  "domain": "example",
+  "name": "Example",
+  "steam": 123,
+  "executable": "Sample/Binaries/Win64/Sample-Win64-Shipping.exe",
+  "layout": "unreal",
+  "unreal_project": "Sample"
+}
+```
+
+- A standalone PAK goes to `Sample/Content/Paks/~mods`.
+- `Mods/Tool/Scripts/main.lua` goes to
+  `Sample/Binaries/Win64/ue4ss/Mods/Tool/Scripts/main.lua`. Install
+  [UE4SS](https://docs.ue4ss.com/release/) under `Sample/Binaries/Win64`.
+  Leave shared loader files such as `Mods/mods.txt` out of mod archives.
+
+Omit `unreal_project` for the root-relative destinations in the table.
+The executable may be at the root or in a subfolder for Unreal layouts.
+Other layouts require a root executable. Use forward slashes and ordinary
+folder names. Absolute paths, parent references and Windows device names
+are rejected. Multi-file IoStore packages, custom setup and special load
+orders need separate support. Install frameworks separately.

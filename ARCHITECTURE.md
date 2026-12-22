@@ -1135,9 +1135,13 @@ argument to Bannerlord.exe. No launcher settings are written.
 
 `GameSupport` adds `community` and `experimental` to `full` and `basic`.
 The reviewed [JSON catalog](crates/hearth-games/src/community.json) builds
-Community definitions using fixed presets. Entries provide a Steam ID, Nexus
-domain, name, executable and preset. The app does not evaluate extension code
-or import arbitrary runtime instructions. `hearth-health` checks the selected
+Community definitions using built-in presets. Entries provide a Steam ID,
+Nexus domain, name, executable and preset. Unreal presets can also specify a
+validated relative project folder. Only the preset determines the PAK and
+UE4SS suffixes. UE4SS markers resolve beside the configured binary directory.
+Unity games with two loaders use the archive folder to route DLLs. Missing
+or conflicting loader folders cannot produce an automatic plan.
+The app does not evaluate extension code or import runtime instructions. `hearth-health` checks the selected
 framework markers. Community installers route manual choices and FOMOD files
 through the same rule engine as ordinary archives.
 

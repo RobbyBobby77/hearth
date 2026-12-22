@@ -1,9 +1,443 @@
 [
   {
+    "domain": "animeshopsimulator",
+    "name": "Anime Shop Simulator",
+    "steam": 3393280,
+    "executable": "Anime Shop Simulator.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "apocalypter",
+    "name": "Apocalypter",
+    "steam": 4146760,
+    "executable": "Apocalypter.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "aska",
+    "name": "ASKA",
+    "steam": 1898300,
+    "executable": "Aska.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "ballxpit",
+    "name": "BALL x PIT",
+    "steam": 2062430,
+    "executable": "Balls.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "blueprince",
+    "name": "Blue Prince",
+    "steam": 1569580,
+    "executable": "BLUE PRINCE.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "burglingnomes",
+    "name": "Burglin' Gnomes",
+    "steam": 3844970,
+    "executable": "Gnomium.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "cairn",
+    "name": "Cairn",
+    "steam": 1588550,
+    "executable": "Cairn.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "castlevaniabelmontscurse",
+    "name": "Castlevania: Belmont's Curse",
+    "steam": 4231820,
+    "executable": "Castlevania Belmont's Curse.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "citizensleeper",
+    "name": "Citizen Sleeper",
+    "steam": 1578650,
+    "executable": "Citizen Sleeper.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "cloverpit",
+    "name": "CloverPit",
+    "steam": 3314790,
+    "executable": "CloverPit.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "cultofthelamb",
+    "name": "Cult of the Lamb",
+    "steam": 1313140,
+    "executable": "Cult Of The Lamb.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "deadrisingdeluxeremaster",
+    "name": "Dead Rising Deluxe Remaster",
+    "steam": 2527390,
+    "executable": "DRDR.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "devilmaycry5",
+    "name": "Devil May Cry 5",
+    "steam": 601150,
+    "executable": "DevilMayCry5.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "dimraeth",
+    "name": "Dimraeth",
+    "steam": 2402680,
+    "executable": "Dimraeth.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "dinkum",
+    "name": "Dinkum",
+    "steam": 1062520,
+    "executable": "Dinkum.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "diplomacyisnotanoption",
+    "name": "Diplomacy is Not an Option",
+    "steam": 1272320,
+    "executable": "Diplomacy is Not an Option.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "discoelysium",
+    "name": "Disco Elysium",
+    "steam": 632470,
+    "executable": "disco.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "dragonsdogma2",
+    "name": "Dragon's Dogma 2",
+    "steam": 2054970,
+    "executable": "DD2.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "dressmaker",
+    "name": "Dressmaker",
+    "steam": 4019220,
+    "executable": "Dressmaker.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "drovaforsakenkin",
+    "name": "Drova - Forsaken Kin",
+    "steam": 1585180,
+    "executable": "Drova.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "encased",
+    "name": "Encased",
+    "steam": 921800,
+    "executable": "Encased.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "escapefromduckov",
+    "name": "Escape from Duckov",
+    "steam": 3167020,
+    "executable": "Duckov.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "falloutshelter",
+    "name": "Fallout Shelter",
+    "steam": 588430,
+    "executable": "FalloutShelter.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "footballmanager26",
+    "name": "Football Manager 26",
+    "steam": 3551340,
+    "executable": "fm.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "graveyardkeeper",
+    "name": "Graveyard Keeper",
+    "steam": 599140,
+    "executable": "Graveyard Keeper.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "grimshire",
+    "name": "Grimshire",
+    "steam": 2238470,
+    "executable": "Grimshire.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "hardspaceshipbreaker",
+    "name": "Hardspace: Shipbreaker",
+    "steam": 1161580,
+    "executable": "Shipbreaker.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "harvestmoonechoesofteradea",
+    "name": "Harvest Moon: Echoes of Teradea",
+    "steam": 3591180,
+    "executable": "Harvest Moon Echoes of Teradea.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "hollowknight",
+    "name": "Hollow Knight",
+    "steam": 367520,
+    "executable": "hollow_knight.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "hollowknightsilksong",
+    "name": "Hollow Knight: Silksong",
+    "steam": 1030300,
+    "executable": "Hollow Knight Silksong.exe",
+    "layout": "bepinex"
+  },
+  {
     "domain": "lethalcompany",
     "name": "Lethal Company",
     "steam": 1966720,
     "executable": "Lethal Company.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "liarsbar",
+    "name": "Liar's Bar",
+    "steam": 3097560,
+    "executable": "Liar's Bar.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "megabonk",
+    "name": "Megabonk",
+    "steam": 3405340,
+    "executable": "Megabonk.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "menace",
+    "name": "MENACE",
+    "steam": 2432860,
+    "executable": "Menace.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "mirthwood",
+    "name": "Mirthwood",
+    "steam": 2272900,
+    "executable": "Mirthwood.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "monsterhunterrise",
+    "name": "MONSTER HUNTER RISE",
+    "steam": 1446780,
+    "executable": "MonsterHunterRise.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "monsterhunterstories3twistedreflection",
+    "name": "Monster Hunter Stories 3: Twisted Reflection",
+    "steam": 2852190,
+    "executable": "MONSTER_HUNTER_STORIES_3_TWISTED_REFLECTION.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "moonsweepers",
+    "name": "Moon Sweepers",
+    "steam": 5335510,
+    "executable": "MoonSweepers.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "moonlightpeaks",
+    "name": "Moonlight Peaks",
+    "steam": 2209900,
+    "executable": "Moonlight Peaks.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "mousepiforhire",
+    "name": "MOUSE: P.I. For Hire",
+    "steam": 2416450,
+    "executable": "MOUSE.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "onimushawayofthesword",
+    "name": "Onimusha: Way of the Sword",
+    "steam": 2638890,
+    "executable": "OnimushaWotS.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "overthehill",
+    "name": "over the hill",
+    "steam": 2929250,
+    "executable": "over the hill.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "paralives",
+    "name": "Paralives",
+    "steam": 1118520,
+    "executable": "Paralives.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "pcbuildingsimulator",
+    "name": "PC Building Simulator",
+    "steam": 621060,
+    "executable": "PCBS.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "peak",
+    "name": "PEAK",
+    "steam": 3527290,
+    "executable": "PEAK.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "pillarsofeternity",
+    "name": "Pillars of Eternity",
+    "steam": 291650,
+    "executable": "PillarsOfEternity.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "pragmata",
+    "name": "PRAGMATA",
+    "steam": 3357650,
+    "executable": "PRAGMATA.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "prodeus",
+    "name": "Prodeus",
+    "steam": 964800,
+    "executable": "Prodeus.exe",
+    "layout": "melon_loader"
+  },
+  {
+    "domain": "residentevil22019",
+    "name": "Resident Evil 2 (2019)",
+    "steam": 883710,
+    "executable": "re2.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "residentevil32020",
+    "name": "Resident Evil 3 (2020)",
+    "steam": 952060,
+    "executable": "re3.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "residentevil42023",
+    "name": "Resident Evil 4 (2023)",
+    "steam": 2050650,
+    "executable": "re4.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "residentevil7",
+    "name": "Resident Evil 7 Biohazard",
+    "steam": 418370,
+    "executable": "re7.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "residentevilrequiem",
+    "name": "Resident Evil Requiem",
+    "steam": 3764200,
+    "executable": "re9.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "residentevilvillage",
+    "name": "Resident Evil Village",
+    "steam": 1196590,
+    "executable": "re8.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "romestead",
+    "name": "Romestead",
+    "steam": 1805320,
+    "executable": "Romestead.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "schedule1",
+    "name": "Schedule I",
+    "steam": 3164500,
+    "executable": "Schedule I.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "silverpines",
+    "name": "Silver Pines",
+    "steam": 2333000,
+    "executable": "Carpenter.exe",
+    "layout": "unity_plugins"
+  },
+  {
+    "domain": "starsandisland",
+    "name": "Starsand Island",
+    "steam": 2966320,
+    "executable": "StarsandIsland.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "storyofseasonsgrandbazaar",
+    "name": "STORY OF SEASONS: Grand Bazaar",
+    "steam": 2508780,
+    "executable": "SOSGrandBazaar.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "streetfighter6",
+    "name": "Street Fighter 6",
+    "steam": 1364780,
+    "executable": "StreetFighter6.exe",
+    "layout": "re_framework"
+  },
+  {
+    "domain": "sunlesssea",
+    "name": "Sunless Sea",
+    "steam": 304650,
+    "executable": "Sunless Sea.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "supermarketsimulator",
+    "name": "Supermarket Simulator",
+    "steam": 2670630,
+    "executable": "Supermarket Simulator.exe",
+    "layout": "bepinex"
+  },
+  {
+    "domain": "warhammersurvivors",
+    "name": "Warhammer Survivors",
+    "steam": 3669620,
+    "executable": "WarhammerSurvivors.exe",
     "layout": "bepinex"
   }
 ]

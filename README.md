@@ -52,8 +52,9 @@ mods, without the game-specific extras above.
   launch. Remove mods and loaders before going online.
 - **Mount & Blade II: Bannerlord** previews single-player module order before
   launch. Only base modules and enabled Hearth mods are included.
-- **Lethal Company** uses the first Community definition, for BepInEx plugin
-  DLLs. Install BepInEx separately.
+- **[63 Community games](docs/community-games.md)** include Lethal Company,
+  Hollow Knight, Schedule I and Resident Evil 4 (2023). Install the matching
+  loader separately. Support covers specific plugin or script layouts.
 
 The first three games are labelled Experimental. Try one mod before installing
 a collection. See [game setup and limitations](docs/game-support.md).

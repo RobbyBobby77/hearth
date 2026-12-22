@@ -72,6 +72,21 @@ try {
   await invoke("purge");
   assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
   console.log("PASS  Community definition routes and purges BepInEx plugins");
+
+  for (const [id, folder, archive, dest, loader] of [
+    ["residentevil42023", "VillageSquare", "Script.zip", "reframework/autorun/Script.lua", "REFramework"],
+    ["megabonk", "Megabonk", "Tool.zip", "Mods/Tool.dll", "MelonLoader"],
+    ["schedule1", "Schedule", "Labelled.zip", "Mods/Example.dll", "MelonLoader"],
+  ]) {
+    const root = await manage(id, folder);
+    await install(archive);
+    assert.ok(fs.existsSync(path.join(root, dest)), dest);
+    await invoke("rescan_health");
+    assert.match(await health(), new RegExp(loader));
+    await invoke("purge");
+    assert.ok(!fs.existsSync(path.join(root, dest)));
+  }
+  console.log("PASS  Community script and plugin deployment, loader warnings and purge");
 } finally {
   await browser.close();
 }

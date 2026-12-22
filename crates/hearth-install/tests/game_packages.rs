@@ -166,6 +166,62 @@ fn community_plugins_use_the_same_manual_and_automatic_rules() {
     assert!(plan("lethalcompany", &[("BepInEx/core/BepInEx.dll", "")]).is_empty());
 }
 #[test]
+fn community_catalog_routes_each_supported_plugin_shape() {
+    use hearth_core::install_rules::Framework;
+    let mut counts = [0; 4];
+    for game in hearth_games::builtin_games()
+        .into_iter()
+        .filter(|g| g.support == hearth_core::GameSupport::Community)
+    {
+        let id = game.id.as_str();
+        match game.install_rules.rules.as_slice() {
+            [single] => {
+                let (index, src, expected) = match single.framework {
+                    Some(Framework::BepInEx) => (0, "Tool.dll", "BepInEx/plugins/Tool.dll"),
+                    Some(Framework::MelonLoader) => (1, "Tool.dll", "Mods/Tool.dll"),
+                    Some(Framework::REFramework) => (2, "Tool.lua", "reframework/autorun/Tool.lua"),
+                    other => panic!("missing archive fixture for {other:?}"),
+                };
+                assert_eq!(plan(id, &[(src, "")]), [expected], "{id}");
+                counts[index] += 1;
+            }
+            [_, _] => {
+                for path in ["Mods/Tool.dll", "BepInEx/plugins/Tool/Tool.dll"] {
+                    assert_eq!(plan(id, &[(path, "")]), [path], "{id}");
+                }
+                assert!(plan(id, &[("Tool.dll", "")]).is_empty(), "{id}");
+                counts[3] += 1;
+            }
+            _ => panic!("missing archive fixture for {id}"),
+        }
+    }
+    assert_eq!(counts, [34, 8, 14, 7]);
+}
+
+#[test]
+fn unity_alternatives_require_one_explicit_loader() {
+    assert_eq!(
+        plan("schedule1", &[("mods/Tool.DLL", "")]),
+        ["Mods/Tool.DLL"]
+    );
+    for path in [
+        "Mods.txt/Test.dll",
+        "Mods/Test.lua",
+        "BepInEx/core/Foo.dll",
+        "BepInEx/pluginsX/Foo.dll",
+    ] {
+        assert!(plan("schedule1", &[(path, "")]).is_empty());
+    }
+    assert!(
+        plan(
+            "schedule1",
+            &[("Mods/Test.dll", ""), ("BepInEx/plugins/Test.dll", "")]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn alternatives_stay_separate_and_manual_selection_is_scoped() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "Blue/nativePC/pl/body.tex", "blue");

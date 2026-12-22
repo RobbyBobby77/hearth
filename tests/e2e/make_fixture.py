@@ -333,9 +333,11 @@ def make_game_packages(out: Path):
     archive = out / "archives" / "packages"
     archive.mkdir(parents=True)
     for name in ["MonsterHunterWorld.exe", "PlayRDR2.exe", "RDR2.exe", "Lethal Company.exe",
+                 "re4.exe", "Schedule I.exe", "Megabonk.exe",
                  "bin/Win64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher.exe",
                  "bin/Win64_Shipping_Client/Bannerlord.exe"]:
         folder = {"MonsterHunterWorld.exe": "World", "Lethal Company.exe": "Lethal",
+                  "re4.exe": "VillageSquare", "Schedule I.exe": "Schedule", "Megabonk.exe": "Megabonk",
                   "PlayRDR2.exe": "RedDead", "RDR2.exe": "RedDead"}.get(name, "Bannerlord")
         exe = out / "game" / folder / name
         exe.parent.mkdir(parents=True, exist_ok=True)
@@ -355,6 +357,8 @@ def make_game_packages(out: Path):
     write_zip(archive / "Missing.zip", {
         "Modules/Quest/SubModule.xml": b'<Module><Id value="Quest"/><DependedModules><DependedModule Id="MissingLib"/></DependedModules></Module>',
     })
+    write_zip(archive / "Script.zip", {"Script.lua": b"fake script"})
+    write_zip(archive / "Labelled.zip", {"Mods/Example.dll": b"fake mod"})
     write_zip(archive / "Tool.zip", {"Tool.dll": b"fake plugin"})
 
 

@@ -102,6 +102,48 @@ fn imported_archive_survey() {
 }
 
 #[test]
+fn combined_unreal_archive_keeps_the_script_tree_beside_the_shipping_binary() {
+    let mut game = game("lethalcompany");
+    let mut scripts = rule(
+        10,
+        RuleMatch::TopFolder("Mods".into()),
+        "Sample/Binaries/Win64/ue4ss/Mods",
+        StripFolders::Through("Mods".into()),
+    );
+    scripts.framework = Some(hearth_core::install_rules::Framework::UE4SS);
+    game.install_rules.rules = vec![
+        rule(
+            10,
+            RuleMatch::Extension("pak".into()),
+            "Sample/Content/Paks/~mods",
+            StripFolders::FileParent,
+        ),
+        scripts,
+    ];
+    let (_temp, analysis) = extract_fixture(
+        &game,
+        &["Pack/Appearance.pak", "Mods/Tool/Scripts/main.lua"],
+    );
+    let Analysis::Simple { plan } = analysis else {
+        panic!("{analysis:?}")
+    };
+    let mut paths: Vec<_> = plan.files.iter().map(|f| f.dst.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, [
+        "Sample/Binaries/Win64/ue4ss/Mods/Tool/Scripts/main.lua",
+        "Sample/Content/Paks/~mods/Appearance.pak",
+    ]);
+    for entries in [
+        ["Mods/Tool/ambiguous.pak", "Example.pak"],
+        ["Example.pak", "Example.ucas"],
+        ["Mods/Tool/Scripts/main.lua", "Mods/mods.txt"],
+    ] {
+        let (_temp, analysis) = extract_fixture(&game, &entries);
+        assert!(matches!(analysis, Analysis::NeedsManual { .. }));
+    }
+}
+
+#[test]
 fn all_generated_rules_use_safe_paths() {
     let extracted = tempfile::tempdir().unwrap();
     for game in hearth_games::builtin_games() {

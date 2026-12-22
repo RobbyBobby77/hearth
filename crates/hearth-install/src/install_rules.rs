@@ -1,5 +1,5 @@
 use crate::{InstallError, InstallPlan, paths, simple};
-use hearth_core::install_rules::{RuleMatch, StripFolders};
+use hearth_core::install_rules::{Framework, RuleMatch, StripFolders};
 use hearth_core::{DeployTarget, GameDef};
 use std::collections::HashSet;
 use std::path::Path;
@@ -42,11 +42,13 @@ pub(crate) fn plan_files(files: &[crate::PlannedFile], game: &GameDef) -> Result
         directory(&target.location.path)?;
     }
     for rule in &rules.rules {
-        let (RuleMatch::Extension(value)
-        | RuleMatch::TopFolder(value)
-        | RuleMatch::FileName(value)
-        | RuleMatch::MarkerFile(value)) = &rule.matcher;
-        component(value)?;
+        match &rule.matcher {
+            RuleMatch::Extension(value)
+            | RuleMatch::TopFolder(value)
+            | RuleMatch::FileName(value)
+            | RuleMatch::MarkerFile(value) => component(value)?,
+            RuleMatch::PluginDll => {}
+        }
         if let StripFolders::UpTo(folder) | StripFolders::Through(folder) = &rule.strip {
             component(folder)?;
         }
@@ -76,6 +78,7 @@ pub(crate) fn plan_files(files: &[crate::PlannedFile], game: &GameDef) -> Result
     }
     prepared.sort_by_key(|(rule, _, _)| rule.priority);
 
+    let mut plugin_root = None;
     let mut installed = Vec::new();
     let mut destinations = HashSet::new();
     for mut file in files.iter().cloned() {
@@ -90,6 +93,19 @@ pub(crate) fn plan_files(files: &[crate::PlannedFile], game: &GameDef) -> Result
             let (_, name) = parent_and_name(&file.dst);
             let mut marker_parent = None;
             let matches = match &rule.matcher {
+                RuleMatch::PluginDll => {
+                    let under_target = file.dst.get(..prefix.len())
+                        .is_some_and(|dir| dir.eq_ignore_ascii_case(prefix))
+                        && file.dst.as_bytes().get(prefix.len()) == Some(&b'/');
+                    if !under_target || !simple::extension(name).eq_ignore_ascii_case("dll") {
+                        continue;
+                    }
+                    // Bundles can include both versions as alternatives.
+                    if plugin_root.replace(prefix).is_some_and(|old| old != prefix) {
+                        return Ok(None);
+                    }
+                    true
+                }
                 RuleMatch::Extension(ext) => simple::extension(name).eq_ignore_ascii_case(ext),
                 RuleMatch::TopFolder(folder) => file
                     .dst
@@ -121,6 +137,11 @@ pub(crate) fn plan_files(files: &[crate::PlannedFile], game: &GameDef) -> Result
             let Some(relative) = relative else {
                 return Ok(None);
             };
+            // UE4SS shares control files such as mods.txt across all mods.
+            // Only install files inside a named mod, never those controls.
+            if rule.framework == Some(Framework::UE4SS) && !relative.contains('/') {
+                return Ok(None);
+            }
             let destination = paths::join(prefix, relative);
             if let Some((_, previous)) = &winner {
                 if previous != &destination {

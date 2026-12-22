@@ -21,6 +21,8 @@ pub struct InstallRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleMatch {
     Extension(String),
+    /// DLL already under the target plugin directory. Never guess a Unity loader.
+    PluginDll,
     TopFolder(String),
     FileName(String),
     /// Matches files in the same subtree as this marker file.

@@ -15,6 +15,7 @@ struct Definition {
     steam: u32,
     executable: String,
     layout: Layout,
+    unreal_project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -22,14 +23,78 @@ struct Definition {
 enum Layout {
     Bepinex,
     MelonLoader,
+    UnityPlugins,
     ReFramework,
+    Unreal,
     UnrealPak,
     Ue4ss,
     Asi,
 }
 
+// Catalog paths are portable Windows paths, even when checked on Linux.
+// Only a project prefix is configurable. Presets own the destination suffix.
+fn safe_segment(value: &str) -> bool {
+    let stem = value
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    !value.is_empty()
+        && !value.starts_with([' ', '.'])
+        && !value.ends_with([' ', '.'])
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" ._-'()".contains(&c))
+        && !matches!(stem.as_str(), "CON" | "AUX" | "PRN" | "NUL")
+        && !["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+        })
+}
+
+fn rule(
+    matcher: RuleMatch,
+    strip: StripFolders,
+    path: &str,
+    framework: Option<Framework>,
+) -> InstallRule {
+    InstallRule {
+        priority: 10,
+        matcher,
+        target: RuleTarget::Fixed(InstallLocation {
+            base: DeployTarget::GameRoot,
+            path: path.into(),
+        }),
+        strip,
+        framework,
+    }
+}
+
+fn loose(ext: &str, path: &str, framework: Option<Framework>) -> InstallRule {
+    rule(
+        RuleMatch::Extension(ext.into()),
+        StripFolders::FileParent,
+        path,
+        framework,
+    )
+}
+
+fn plugin_tree(path: &str, framework: Framework) -> InstallRule {
+    rule(
+        RuleMatch::PluginDll,
+        StripFolders::Through(path.rsplit('/').next().unwrap_or(path).into()),
+        path,
+        Some(framework),
+    )
+}
+
 impl Definition {
     fn game(self) -> Option<GameDef> {
+        let unreal = matches!(
+            self.layout,
+            Layout::UnrealPak | Layout::Ue4ss | Layout::Unreal
+        );
         if self.domain.is_empty()
             || !self
                 .domain
@@ -38,36 +103,43 @@ impl Definition {
             || self.name.trim().is_empty()
             || self.steam == 0
             || !self.executable.to_ascii_lowercase().ends_with(".exe")
-            || self.executable.contains(['/', '\\', ':'])
+            || !self.executable.split('/').all(safe_segment)
+            || (!unreal && (self.executable.contains('/') || self.unreal_project.is_some()))
         {
             return None;
         }
-        let (ext, path, framework) = match self.layout {
-            Layout::Bepinex => ("dll", "BepInEx/plugins", Some(Framework::BepInEx)),
-            Layout::MelonLoader => ("dll", "Mods", Some(Framework::MelonLoader)),
-            Layout::ReFramework => ("lua", "reframework/autorun", Some(Framework::REFramework)),
-            Layout::UnrealPak => ("pak", "Content/Paks/~mods", None),
-            Layout::Ue4ss => ("lua", "ue4ss/Mods", Some(Framework::UE4SS)),
-            Layout::Asi => ("asi", ".", Some(Framework::AsiLoader)),
+        let (content, binaries) = match self.unreal_project {
+            Some(project) if project.split('/').all(safe_segment) => {
+                (format!("{project}/"), format!("{project}/Binaries/Win64/"))
+            }
+            Some(_) => return None,
+            None => (String::new(), String::new()),
         };
-        // UE4SS looks for Mods/<name>/Scripts/main.lua. Keep that tree intact.
-        let (matcher, strip) = if matches!(self.layout, Layout::Ue4ss) {
-            (
+        let pak = || loose("pak", &format!("{content}Content/Paks/~mods"), None);
+        let ue4ss = || {
+            rule(
                 RuleMatch::TopFolder("Mods".into()),
                 StripFolders::Through("Mods".into()),
+                &format!("{binaries}ue4ss/Mods"),
+                Some(Framework::UE4SS),
             )
-        } else {
-            (RuleMatch::Extension(ext.into()), StripFolders::FileParent)
         };
-        let rule = InstallRule {
-            priority: 10,
-            matcher,
-            target: RuleTarget::Fixed(InstallLocation {
-                base: DeployTarget::GameRoot,
-                path: path.into(),
-            }),
-            strip,
-            framework,
+        let rules = match self.layout {
+            Layout::Bepinex => vec![loose("dll", "BepInEx/plugins", Some(Framework::BepInEx))],
+            Layout::MelonLoader => vec![loose("dll", "Mods", Some(Framework::MelonLoader))],
+            Layout::UnityPlugins => vec![
+                plugin_tree("BepInEx/plugins", Framework::BepInEx),
+                plugin_tree("Mods", Framework::MelonLoader),
+            ],
+            Layout::ReFramework => vec![loose(
+                "lua",
+                "reframework/autorun",
+                Some(Framework::REFramework),
+            )],
+            Layout::UnrealPak => vec![pak()],
+            Layout::Ue4ss => vec![ue4ss()],
+            Layout::Unreal => vec![pak(), ue4ss()],
+            Layout::Asi => vec![loose("asi", ".", Some(Framework::AsiLoader))],
         };
         Some(GameDef {
             id: GameId::new(&self.domain),
@@ -83,7 +155,7 @@ impl Definition {
             required_files: vec![],
             mod_dir: String::new(),
             install_rules: InstallRules {
-                rules: vec![rule],
+                rules,
                 ..Default::default()
             },
             script_extender: None,
@@ -109,7 +181,37 @@ mod tests {
     #[test]
     fn every_definition_is_valid() {
         let defs: Vec<Definition> = serde_json::from_str(PACK).unwrap();
-        assert!(!defs.is_empty());
+        assert_eq!(defs.len(), 63);
+        let domains: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tools/vortex-import/nexus-domains.json"
+        ))
+        .unwrap();
+        let catalog = crate::builtin_games();
+        for def in &defs {
+            assert!(
+                domains["domains"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|id| id == &def.domain)
+            );
+            assert_eq!(
+                catalog
+                    .iter()
+                    .filter(|g| g.store_ids.steam.contains(&def.steam))
+                    .count(),
+                1,
+                "{}",
+                def.domain
+            );
+            let game = crate::find_game(&GameId::new(&def.domain)).unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            assert!(!crate::verify_install(&game, temp.path()));
+            let exe = temp.path().join(&def.executable);
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(exe, []).unwrap();
+            assert!(crate::verify_install(&game, temp.path()));
+        }
         assert_eq!(defs.len(), games().len());
         for layout in [
             "bepinex",
@@ -143,6 +245,65 @@ mod tests {
             assert_eq!(rule.framework.is_some(), layout != "unreal_pak");
         }
     }
+    fn unreal_definition(project: &str) -> Definition {
+        Definition {
+            name: "Example".into(),
+            domain: "example".into(),
+            steam: 1,
+            executable: "Build/Sample/Binaries/Win64/Sample-Win64-Shipping.exe".into(),
+            layout: Layout::Unreal,
+            unreal_project: Some(project.into()),
+        }
+    }
+
+    #[test]
+    fn unreal_project_keeps_paks_and_scripts_in_distinct_trees() {
+        let game = unreal_definition("Build/Sample").game().unwrap();
+        let rules = &game.install_rules;
+        let targets: Vec<_> = rules
+            .rules
+            .iter()
+            .map(|r| {
+                (
+                    rules.location(&r.target).unwrap().path.as_str(),
+                    r.framework,
+                )
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                ("Build/Sample/Content/Paks/~mods", None),
+                (
+                    "Build/Sample/Binaries/Win64/ue4ss/Mods",
+                    Some(Framework::UE4SS)
+                ),
+            ]
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join(&game.executable);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(exe, []).unwrap();
+        assert!(crate::verify_install(&game, temp.path()));
+    }
+
+    #[test]
+    fn rejects_unsafe_project_and_executable_paths() {
+        for path in [
+            "", "/root", "../up", "c:/game", "a//b", "a/./b", "a/.. /b", "a\\b", "dir.", "NUL.txt",
+            "COM1", "x:stream", "dir ", "a/*",
+        ] {
+            assert!(unreal_definition(path).game().is_none(), "{path}");
+            let mut def = unreal_definition("Sample");
+            def.executable = format!("{path}/Game.exe");
+            assert!(def.game().is_none(), "{path}");
+        }
+        let mut def = unreal_definition("Sample");
+        def.layout = Layout::Bepinex;
+        def.executable = "Game.exe".into();
+        assert!(def.game().is_none());
+    }
+
     #[test]
     fn no_commands_or_external_executables() {
         assert!(
