@@ -171,6 +171,7 @@ pub fn run() {
             games::rename_profile,
             games::duplicate_profile,
             games::delete_profile,
+            games::bannerlord_order,
             games::launch_game,
             games::open_url,
             saves::list_saves,

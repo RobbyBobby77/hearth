@@ -52,7 +52,7 @@ pub enum GameFamily {
     /// `Phoenix/Content/Paks/~mods/<id>` (the last folder wins). Lua mods are
     /// listed in `Phoenix/Binaries/Win64/Mods/Mods.txt`.
     HogwartsLegacy,
-    /// Mods are dropped into one folder; no load order.
+    /// Uses the generic installer unless the game ID selects its own rules.
     Generic,
 }
 
@@ -68,6 +68,8 @@ pub enum GameSupport {
     #[default]
     Full,
     Basic,
+    Community,
+    Experimental,
 }
 
 /// Where a game install was found.

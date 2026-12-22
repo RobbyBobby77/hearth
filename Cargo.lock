@@ -2008,6 +2008,7 @@ version = "0.2.29"
 dependencies = [
  "dirs",
  "json5",
+ "quick-xml 0.41.0",
  "rusqlite",
  "serde",
  "serde_json",

@@ -1109,6 +1109,38 @@ the same language's pak, so its paths are keyed by the pak's name too. It tells 
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
+### Additional Windows game layouts
+
+Monster Hunter: World, Red Dead Redemption 2 and Mount & Blade II: Bannerlord
+use `GameFamily::Generic` and their own IDs. Each is marked Experimental in
+the Windows catalog. Linux keeps its existing Steam allowlist. See the
+[game guide](docs/game-support.md) for supported archives and references.
+
+`hearth-install::packages` routes automatic installs, folder picks and resolved
+FOMOD plans through the same game rules. It strips up to 16 common wrappers
+and checks paths, case-insensitive collisions and file/directory clashes.
+An unknown layout needs a folder choice. A rejected wizard result returns
+`UnsupportedFomodLayout`. Every accepted destination is relative to GameRoot.
+Only the deploy engine publishes or removes those files.
+
+`hearth-core::dependencies` orders required edges and keeps input priority
+among available modules. `hearth-core::bannerlord` uses the workspace's
+quick-xml parser with a 512 KiB limit per manifest, 48 levels, 256 dependencies
+per module and 512 modules per launch. The app command `bannerlord_order`
+reads the five base manifests and compares enabled staged modules against
+the deployed ones. `launch_game` accepts an expected game ID and optional
+module order. It recalculates the Bannerlord order under the deploy lock and
+requires an exact match before passing the calculated order as a single
+argument to Bannerlord.exe. No launcher settings are written.
+
+`GameSupport` adds `community` and `experimental` to `full` and `basic`.
+The reviewed [JSON catalog](crates/hearth-games/src/community.json) builds
+Community definitions using fixed presets. Entries provide a Steam ID, Nexus
+domain, name, executable and preset. The app does not evaluate extension code
+or import arbitrary runtime instructions. `hearth-health` checks the selected
+framework markers. Community installers route manual choices and FOMOD files
+through the same rule engine as ordinary archives.
+
 ### Monster Hunter Wilds (`re_engine`)
 
 Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The

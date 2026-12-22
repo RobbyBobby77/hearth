@@ -175,6 +175,7 @@ def main():
     make_oblivion_remastered(out)
     make_kcd2(out)
     make_monster_hunter_wilds(out)
+    make_game_packages(out)
     make_elden_ring(out)
     make_hogwarts_legacy(out)
     make_basic_games(out)
@@ -326,6 +327,35 @@ def make_kcd2(out: Path):
     write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {
         "user.cfg": b"sys_maxfps = 60\n",
     })
+
+
+def make_game_packages(out: Path):
+    archive = out / "archives" / "packages"
+    archive.mkdir(parents=True)
+    for name in ["MonsterHunterWorld.exe", "PlayRDR2.exe", "RDR2.exe", "Lethal Company.exe",
+                 "bin/Win64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher.exe",
+                 "bin/Win64_Shipping_Client/Bannerlord.exe"]:
+        folder = {"MonsterHunterWorld.exe": "World", "Lethal Company.exe": "Lethal",
+                  "PlayRDR2.exe": "RedDead", "RDR2.exe": "RedDead"}.get(name, "Bannerlord")
+        exe = out / "game" / folder / name
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"fake game")
+    for name in ["Native", "SandBoxCore", "CustomBattle", "SandBox", "StoryMode"]:
+        folder = out / "game/Bannerlord/Modules" / name
+        folder.mkdir(parents=True)
+        (folder / "SubModule.xml").write_text(f'<Module><Id value="{name}"/></Module>')
+    (out / "game/World/dinput8.dll").write_bytes(b"original")
+    write_zip(archive / "Armor.zip", {"Pack/nativePC/plugins/armor.dll": b"plugin"})
+    write_zip(archive / "Loader.zip", {file: b"loader" for file in ["loader.dll", "loader-config.json", "dinput8.dll"]})
+    write_zip(archive / "Horse.zip", {"lml/Horse/install.xml": b"<install/>", "Horse.asi": b"script"})
+    write_zip(archive / "Kingdom.zip", {
+        "Modules/Extra/SubModule.xml": b'<Module><Id value="Extra"/><DependedModules><DependedModule Id="Library"/></DependedModules></Module>',
+        "Modules/Library/SubModule.xml": b'<Module><Id value="Library"/></Module>',
+    })
+    write_zip(archive / "Missing.zip", {
+        "Modules/Quest/SubModule.xml": b'<Module><Id value="Quest"/><DependedModules><DependedModule Id="MissingLib"/></DependedModules></Module>',
+    })
+    write_zip(archive / "Tool.zip", {"Tool.dll": b"fake plugin"})
 
 
 def make_monster_hunter_wilds(out: Path):

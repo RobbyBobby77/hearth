@@ -44,6 +44,20 @@ Program, Luma Island, My Time at Sandrock, Potion Permit, State of Decay, Team
 Fortress 2, The Witcher, and The Witcher 2. It installs and deploys their
 mods, without the game-specific extras above.
 
+### Windows game support in testing
+
+- **Monster Hunter: World** installs `nativePC` mods, complete Stracker’s Loader
+  packages and named ReShade presets. Install ReShade itself separately.
+- **Red Dead Redemption 2** supports Story Mode mods. Hearth warns before
+  launch. Remove mods and loaders before going online.
+- **Mount & Blade II: Bannerlord** previews single-player module order before
+  launch. Only base modules and enabled Hearth mods are included.
+- **Lethal Company** uses the first Community definition, for BepInEx plugin
+  DLLs. Install BepInEx separately.
+
+The first three games are labelled Experimental. Try one mod before installing
+a collection. See [game setup and limitations](docs/game-support.md).
+
 ## Screenshots
 
 These views use sample data.

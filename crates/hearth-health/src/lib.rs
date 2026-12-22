@@ -5,6 +5,7 @@ mod extenders;
 mod hogwarts;
 mod kingdom_come;
 mod oblivion_remastered;
+mod loaders;
 mod re_engine;
 mod plugin_header;
 mod red_engine;
@@ -179,7 +180,7 @@ fn sorted_issues(mut issues: Vec<Issue>) -> Vec<Issue> {
 
 /// Check the contents of one newly installed mod before it is deployed.
 pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
-    if input.game.support == GameSupport::Basic {
+    if matches!(input.game.support, GameSupport::Basic | GameSupport::Community) {
         return check_imported_frameworks(input);
     }
     let mut issues = Vec::new();
@@ -242,6 +243,7 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     if input.target == DeployTarget::ModDir && input.game.family != GameFamily::RedEngine {
         check_packaging(input, &entries, &mut issues);
     }
+    loaders::check(input, &mut issues);
     if input.game.family == GameFamily::RedEngine {
         red_engine::check(input, &mut issues);
     }

@@ -559,8 +559,30 @@ fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     build_state(&ctx)
 }
 
+fn module_order(app: &AppCtx, active: &crate::ctx::ActiveGame) -> CmdResult<Vec<String>> {
+    if active.def.id.as_str() != "mountandblade2bannerlord" {
+        return Err(CmdError::user("Switch to Bannerlord and try again."));
+    }
+    let input = crate::deploy::deploy_input(app, active, None, &Default::default())?;
+    hearth_games::bannerlord::order(&active.install.path, input.mods.iter().map(|m| m.staging_dir.as_path()))
+        .map_err(|e| CmdError::user(e.to_string()))
+}
+
 #[tauri::command]
-pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdResult<()> {
+pub async fn bannerlord_order(ctx: State<'_, Ctx>) -> CmdResult<Vec<String>> {
+    let app = ctx.inner().clone();
+    let _deploy = app.deploy_lock.lock().await;
+    let current = app.clone();
+    blocking(move || module_order(&current, &current.active()?)).await
+}
+
+#[tauri::command]
+pub async fn launch_game(
+    ctx: State<'_, Ctx>,
+    use_script_extender: bool,
+    modules: Option<Vec<String>>,
+    expected_game: Option<String>,
+) -> CmdResult<()> {
     let app = ctx.inner().clone();
     // Held through the launch, so no deploy starts between recovery and Play.
     let _deploy = app.deploy_lock.lock().await;
@@ -570,6 +592,17 @@ pub async fn launch_game(ctx: State<'_, Ctx>, use_script_extender: bool) -> CmdR
         let app = launcher;
         let _files = lock(&app.profile_files_lock);
         let active = app.active()?;
+        if expected_game.as_deref().is_some_and(|expected| expected != active.def.id.as_str()) {
+            return Err(CmdError::user("The active game changed. Press Play again."));
+        }
+        if active.def.id.as_str() == "mountandblade2bannerlord" {
+            let current = module_order(&app, &active)?;
+            if modules.as_ref() != Some(&current) {
+                return Err(CmdError::user("The module order changed. Press Play again to review it."));
+            }
+            return hearth_games::bannerlord::launch(&active.install.path, &current)
+                .map_err(|e| CmdError::user(e.to_string()));
+        }
         // Save the owning profile's INIs back before the game can edit them.
         crate::saves::sync_profile(&app, &active.def.id, active.profile)?;
         hearth_games::launch_for_store(

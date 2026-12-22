@@ -285,6 +285,46 @@ fn write(root: &Path, name: &str, contents: impl AsRef<[u8]>) {
     fs::write(path, contents).unwrap();
 }
 
+#[test]
+fn world_only_requires_stracker_for_plugins_and_counts_enabled_staging() {
+    let mut f = Fixture::new("stardewvalley");
+    f.game.id = GameId::new("monsterhunterworld");
+    f.game.nexus_domain = "monsterhunterworld".into();
+    write(&f.staging, "nativePC/pl/body.tex", []);
+    let mut input = f.check_mod();
+    input.target = DeployTarget::GameRoot;
+    assert!(!codes(&check_mod(&input)).contains(&"missing-stracker"));
+    write(&f.staging, "nativePC/plugins/example.dll", []);
+    assert!(codes(&check_mod(&input)).contains(&"missing-stracker"));
+    let loader = tempfile::tempdir().unwrap();
+    let enabled = [loader.path()];
+    input.other_enabled_staging = &enabled;
+    for name in ["loader.dll", "loader-config.json"] {
+        write(loader.path(), name, []);
+    }
+    assert!(codes(&check_mod(&input)).contains(&"missing-stracker"));
+    write(loader.path(), "dinput8.dll", []);
+    assert!(!codes(&check_mod(&input)).contains(&"missing-stracker"));
+}
+
+#[test]
+fn red_dead_checks_lml_asi_and_script_hook_separately() {
+    let mut f = Fixture::new("stardewvalley");
+    f.game.id = GameId::new("reddeadredemption2");
+    write(&f.staging, "lml/Horse/install.xml", []);
+    write(&f.staging, "Horse.asi", []);
+    let mut input = f.check_mod();
+    input.target = DeployTarget::GameRoot;
+    let before = check_mod(&input);
+    for code in ["missing-lml", "missing-asi-loader", "check-script-hook", "rdr2-story-mode"] {
+        assert!(codes(&before).contains(&code));
+    }
+    for file in ["vfs.asi", "version.dll", "ScriptHookRDR2.dll"] {
+        write(&f.game_root, file, []);
+    }
+    assert_eq!(codes(&check_mod(&input)), ["rdr2-story-mode"]);
+}
+
 fn cyberpunk_fixture() -> Fixture {
     let mut fixture = Fixture::new("skyrimse");
     fixture.game.id = GameId::new("cyberpunk2077");

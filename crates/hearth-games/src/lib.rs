@@ -7,6 +7,8 @@
 //!
 //! Store ids were checked against `vortex/extensions/games/`.
 
+pub mod bannerlord;
+mod community;
 mod community_imported;
 mod defs;
 #[cfg(any(windows, test))]
@@ -128,6 +130,11 @@ fn detect_installs_inner(defs: &[GameDef]) -> Vec<DetectedInstall> {
         }
         found.extend(xbox::scan_installed(defs));
         found.extend(registry::bethesda_installs(defs));
+        if let Some(def) = defs.iter().find(|game| game.id.as_str() == "reddeadredemption2")
+            && let Some(path) = registry::rockstar_install()
+        {
+            crate::util::push_install(&mut found, &def.id, path, GameStore::Manual);
+        }
         if let Some(def) = defs.iter().find(|game| game.family == GameFamily::Sims4)
             && let Some(raw) = registry::sims4_registry_value("Install Dir")
             && let Some(path) = crate::util::trim_path(&raw)

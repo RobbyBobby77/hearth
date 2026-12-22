@@ -20,9 +20,19 @@ fn directory(name: &str) -> Result<String, InstallError> {
 }
 
 pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
+    plan_files(&paths::files(root)?, game)
+}
+
+pub(crate) fn plan_files(files: &[crate::PlannedFile], game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
+    if game.support == hearth_core::GameSupport::Community && files.iter().any(|file| {
+        let name = file.dst.to_ascii_lowercase();
+        let leaf = name.rsplit('/').next().unwrap_or_default();
+        name.ends_with(".exe") || matches!(leaf, "winhttp.dll" | "doorstop.dll" | "bepinex.dll" | "bepinex.core.dll" | "melonloader.dll")
+    }) {
+        return Ok(None);
+    }
     let rules = &game.install_rules;
     let mod_dir = directory(&game.mod_dir)?;
-    let files = paths::files(root)?;
     let mut prepared = Vec::new();
     let mut names = HashSet::new();
     for target in &rules.mod_types {

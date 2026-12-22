@@ -1,0 +1,229 @@
+use hearth_core::{DeployTarget, GameId};
+use hearth_install::{Analysis, InstallError, analyze, fomod, plan_from_root};
+use std::{fs, path::Path};
+const WORLD: &str = "monsterhunterworld";
+const WEST: &str = "reddeadredemption2";
+const BANNER: &str = "mountandblade2bannerlord";
+
+fn write(root: &Path, rel: &str, data: &str) {
+    let file = root.join(rel);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, data).unwrap();
+}
+
+fn plan(id: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, content) in files {
+        write(dir.path(), path, content);
+    }
+    let game = hearth_games::find_game(&GameId::new(id)).unwrap();
+    let manual = plan_from_root(dir.path(), Path::new(""), &game);
+    match analyze(dir.path(), &game).unwrap() {
+        Analysis::Simple { plan } => {
+            assert_eq!(plan, manual);
+            assert_eq!(plan.target, DeployTarget::GameRoot);
+            plan.files.into_iter().map(|f| f.dst).collect()
+        }
+        Analysis::NeedsManual { .. } => {
+            assert!(manual.files.is_empty());
+            vec![]
+        }
+        _ => panic!("unexpected wizard"),
+    }
+}
+#[test]
+fn world_preserves_native_tree_and_refuses_partial_loader() {
+    assert_eq!(
+        plan(
+            WORLD,
+            &[("a/b/nativePC/pl/body.tex", ""), ("README.txt", "")]
+        ),
+        ["nativePC/pl/body.tex"]
+    );
+    for path in [
+        "loader.dll",
+        "dinput8.dll",
+        "loader-config.json",
+        "game.ini",
+        "nativePC/Run.exe",
+        "nativePC/nativePC/dup",
+    ] {
+        assert!(plan(WORLD, &[(path, "")]).is_empty(), "{path}");
+    }
+    assert!(plan(WORLD, &[("a/nativePC/a.tex", ""), ("b/nativePC/b.tex", "")]).is_empty());
+    let files = [
+        ("Loader/loader.dll", ""),
+        ("Loader/loader-config.json", ""),
+        ("Loader/dinput8.dll", ""),
+        ("Loader/nativePC/plugins/a.dll", ""),
+    ];
+    assert_eq!(plan(WORLD, &files).len(), 4);
+}
+#[test]
+fn only_named_reshade_presets_are_routed() {
+    let text = "Techniques=Colour\nTechniqueSorting=Colour";
+    assert_eq!(plan(WORLD, &[("Warm.ini", text)]), ["Warm.ini"]);
+    assert!(plan(WORLD, &[("ReShade.ini", text)]).is_empty());
+    assert!(plan(WORLD, &[("Warm.ini", "Techniques=X")]).is_empty());
+}
+#[test]
+fn western_mods_and_loader_companions_stay_separate() {
+    assert_eq!(
+        plan(
+            WEST,
+            &[
+                ("Pack/Horse/install.xml", ""),
+                ("Pack/Horse/stream/a.ytd", "")
+            ]
+        ),
+        ["lml/Horse/install.xml", "lml/Horse/stream/a.ytd"]
+    );
+    assert_eq!(
+        plan(WEST, &[("bin/Map.asi", ""), ("bin/Map.ini", "")]),
+        ["Map.asi", "Map.ini"]
+    );
+    assert_eq!(
+        plan(WEST, &[("ScriptHookRDR2.dll", ""), ("dinput8.dll", "")]).len(),
+        2
+    );
+    assert_eq!(
+        plan(
+            WEST,
+            &[
+                ("ModLoader/vfs.asi", ""),
+                ("ModLoader/ModManager.Core.dll", "")
+            ]
+        )
+        .len(),
+        2
+    );
+    for path in [
+        "lml/mods.xml",
+        "unrelated.ini",
+        "PlayRDR2.exe",
+        "version.dll",
+        "dinput8.dll",
+        "NLog.dll",
+    ] {
+        assert!(plan(WEST, &[(path, "")]).is_empty(), "{path}");
+    }
+}
+#[test]
+fn module_boundaries_and_official_modules_are_protected() {
+    let xml = r#"<Module><Id value="Example"/></Module>"#;
+    assert_eq!(
+        plan(BANNER, &[("SubModule.xml", xml)]),
+        ["Modules/Example/SubModule.xml"]
+    );
+    assert_eq!(
+        plan(BANNER, &[("Pack/Folder/SubModule.xml", xml)]),
+        ["Modules/Folder/SubModule.xml"]
+    );
+    assert_eq!(
+        plan(
+            BANNER,
+            &[
+                ("Modules/Folder/SubModule.xml", xml),
+                ("Modules/Folder/bin/file.dll", "")
+            ]
+        )
+        .len(),
+        2
+    );
+    for path in [
+        "Modules/Native/SubModule.xml",
+        "Sandbox/SubModule.xml",
+        "Modules/StoryMode/SubModule.xml",
+    ] {
+        assert!(plan(BANNER, &[(path, xml)]).is_empty());
+    }
+    assert!(
+        plan(
+            BANNER,
+            &[("SubModule.xml", r#"<Module><Id value="Native"/></Module>"#)]
+        )
+        .is_empty()
+    );
+    assert!(
+        plan(
+            BANNER,
+            &[
+                ("Modules/Folder/SubModule.xml", xml),
+                ("Modules/Other/bin/file.dll", "")
+            ]
+        )
+        .is_empty()
+    );
+}
+#[test]
+fn community_plugins_use_the_same_manual_and_automatic_rules() {
+    assert_eq!(
+        plan("lethalcompany", &[("plugins/Test.dll", "")]),
+        ["BepInEx/plugins/Test.dll"]
+    );
+    assert!(plan("lethalcompany", &[("a/X.dll", ""), ("b/x.dll", "")]).is_empty());
+    assert!(plan("lethalcompany", &[("game.exe", "")]).is_empty());
+    assert!(plan("lethalcompany", &[("BepInEx/core/BepInEx.dll", "")]).is_empty());
+}
+#[test]
+fn alternatives_stay_separate_and_manual_selection_is_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "Blue/nativePC/pl/body.tex", "blue");
+    write(dir.path(), "Red/nativePC/pl/body.tex", "red");
+    let game = hearth_games::find_game(&GameId::new(WORLD)).unwrap();
+    assert!(matches!(
+        analyze(dir.path(), &game).unwrap(),
+        Analysis::NeedsManual { .. }
+    ));
+    let selected = plan_from_root(dir.path(), Path::new("Blue"), &game);
+    assert_eq!(selected.files.len(), 1);
+    assert_eq!(selected.files[0].dst, "nativePC/pl/body.tex");
+    assert_eq!(fs::read_to_string(&selected.files[0].src).unwrap(), "blue");
+}
+
+#[test]
+fn protected_files_are_refused_even_in_mixed_packages() {
+    assert!(plan(WEST, &[("lml/install.xml", ""), ("lml/mods.xml", "")]).is_empty());
+    assert!(
+        plan(
+            WORLD,
+            &[("graphics_option.ini", "Techniques=X\nTechniqueSorting=X")]
+        )
+        .is_empty()
+    );
+    let xml = r#"<Module><Id value="Example"/></Module>"#;
+    assert!(
+        plan(
+            BANNER,
+            &[("One/SubModule.xml", xml), ("Two/SubModule.xml", xml)]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn fomod_cannot_bypass_root_restrictions() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "fomod/ModuleConfig.xml",
+        r#"<config><moduleName>Example</moduleName><requiredInstallFiles><file source="a.dat" destination="RDR2.exe"/></requiredInstallFiles></config>"#,
+    );
+    write(dir.path(), "a.dat", "test");
+    for id in [WORLD, WEST, BANNER, "lethalcompany"] {
+        let game = hearth_games::find_game(&GameId::new(id)).unwrap();
+        let Analysis::Fomod { config, base } = analyze(dir.path(), &game).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(
+            fomod::resolve_for_game(
+                &config,
+                &base,
+                &Default::default(),
+                &Default::default(),
+                &game
+            ),
+            Err(InstallError::UnsupportedFomodLayout)
+        ));
+    }
+}

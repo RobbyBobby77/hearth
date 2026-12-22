@@ -60,11 +60,19 @@ pub enum StripFolders {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Framework {
     BepInEx,
+    MelonLoader,
+    REFramework,
+    UE4SS,
+    AsiLoader,
 }
 
 impl Framework {
     pub fn details(self) -> (&'static str, &'static [&'static str], &'static str) {
         match self {
+            Self::MelonLoader => ("MelonLoader", &["MelonLoader/net6/MelonLoader.dll", "MelonLoader/net35/MelonLoader.dll"], "https://github.com/LavaGang/MelonLoader"),
+            Self::REFramework => ("REFramework", &["dinput8.dll"], "https://github.com/praydog/REFramework"),
+            Self::UE4SS => ("UE4SS", &["ue4ss/UE4SS.dll", "UE4SS.dll"], "https://docs.ue4ss.com/"),
+            Self::AsiLoader => ("ASI Loader", &["dinput8.dll", "version.dll"], "https://github.com/ThirteenAG/Ultimate-ASI-Loader"),
             Self::BepInEx => (
                 "BepInEx",
                 &["BepInEx/core/BepInEx.dll", "BepInEx/core/BepInEx.Core.dll"],

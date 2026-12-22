@@ -39,7 +39,7 @@ export interface GameView {
   name: string;
   nexusDomain: string;
   family: GameFamily;
-  support: "full" | "basic";
+  support: "full" | "basic" | "community" | "experimental";
   managed: boolean;
   path: string | null;
   store: GameStore | null;
@@ -693,7 +693,9 @@ export const api = {
   takePendingLinks: () => call<void>("take_pending_links"),
   openUrl: (url: string) => call<void>("open_url", { url }),
 
-  launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
+  bannerlordOrder: () => call<string[]>("bannerlord_order"),
+  launchGame: (useScriptExtender: boolean, expectedGame: string, modules?: string[]) =>
+    call<void>("launch_game", { useScriptExtender, expectedGame, modules }),
 };
 
 export function errorText(e: unknown): string {

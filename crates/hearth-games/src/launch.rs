@@ -47,6 +47,8 @@ fn process_names(def: &GameDef) -> Vec<&str> {
     let mut names = vec![def.executable.as_str()];
     names.extend(def.script_extender.as_deref());
     match def.id.as_str() {
+        "mountandblade2bannerlord" => names.push("Bannerlord.exe"),
+        "reddeadredemption2" => names.push("PlayRDR2.exe"),
         "fallout3" => names.push("Fallout3ng.exe"),
         "oblivionremastered" => names.extend([obr::STEAM_SHIPPING, obr::XBOX_SHIPPING]),
         _ => {}
@@ -258,7 +260,15 @@ fn launch_spec(
     {
         return Ok(spec);
     }
-    let executable = launch_executable(def, install, use_script_extender)?;
+    let executable = if def.id.as_str() == "reddeadredemption2" {
+        let launcher = crate::game_path(install, "PlayRDR2.exe");
+        if !launcher.is_file() {
+            return Err(GameError::ExecutableNotFound { path: launcher });
+        }
+        launcher
+    } else {
+        launch_executable(def, install, use_script_extender)?
+    };
     let working_dir = if def.family == GameFamily::OblivionRemastered {
         executable.parent().unwrap_or(install).to_path_buf()
     } else {
@@ -372,7 +382,7 @@ fn dir_has_file(dir: &Path) -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
+pub(crate) fn spawn(executable: &Path, command: &mut Command) -> Result<u32, GameError> {
     match command.spawn() {
         Ok(child) => Ok(child.id()),
         Err(err) => {
@@ -395,7 +405,7 @@ fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<Strin
     match (def.id.as_str(), store) {
         // Steam and the EA app handle account linking and license checks.
         // https://developer.valvesoftware.com/wiki/Steam_browser_protocol
-        ("thesims4", GameStore::Steam) => Some(format!(
+        ("thesims4" | "reddeadredemption2" | "monsterhunterworld", GameStore::Steam) => Some(format!(
             "steam://rungameid/{}",
             def.store_ids.steam.first()?
         )),
@@ -571,6 +581,19 @@ mod tests {
         assert_eq!(spec.executable, launcher);
         assert_eq!(spec.working_dir, root);
         assert_eq!(spec.args, ["-fileopenlog"]);
+    }
+
+    #[test]
+    fn red_dead_uses_the_store_launcher() {
+        let game = find_game(&GameId::new("reddeadredemption2")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("RDR2.exe"), []).unwrap();
+        assert!(launch_spec(&game, root, false).is_err());
+        std::fs::write(root.join("PlayRDR2.exe"), []).unwrap();
+        assert_eq!(launch_spec(&game, root, false).unwrap().executable, root.join("PlayRDR2.exe"));
+        #[cfg(windows)]
+        assert_eq!(store_target(&game, root, GameStore::Steam).as_deref(), Some("steam://rungameid/1174180"));
     }
 
     #[test]

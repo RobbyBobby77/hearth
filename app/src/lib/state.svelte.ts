@@ -520,8 +520,17 @@ class App {
       const game = this.game;
       if (game?.id === id) {
         const profile = game.activeProfile;
-        if (game.managesInis) {
-          const warning = await api.saveWarning().catch(() => "Hearth couldn't check the latest save. Review it in Saves before loading it.");
+        let modules: string[] | undefined;
+        if (id === "mountandblade2bannerlord") {
+          modules = await this.guard("Check Bannerlord modules", api.bannerlordOrder);
+          if (!modules) return;
+        }
+        if (game.managesInis || modules || id === "reddeadredemption2") {
+          const warning = modules
+            ? "Only base modules and enabled Hearth mods will load. The launcher settings stay unchanged.\n\n" + modules.join(" → ")
+            : id === "reddeadredemption2"
+            ? "Use mods in Story Mode only. Remove deployed mods and any manually installed loaders before joining Red Dead Online."
+            : await api.saveWarning().catch(() => "Hearth couldn't check the latest save. Review it in Saves before loading it.");
           if (warning) {
             const allow = await new Promise<boolean>((resolve) => {
               this.#answerLaunch = resolve;
@@ -534,7 +543,7 @@ class App {
             return;
           }
         }
-        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender));
+        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender, id, modules));
       }
     } finally {
       setTimeout(() => (this.launchingGame = null), 2500);
