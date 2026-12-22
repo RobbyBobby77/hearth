@@ -16,6 +16,7 @@ export function sandboxDesktopEnv(fixture) {
     LOCALAPPDATA: path.join(fixture, "localappdata"),
     WEBVIEW2_USER_DATA_FOLDER: path.join(fixture, "webview"),
     HEARTH_NEXUS_API_BASE: `${mockNexusUrl}/v1`,
+    HEARTH_ASSISTANT_API_BASE: `${mockNexusUrl}/ai`,
     // Match the runner's loopback-only browser network for app relaunches.
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort} --proxy-server=${mockNexusUrl}`,
   };

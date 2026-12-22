@@ -562,6 +562,7 @@ fn select_game(ctx: &Ctx, game: &GameId) -> CmdResult<ActiveGame> {
         if store.get_setting::<GameId>("active_game")?.as_ref() == Some(game) {
             false
         } else {
+            crate::assistant::expire_approvals(&store)?;
             store.set_setting("active_game", game)?;
             true
         }
@@ -1416,7 +1417,7 @@ pub fn session_game(ctx: &Ctx, session: &str) -> Option<hearth_core::GameDef> {
 /// or, when none is set up, the first so the preview can say what to set up.
 fn collection_game(ctx: &Ctx, domain: &str) -> CmdResult<hearth_core::GameDef> {
     use crate::downloads::DomainGame;
-    match crate::downloads::domain_game(ctx, domain)? {
+    match crate::downloads::domain_game(ctx, &ctx.games(), domain)? {
         DomainGame::Chosen { game, .. } => Ok(game.clone()),
         DomainGame::NotSetUp(games) => Ok(games[0].clone()),
         DomainGame::Unsupported => Err(CmdError::user(format!(

@@ -104,6 +104,11 @@ class App {
   health = $state<IssueView[]>([]);
   healthOpen = $state(false);
   assistantOpen = $state(false);
+  /** The window has room for Ask Hearth beside the page. */
+  #roomy = $state(false);
+  /** Ask Hearth sits beside the page instead of over it. The Nexus page is a
+   *  native view, so there it always makes room: over it, it would hide it. */
+  assistantDocked = $derived(this.#roomy || this.view === "browse");
   healthScan = $state<Awaited<ReturnType<typeof api.healthStatus>> | null>(null);
   healthFailed = $state(false);
   rescanning = $state(false);
@@ -156,7 +161,7 @@ class App {
   modalOpen = $derived(
     this.fomod !== null || this.rootPick !== null || this.duplicate !== null || this.collectionPreview !== null || this.authoringOpen ||
     this.collectionUpdate !== null || this.modUpdateHistoryOpen || this.healthOpen || !!this.launchWarning || this.menuOpen || this.topBarMenuOpen ||
-    this.report !== null || this.oauthPending || this.reauthPrompt || this.assistantOpen ||
+    this.report !== null || this.oauthPending || this.reauthPrompt || (this.assistantOpen && !this.assistantDocked) ||
     this.iniEditor || this.savePrompt || this.closing,
   );
 
@@ -182,6 +187,12 @@ class App {
   #installDialogs: { dialog: InstallDialog; update: boolean }[] = [];
   #updateInstallSession: string | null = null;
   #closeFailed = false;
+
+  constructor() {
+    const roomy = matchMedia("(min-width: 1440px)");
+    this.#roomy = roomy.matches;
+    roomy.addEventListener("change", (event) => (this.#roomy = event.matches));
+  }
 
   async init() {
     const previewView = (globalThis as { __HEARTH_VIEW?: View }).__HEARTH_VIEW;
@@ -511,6 +522,16 @@ class App {
       this.toast("ok", "Game added", s.games.find((g) => g.id === id)?.name);
     }
     return !!s;
+  }
+
+  /** Forgets a game Ask Hearth set up. */
+  async removeCustomGame(game: GameView) {
+    if (!(await this.#finishDeployment())) return;
+    const s = await this.guard("Couldn't remove the game", () => api.removeCustomGame(game.id));
+    if (!s) return;
+    this.state = s;
+    await this.refreshAll();
+    this.toast("ok", `Removed ${game.name} from Hearth`);
   }
 
   async playGame(id = this.game?.id) {

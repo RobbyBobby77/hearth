@@ -1,255 +1,134 @@
-use super::*;
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+//! Whole requests and answers against a fake provider on this PC.
 
-fn input() -> SetupInput {
-    SetupInput {
-        game: "Game.exe\nData/\nData/Mods/\nData/Mods/existing.png".into(),
-        archive: "new.png".into(),
-        instructions: String::new(),
+mod chat_completions;
+mod messages;
+mod responses;
+mod turn;
+
+use crate::schema::validate;
+use crate::sse::SseParser;
+use crate::tools::find_tool;
+use crate::{Client, Message, Preset, ToolFuture, can_dispatch, redact_paths};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+const KEY: &str = "fixture-key-0123456789";
+
+type NextReply = dyn Fn(usize, &Value) -> ResponseTemplate + Send + Sync;
+
+/// Answers each POST with whatever the test decides, and keeps the bodies.
+struct Script {
+    bodies: Arc<Mutex<Vec<Value>>>,
+    next: Box<NextReply>,
+}
+
+impl Respond for Script {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let mut bodies = self.bodies.lock().unwrap();
+        bodies.push(body.clone());
+        (self.next)(bodies.len() - 1, &body)
     }
 }
 
-fn suggestion(folder: &str) -> Advice {
-    Advice {
-        decision: Decision::Suggest,
-        folder: Some(folder.into()),
-        reason: "Matching layout".into(),
+struct Fake {
+    server: MockServer,
+    bodies: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Fake {
+    async fn start(next: impl Fn(usize, &Value) -> ResponseTemplate + Send + Sync + 'static) -> Self {
+        let server = MockServer::start().await;
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let script = Script { bodies: bodies.clone(), next: Box::new(next) };
+        Mock::given(method("POST")).respond_with(script).mount(&server).await;
+        Self { server, bodies }
     }
+
+    fn client(&self, preset: Preset) -> Client {
+        Client::new(preset, Some(&self.server.uri()), Some(KEY)).unwrap().without_waits()
+    }
+
+    fn body(&self, index: usize) -> Value {
+        self.bodies.lock().unwrap()[index].clone()
+    }
+
+    fn requests(&self) -> usize {
+        self.bodies.lock().unwrap().len()
+    }
+
+    async fn first_request(&self) -> Request {
+        self.server.received_requests().await.unwrap().remove(0)
+    }
+}
+
+/// Events as `data:` lines, which is all any of the formats needs.
+fn sse(frames: &[Value]) -> ResponseTemplate {
+    let events: String = frames.iter().map(|frame| format!("data: {frame}\n\n")).collect();
+    ResponseTemplate::new(200).set_body_raw(events, "text/event-stream")
+}
+
+fn host_ok(calls: Arc<AtomicUsize>) -> impl Fn(String, Value) -> ToolFuture + Send + Sync {
+    move |name: String, input: Value| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move { Ok(json!({ "tool": name, "input": input })) })
+    }
+}
+
+fn question() -> Vec<Message> {
+    vec![Message::user("Why does the main menu crash?")]
 }
 
 #[test]
-fn only_existing_relative_subdirectories_are_shown() {
-    let listing = SetupInput { game: "Game.exe\nData/Mods/existing.png\nSaveGames/\nProfiles/one/\n../Data/\nC:/Game/\nData/../Mods/\nData:file/".into(), ..input() };
-    for invalid in [
-        "",
-        ".",
-        "/",
-        "..",
-        "../Data",
-        "C:/Game",
-        "Data/../Mods",
-        "Mods",
-        "Game.exe",
-        "Data/Mods/existing.png",
-        "Mods/existing.png",
-        "Sky.png\nsky.PNG",
-        "Sky.png\nMods/Sky.png",
-        "Sky.png\nTextures/SKY.png",
-        "Mods/Profiles/New/file.png",
-        "mystery.pack",
-        "SaveGames",
-        "Profiles/one",
-        "Data:file",
+fn only_matching_calls_can_run() {
+    let input = json!({ "mod_id": 1, "enabled": true });
+    assert!(can_dispatch("set_mod_enabled", &input, true));
+    // A tool that changes something never runs as if it only read.
+    assert!(!can_dispatch("set_mod_enabled", &input, false));
+    assert!(!can_dispatch("list_mods", &json!({}), true));
+    assert!(can_dispatch("list_mods", &json!({}), false));
+    assert!(!can_dispatch("set_mod_enabled", &json!({ "mod_id": 0, "enabled": true }), true));
+    assert!(!can_dispatch("delete_everything", &json!({}), true));
+}
+
+#[test]
+fn schema_problems_say_what_to_change() {
+    let schema = find_tool("set_mod_enabled").unwrap().schema();
+    for (input, problem) in [
+        (json!({ "mod_id": 1 }), "input.enabled is missing"),
+        (json!({ "mod_id": 1.5, "enabled": true }), "input.mod_id must be a whole number"),
+        (json!({ "mod_id": 0, "enabled": true }), "input.mod_id is too small"),
+        (json!({ "mod_id": 1, "enabled": "yes" }), "input.enabled must be true or false"),
+        (json!({ "mod_id": 1, "enabled": true, "now": 1 }), "input.now isn't something this tool takes"),
+        (json!([]), "input must be an object"),
     ] {
-        assert_eq!(
-            suggestion(invalid).checked(&listing).decision,
-            Decision::Review,
-            "{invalid}"
-        );
-    }
-    assert_eq!(
-        suggestion("Data/Mods").checked(&input()).folder.as_deref(),
-        Some("Data/Mods")
-    );
-}
-
-#[test]
-fn a_shared_extension_or_an_incomplete_prefix_is_not_enough() {
-    let mut listing = SetupInput {
-        game: "First/\nFirst/Mods/\nFirst/Mods/red.pack\nSecond/Mods/\nSecond/Mods/blue.pack"
-            .into(),
-        archive: "green.pack".into(),
-        instructions: String::new(),
-    };
-    assert_eq!(
-        suggestion("First/Mods").checked(&listing).decision,
-        Decision::Review
-    );
-    listing.archive = "First/Mods/green.pack".into();
-    assert_eq!(
-        suggestion("First").checked(&listing).decision,
-        Decision::Review
-    );
-    assert_eq!(
-        suggestion("First/Mods").checked(&listing).decision,
-        Decision::Suggest
-    );
-    listing.archive = "Mods/green.pack".into();
-    assert_eq!(
-        suggestion("First/Mods").checked(&listing).decision,
-        Decision::Review
-    );
-}
-
-#[test]
-fn generated_instructions_are_not_shown_even_on_review() {
-    let answer = Advice::parse(r#"{"folder":"<review>","reason":"Do this anyway."}"#).unwrap();
-    assert!(!answer.checked(&input()).reason.contains("anyway"));
-    let listing = SetupInput {
-        archive: "Mods/New/sky.png".into(),
-        ..input()
-    };
-    let answer = suggestion("Data/Mods").checked(&listing);
-    assert_eq!(answer.decision, Decision::Suggest);
-    assert_ne!(answer.reason, "Matching layout");
-}
-
-#[test]
-fn suspect_payloads_revert_to_review_without_repeating_the_advice() {
-    for archive in [
-        "x.png\n../escape",
-        "x.png\nfolder/launch.EXE",
-        "bin/library.dll",
-        r".\file",
-        "conflict.lnk",
-        "C:/temp",
-        "empty/",
-        "EXISTING.png",
-        "Data/Mods/existing.png",
-    ] {
-        let listing = SetupInput {
-            archive: archive.into(),
-            ..input()
-        };
-        let answer = suggestion("Data/Mods").checked(&listing);
-        assert!(answer.folder.is_none(), "{archive}");
-        assert_ne!(answer.reason, "Matching layout");
+        assert_eq!(validate(schema, &input).unwrap_err(), problem);
     }
 }
 
 #[test]
-fn setup_is_bounded_and_contains_only_user_fields() {
-    let mut listing = input();
-    let (messages, schema) = listing.request().unwrap();
-    assert_eq!(messages.len(), 2);
-    let text = messages[1]["content"].as_str().unwrap();
-    assert!(text.contains(&listing.game) && text.contains(&listing.archive));
-    assert_eq!(
-        schema["properties"]["folder"]["enum"],
-        json!(["<review>", "Data", "Data/Mods"])
-    );
-    listing.instructions = "x".repeat(MAX_INPUT);
-    assert!(matches!(listing.request(), Err(Error::SetupInput)));
-    assert!(matches!(
-        SetupInput {
-            game: String::new(),
-            ..input()
-        }
-        .request(),
-        Err(Error::SetupInput)
-    ));
-    assert!(serde_json::from_value::<Message>(json!({"role":"system","content":"hi"})).is_err());
+fn redacts_folder_prefixes_without_touching_the_rest() {
+    let prefixes = vec!["D:\\Games\\Example".into(), "D:\\Hearth".into()];
+    let line = r"WARN load D:\Games\Example\Data\plugin.esp and D:/Hearth/logs/hearth.log ok";
+    let cleaned = redact_paths(line, &prefixes);
+    assert_eq!(cleaned, "WARN load <user>\\Data\\plugin.esp and <user>/logs/hearth.log ok");
+    assert!(!cleaned.contains("Example"));
 }
 
 #[test]
-fn the_model_cannot_return_both_review_and_a_folder() {
-    let review = Advice::parse(r#"{"folder":"<review>","reason":"Check edition."}"#).unwrap();
-    assert_eq!(review.decision, Decision::Review);
-    assert_eq!(review.folder, None);
-    for invalid in [
-        r#"{"folder":"Data","reason":"","decision":"review"}"#,
-        r#"{"folder":"Data","reason":"One folder","decision":"review"}"#,
-        r#"{"folder":"Data","reason":""}"#,
-        r#"{"folder":"","reason":"Missing"}"#,
-        r#"{"folder":"Data"}"#,
-    ] {
-        assert!(matches!(Advice::parse(invalid), Err(Error::Invalid)));
+fn sse_events_survive_any_split() {
+    let raw = "event: one\r\ndata: {\"a\":1}\r\n\r\n: keep-alive\n\ndata: {\"b\":\ndata: 2}\n\ndata: [DONE]\n\n";
+    let whole = SseParser::default().push(raw);
+    assert_eq!(whole.iter().map(|event| event.data.as_str()).collect::<Vec<_>>(), ["{\"a\":1}", "{\"b\":\n2}", "[DONE]"]);
+    assert_eq!(whole[0].event, "one");
+    for cut in 0..raw.len() {
+        let mut parser = SseParser::default();
+        let mut events = parser.push(&raw[..cut]);
+        events.extend(parser.push(&raw[cut..]));
+        events.extend(parser.finish());
+        assert_eq!(events, whole, "split at {cut}");
     }
-}
-
-async fn server(entry: Value) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/api/tags"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"models":[entry]})))
-        .mount(&server)
-        .await;
-    server
-}
-
-async fn local() -> (MockServer, LocalModel) {
-    let server = server(json!({"name":MODEL,"digest":DIGEST})).await;
-    let client = LocalModel::on_port(server.address().port()).await.unwrap();
-    (server, client)
-}
-
-#[tokio::test]
-async fn refuses_remote_aliases_wrong_digests_and_unrelated_models() {
-    for entry in [
-        json!({"name":MODEL, "digest":DIGEST, "remote_host":"elsewhere"}),
-        json!({"name":MODEL, "digest":DIGEST, "remote_model":"other"}),
-        json!({"name":MODEL, "digest":"different"}),
-        json!({"name":"other", "digest":DIGEST}),
-    ] {
-        let server = server(entry).await;
-        assert!(matches!(
-            LocalModel::on_port(server.address().port()).await,
-            Err(Error::Model)
-        ));
-        assert_eq!(server.received_requests().await.unwrap().len(), 1);
-    }
-}
-
-#[tokio::test]
-async fn chat_never_sends_oversized_or_empty_input() {
-    let (server, model) = local().await;
-    for text in [" ".to_owned(), "a".repeat(MAX_INPUT + 1)] {
-        assert!(matches!(
-            model
-                .chat(&[Message {
-                    role: Role::User,
-                    content: text
-                }])
-                .await,
-            Err(Error::ChatInput)
-        ));
-    }
-    assert!(model.chat(&[]).await.is_err());
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn chat_uses_plain_messages_without_tools() {
-    let (server, model) = local().await;
-    Mock::given(method("POST")).and(path("/api/chat"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "done":true,"done_reason":"stop","message":{"role":"assistant","content":"Check for conflicts."}
-        }))).mount(&server).await;
-    let reply = model
-        .chat(&[Message {
-            role: Role::User,
-            content: "My mod didn't load.".into(),
-        }])
-        .await
-        .unwrap();
-    assert_eq!(reply, "Check for conflicts.");
-    let req = server.received_requests().await.unwrap()[1]
-        .body_json::<Value>()
-        .unwrap();
-    assert_eq!(req["model"], MODEL);
-    assert_eq!(req["think"], false);
-    assert_eq!(req["messages"][0]["role"], "system");
-    assert_eq!(req["messages"][1]["role"], "user");
-    assert!(req.get("tools").is_none());
-}
-
-#[tokio::test]
-async fn does_not_follow_redirects_accept_truncation_or_expose_error_text() {
-    let (server, model) = local().await;
-    for response in [
-        ResponseTemplate::new(307).insert_header("location", "/api/tags"),
-        ResponseTemplate::new(500).set_body_string("sensitive diagnostic"),
-        ResponseTemplate::new(200).set_body_string("a".repeat(MAX_REPLY_BYTES + 1)),
-        ResponseTemplate::new(200).set_body_json(json!({"done":true,"done_reason":"length",
-            "message":{"role":"assistant","content":"sensitive diagnostic"}})),
-    ] {
-        let _mock = Mock::given(path("/api/chat"))
-            .respond_with(response)
-            .mount_as_scoped(&server)
-            .await;
-        let err = model.setup(&input()).await.unwrap_err();
-        assert!(!err.to_string().contains("sensitive"));
-    }
-    assert_eq!(server.received_requests().await.unwrap().len(), 5);
 }

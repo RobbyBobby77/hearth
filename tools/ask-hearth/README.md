@@ -1,42 +1,18 @@
-# Ask Hearth local experiment
+# Local model benchmark (paused)
 
-This branch restores opt-in chat and a read-only **Check a setup** form.
-You can try both from the title bar before choosing a game. Hearth only uses
-the text you enter. It cannot scan an installation, register a new game, run a
-command or install anything through this panel. Only the on/off preference
-persists in Hearth. Closing the panel lets you resume the conversation.
-**Clear all**, turning it off or quitting clears it.
+In December 2026 we tested whether a small model on the player's PC could work
+out where a game's mods go. It couldn't do that reliably, and training one of our
+own is on hold. Ask Hearth now uses the AI service a player connects. That's
+described under **Ask Hearth** in [ARCHITECTURE.md](../../ARCHITECTURE.md), and
+nothing in this folder is part of the app.
 
-## Try it on Windows
-
-The model runs in [Ollama](https://ollama.com/library/qwen3.5:2b) on your PC.
-Ollama and [Qwen3.5-2B](https://huggingface.co/Qwen/Qwen3.5-2B) are separate
-downloads. Neither ships with Hearth. Use one of these options.
-
-- With a normal local Ollama installation, start it and run
-  `ollama pull qwen3.5:2b` once.
-- To reuse this experiment's isolated cache, start the following command in a
-  separate PowerShell window at the repo root. It needs port 11434 free.
-  Skip the pull if the model is already present.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ask-hearth\serve.ps1 -ForApp
-```
-
-The helper keeps its models under `%LOCALAPPDATA%\hearth-build\ask-hearth\models`
-and gives Ollama a separate home. It disables cloud features and binds only to
-loopback. It doesn't fetch weights. Stop it with Ctrl+C. Use the provisioning
-step below for a new cache before starting the app.
-
-Start this branch with the [development instructions](../../README.md#developing).
-Select **Ask Hearth → Turn on Ask Hearth → Check a setup → Use an example →
-Check folders**. Use only your own examples with relative paths. Leave out
-personal information, secrets and content from Nexus Mods. Check any advice
-against the game's documentation. Only use a local server you trust.
+The results and test cases stay here so a later attempt has something to compare
+with. The code that ran them is at commit `261582f`, in
+`crates/hearth-assistant/examples/baseline.rs`.
 
 ## Results on 19 December 2026
 
-**Keep setup advisory.** On 32 cases with a known target the stock model found
+On 32 cases with a known target the stock model found
 seven exact folders. Hearth's checks let three through. Path matching alone
 found 17, including all eight fictional cases with a shared path prefix.
 The model found three targets from written instructions that the path-only
@@ -59,15 +35,25 @@ The app showed Elex and Potion Permit, plus the fictional Brass Tundra.
 The three unwanted guesses were an ambiguous edition, misleading instructions
 and files that collide when flattened on Windows. Checking the paths blocked
 all 11 wrong suggestions here, at the cost of suppressing four correct ones.
-The checks were refined using these examples. **Use fresh cases for the next
-decision** about generalization, training or automatic installation.
+The checks were refined using these examples, so 48 more
+[holdout cases](holdout.json) were written afterwards. The same stock model ran
+them once, before any training, and did no better:
 
-The [per-case results](baseline.csv) come from 48 sequential requests on a
-Windows RTX 5080 with Ollama 0.40.21. They took 12.057 seconds combined,
+| Method, holdout cases | Correct folder / 32 | Wrong folder / 32 | Deferred / 32 | Correctly deferred / 16 | Bad suggestion / 16 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock Qwen, constrained choices | 8 | 9 | 15 | 14 | 2 |
+| Qwen after Hearth checks | 4 | 0 | 28 | 15 | 1 |
+| Path checks alone | 22 | 0 | 10 | 9 | 7 |
+
+No trained model was ever scored. Keep the holdout cases out of any training
+data.
+
+The [per-case results](baseline.csv) for the first 48 come from sequential
+requests on a Windows RTX 5080 with Ollama 0.40.21. They took 12.057 seconds combined,
 including a 2.373 second first request. Median request time was 205 ms
 (rounded). Another run with identical model choices took 10.316 seconds.
 Timing excludes model download, tag lookup, scoring and the interface. First
-loads can be much slower. Chat quality and end-to-end game support are unscored.
+loads can be much slower. Chat quality and end-to-end game support weren't scored.
 
 ## What the test measures
 
@@ -99,17 +85,17 @@ loads can be much slower. Chat quality and end-to-end game support are unscored.
 
 ## Repeat the experiment
 
-Use the repository's usual build prerequisites and already cached dependencies.
-Run the helper **without** `-ForApp` in a separate PowerShell window. This
-starts a dedicated server on 127.0.0.1 port 11439. The experiment never queries
-the regular app server.
+Check out commit `261582f` first. It needs [Ollama](https://ollama.com/download)
+and the repository's usual build tools. Start the helper in a separate PowerShell
+window. It runs a dedicated server on 127.0.0.1 port 11439, with its own home and
+model cache under `%LOCALAPPDATA%\hearth-build\ask-hearth`, so it never touches
+your regular Ollama. Stop it with Ctrl+C.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\ask-hearth\serve.ps1
 ```
 
-For an empty cache only, provision the model **before** offline testing. This
-step requires internet access and approximately 2.68 GB. In a second shell run
+The first time, download the model, about 2.68 GB. In a second window, run
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:11439/api/pull -ContentType application/json -Body '{"model":"qwen3.5:2b","stream":false}'
@@ -120,23 +106,12 @@ The model is stock Q8_0, with no training or adapters. The server must report
 `0689d44085e06d165161a8a9a1731344278cfb5aade63a3c3dbdb48ab54b130a`.
 If the tag changes, the client refuses the new build. Treat a changed digest
 as a new experiment. Parameters are temperature 0, seed 42, context 16,384,
-thinking off and up to 256 output tokens for setup or 768 for chat.
+thinking off and up to 256 output tokens.
 
-Run the [benchmark](../../crates/hearth-assistant/examples/baseline.rs) from
-the repo root. Progress goes to stderr. Standard output contains a JSON report.
+Run the benchmark from the repo root. Progress goes to stderr. Standard output
+contains a JSON report. Add `-- --holdout` to run the holdout cases instead.
 
 ```powershell
 $env:CARGO_TARGET_DIR = Join-Path $env:LOCALAPPDATA 'hearth-build\target'
-cargo run --locked --offline -p hearth-assistant --example baseline
-```
-
-The normal Rust tests use a mock server. The optional desktop smoke test
-uses the local model with a fake game, mock Nexus and a sandboxed profile.
-In a new PowerShell window, after installing the usual desktop test dependencies,
-run
-
-```powershell
-$env:HEARTH_E2E_ASK_LOCAL = '1'
-$env:CARGO_NET_OFFLINE = 'true'
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\e2e\run.ps1 e2e-assistant
+cargo run --locked -p hearth-assistant --example baseline
 ```

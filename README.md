@@ -8,10 +8,6 @@
 
 ## What Hearth does
 
-This test branch adds [Ask Hearth](tools/ask-hearth/README.md). You can opt in to
-chat locally or check a mod's folder layout before adding a game. The assistant
-only sees text you enter and can't install mods or change game files.
-
 - **Install collections with one click.** Review the list, pick optional mods, and start the install. Premium downloads run automatically. Free users get a guide to each download page. Each installed collection shows its game, revision and mod count.
 - **See what changed after an update.** Use **Update** or **Update all** in Mods, then **View results** to see which versions installed and which mods need another try. **Update history** keeps the last ten runs across games.
 - **Browse Nexus Mods inside Hearth.** Use Mod Manager Download from the built-in browser. You can also drop ZIP, 7z, RAR, and supported mod files into the app.
@@ -23,6 +19,8 @@ only sees text you enter and can't install mods or change game files.
 - **Mod Monster Hunter Wilds.** Hearth installs REFramework, loose `natives/` files, scripts, and `.pak` mods where the game loads them.
 - **Mod Elden Ring.** Hearth installs Mod Engine 2 mods under `Game/modengine2/mod`, writes `config_eldenring.toml` (the first mod wins), keeps Seamless Co-op in the Game folder, and warns that official online play with modified files can ban the account.
 - **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
+- **Ask Hearth for help.** Ask about your mods in plain words. Connect Claude, OpenAI, OpenCode, Google Gemini, OpenRouter or another service with your own API key, or use Ollama or LM Studio on your PC. Ask Hearth looks at your setup before it answers, and you approve every change it suggests. It’s off until you connect a service.
+- **Set up games Hearth doesn’t support.** Ask Hearth looks at the game’s folder and at a mod you downloaded, and suggests where mods go. Once you approve the setup, mods for that game install like any others. These games are marked **Experimental**.
 - **Keep separate profiles.** Each profile has its own mods and load order. In the Bethesda games, a profile can also keep its own game settings (INI files) and its own save folder.
 - **See your saves.** The Saves tab lists a game’s saves, points out plugins a save needs that aren’t active, turns them on, and backs saves up. It covers the Skyrim, Fallout, Oblivion, Enderal, and Starfield games.
 - **Choose a theme.** Pick from 24 themes based on [Omarchy](https://github.com/basecamp/omarchy)'s, including Tokyo Night, Catppuccin, Gruvbox, Nord and Rosé Pine, or follow Windows light and dark mode. Hearth opens with a short animated intro in your theme’s colors, which you can skip or turn off.
@@ -47,6 +45,8 @@ Island, Elex, Enderal, Farthest Frontier, Godsworn, Grim Dawn, Kerbal Space
 Program, Luma Island, My Time at Sandrock, Potion Permit, State of Decay, Team
 Fortress 2, The Witcher, and The Witcher 2. It installs and deploys their
 mods, without the game-specific extras above.
+
+For a game that isn’t listed, Ask Hearth can work out a setup with you.
 
 ## Screenshots
 

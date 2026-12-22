@@ -1,21 +1,20 @@
 [package]
 name = "hearth-assistant"
-description = "Read-only local chat and setup advice for Hearth"
+description = "Provider adapters, skills and the tool loop for Ask Hearth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[[example]]
-name = "baseline"
-test = true
-
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tokio.workspace = true
+tracing.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+httpdate = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 
 [dev-dependencies]
-tokio.workspace = true
 wiremock = "0.6"

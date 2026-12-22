@@ -1978,11 +1978,14 @@ dependencies = [
 name = "hearth-assistant"
 version = "0.2.29"
 dependencies = [
+ "futures-util",
+ "httpdate",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "wiremock",
 ]
 

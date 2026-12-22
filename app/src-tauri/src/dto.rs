@@ -34,6 +34,8 @@ pub struct GameView {
     pub nexus_domain: String,
     pub family: GameFamily,
     pub support: GameSupport,
+    /// Set up on this PC with Ask Hearth, not one of Hearth's own games.
+    pub custom: bool,
     pub managed: bool,
     pub path: Option<String>,
     pub store: Option<GameStore>,

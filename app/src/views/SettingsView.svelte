@@ -2,6 +2,9 @@
   import { ArrowDownToLine, Bug, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { api, isTauri, type GameView } from "../lib/api";
+  import { assistant } from "../lib/assistant.svelte";
+  import { providerInfo } from "../lib/assistantProviders";
+  import AssistantSetup from "../lib/components/AssistantSetup.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { updates } from "../lib/updates.svelte";
@@ -66,8 +69,7 @@
     if (s) app.state = s;
   }
 
-  onMount(() => {
-  });
+  onMount(() => void assistant.refresh());
 
   let apiKey = $state("");
   let savingKey = $state(false);
@@ -253,6 +255,19 @@
         </div>
         <Toggle checked={app.state?.automaticChecks ?? true} label="Check for mod updates automatically" onchange={setAutomaticChecks} />
       </div>
+    </section>
+
+    <!-- Ask Hearth -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
+      <div class="flex items-center gap-3">
+        <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
+        {#if assistant.status.ready && assistant.status.provider}
+          <span class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-dim"><CircleCheck size={14} class="shrink-0 text-ok" /> <span class="truncate">{providerInfo(assistant.status.provider).label} · {assistant.status.model?.name}</span></span>
+          <button class="btn btn-ghost ml-auto h-8" onclick={() => assistant.setOpen(true)}>Open chat</button>
+        {/if}
+      </div>
+      <p class="mt-1 mb-4 text-dim">An AI helper that explains crashes and warnings, and can set up games Hearth doesn't know. It asks before it changes anything.</p>
+      <AssistantSetup />
     </section>
 
     <!-- Games -->

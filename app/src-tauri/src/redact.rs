@@ -23,6 +23,7 @@ impl Identity {
         let mut identity = Self::from_env();
         identity.secrets.extend(crate::nexus::saved_key());
         identity.secrets.extend(crate::nexus::saved_oauth_secrets());
+        identity.secrets.extend(crate::assistant::saved_keys());
         identity
     }
 
@@ -247,7 +248,7 @@ static WINDOWS_SID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bS-1-\d+(?:-\d+)+\b").unwrap());
 
 static PROVIDER_KEY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(?:sk-(?:ant-|or-|proj-|svcacct-)?[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})").unwrap());
+    LazyLock::new(|| Regex::new(r"\b(?:sk-(?:ant-|or-|proj-|svcacct-)?[A-Za-z0-9_-]{12,}|oc_sk_[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{16,})").unwrap());
 
 static OAUTH_JSON: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)("(?:access_token|refresh_token|id_token|code_verifier)"\s*:\s*")[^"]*""#)
@@ -282,14 +283,27 @@ pub fn redact(text: &str, identity: &Identity) -> String {
             }
         })
         .into_owned();
+    without_owner(&out, identity)
+}
+
+/// The same for names of mods, files and folders. The rules for free text
+/// would blank out ordinary ones, such as "Torch Bearer Overhaul" or any long
+/// file name with a number in it.
+pub fn redact_names(text: &str, identity: &Identity) -> String {
+    let out = erase_secrets(text, &identity.secrets);
+    without_owner(&EMAIL.replace_all(&out, "<redacted>"), identity)
+}
+
+/// Hides personal folders, and the names of the account and the PC.
+fn without_owner(text: &str, identity: &Identity) -> String {
     let mut paths: Vec<_> = identity.personal_paths.iter().map(String::as_str).collect();
     paths.push(&identity.profile_path);
     paths.sort_by_key(|path| std::cmp::Reverse(path.len()));
+    let mut out = text.to_string();
     for path in paths {
         out = replace_profile(&out, path);
     }
-    out = replace_names(&out, identity);
-    out
+    replace_names(&out, identity)
 }
 
 fn looks_like_token(value: &str) -> bool {
@@ -640,6 +654,25 @@ mod tests {
     }
 
     #[test]
+    fn names_stay_readable_without_saying_whose_pc_it_is() {
+        let names = |text: &str| redact_names(text, &casey());
+        // The rules for reports would blank these out.
+        for name in ["Torch Bearer Overhaul", "BepInEx/plugins/4f9a1c7e2b6d8035aa91.dll", "Authorization-Fix 1.2.zip"] {
+            assert_eq!(names(name), name);
+        }
+        for (text, gone) in [
+            (r"C:\Users\Casey Quinn\Mods\Lanterns.zip", "Casey"),
+            (r"E:\Sync\OneDrive - Example\Documents\notes.txt", "OneDrive"),
+            ("Made for RYZEN-BOX", "RYZEN"),
+            ("by casey.quinn@example.com", "example.com"),
+            ("Hearth-E2E-keyring-9f3c2a.txt", "9f3c2a"),
+        ] {
+            assert!(!names(text).contains(gone), "{}", names(text));
+        }
+        assert!(names(r"C:\Users\Casey Quinn\Mods\Lanterns.zip").ends_with("Lanterns.zip"));
+    }
+
+    #[test]
     fn reports_never_carry_a_signed_download_link() {
         let out = redact(
             "mirror failed: https://cdn.example/files/123/mod.7z?md5=Zq&expires=99",
@@ -799,8 +832,8 @@ service Hearth-E2E-keyring-9f3c2a
     fn provider_keys_are_removed_by_format_and_exact_value() {
         let mut id = casey();
         id.secrets.push("custom fixture secret".into());
-        let input = "sk-proj-fixture000001 sk-or-fixture000002 AIzafixture000000003 custom fixture secret";
-        assert_eq!(redact(input, &id), "<redacted> <redacted> <redacted> <redacted>");
+        let input = "sk-proj-fixture000001 sk-or-fixture000002 oc_sk_fixture000000004 AIzafixture000000003 custom fixture secret";
+        assert_eq!(redact(input, &id), "<redacted> <redacted> <redacted> <redacted> <redacted>");
     }
 
     #[test]

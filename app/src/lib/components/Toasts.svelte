@@ -1,9 +1,16 @@
 <script lang="ts">
   import { CircleAlert, CircleCheck, Info, X } from "@lucide/svelte";
-  import { app } from "../state.svelte";
+  import { assistant } from "../assistant.svelte";
+  import { app, type Toast } from "../state.svelte";
+
+  function ask(toast: Toast) {
+    app.dismiss(toast.id);
+    assistant.askAbout(`Hearth said: "${toast.title}${toast.body ? `. ${toast.body}` : ""}" What does that mean, and what should I do?`);
+  }
 </script>
 
-<section aria-label="Notifications" class="pointer-events-none fixed right-4 bottom-10 z-50 w-[340px]">
+<!-- Beside the Ask Hearth panel while it's open, so they never cover its message box. -->
+<section aria-label="Notifications" class="pointer-events-none fixed bottom-10 z-50 w-[340px] {app.assistantOpen ? 'right-[416px]' : 'right-4'}">
   <div class="flex flex-col gap-2" role="status" aria-live="polite" aria-atomic="false">
     {#each app.toasts as t (t.id)}
       <div
@@ -31,6 +38,9 @@
           {#if t.kind === "error"}
             <button type="button" class="mt-1 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => app.openReport()}>
               Report
+            </button>
+            <button type="button" class="mt-1 ml-3 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => ask(t)}>
+              Ask Hearth
             </button>
           {/if}
         </div>

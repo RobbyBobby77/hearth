@@ -48,7 +48,7 @@ Run these from the repository root before you open a pull request:
 $env:HEARTH_7ZIP = & .\tools\fetch-7zip.ps1
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs
+node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs app/src/lib/assistantText.test.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-privacy.ps1
 ```
 

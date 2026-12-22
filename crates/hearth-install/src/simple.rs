@@ -259,6 +259,11 @@ fn fomod_base(dir: &Path, children: &[PathBuf]) -> Result<Option<PathBuf>, Insta
     Ok(None)
 }
 
+pub(crate) fn has_fomod(root: &Path) -> Result<bool, InstallError> {
+    let (dirs, _) = contents(root)?;
+    Ok(fomod_base(root, &dirs)?.is_some())
+}
+
 fn contents(root: &Path) -> Result<(Vec<PathBuf>, Vec<String>), InstallError> {
     let mut dirs = Vec::new();
     let mut files = Vec::new();

@@ -25,6 +25,26 @@ pub enum RuleMatch {
     FileName(String),
     /// Matches files in the same subtree as this marker file.
     MarkerFile(String),
+    /// Like `TopFolder`, and also sees through one folder around the whole
+    /// archive, as in `My Mod 1.2/BepInEx/plugins/MyMod.dll`.
+    UnwrappedFolder(String),
+    /// Matches every file except top-level documentation. With the highest
+    /// priority value it takes whatever no other rule did.
+    Rest,
+}
+
+impl RuleMatch {
+    /// The extension, file or folder name this looks for.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Extension(name)
+            | Self::TopFolder(name)
+            | Self::FileName(name)
+            | Self::MarkerFile(name)
+            | Self::UnwrappedFolder(name) => Some(name),
+            Self::Rest => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +80,7 @@ pub enum StripFolders {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Framework {
     BepInEx,
+    MelonLoader,
 }
 
 impl Framework {
@@ -69,6 +90,15 @@ impl Framework {
                 "BepInEx",
                 &["BepInEx/core/BepInEx.dll", "BepInEx/core/BepInEx.Core.dll"],
                 "https://docs.bepinex.dev/articles/user_guide/installation/",
+            ),
+            Self::MelonLoader => (
+                "MelonLoader",
+                &[
+                    "MelonLoader/net6/MelonLoader.dll",
+                    "MelonLoader/net35/MelonLoader.dll",
+                    "MelonLoader/MelonLoader.dll",
+                ],
+                "https://melonwiki.xyz/",
             ),
         }
     }

@@ -1,13 +1,15 @@
 <script lang="ts">
   import {
     ArrowRight, ChevronDown, CircleCheck, Clock3, Ellipsis, FolderOpen, FolderSearch,
-    Gamepad2, Layers, LoaderCircle, Play, RefreshCw, Settings, ShieldAlert, UserRound,
+    Gamepad2, Layers, LoaderCircle, Play, RefreshCw, Settings, ShieldAlert, Sparkles, Trash2, UserRound,
   } from "@lucide/svelte";
   import { tick } from "svelte";
   import { api, isTauri, type GameOverview, type GameView } from "../lib/api";
+  import { assistant } from "../lib/assistant.svelte";
   import BasicBadge from "../lib/components/BasicBadge.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
+  import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
 
   const storeLabels = { steam: "Steam", gog: "GOG", epic: "Epic Games", xbox: "Xbox", manual: "Manual install" };
@@ -22,6 +24,7 @@
   let adding = $state<string | null>(null);
   let menu = $state<string | null>(null);
   let menuTrigger = $state<HTMLButtonElement | null>(null);
+  let forgetting = $state<GameView | null>(null);
   const busy = $derived(adding !== null || app.switchingGame || app.launchingGame !== null);
 
   $effect(() => {
@@ -100,6 +103,12 @@
       () => api.openGameFolder(game.id, mods));
   }
 
+  async function forget() {
+    const game = forgetting;
+    forgetting = null;
+    if (game) await app.removeCustomGame(game);
+  }
+
   function closeMenu(restoreFocus = false) {
     menu = null;
     if (restoreFocus) menuTrigger?.focus();
@@ -112,7 +121,7 @@
 
 <svelte:window onclick={closeWhenOutside} onfocusin={closeWhenOutside} />
 
-<section class="flex min-h-0 flex-1 flex-col" aria-labelledby="games-title">
+<section class="@container flex min-h-0 flex-1 flex-col" aria-labelledby="games-title">
   <header class="flex shrink-0 items-center gap-3 px-6 pt-5 pb-4">
     <div class="mr-auto">
       <h1 id="games-title" class="font-display text-[22px] leading-tight font-semibold">Games</h1>
@@ -129,7 +138,7 @@
       {#if managed.length}
       <section aria-labelledby="your-games">
         <h2 id="your-games" class="mb-3 font-display text-[16px] font-semibold">Your games</h2>
-        <div class="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-3 min-[1560px]:grid-cols-4">
+        <div class="grid grid-cols-2 gap-4 @min-[1160px]:grid-cols-3 @min-[1560px]:grid-cols-4">
           {#each managed as game (game.id)}
             {@const details = overview[game.id]}
             {@const updates = app.bulkModUpdates.filter((update) => update.game === game.id).length}
@@ -149,7 +158,7 @@
                 <div class="flex items-start justify-between gap-2">
                     <div class="min-w-0">
                       <h3 class="font-display text-[17px] leading-snug font-semibold">{game.name}</h3>
-                      <BasicBadge support={game.support} />
+                      <BasicBadge support={game.support} custom={game.custom} />
                     </div>
                   {#if store}
                     <span class="mt-0.5 shrink-0 rounded-md bg-raised px-2 py-0.5 text-[11px] font-medium text-dim">{storeLabels[store]}</span>
@@ -206,6 +215,9 @@
                         {#if game.managesInis}
                           <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => { closeMenu(true); app.openIniEditor(game.id); }}>Game INI files…</button>
                         {/if}
+                        {#if game.custom}
+                          <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start text-bad hover:text-bad" disabled={busy} onclick={() => { closeMenu(true); forgetting = game; }}><Trash2 size={14} /> Remove from Hearth…</button>
+                        {/if}
                       </div>
                     {/if}
                   </div>
@@ -220,19 +232,24 @@
       <section aria-labelledby="found-games">
         <h2 id="found-games" class="mb-3 font-display text-[16px] font-semibold">Found on this PC</h2>
         {#if found.length}
-          <div class="grid grid-cols-2 gap-4 min-[1160px]:grid-cols-3 min-[1560px]:grid-cols-4">
+          <div class="grid grid-cols-2 gap-4 @min-[1160px]:grid-cols-3 @min-[1560px]:grid-cols-4">
             {#each found as game (game.id)}
               <article aria-label={game.name} class="flex min-w-0 items-center gap-3 rounded-[14px] border border-line bg-surface p-3">
                 <GameArt name={game.name} steamAppId={game.steamAppId} class="aspect-[460/215] w-[36%] shrink-0 rounded-lg" text="text-[24px]" />
                 <div class="flex min-w-0 flex-1 flex-col items-start gap-2">
                   <div>
                     <h3 class="font-display text-[16px] leading-snug font-semibold">{game.name}</h3>
-                      <BasicBadge support={game.support} />
+                      <BasicBadge support={game.support} custom={game.custom} />
                     <p class="mt-0.5 text-[12px] text-mute">{storeLabels[game.detected[0].store]}</p>
                   </div>
-                  <button class="btn btn-outline h-8 shrink-0" disabled={busy} onclick={() => addGame(game, game.detected[0].path)}>
-                    {#if adding === game.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}Start modding <ArrowRight size={14} />{/if}
-                  </button>
+                  <div class="flex flex-wrap gap-1">
+                    <button class="btn btn-outline h-8 shrink-0" disabled={busy} onclick={() => addGame(game, game.detected[0].path)}>
+                      {#if adding === game.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}Start modding <ArrowRight size={14} />{/if}
+                    </button>
+                    {#if game.custom}
+                      <button class="btn btn-ghost h-8 px-2 text-bad hover:text-bad" title="Remove from Hearth" aria-label="Remove {game.name} from Hearth" disabled={busy} onclick={() => (forgetting = game)}><Trash2 size={14} /></button>
+                    {/if}
+                  </div>
                 </div>
               </article>
             {/each}
@@ -251,12 +268,12 @@
             <span class="group-open:hidden">Show all supported games</span>
             <span class="hidden group-open:inline">Hide other supported games</span>
           </summary>
-          <ul class="grid grid-cols-2 gap-x-5 gap-y-1 border-t border-line-soft px-4 py-2 min-[1400px]:grid-cols-3">
+          <ul class="grid grid-cols-2 gap-x-5 gap-y-1 border-t border-line-soft px-4 py-2 @min-[1400px]:grid-cols-3">
             {#each other as game (game.id)}
               <li class="flex min-w-0 items-center gap-2 py-1">
                 <GameArt name={game.name} steamAppId={game.steamAppId} class="h-7 w-[60px] shrink-0 rounded-md" text="text-[11px]" />
                 <span class="min-w-0 flex-1 truncate" title={game.name}>{game.name}</span>
-                 <BasicBadge support={game.support} />
+                 <BasicBadge support={game.support} custom={game.custom} />
                 <button class="btn btn-ghost h-8 shrink-0" aria-label={`Locate folder for ${game.name}`} disabled={busy} onclick={() => addGame(game)}>
                   {#if adding === game.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}<FolderSearch size={14} /> Locate folder…{/if}
                 </button>
@@ -265,6 +282,26 @@
           </ul>
         </details>
       {/if}
+
+      <section class="flex items-center gap-4 rounded-[14px] border border-ember/30 bg-surface p-4" aria-labelledby="other-game">
+        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ember-lo text-ember"><Sparkles size={19} /></div>
+        <div class="min-w-0 flex-1">
+          <h2 id="other-game" class="font-display text-[15px] font-semibold">Is your game missing?</h2>
+          <p class="mt-0.5 text-[12.5px] leading-relaxed text-dim">Ask Hearth can look at the game, work out where its mods go, and set it up. You see the setup and approve it first.</p>
+        </div>
+        <button class="btn btn-outline shrink-0" onclick={() => assistant.askAbout("Set up a game for me: ")}>Set up another game</button>
+      </section>
     </div>
   </div>
 </section>
+
+<Modal open={forgetting !== null} onclose={() => (forgetting = null)} labelledby="forget-game" width="420px">
+  <div class="p-5">
+    <h2 id="forget-game" class="font-display text-[16px] font-semibold">Remove {forgetting?.name} from Hearth?</h2>
+    <p class="mt-2 text-dim">Hearth forgets how this game's mods are installed. The game itself isn't touched, and Ask Hearth can set it up again.</p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button class="btn btn-ghost" onclick={() => (forgetting = null)}>Cancel</button>
+      <button class="btn btn-primary" onclick={forget}>Remove</button>
+    </div>
+  </div>
+</Modal>

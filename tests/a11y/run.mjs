@@ -145,76 +145,115 @@ try {
     console.log("The intro plays, skips and turns off");
   }
 
-  // Start before a game is set up. The preview backend never calls a model.
+  // Ask Hearth with the keyboard alone, from no service to a game Hearth didn't
+  // know. The preview's services are scripted: no key is checked and no model
+  // is called.
   async function assistantChecks() {
-    await openView("welcome");
     const opener = page.getByRole("button", { name: "Ask Hearth", exact: true });
     const dialog = page.getByRole("dialog", { name: "Ask Hearth" });
     const button = (name) => dialog.getByRole("button", { name, exact: true });
-    const enable = button("Turn on Ask Hearth");
-    const question = dialog.getByRole("textbox", { name: "Your question" });
+    const service = (name) => dialog.getByRole("button", { name });
+    const title = (name) => dialog.getByRole("heading", { name, exact: true });
+    const question = dialog.getByRole("textbox", { name: "Message Ask Hearth" });
+    const chat = dialog.getByRole("log", { name: "Chat" });
+    /** Goes back from the message box to the buttons of the card above it. */
+    const answerCard = async (name) => {
+      await focusIs(question);
+      await press("Shift+Tab");
+      await focusIs(button("Not now"));
+      await press("Shift+Tab");
+      await focusIs(button(name));
+      await press("Enter");
+    };
+
+    await openView("welcome");
     await opener.focus();
     await press("Enter");
     await focusIs(button("Close Ask Hearth"));
-    assert.equal(await question.count(), 0);
-    await audit("ask-hearth-opt-in");
+    assert.equal(await question.count(), 0, "there's nothing to type in before a service is connected");
+    await audit("ask-hearth-services");
     await press("Shift+Tab");
-    await focusIs(enable);
+    await focusIs(service(/^Another server/));
+    await press("Tab");
+    await focusIs(button("Close Ask Hearth"));
+    await press("Tab");
+    await focusIs(service(/^Claude/));
+    await press("Enter");
+    await focusIs(title("Claude"));
+    await audit("ask-hearth-key");
+    await dialog.getByLabel("Claude API key").fill("preview-key");
     await press("Enter");
     await focusIs(question);
-    await question.fill("What does this warning mean?");
+    await title("What can I help with?").waitFor();
+    await audit("ask-hearth-start");
+
+    await button("Set up a game Hearth doesn't support").focus();
+    await press("Enter");
+    await focusIs(question);
+    await page.keyboard.type("Example Quest");
     await press("Shift+Enter");
-    await page.keyboard.type("Missing loader");
+    await page.keyboard.type("It's on Steam");
     await press("Enter");
-    const chat = dialog.getByRole("log");
-    await chat.getByText(/Preview reply/).waitFor();
-    assert.match(await chat.textContent(), /warning mean\?\nMissing loader/);
-    await audit("ask-hearth-chat");
-    await press("Escape");
-    await focusIs(opener);
-    await press("Enter");
-    await chat.getByText(/Preview reply/).waitFor();
-    // The mock enforces both request limits. The visible transcript should
-    // survive when older exchanges stop fitting in the model's context.
-    for (let i = 0; i < 7; i++) {
-      await question.fill(i === 6 ? "a".repeat(12000) : "What should I check next?");
-      await press("Enter");
-      await chat.getByText(/Preview reply/).nth(i + 1).waitFor({ timeout: 3000 });
-    }
-    assert.match(await chat.textContent(), /Missing loader/);
-    await question.fill("a".repeat(12001));
-    assert.equal(await button("Send").isDisabled(), true);
-    await button("Check a setup").click();
-    const check = button("Check folders");
-    assert.equal(await check.isDisabled(), true);
-    await button("Use an example").click();
-    await check.click();
-    const suggestion = dialog.getByRole("heading", { name: "Suggested folder" });
-    await suggestion.waitFor();
+    await title("Choose a mod to look at").waitFor();
+    assert.match(await chat.textContent(), /Set up a game for me: Example Quest\nIt's on Steam/);
+    await chat.getByText("Read the game setup guide", { exact: true }).waitFor();
+    await answerCard("Choose a file…");
+    await title("Set up Example Quest?").waitFor();
     await audit("ask-hearth-setup");
-    await dialog.getByRole("textbox", { name: "Mod archive" }).fill("unknown.dat");
-    await suggestion.waitFor({ state: "detached" });
-    await check.click();
-    await dialog.getByRole("heading", { name: "Check manually" }).waitFor();
-    await button("Clear all").click();
-    assert.equal(await check.isDisabled(), true);
-    await button("Chat").click();
-    assert.doesNotMatch(await chat.textContent(), /Preview reply|Missing loader/);
-    assert.equal(await question.inputValue(), "");
-    await question.fill("Discard this draft");
-    await button("Turn off Ask Hearth").click();
-    await enable.waitFor();
-    await enable.click();
+    await answerCard("Save this setup");
+    const openGame = button("Open game");
+    await openGame.waitFor();
     await focusIs(question);
-    assert.equal(await question.inputValue(), "");
+    await openGame.focus();
+    await press("Enter");
+    await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
+    await chat.getByText("Open in Hearth now").waitFor();
+    await focusIs(question);
     await press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await focusIs(opener);
+
+    // A service with many models gets a search box, and the answer's buttons
+    // lead into the app.
     await openView("mods");
     await opener.click();
-    await enable.waitFor();
+    await service(/^OpenRouter/).click();
+    await dialog.getByLabel("OpenRouter API key").fill("preview-key");
+    await press("Enter");
+    await focusIs(title("OpenRouter"));
+    await dialog.getByRole("searchbox", { name: "Search models" }).fill("model 48");
+    await audit("ask-hearth-models");
+    await service(/^Example Model 48/).focus();
+    await press("Enter");
+    await focusIs(question);
+    await question.fill("My game crashes when I open the map");
+    await press("Enter");
+    const warning = button("the warning about it");
+    await warning.waitFor();
+    await audit("ask-hearth-answer");
+    await warning.focus();
+    await press("Enter");
+    const health = page.locator("dialog[open]");
+    await health.waitFor();
     await press("Escape");
-    await focusIs(opener);
-    console.log("Ask Hearth opt-in, chat, setup advice and clearing passed");
+    await health.waitFor({ state: "hidden" });
+    await focusIs(warning);
+
+    // With room to spare it sits beside the page and lets the keyboard go.
+    await page.setViewportSize({ width: 1500, height: 800 });
+    const docked = page.getByRole("complementary", { name: "Ask Hearth" });
+    await docked.waitFor();
+    await press("Control+f");
+    await focusIs(page.getByRole("textbox", { name: "Search mods" }));
+    await press("Escape");
+    assert.equal(await docked.count(), 1, "Escape in the page leaves the panel open");
+    await audit("ask-hearth-docked");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await dialog.waitFor();
+    await button("New chat").click();
+    await title("What can I help with?").waitFor();
+    await focusIs(question);
+    console.log("Ask Hearth works with the keyboard alone");
   }
 
   // The intro plays whenever Hearth opens, unless the system asks for less

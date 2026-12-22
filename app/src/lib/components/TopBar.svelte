@@ -30,6 +30,7 @@
   } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri } from "../api";
+  import { assistant } from "../assistant.svelte";
   import { desktop } from "../desktop.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
@@ -185,7 +186,7 @@
 
   async function onShortcut(event: KeyboardEvent) {
     if (setup || event.defaultPrevented || event.isComposing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-      || document.querySelector("dialog[open]")) return;
+      || document.querySelector("dialog[open]") || (app.assistantOpen && !app.assistantDocked)) return;
     if (event.key.toLowerCase() === "f") {
       event.preventDefault();
       closeGameMenu();
@@ -370,11 +371,12 @@
 
   {#if app.ready}
     <button
-      class="btn btn-ghost mr-1.5 self-center px-2"
+      class="btn btn-ghost mr-1.5 self-center px-2 {app.assistantOpen ? 'bg-hover text-fg' : ''}"
       title="Ask Hearth"
       aria-label="Ask Hearth"
       aria-haspopup="dialog"
-      onclick={() => (app.assistantOpen = true)}
+      aria-expanded={app.assistantOpen}
+      onclick={() => assistant.toggle()}
     >
       <Sparkles size={16} class="text-ember" />
       <span class={setup ? "" : "hidden min-[1440px]:inline"}>Ask Hearth</span>
