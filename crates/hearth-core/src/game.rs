@@ -68,8 +68,11 @@ pub enum GameSupport {
     #[default]
     Full,
     Basic,
+    /// A reviewed definition that uses one of the built-in layouts.
     Community,
-    Experimental,
+    /// Has its own rules, but still needs testing with the real game. Players
+    /// see "Beta", because "Experimental" marks games set up with Ask Hearth.
+    Beta,
 }
 
 /// Where a game install was found.

@@ -1250,7 +1250,7 @@ launch options.
 ### Additional Windows game layouts
 
 Monster Hunter: World, Red Dead Redemption 2 and Mount & Blade II: Bannerlord
-use `GameFamily::Generic` and their own IDs. Each is marked Experimental in
+use `GameFamily::Generic` and their own IDs. Each is marked Beta in
 the Windows catalog. Linux keeps its existing Steam allowlist. See the
 [game guide](docs/game-support.md) for supported archives and references.
 
@@ -1271,7 +1271,8 @@ module order. It recalculates the Bannerlord order under the deploy lock and
 requires an exact match before passing the calculated order as a single
 argument to Bannerlord.exe. No launcher settings are written.
 
-`GameSupport` adds `community` and `experimental` to `full` and `basic`.
+`GameSupport` adds `community` and `beta` to `full` and `basic`. Players see
+**Beta** because **Experimental** already marks games set up with Ask Hearth.
 The reviewed [JSON catalog](crates/hearth-games/src/community.json) builds
 Community definitions using fixed presets. Entries provide a Steam ID, Nexus
 domain, name, executable and preset. The app does not evaluate extension code

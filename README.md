@@ -59,7 +59,7 @@ For a game that isn’t listed, Ask Hearth can work out a setup with you.
 - **Lethal Company** uses the first Community definition, for BepInEx plugin
   DLLs. Install BepInEx separately.
 
-The first three games are labelled Experimental. Try one mod before installing
+The first three games are labelled **Beta**. Try one mod before installing
 a collection. See [game setup and limitations](docs/game-support.md).
 
 ## Screenshots

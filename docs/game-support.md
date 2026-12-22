@@ -3,7 +3,8 @@
 Start with a single mod, confirm it appears in the game, then disable and
 redeploy it to check the original game still works. Full games have dedicated
 support. Basic games install files with limited extras. Community games use
-reviewed definitions. Experimental games still need real-game testing.
+reviewed definitions. Beta games have their own rules, but still need testing
+with the real game. Experimental games are ones you set up with Ask Hearth.
 
 ## Monster Hunter: World
 
