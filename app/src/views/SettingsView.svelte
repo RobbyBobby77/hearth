@@ -2,6 +2,9 @@
   import { ArrowDownToLine, Bug, CircleCheck, FolderSearch, KeyRound, Link2, LoaderCircle, LogOut, RefreshCw, RotateCw } from "@lucide/svelte";
   import { onMount } from "svelte";
   import { api, isTauri, type GameView } from "../lib/api";
+  import { assistant } from "../lib/assistant.svelte";
+  import { providerInfo } from "../lib/assistantProviders";
+  import AssistantSetup from "../lib/components/AssistantSetup.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import { updates } from "../lib/updates.svelte";
@@ -25,6 +28,7 @@
   const autoLabels: Record<TitleBarMode, string> = { hearth: "Hearth's", system: "your desktop's", none: "no buttons" };
 
   const sourceUrl = "https://github.com/RobbyBobby77/hearth";
+  const licenseUrl = `${sourceUrl}/blob/main/LICENSE.md`;
 
   function openCreditLink(event: MouseEvent, url: string) {
     if (!isTauri) return;
@@ -66,8 +70,7 @@
     if (s) app.state = s;
   }
 
-  onMount(() => {
-  });
+  onMount(() => void assistant.refresh());
 
   let apiKey = $state("");
   let savingKey = $state(false);
@@ -255,6 +258,19 @@
       </div>
     </section>
 
+    <!-- Ask Hearth -->
+    <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
+      <div class="flex items-center gap-3">
+        <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
+        {#if assistant.status.ready && assistant.status.provider}
+          <span class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-dim"><CircleCheck size={14} class="shrink-0 text-ok" /> <span class="truncate">{providerInfo(assistant.status.provider).label} · {assistant.status.model?.name}</span></span>
+          <button class="btn btn-ghost ml-auto h-8" onclick={() => assistant.setOpen(true)}>Open chat</button>
+        {/if}
+      </div>
+      <p class="mt-1 mb-4 text-dim">An AI helper that explains crashes and warnings, and can set up games Hearth doesn't know. It asks before it changes anything.</p>
+      <AssistantSetup />
+    </section>
+
     <!-- Games -->
     <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-games">
       <div class="flex items-center">
@@ -398,6 +414,15 @@
       </p>
       <p class="mt-2 text-dim">
         Hearth works with Nexus Mods and Vortex collections. Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.
+      </p>
+      <h3 class="mt-4 font-medium">Use at your own risk</h3>
+      <p class="mt-1 text-dim">
+        Mods can get you banned from online games. Check a game's rules before you play online with mods installed. Hearth warns you about some games, but it can't check every game's rules. Hearth's developers aren't responsible for any ban, whether it comes from a game, a platform such as Steam, or Nexus Mods.
+      </p>
+      <p class="mt-2 text-dim">
+        Hearth comes with no warranty. As far as the law allows, its developers aren't responsible for any damage, such as lost saves or a broken game. The full terms are in sections 15 and 16 of the
+        <a href={licenseUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
+          onclick={(event) => openCreditLink(event, licenseUrl)}>GNU GPL v3</a>.
       </p>
       <details class="mt-4 border-t border-line-soft pt-3">
         <summary class="cursor-pointer font-medium">Third-party credits</summary>

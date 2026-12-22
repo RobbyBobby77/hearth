@@ -14,6 +14,7 @@ mod oblivion_remastered;
 mod packages;
 mod paths;
 mod red_engine;
+mod sample;
 mod simple;
 mod sims4;
 
@@ -21,6 +22,7 @@ pub use archive::{
     ExtractCancel, ExtractLimits, ExtractReport, extract, extract_for_game, extract_with_limits,
     extract_for_game_with_cancel, extract_with_limits_and_cancel, set_rar_fallback_program,
 };
+pub use sample::{ModSample, SampleFile, inspect_mod, read_mod_text};
 pub use simple::{analyze, has_installable_folder, plan_from_root, try_plan_from_root};
 
 use hearth_core::{DeployTarget, Progress, ProgressSink};
@@ -83,6 +85,8 @@ pub enum InstallError {
     NestedArchive { name: String },
     #[error("Hearth can't tell where this mod's files go in {game}, and no folder in it fits how {game} loads mods. Check that the mod is for {game}, and read its installation instructions.")]
     NotForGame { game: String },
+    #[error("\"{0}\" isn't a text file.")]
+    NotText(String),
     #[error("duplicate destination: {0}")]
     DuplicateDestination(String),
     #[error("The staging folder is already in use. Close other installs and try again.")]

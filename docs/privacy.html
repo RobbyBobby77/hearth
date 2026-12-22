@@ -24,7 +24,7 @@
     <header><a href="./"><img src="assets/logo.svg" alt="" width="28" height="28"> Hearth</a></header>
 
     <h1>Privacy</h1>
-    <p class="updated">Last updated 5 December 2026</p>
+    <p class="updated">Last updated 21 December 2026</p>
 
     <div class="summary">
       <p><strong>Short version:</strong> Hearth runs on your PC. There is no Hearth account, no Hearth server, no analytics and no tracking. Hearth only talks to the services listed below, and only to do what you asked.</p>
@@ -37,21 +37,31 @@
         <tr><td><strong>Nexus Mods</strong></td><td>Browsing mods, downloads, collections, update checks</td><td>Your Nexus Mods API key or sign-in, and the ids of the mods and files you look at or download. The built-in browser is the Nexus Mods website itself, and its cookies stay on your PC.</td></tr>
         <tr><td><strong>GitHub</strong></td><td>Checking for Hearth updates; downloading the LOOT masterlist for load-order sorting</td><td>A normal web request for the update file or masterlist. No personal details.</td></tr>
         <tr><td><strong>Steam's image server</strong></td><td>Game artwork</td><td>A request for a game's public header image.</td></tr>
+        <tr><td><strong>The AI service you connect</strong> (only if you use Ask Hearth)</td><td>Answering your questions</td><td>Your API key for that service, your messages, and what Ask Hearth looks up to answer them. <a href="#ask-hearth">See what that covers</a>.</td></tr>
       </tbody>
     </table>
     <p>Mods themselves come from the download servers Nexus Mods hands Hearth for each file.</p>
 
     <h2>What Hearth stores on your PC</h2>
     <ul>
-      <li><strong>Your Nexus Mods credentials</strong> are kept in Windows Credential Manager, never in Hearth's own files or logs.</li>
-      <li><strong>Settings, your mod list, profiles and downloads</strong> are kept in Hearth's folder under <code>%APPDATA%\Hearth</code>.</li>
+      <li><strong>Your Nexus Mods credentials and AI service keys</strong> are kept in Windows Credential Manager, never in Hearth's own files or logs.</li>
+      <li><strong>Settings, your mod list, profiles, downloads and Ask Hearth chats</strong> are kept in Hearth's folder under <code>%APPDATA%\Hearth</code>.</li>
       <li><strong>Profile settings and saves</strong>: a profile's own game settings, the saves of a profile that keeps its own save folder, and save backups are kept in the same folder.</li>
       <li><strong>Log files</strong> help with troubleshooting. They stay on your PC and are never uploaded.</li>
       <li><strong>The built-in browser</strong> keeps its cookies and cache in Hearth's local app-data folder, like any browser.</li>
     </ul>
     <p>Uninstalling Hearth removes the program. To remove your data too, delete <code>%APPDATA%\Hearth</code>, and remove the Hearth entries from Windows Credential Manager. Copy out any profile saves or save backups you want to keep first.</p>
-    <p>Earlier versions offered Ask Hearth, an optional AI assistant. It has been removed. If you saved a key for it, you can delete the 'Hearth Mod Manager' entries ending in '-api-key' in Windows Credential Manager. Keep the <code>nexus-api-key</code> entry for Nexus Mods. To remove old chats, delete the <code>assistant</code> folder inside <code>%APPDATA%\Hearth</code>.</p>
 
+    <h2 id="ask-hearth">Ask Hearth</h2>
+    <p>Ask Hearth is off until you connect an AI service with your own key, or an app on your PC such as Ollama or LM Studio. Connecting sends your key to that service to check it and list its models. Nothing about your games or mods is sent until you ask something.</p>
+    <ul>
+      <li><strong>What is sent:</strong> your messages, and what Ask Hearth looks up to answer them. That can be your game, store and profile, your mods with their versions, authors, files and conflicts, your load order, health warnings, and recent warnings from Hearth's log. When you set up a game Hearth doesn't support, it can also be the names of files and folders in that game's folder, and the file list and text files of a mod you pick.</li>
+      <li><strong>What is removed first:</strong> where folders are on your PC, your Windows user name, your PC's name, email addresses, saved keys, and web addresses. Links to a game or a mod on Nexus Mods stay in, shortened to the game and the mod's number.</li>
+      <li><strong>Who gets it:</strong> only the service you chose, under its own terms and privacy policy. OpenCode and OpenRouter pass your messages on to the company that runs the model you pick. With Ollama or LM Studio, everything stays on your PC, unless you pick one of Ollama's cloud models.</li>
+      <li><strong>How to delete it:</strong> <strong>New chat</strong> deletes the chat about the open game. <strong>Remove key</strong> deletes a saved key. The service may keep its own copy of what it was sent.</li>
+    </ul>
+    <p>When Ask Hearth sets up a game, Hearth may look up that game's page on Nexus Mods. It only does that while <strong>Check for mod updates automatically</strong> is on.</p>
+    <p>If you saved a key in an earlier version of Hearth, it's still in Windows Credential Manager. Hearth doesn't use it unless you choose that service again.</p>
 
     <h2>Problem reports</h2>
     <p>"Report a problem" creates a zip file on your PC. Before saving it, Hearth removes your Windows user name, folder paths, computer name, email addresses and keys, and shows you exactly what is included. Nothing is sent anywhere unless you choose to share the file yourself.</p>
@@ -61,6 +71,7 @@
       <li>It never sells, shares or collects your data, and there is no telemetry.</li>
       <li>It never changes your game folder until you turn a mod on, and it can put the folder back the way it was.</li>
       <li>It never clicks downloads on Nexus Mods for you.</li>
+      <li>Ask Hearth never changes your setup without your yes, and never sends your Nexus Mods sign-in to an AI service.</li>
     </ul>
 
     <h2>Questions</h2>

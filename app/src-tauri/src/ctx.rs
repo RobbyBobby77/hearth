@@ -90,7 +90,8 @@ pub struct AppCtx {
     pub app: AppHandle,
     pub paths: AppPaths,
     pub(crate) store: Mutex<Store>,
-    pub games: Vec<GameDef>,
+    /// Hearth's own games, then the ones set up on this PC.
+    games: Mutex<Arc<Vec<GameDef>>>,
     pub detected: Mutex<Vec<DetectedInstall>>,
     pub installs: Mutex<HashMap<String, crate::install::InstallSession>>,
     pub extraction_cancelled: AtomicBool,
@@ -112,11 +113,12 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl AppCtx {
     pub fn new(app: AppHandle, paths: AppPaths, store: Store) -> Self {
+        let games = crate::custom_games::all_games(&store);
         Self {
             app,
             paths,
             store: Mutex::new(store),
-            games: hearth_games::supported_games(),
+            games: Mutex::new(Arc::new(games)),
             detected: Mutex::new(Vec::new()),
             installs: Mutex::new(HashMap::new()),
             extraction_cancelled: AtomicBool::new(false),
@@ -133,8 +135,18 @@ impl AppCtx {
         lock(&self.store)
     }
 
+    pub fn games(&self) -> Arc<Vec<GameDef>> {
+        lock(&self.games).clone()
+    }
+
+    /// Takes up a change to the games set up on this PC.
+    pub(crate) fn reload_games(&self, store: &Store) {
+        let games = crate::custom_games::all_games(store);
+        *lock(&self.games) = Arc::new(games);
+    }
+
     pub fn game_def(&self, id: &GameId) -> CmdResult<GameDef> {
-        self.games
+        self.games()
             .iter()
             .find(|g| &g.id == id)
             .cloned()

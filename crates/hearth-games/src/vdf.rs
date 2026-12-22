@@ -109,6 +109,13 @@ pub(crate) fn acf_install_dir(doc: &VdfValue) -> Option<String> {
     Some(dir.to_string())
 }
 
+/// The game's name and app id from an appmanifest.
+pub(crate) fn acf_title(doc: &VdfValue) -> Option<(String, u32)> {
+    let app = doc.get_ignore_ascii_case("appstate")?;
+    let text = |key: &str| app.get_ignore_ascii_case(key).and_then(VdfValue::as_str).map(str::trim);
+    Some((text("name").filter(|name| !name.is_empty())?.to_string(), text("appid")?.parse().ok()?))
+}
+
 fn is_metadata_key(key: &str) -> bool {
     matches!(
         key.to_ascii_lowercase().as_str(),

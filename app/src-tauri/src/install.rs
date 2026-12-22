@@ -163,9 +163,12 @@ pub fn meta_from_filename(archive: &Path, domain: &str) -> InstallMeta {
             name: c["name"].replace('_', " ").trim().to_string(),
             version: Some(c["ver"].replace('-', ".")),
             author: None,
-            source: (mod_id > 0).then(|| {
-                ModSource::Nexus(NexusRef { domain: domain.to_string(), mod_id, file_id: None })
-            }),
+            source: match mod_id {
+                0 => None,
+                // Hearth may not know the page of a game set up on this PC.
+                _ if domain.is_empty() => Some(ModSource::Archive { path: archive.to_path_buf() }),
+                _ => Some(ModSource::Nexus(NexusRef { domain: domain.to_string(), mod_id, file_id: None })),
+            },
             name_is_guess: true,
             ..Default::default()
         };
@@ -231,7 +234,7 @@ pub(crate) fn repair_staging_names(store: &hearth_core::store::Store) {
 /// Switch to a managed game Hearth still knows, or clear the selection.
 pub(crate) fn repair_active_game(store: &hearth_core::store::Store) {
     let Ok(Some(active)) = store.get_setting::<hearth_core::GameId>("active_game") else { return };
-    let games = hearth_games::supported_games();
+    let games = crate::custom_games::all_games(store);
     let supported = |id: &GameId| games.iter().any(|game| &game.id == id);
     if supported(&active) {
         return;
@@ -1717,6 +1720,15 @@ mod duplicate_tests {
         assert_eq!(find_duplicate(&from_file, &guessed).map(|m| m.id), Some(4));
         let older = [record(5, "Better Armor", Some("0.9"), nexus(1234, None))];
         assert!(find_duplicate(&older, &guessed).is_none());
+    }
+
+    #[test]
+    fn a_game_without_a_nexus_page_keeps_the_file_as_the_source() {
+        let file = Path::new("C:/Downloads/Better Armor-1234-1-0-1700000000.zip");
+        let meta = meta_from_filename(file, "");
+        assert_eq!((meta.name.as_str(), meta.version.as_deref()), ("Better Armor", Some("1.0")));
+        assert_eq!(meta.source, archive("C:/Downloads/Better Armor-1234-1-0-1700000000.zip"));
+        assert_eq!(meta_from_filename(file, "skyrimspecialedition").source, nexus(1234, None));
     }
 
     #[test]

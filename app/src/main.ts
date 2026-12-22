@@ -11,7 +11,7 @@ export default mount(App, { target: document.getElementById("app")! });
 
 // Development builds only: lets automated UI tests drive the real app state.
 if (import.meta.env.DEV) {
-  import("./lib/state.svelte").then(({ app }) => {
-    (window as unknown as { __hearth: typeof app }).__hearth = app;
+  Promise.all([import("./lib/state.svelte"), import("./lib/assistant.svelte")]).then(([{ app }, { assistant }]) => {
+    Object.assign(window, { __hearth: app, __assistant: assistant });
   });
 }

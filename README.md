@@ -19,6 +19,8 @@
 - **Mod Monster Hunter Wilds.** Hearth installs REFramework, loose `natives/` files, scripts, and `.pak` mods where the game loads them.
 - **Mod Elden Ring.** Hearth installs Mod Engine 2 mods under `Game/modengine2/mod`, writes `config_eldenring.toml` (the first mod wins), keeps Seamless Co-op in the Game folder, and warns that official online play with modified files can ban the account.
 - **Mod Hogwarts Legacy.** Hearth installs asset paks under `Phoenix/Content/Paks/~mods`, blueprint logic mods under `LogicMods`, and UE4SS lua under `Phoenix/Binaries/Win64/Mods`. The last pak wins.
+- **Ask Hearth for help.** Ask about your mods in plain words. Connect Claude, OpenAI, OpenCode, Google Gemini, OpenRouter or another service with your own API key, or use Ollama or LM Studio on your PC. Ask Hearth looks at your setup before it answers, and you approve every change it suggests. It’s off until you connect a service.
+- **Set up games Hearth doesn’t support.** Ask Hearth looks at the game’s folder and at a mod you downloaded, and suggests where mods go. Once you approve the setup, mods for that game install like any others. These games are marked **Experimental**.
 - **Keep separate profiles.** Each profile has its own mods and load order. In the Bethesda games, a profile can also keep its own game settings (INI files) and its own save folder.
 - **See your saves.** The Saves tab lists a game’s saves, points out plugins a save needs that aren’t active, turns them on, and backs saves up. It covers the Skyrim, Fallout, Oblivion, Enderal, and Starfield games.
 - **Choose a theme.** Pick from 24 themes based on [Omarchy](https://github.com/basecamp/omarchy)'s, including Tokyo Night, Catppuccin, Gruvbox, Nord and Rosé Pine, or follow Windows light and dark mode. Hearth opens with a short animated intro in your theme’s colors, which you can skip or turn off.
@@ -44,6 +46,8 @@ Program, Luma Island, My Time at Sandrock, Potion Permit, State of Decay, Team
 Fortress 2, The Witcher, and The Witcher 2. It installs and deploys their
 mods, without the game-specific extras above.
 
+For a game that isn’t listed, Ask Hearth can work out a setup with you.
+
 ### Windows game support in testing
 
 - **Monster Hunter: World** installs `nativePC` mods, complete Stracker’s Loader
@@ -56,7 +60,7 @@ mods, without the game-specific extras above.
   Hollow Knight, Schedule I and Resident Evil 4 (2023). Install the matching
   loader separately. Support covers specific plugin or script layouts.
 
-The first three games are labelled Experimental. Try one mod before installing
+The first three games are labelled **Beta**. Try one mod before installing
 a collection. See [game setup and limitations](docs/game-support.md).
 
 ## Screenshots
@@ -76,6 +80,18 @@ run it. Hearth updates itself after that: when a new version is ready, it
 shows *Restart to update*. Every update is signed, and Hearth refuses any
 that isn't. On first launch, select a detected game or choose its install
 folder. Connect a Nexus Mods account when you’re ready to download mods.
+
+## Use at your own risk
+
+- **Bans.** Mods can get you banned from online games. Check a game's rules
+  before you play online with mods installed. Hearth warns you about some
+  games, but it can't check every game's rules. Hearth's developers aren't
+  responsible for any ban, whether it comes from a game, a platform such as
+  Steam, or Nexus Mods.
+- **No warranty.** Hearth comes with no warranty. As far as the law allows, its
+  developers aren't responsible for any damage, such as lost saves or a broken
+  game. The full terms are in sections 15 and 16 of the
+  [GNU GPL v3](LICENSE.md).
 
 ## Developing
 

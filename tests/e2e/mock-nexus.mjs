@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import * as ai from "./mock-ai.mjs";
 import { mockPort } from "./ports.mjs";
 
 const [filesDir, portArg] = process.argv.slice(2);
@@ -39,7 +40,11 @@ const UPDATE_MODS = {
   4444: { name: "Woven Banners", author: "Weaver", version: "1.2", files: { 41: "Woven Banners.zip" }, successor: [42, "Woven Banners 1.3.zip", "1.3"] },
   5555: { name: "Winter Lanterns", author: "Lighter", version: "2.0", files: { 51: "Winter Lanterns.zip" }, successor: [52, "Winter Lanterns 2.1.zip", "2.1"] },
 };
-const ALL_MODS = { ...MODS, ...UPDATE_MODS };
+// Mods for a game Hearth doesn't know until Ask Hearth sets it up.
+const OTHER_MODS = {
+  6666: { name: "Better Lanterns", author: "Lighter", version: "1.2", files: { 66: "Better Lanterns 1.2.zip" } },
+};
+const ALL_MODS = { ...MODS, ...UPDATE_MODS, ...OTHER_MODS };
 const hasSuccessor = (mod) => releasedAt !== null && mod?.successor && (mod !== MODS[1234] || collectionUpdate);
 const fileFor = (mod, fileId) => {
   if (!hasSuccessor(mod) || Number(fileId) !== mod.successor[0]) return mod?.files[fileId];
@@ -126,6 +131,8 @@ const server = http.createServer((req, res) => {
     if (p === "/__requests") return json(res, 200, Object.fromEntries(requests));
     if (p === "/__downloads") return json(res, 200, downloads);
     if (p === "/__auth") return json(res, 200, lastAuth);
+    if (p === "/__ai") return json(res, 200, ai.control(url));
+    if (p.startsWith("/ai/")) return ai.answer(req, res, p.slice(4), body);
     requests.set(p, (requests.get(p) ?? 0) + 1);
     lastAuth = {
       authorization: req.headers.authorization ?? null,
@@ -214,7 +221,7 @@ const server = http.createServer((req, res) => {
     }
     if ((m = p.match(/^\/v1\/games\/([^/]+)\.json$/))) {
       return json(res, 200, {
-        id: 1704, name: "Skyrim Special Edition", domain_name: m[1],
+        id: 1704, name: m[1] === "examplequest" ? "Example Quest" : "Skyrim Special Edition", domain_name: m[1],
         categories: [
           { category_id: 8, name: "Armour", parent_category: false },
           { category_id: 13, name: "Gameplay", parent_category: false },

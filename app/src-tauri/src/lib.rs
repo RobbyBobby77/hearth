@@ -1,5 +1,6 @@
 //! Hearth desktop app: wires the subsystem crates to the UI.
 
+mod assistant;
 mod baldurs_gate_3;
 mod authoring;
 mod categories;
@@ -8,6 +9,7 @@ mod browser;
 mod capability_tests;
 mod collections;
 mod ctx;
+mod custom_games;
 mod cyberpunk;
 mod deploy;
 mod desktop;
@@ -102,6 +104,7 @@ pub fn run() {
         // Self-updates: signed installers from the Hearth repo's GitHub releases.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(assistant::AssistantGate::default())
         .manage(nxm::PendingLinks::default())
         .manage(browser::BrowserState::default())
         .manage(nexus::NexusState::default())
@@ -137,9 +140,9 @@ pub fn run() {
             // Background startup work; the window is already usable.
             let c = ctx.clone();
             tauri::async_runtime::spawn(async move {
-                let defs = c.games.clone();
+                let worker = c.clone();
                 if let Ok(found) = tauri::async_runtime::spawn_blocking(move || {
-                    hearth_games::detect_installs(&defs)
+                    custom_games::detect(&worker)
                 })
                 .await
                 {
@@ -159,6 +162,16 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            assistant::connection::assistant_status,
+            assistant::connection::assistant_connect,
+            assistant::connection::assistant_disconnect,
+            assistant::connection::assistant_models,
+            assistant::connection::assistant_set_model,
+            assistant::assistant_load,
+            assistant::assistant_new_chat,
+            assistant::assistant_send,
+            assistant::assistant_decide,
+            assistant::assistant_stop,
             games::app_state,
             desktop::desktop_appearance,
             games::detect_games,
@@ -166,6 +179,7 @@ pub fn run() {
             games::open_game_folder,
             games::manage_game,
             games::set_active_game,
+            custom_games::remove_custom_game,
             games::create_profile,
             games::switch_profile,
             games::rename_profile,

@@ -1,6 +1,6 @@
 //! Epic Games Launcher `.item` manifests.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hearth_core::{GameDef, GameStore};
 use serde::Deserialize;
@@ -14,6 +14,9 @@ pub(crate) struct EpicInstall {
     pub catalog_item_id: String,
     pub namespace: String,
     pub install_location: String,
+    pub display_name: String,
+    /// The game an add-on belongs to. The same as `app_name` for a game.
+    pub main_game: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -26,6 +29,10 @@ struct EpicItemFile {
     catalog_item_id: String,
     #[serde(default, rename = "CatalogNamespace", alias = "catalogNamespace")]
     namespace: String,
+    #[serde(default, rename = "DisplayName", alias = "displayName")]
+    display_name: String,
+    #[serde(default, rename = "MainGameAppName", alias = "mainGameAppName")]
+    main_game: String,
 }
 
 pub(crate) fn parse_item(text: &str) -> Result<EpicInstall, serde_json::Error> {
@@ -36,10 +43,29 @@ pub(crate) fn parse_item(text: &str) -> Result<EpicInstall, serde_json::Error> {
         catalog_item_id: item.catalog_item_id,
         namespace: item.namespace,
         install_location: item.install_location,
+        display_name: item.display_name,
+        main_game: item.main_game,
     })
 }
 
 pub(crate) fn scan_manifests_dir(dir: &Path, defs: &[GameDef]) -> Vec<DetectedInstall> {
+    let mut found = Vec::new();
+    for (path, item) in read_manifests(dir) {
+        let Some(def) = defs.iter().find(|def| matches_epic(def, &item)) else {
+            continue;
+        };
+        let Some(install) = trim_path(&item.install_location) else {
+            tracing::warn!(path = %path.display(), "epic manifest has no InstallLocation");
+            continue;
+        };
+        let install = localized_install(def, &install).unwrap_or(install);
+        push_install(&mut found, &def.id, install, GameStore::Epic);
+    }
+    found
+}
+
+/// Every manifest in the launcher's folder that can be read.
+pub(crate) fn read_manifests(dir: &Path) -> Vec<(PathBuf, EpicInstall)> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(err) if is_not_found(&err) => return Vec::new(),
@@ -69,22 +95,10 @@ pub(crate) fn scan_manifests_dir(dir: &Path, defs: &[GameDef]) -> Vec<DetectedIn
                 continue;
             }
         };
-        let item = match parse_item(&text) {
-            Ok(item) => item,
-            Err(err) => {
-                warn_skip("epic manifest", &path, &err);
-                continue;
-            }
-        };
-        let Some(def) = defs.iter().find(|def| matches_epic(def, &item)) else {
-            continue;
-        };
-        let Some(install) = trim_path(&item.install_location) else {
-            tracing::warn!(path = %path.display(), "epic manifest has no InstallLocation");
-            continue;
-        };
-        let install = localized_install(def, &install).unwrap_or(install);
-        push_install(&mut found, &def.id, install, GameStore::Epic);
+        match parse_item(&text) {
+            Ok(item) => found.push((path, item)),
+            Err(err) => warn_skip("epic manifest", &path, &err),
+        }
     }
     found
 }

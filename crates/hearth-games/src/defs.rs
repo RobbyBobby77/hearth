@@ -531,7 +531,7 @@ fn monster_hunter_world() -> GameDef {
         name: "Monster Hunter: World".into(),
         nexus_domain: "monsterhunterworld".into(),
         family: GameFamily::Generic,
-        support: GameSupport::Experimental,
+        support: GameSupport::Beta,
         store_ids: StoreIds {
             steam: vec![582_010],
             ..StoreIds::default()
@@ -552,7 +552,7 @@ fn red_dead() -> GameDef {
         name: "Red Dead Redemption 2".into(),
         nexus_domain: "reddeadredemption2".into(),
         family: GameFamily::Generic,
-        support: GameSupport::Experimental,
+        support: GameSupport::Beta,
         store_ids: StoreIds {
             steam: vec![1_174_180],
             ..StoreIds::default()
@@ -573,7 +573,7 @@ fn bannerlord() -> GameDef {
         name: "Mount & Blade II: Bannerlord".into(),
         nexus_domain: "mountandblade2bannerlord".into(),
         family: GameFamily::Generic,
-        support: GameSupport::Experimental,
+        support: GameSupport::Beta,
         store_ids: StoreIds {
             steam: vec![261_550],
             ..StoreIds::default()
@@ -850,6 +850,9 @@ mod tests {
             assert_eq!(def.store_ids.steam, [steam]);
             assert_eq!(def.nexus_domain, id);
             assert_eq!(def.family, GameFamily::Generic);
+            // "Experimental" is what players see for games set up with Ask Hearth.
+            let label = serde_json::to_string(&def.support).unwrap();
+            assert_eq!(label, if id == "lethalcompany" { "\"community\"" } else { "\"beta\"" });
             let temp = tempfile::tempdir().unwrap();
             for file in std::iter::once(&def.executable).chain(&def.required_files) {
                 assert!(!crate::verify_install(&def, temp.path()));

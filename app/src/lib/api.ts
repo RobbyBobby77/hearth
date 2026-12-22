@@ -39,7 +39,7 @@ export interface GameView {
   name: string;
   nexusDomain: string;
   family: GameFamily;
-  support: "full" | "basic" | "community" | "experimental";
+  support: "full" | "basic" | "community" | "beta";
   managed: boolean;
   path: string | null;
   store: GameStore | null;
@@ -54,6 +54,8 @@ export interface GameView {
   steamAppId: number | null;
   managesInis: boolean;
   managesLocalSaves: boolean;
+  /** Set up with Ask Hearth. It isn't one of the games Hearth is tested with. */
+  custom?: boolean;
 }
 
 export interface IniFileView {
@@ -544,6 +546,75 @@ export interface BrowserGuide {
   modName: string;
 }
 
+// ---- Ask Hearth --------------------------------------------------------
+
+export type AssistantProvider =
+  | "anthropic" | "openai" | "opencode" | "ollama" | "ollama-cloud" | "gemini" | "openrouter" | "lmstudio" | "custom";
+
+export interface AssistantModel {
+  id: string;
+  name: string;
+  /** What it's like, what it costs or where it runs, in a few words. Can be empty. */
+  hint: string;
+  recommended: boolean;
+}
+
+export interface AssistantStatus {
+  /** Null until the player connects one. Ask Hearth sends nothing before that. */
+  provider: AssistantProvider | null;
+  model: AssistantModel | null;
+  /** Address of the player's own server. */
+  customBase: string;
+  /** Providers with a key saved on this PC. */
+  saved: AssistantProvider[];
+  /** There's a provider, everything it needs, and a model. */
+  ready: boolean;
+}
+
+export interface AssistantConnection {
+  status: AssistantStatus;
+  models: AssistantModel[];
+  /** Set when the key was saved without checking it, for example offline. */
+  note: string | null;
+}
+
+/** A question only the player can answer. Nothing changes until they do. */
+export interface AssistantCard {
+  id: string;
+  title: string;
+  /** Facts Hearth checked itself, not what the model claims. */
+  details: { label: string; value: string }[];
+  warning: string | null;
+  /** The model's own explanation. */
+  why: string | null;
+  button: string;
+  /** What the button lets the player choose first. */
+  pick: "folder" | "archive" | null;
+  state: "pending" | "approved" | "declined" | "expired";
+}
+
+export type AssistantItem =
+  | { kind: "user" | "thinking" | "notice"; text: string }
+  /** `by` says which model wrote it, once the chat has used more than one. */
+  | { kind: "assistant"; text: string; by?: string | null }
+  | { kind: "tool"; text: string; skill?: boolean }
+  | { kind: "card"; card: AssistantCard }
+  /** A game Ask Hearth just set up, ready to open. */
+  | { kind: "game"; id: string; name: string; path: string };
+
+export interface AssistantChat {
+  items: AssistantItem[];
+  /** A card is waiting for the player. */
+  pending: boolean;
+}
+
+/** Emitted as `assistant-delta` while an answer comes in. */
+export interface AssistantDelta {
+  kind: "text" | "thinking" | "tool";
+  text: string;
+  skill?: boolean;
+}
+
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -696,6 +767,26 @@ export const api = {
   bannerlordOrder: () => call<string[]>("bannerlord_order"),
   launchGame: (useScriptExtender: boolean, expectedGame: string, modules?: string[]) =>
     call<void>("launch_game", { useScriptExtender, expectedGame, modules }),
+
+  assistantStatus: () => call<AssistantStatus>("assistant_status"),
+  /** Checks a key and saves it. Leave `key` empty to use the one already saved, or set
+   *  `clipboard` to use the key the player just copied (read only on this explicit call). */
+  assistantConnect: (provider: AssistantProvider, key: string, clipboard: boolean, base: string) =>
+    call<AssistantConnection>("assistant_connect", { provider, key, clipboard, base }),
+  /** Forgets a provider's key and model. */
+  assistantDisconnect: (provider: AssistantProvider) => call<AssistantStatus>("assistant_disconnect", { provider }),
+  assistantModels: (provider: AssistantProvider) => call<AssistantModel[]>("assistant_models", { provider }),
+  assistantSetModel: (provider: AssistantProvider, model: string) =>
+    call<AssistantStatus>("assistant_set_model", { provider, model }),
+  assistantLoad: () => call<AssistantChat>("assistant_load"),
+  assistantNewChat: () => call<AssistantChat>("assistant_new_chat"),
+  assistantSend: (text: string) => call<AssistantChat>("assistant_send", { text }),
+  /** Answers a card. `path` is what the player chose, for cards that ask for a file or folder. */
+  assistantDecide: (id: string, approve: boolean, path: string | null) =>
+    call<AssistantChat>("assistant_decide", { id, approve, path }),
+  assistantStop: () => call<void>("assistant_stop"),
+  /** Forgets a game Ask Hearth set up. Refuses while it still has mods. */
+  removeCustomGame: (game: string) => call<AppState>("remove_custom_game", { game }),
 };
 
 export function errorText(e: unknown): string {
