@@ -1,7 +1,7 @@
 use crate::{InstallError, InstallPlan, PlannedFile, paths, simple};
 use hearth_core::install_rules::{Framework, InstallRules, RuleMatch, StripFolders};
 use hearth_core::{DeployTarget, GameDef};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 fn component(name: &str) -> Result<(), InstallError> {
@@ -21,6 +21,28 @@ fn directory(name: &str) -> Result<String, InstallError> {
 
 pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
     plan_files(&paths::files(root)?, game)
+}
+
+// A missing sidecar makes an IoStore package unusable. Group before
+// flattening so files from different archive folders cannot complete a set.
+fn valid_unreal_sets(files: &[PlannedFile], io_store: bool) -> bool {
+    let mut sets = HashMap::<String, u8>::new();
+    for file in files {
+        let Some((stem, ext)) = file.dst.rsplit_once('.') else { continue };
+        let bit = match ext.to_ascii_lowercase().as_str() {
+            "pak" => 1,
+            "ucas" if io_store => 2,
+            "utoc" if io_store => 4,
+            "ucas" | "utoc" => return false,
+            _ => continue,
+        };
+        // Blueprint packages need a separate loader and location.
+        if stem.split('/').any(|part| part.eq_ignore_ascii_case("LogicMods")) {
+            return false;
+        }
+        *sets.entry(stem.to_lowercase()).or_default() |= bit;
+    }
+    sets.values().all(|mask| matches!(mask, 1 | 7))
 }
 
 pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
@@ -45,6 +67,11 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
         directory(&target.location.path)?;
     }
     for rule in &rules.rules {
+        if let RuleMatch::UnrealPak { io_store } = rule.matcher
+            && !valid_unreal_sets(&files, io_store)
+        {
+            return Ok(None);
+        }
         if let Some(name) = rule.matcher.name() {
             component(name)?;
         }
@@ -96,6 +123,10 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
             let (_, name) = parent_and_name(&file.dst);
             let mut marker_parent = None;
             let matches = match &rule.matcher {
+                RuleMatch::UnrealPak { .. } => matches!(
+                    simple::extension(name).to_ascii_lowercase().as_str(),
+                    "pak" | "ucas" | "utoc"
+                ),
                 RuleMatch::PluginDll => {
                     let under_target = file.dst.get(..prefix.len())
                         .is_some_and(|dir| dir.eq_ignore_ascii_case(prefix))

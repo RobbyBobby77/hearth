@@ -360,6 +360,21 @@ def make_game_packages(out: Path):
         exe = out / "game" / folder / name
         exe.parent.mkdir(parents=True, exist_ok=True)
         exe.write_bytes(b"fake game")
+    for folder, exe, project in [
+        ("Expedition", "Expedition33_Steam.exe", "Sandfall"),
+        ("Borderlands", "OakGame/Binaries/Win64/Borderlands4.exe", "OakGame"),
+    ]:
+        root = out / "game" / folder
+        (root / exe).parent.mkdir(parents=True, exist_ok=True)
+        (root / exe).write_bytes(b"fake game")
+        paks = root / project / "Content/Paks"
+        paks.mkdir(parents=True)
+        (paks / "Original.pak").write_bytes(b"original")
+    write_zip(archive / "Outfit.zip", {
+        "Outfit.pak": b"pak", "Outfit.ucas": b"data", "Outfit.utoc": b"index",
+        "Mods/Outfit/Scripts/main.lua": b"fake script",
+    })
+    write_zip(archive / "Original.zip", {"Original.pak": b"replacement"})
     for name in ["Native", "SandBoxCore", "CustomBattle", "SandBox", "StoryMode"]:
         folder = out / "game/Bannerlord/Modules" / name
         folder.mkdir(parents=True)

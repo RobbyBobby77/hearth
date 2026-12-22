@@ -23,6 +23,8 @@ pub enum RuleMatch {
     Extension(String),
     /// DLL already under the target plugin directory. Never guess a Unity loader.
     PluginDll,
+    /// A standalone PAK or a PAK with both IoStore sidecars.
+    UnrealPak { io_store: bool },
     TopFolder(String),
     FileName(String),
     /// Matches files in the same subtree as this marker file.
@@ -44,7 +46,7 @@ impl RuleMatch {
             | Self::FileName(name)
             | Self::MarkerFile(name)
             | Self::UnwrappedFolder(name) => Some(name),
-            Self::PluginDll | Self::Rest => None,
+            Self::PluginDll | Self::UnrealPak { .. } | Self::Rest => None,
         }
     }
 }

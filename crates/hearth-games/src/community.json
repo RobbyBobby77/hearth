@@ -1,5 +1,14 @@
 [
   {
+    "domain": "abioticfactor",
+    "name": "Abiotic Factor",
+    "steam": 427410,
+    "executable": "AbioticFactor.exe",
+    "layout": "unreal",
+    "unreal_project": "AbioticFactor",
+    "io_store": true
+  },
+  {
     "domain": "animeshopsimulator",
     "name": "Anime Shop Simulator",
     "steam": 3393280,
@@ -21,6 +30,23 @@
     "layout": "bepinex"
   },
   {
+    "domain": "atomicheart",
+    "name": "Atomic Heart",
+    "steam": 668580,
+    "executable": "AtomicHeart.exe",
+    "layout": "unreal",
+    "unreal_project": "AtomicHeart"
+  },
+  {
+    "domain": "avowed",
+    "name": "Avowed",
+    "steam": 2457220,
+    "executable": "Avowed.exe",
+    "layout": "unreal",
+    "unreal_project": "Alabama",
+    "io_store": true
+  },
+  {
     "domain": "ballxpit",
     "name": "BALL x PIT",
     "steam": 2062430,
@@ -28,11 +54,47 @@
     "layout": "melon_loader"
   },
   {
+    "domain": "beastofreincarnation",
+    "name": "Beast of Reincarnation",
+    "steam": 2001760,
+    "executable": "BeastOfReincarnation.exe",
+    "layout": "unreal",
+    "unreal_project": "BeastOfReincarnation",
+    "io_store": true
+  },
+  {
+    "domain": "bellwright",
+    "name": "Bellwright",
+    "steam": 1812450,
+    "executable": "BellwrightGame.exe",
+    "layout": "unreal",
+    "unreal_project": "Bellwright",
+    "io_store": true
+  },
+  {
+    "domain": "blackmythwukong",
+    "name": "Black Myth: Wukong",
+    "steam": 2358720,
+    "executable": "b1.exe",
+    "layout": "unreal",
+    "unreal_project": "b1"
+  },
+  {
     "domain": "blueprince",
     "name": "Blue Prince",
     "steam": 1569580,
     "executable": "BLUE PRINCE.exe",
     "layout": "melon_loader"
+  },
+  {
+    "domain": "borderlands4",
+    "name": "Borderlands 4",
+    "steam": 1285190,
+    "executable": "OakGame/Binaries/Win64/Borderlands4.exe",
+    "layout": "unreal",
+    "unreal_project": "OakGame",
+    "io_store": true,
+    "pak_root": true
   },
   {
     "domain": "burglingnomes",
@@ -63,6 +125,24 @@
     "layout": "bepinex"
   },
   {
+    "domain": "clairobscurexpedition33",
+    "name": "Clair Obscur: Expedition 33",
+    "steam": 1903340,
+    "executable": "Expedition33_Steam.exe",
+    "layout": "unreal",
+    "unreal_project": "Sandfall",
+    "io_store": true
+  },
+  {
+    "domain": "clivebarkershellraiserrevival",
+    "name": "Clive Barker's Hellraiser: Revival",
+    "steam": 1551980,
+    "executable": "Hellraiser.exe",
+    "layout": "unreal",
+    "unreal_project": "Hellraiser",
+    "io_store": true
+  },
+  {
     "domain": "cloverpit",
     "name": "CloverPit",
     "steam": 3314790,
@@ -70,11 +150,56 @@
     "layout": "unity_plugins"
   },
   {
+    "domain": "codevein2",
+    "name": "Code Vein II",
+    "steam": 2362060,
+    "executable": "CodeVein2.exe",
+    "layout": "unreal",
+    "unreal_project": "CodeVein2",
+    "io_store": true
+  },
+  {
+    "domain": "crisoltheaterofidols",
+    "name": "Crisol: Theater of Idols",
+    "steam": 1790930,
+    "executable": "CrisolTheaterOfIdols.exe",
+    "layout": "unreal",
+    "unreal_project": "CRToiPrototype",
+    "io_store": true
+  },
+  {
+    "domain": "cronosthenewdawn",
+    "name": "Cronos: The New Dawn",
+    "steam": 2101960,
+    "executable": "Cronos.exe",
+    "layout": "unreal",
+    "unreal_project": "Cronos",
+    "io_store": true
+  },
+  {
     "domain": "cultofthelamb",
     "name": "Cult of the Lamb",
     "steam": 1313140,
     "executable": "Cult Of The Lamb.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "daemonxmachinatitanicscion",
+    "name": "Daemon X Machina: Titanic Scion",
+    "steam": 1342490,
+    "executable": "Game.exe",
+    "layout": "unreal",
+    "unreal_project": "Game",
+    "io_store": true
+  },
+  {
+    "domain": "deadasdisco",
+    "name": "Dead as Disco",
+    "steam": 3404260,
+    "executable": "Pagoda.exe",
+    "layout": "unreal",
+    "unreal_project": "Pagoda",
+    "io_store": true
   },
   {
     "domain": "deadrisingdeluxeremaster",
@@ -119,11 +244,55 @@
     "layout": "bepinex"
   },
   {
+    "domain": "dispatch",
+    "name": "Dispatch",
+    "steam": 2592160,
+    "executable": "Dispatch.exe",
+    "layout": "unreal",
+    "unreal_project": "Dispatch"
+  },
+  {
+    "domain": "dragonballsparkingzero",
+    "name": "Dragon Ball: Sparking ZERO",
+    "steam": 1790600,
+    "executable": "SparkingZERO.exe",
+    "layout": "unreal",
+    "unreal_project": "SparkingZERO",
+    "io_store": true
+  },
+  {
+    "domain": "dragonquest1and2hd2dremake",
+    "name": "DRAGON QUEST I & II HD-2D Remake",
+    "steam": 2893570,
+    "executable": "DQIandIIHD2DRemake.exe",
+    "layout": "unreal",
+    "unreal_project": "Game",
+    "pak_root": true
+  },
+  {
+    "domain": "dragonquest7reimagined",
+    "name": "Dragon Quest VII Reimagined",
+    "steam": 2499860,
+    "executable": "DQ7R.exe",
+    "layout": "unreal",
+    "unreal_project": "DQ7R",
+    "io_store": true
+  },
+  {
     "domain": "dragonsdogma2",
     "name": "Dragon's Dogma 2",
     "steam": 2054970,
     "executable": "DD2.exe",
     "layout": "re_framework"
+  },
+  {
+    "domain": "dreadmoor",
+    "name": "Dreadmoor",
+    "steam": 3629430,
+    "executable": "Dreadmoor.exe",
+    "layout": "unreal",
+    "unreal_project": "Dreadmoor",
+    "io_store": true
   },
   {
     "domain": "dressmaker",
@@ -161,11 +330,82 @@
     "layout": "bepinex"
   },
   {
+    "domain": "fantasylifeithegirlwhostealstime",
+    "name": "Fantasy Life i: The Girl who Steals Time",
+    "steam": 2993780,
+    "executable": "GameBootstrapper.exe",
+    "layout": "unreal_pak",
+    "unreal_project": "Game",
+    "io_store": true
+  },
+  {
+    "domain": "farfarwest",
+    "name": "Far Far West",
+    "steam": 3124540,
+    "executable": "FarFarWest.exe",
+    "layout": "unreal",
+    "unreal_project": "FarFarWest",
+    "io_store": true
+  },
+  {
+    "domain": "fatekeeper",
+    "name": "Fatekeeper",
+    "steam": 2186990,
+    "executable": "SLASHER.exe",
+    "layout": "unreal",
+    "unreal_project": "SLASHER",
+    "io_store": true
+  },
+  {
+    "domain": "finalfantasyresonance",
+    "name": "Final Fantasy Resonance",
+    "steam": 3259780,
+    "executable": "FFRS.exe",
+    "layout": "unreal",
+    "unreal_project": "FFRS",
+    "io_store": true
+  },
+  {
+    "domain": "finalfantasy7rebirth",
+    "name": "Final Fantasy VII Rebirth",
+    "steam": 2909400,
+    "executable": "ff7rebirth.exe",
+    "layout": "unreal",
+    "unreal_project": "End",
+    "io_store": true
+  },
+  {
     "domain": "footballmanager26",
     "name": "Football Manager 26",
     "steam": 3551340,
     "executable": "fm.exe",
     "layout": "unity_plugins"
+  },
+  {
+    "domain": "frostpunk2",
+    "name": "Frostpunk 2",
+    "steam": 1601580,
+    "executable": "Frostpunk2.exe",
+    "layout": "unreal",
+    "unreal_project": "Frostpunk2"
+  },
+  {
+    "domain": "gearsofwareday",
+    "name": "Gears of War: E-Day",
+    "steam": 3010850,
+    "executable": "start_protected_game.exe",
+    "layout": "unreal",
+    "unreal_project": "FairlightConcept",
+    "io_store": true
+  },
+  {
+    "domain": "godzilladestroyallmonstersmeleeremastered",
+    "name": "Godzilla: Destroy All Monsters Melee Remastered",
+    "steam": 4251460,
+    "executable": "GZPro/Binaries/Win64/GZProSteam-Win64-Shipping.exe",
+    "layout": "unreal",
+    "unreal_project": "GZPro",
+    "io_store": true
   },
   {
     "domain": "graveyardkeeper",
@@ -182,6 +422,15 @@
     "layout": "bepinex"
   },
   {
+    "domain": "halloweenthegame",
+    "name": "Halloween: The Game",
+    "steam": 3219630,
+    "executable": "start_protected_game.exe",
+    "layout": "unreal",
+    "unreal_project": "Ravage",
+    "io_store": true
+  },
+  {
     "domain": "hardspaceshipbreaker",
     "name": "Hardspace: Shipbreaker",
     "steam": 1161580,
@@ -194,6 +443,32 @@
     "steam": 3591180,
     "executable": "Harvest Moon Echoes of Teradea.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "hellisus",
+    "name": "Hell Is Us",
+    "steam": 1620730,
+    "executable": "HellIsUs.exe",
+    "layout": "unreal",
+    "unreal_project": "HellIsUs",
+    "io_store": true
+  },
+  {
+    "domain": "highonlife",
+    "name": "High on Life",
+    "steam": 1583230,
+    "executable": "Oregon.exe",
+    "layout": "unreal",
+    "unreal_project": "Oregon"
+  },
+  {
+    "domain": "highonlife2",
+    "name": "High On Life 2",
+    "steam": 2069250,
+    "executable": "HighOnLife2.exe",
+    "layout": "unreal",
+    "unreal_project": "HighOnLife2",
+    "io_store": true
   },
   {
     "domain": "hollowknight",
@@ -210,6 +485,41 @@
     "layout": "bepinex"
   },
   {
+    "domain": "humanitz",
+    "name": "HumanitZ",
+    "steam": 1766060,
+    "executable": "Humanitz.exe",
+    "layout": "unreal",
+    "unreal_project": "Humanitz"
+  },
+  {
+    "domain": "inzoi",
+    "name": "inZOI",
+    "steam": 2456740,
+    "executable": "inZOI.exe",
+    "layout": "unreal",
+    "unreal_project": "BlueClient",
+    "io_store": true
+  },
+  {
+    "domain": "keeper",
+    "name": "Keeper",
+    "steam": 3043580,
+    "executable": "Keeper.exe",
+    "layout": "unreal",
+    "unreal_project": "Keeper",
+    "io_store": true
+  },
+  {
+    "domain": "legobatmanlegacyofthedarkknight",
+    "name": "LEGO Batman: Legacy of the Dark Knight",
+    "steam": 2215200,
+    "executable": "LEGOBatmanLotDK.exe",
+    "layout": "unreal",
+    "unreal_project": "LEGOBatmanLotDK",
+    "io_store": true
+  },
+  {
     "domain": "lethalcompany",
     "name": "Lethal Company",
     "steam": 1966720,
@@ -222,6 +532,57 @@
     "steam": 3097560,
     "executable": "Liar's Bar.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "liesofp",
+    "name": "Lies of P",
+    "steam": 1627720,
+    "executable": "LOP.exe",
+    "layout": "unreal",
+    "unreal_project": "LiesofP"
+  },
+  {
+    "domain": "lordsofthefallen2023",
+    "name": "Lords of the Fallen (2023)",
+    "steam": 1501750,
+    "executable": "LOTF2.exe",
+    "layout": "unreal",
+    "unreal_project": "LOTF2",
+    "io_store": true
+  },
+  {
+    "domain": "lostsoulaside",
+    "name": "Lost Soul Aside",
+    "steam": 3378960,
+    "executable": "LostSoulAside.exe",
+    "layout": "unreal",
+    "unreal_project": "Projectlsa",
+    "io_store": true
+  },
+  {
+    "domain": "mandragorawhispersofthewitchtree",
+    "name": "Mandragora: Whispers of the Witch Tree",
+    "steam": 1721060,
+    "executable": "man.exe",
+    "layout": "unreal",
+    "unreal_project": "man"
+  },
+  {
+    "domain": "manorlords",
+    "name": "Manor Lords",
+    "steam": 1363080,
+    "executable": "ManorLords.exe",
+    "layout": "unreal",
+    "unreal_project": "ManorLords"
+  },
+  {
+    "domain": "mechwarrior5clans",
+    "name": "MechWarrior 5: Clans",
+    "steam": 2000890,
+    "executable": "MechWarrior.exe",
+    "layout": "unreal",
+    "unreal_project": "MW5Clans",
+    "io_store": true
   },
   {
     "domain": "megabonk",
@@ -238,11 +599,38 @@
     "layout": "melon_loader"
   },
   {
+    "domain": "metaleden",
+    "name": "Metal Eden",
+    "steam": 990380,
+    "executable": "MetalEden.exe",
+    "layout": "unreal",
+    "unreal_project": "MetalEden",
+    "io_store": true
+  },
+  {
+    "domain": "metalgearsoliddeltasnakeeater",
+    "name": "Metal Gear Solid Delta: Snake Eater",
+    "steam": 2417610,
+    "executable": "MGSDelta.exe",
+    "layout": "unreal",
+    "unreal_project": "MGSDelta",
+    "io_store": true
+  },
+  {
     "domain": "mirthwood",
     "name": "Mirthwood",
     "steam": 2272900,
     "executable": "Mirthwood.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "misery",
+    "name": "MISERY",
+    "steam": 2119830,
+    "executable": "MISERY.exe",
+    "layout": "unreal",
+    "unreal_project": "MISERY",
+    "io_store": true
   },
   {
     "domain": "monsterhunterrise",
@@ -273,11 +661,73 @@
     "layout": "bepinex"
   },
   {
+    "domain": "mortalkombat",
+    "name": "Mortal Kombat 1",
+    "steam": 1971870,
+    "executable": "MK12.exe",
+    "layout": "unreal",
+    "unreal_project": "MK12",
+    "io_store": true
+  },
+  {
     "domain": "mousepiforhire",
     "name": "MOUSE: P.I. For Hire",
     "steam": 2416450,
     "executable": "MOUSE.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "myheroacademiaallsjustice",
+    "name": "MY HERO ACADEMIA: Alls Justice",
+    "steam": 2362050,
+    "executable": "HeroGame/Binaries/Win64/AJGAME.exe",
+    "layout": "unreal",
+    "unreal_project": "HeroGame",
+    "io_store": true
+  },
+  {
+    "domain": "ninjagaiden2black",
+    "name": "Ninja Gaiden 2 Black",
+    "steam": 3287520,
+    "executable": "NINJAGAIDEN2BLACK.exe",
+    "layout": "unreal",
+    "unreal_project": "NINJAGAIDEN2BLACK",
+    "io_store": true
+  },
+  {
+    "domain": "nobodywantstodie",
+    "name": "Nobody Wants to Die",
+    "steam": 1939970,
+    "executable": "detnoir.exe",
+    "layout": "unreal",
+    "unreal_project": "detnoir",
+    "io_store": true
+  },
+  {
+    "domain": "norse",
+    "name": "NORSE: Oath of Blood",
+    "steam": 3054690,
+    "executable": "Norse.exe",
+    "layout": "unreal",
+    "unreal_project": "Norse",
+    "io_store": true
+  },
+  {
+    "domain": "octopathtraveler0",
+    "name": "Octopath Traveler 0",
+    "steam": 3014320,
+    "executable": "Octopath_Traveler0.exe",
+    "layout": "unreal",
+    "unreal_project": "Octopath_Traveler0"
+  },
+  {
+    "domain": "ofashandsteel",
+    "name": "Of Ash and Steel",
+    "steam": 2893820,
+    "executable": "ofAshAndSteelGame.exe",
+    "layout": "unreal",
+    "unreal_project": "ofAshAndSteelGame",
+    "pak_root": true
   },
   {
     "domain": "onimushawayofthesword",
@@ -292,6 +742,15 @@
     "steam": 2929250,
     "executable": "over the hill.exe",
     "layout": "melon_loader"
+  },
+  {
+    "domain": "painkiller",
+    "name": "Painkiller",
+    "steam": 2300120,
+    "executable": "Painkiller.exe",
+    "layout": "unreal",
+    "unreal_project": "Painkiller",
+    "io_store": true
   },
   {
     "domain": "paralives",
@@ -336,6 +795,32 @@
     "layout": "melon_loader"
   },
   {
+    "domain": "quarantinezonethelastcheck",
+    "name": "Quarantine Zone: The Last Check",
+    "steam": 3419520,
+    "executable": "QZSim.exe",
+    "layout": "unreal",
+    "unreal_project": "QZSim",
+    "io_store": true
+  },
+  {
+    "domain": "queensdomain",
+    "name": "Queen's Domain",
+    "steam": 1799840,
+    "executable": "QueensDomain.exe",
+    "layout": "unreal",
+    "unreal_project": "QueensDomain"
+  },
+  {
+    "domain": "reanimal",
+    "name": "REANIMAL",
+    "steam": 2129530,
+    "executable": "Everholm/Binaries/Win64/REANIMAL.exe",
+    "layout": "unreal",
+    "unreal_project": "Everholm",
+    "io_store": true
+  },
+  {
     "domain": "residentevil22019",
     "name": "Resident Evil 2 (2019)",
     "steam": 883710,
@@ -378,11 +863,65 @@
     "layout": "re_framework"
   },
   {
+    "domain": "robocoproguecity",
+    "name": "RoboCop: Rogue City",
+    "steam": 1681430,
+    "executable": "RoboCop.exe",
+    "layout": "unreal",
+    "unreal_project": "Game",
+    "io_store": true
+  },
+  {
+    "domain": "romeoisadeadman",
+    "name": "ROMEO IS A DEAD MAN",
+    "steam": 3050900,
+    "executable": "SevGame.exe",
+    "layout": "unreal",
+    "unreal_project": "SevGame",
+    "io_store": true
+  },
+  {
     "domain": "romestead",
     "name": "Romestead",
     "steam": 1805320,
     "executable": "Romestead.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "routine",
+    "name": "ROUTINE",
+    "steam": 606160,
+    "executable": "Routine.exe",
+    "layout": "unreal",
+    "unreal_project": "Routine",
+    "io_store": true
+  },
+  {
+    "domain": "runefactoryguardiansofazuma",
+    "name": "Rune Factory: Guardians of Azuma",
+    "steam": 2864560,
+    "executable": "Game.exe",
+    "layout": "unreal",
+    "unreal_project": "Game",
+    "io_store": true
+  },
+  {
+    "domain": "runescapedragonwilds",
+    "name": "RuneScape: Dragonwilds",
+    "steam": 1374490,
+    "executable": "RSDragonwilds.exe",
+    "layout": "unreal",
+    "unreal_project": "RSDragonwilds",
+    "io_store": true
+  },
+  {
+    "domain": "rvthereyet",
+    "name": "RV There Yet",
+    "steam": 3949040,
+    "executable": "Ride.exe",
+    "layout": "unreal",
+    "unreal_project": "Ride",
+    "io_store": true
   },
   {
     "domain": "schedule1",
@@ -392,11 +931,65 @@
     "layout": "unity_plugins"
   },
   {
+    "domain": "senuassagahellblade2",
+    "name": "Senua's Saga: Hellblade II",
+    "steam": 2461850,
+    "executable": "Hellblade2.exe",
+    "layout": "unreal",
+    "unreal_project": "Hellblade2",
+    "io_store": true
+  },
+  {
+    "domain": "silenthill2",
+    "name": "Silent Hill 2 (2024)",
+    "steam": 2124490,
+    "executable": "SHProto.exe",
+    "layout": "unreal",
+    "unreal_project": "SHProto",
+    "io_store": true
+  },
+  {
+    "domain": "silenthillf",
+    "name": "Silent Hill f",
+    "steam": 2947440,
+    "executable": "SHf.exe",
+    "layout": "unreal",
+    "unreal_project": "SHf",
+    "io_store": true
+  },
+  {
+    "domain": "silenthilltownfall",
+    "name": "Silent Hill: Townfall",
+    "steam": 1636440,
+    "executable": "Townfall.exe",
+    "layout": "unreal",
+    "unreal_project": "Townfall",
+    "io_store": true
+  },
+  {
     "domain": "silverpines",
     "name": "Silver Pines",
     "steam": 2333000,
     "executable": "Carpenter.exe",
     "layout": "unity_plugins"
+  },
+  {
+    "domain": "starwarsgalacticracer",
+    "name": "Star Wars: Galactic Racer",
+    "steam": 4078430,
+    "executable": "Launcher.exe",
+    "layout": "unreal",
+    "unreal_project": "Griffin",
+    "io_store": true
+  },
+  {
+    "domain": "starrupture",
+    "name": "StarRupture",
+    "steam": 1631270,
+    "executable": "StarRuptureGameSteam.exe",
+    "layout": "unreal",
+    "unreal_project": "StarRupture",
+    "io_store": true
   },
   {
     "domain": "starsandisland",
@@ -420,6 +1013,15 @@
     "layout": "re_framework"
   },
   {
+    "domain": "styxbladesofgreed",
+    "name": "Styx: Blades of Greed",
+    "steam": 3290690,
+    "executable": "Styx3.exe",
+    "layout": "unreal",
+    "unreal_project": "Styx3",
+    "io_store": true
+  },
+  {
     "domain": "sunlesssea",
     "name": "Sunless Sea",
     "steam": 304650,
@@ -434,10 +1036,172 @@
     "layout": "bepinex"
   },
   {
+    "domain": "surroundead",
+    "name": "SurrounDead",
+    "steam": 1645820,
+    "executable": "SurrounDead.exe",
+    "layout": "unreal",
+    "unreal_project": "SurrounDead"
+  },
+  {
+    "domain": "systemshock2023",
+    "name": "System Shock",
+    "steam": 482400,
+    "executable": "SystemShock.exe",
+    "layout": "unreal",
+    "unreal_project": "SystemShock"
+  },
+  {
+    "domain": "tekken8",
+    "name": "Tekken 8",
+    "steam": 1778820,
+    "executable": "TEKKEN 8.exe",
+    "layout": "unreal_pak",
+    "unreal_project": "Polaris",
+    "io_store": true
+  },
+  {
+    "domain": "thelastcaretaker",
+    "name": "The Last Caretaker",
+    "steam": 1783560,
+    "executable": "Voyage.exe",
+    "layout": "unreal",
+    "unreal_project": "Voyage",
+    "io_store": true
+  },
+  {
+    "domain": "thelordoftheringsreturntomoria",
+    "name": "The Lord of the Rings: Return to Moria",
+    "steam": 2933130,
+    "executable": "Moria.exe",
+    "layout": "unreal",
+    "unreal_project": "Moria",
+    "io_store": true
+  },
+  {
+    "domain": "theouterworlds",
+    "name": "The Outer Worlds",
+    "steam": 578650,
+    "executable": "TheOuterWorlds.exe",
+    "layout": "unreal",
+    "unreal_project": "Indiana"
+  },
+  {
+    "domain": "theouterworlds2",
+    "name": "The Outer Worlds 2",
+    "steam": 1449110,
+    "executable": "TheOuterWorlds2.exe",
+    "layout": "unreal",
+    "unreal_project": "Arkansas",
+    "io_store": true
+  },
+  {
+    "domain": "thesinkingcity2",
+    "name": "The Sinking City 2",
+    "steam": 2825860,
+    "executable": "PlayGround/Binaries/Win64/TheSinkingCity2.exe",
+    "layout": "unreal",
+    "unreal_project": "PlayGround",
+    "io_store": true
+  },
+  {
+    "domain": "titanquest2",
+    "name": "Titan Quest II",
+    "steam": 1154030,
+    "executable": "TQ2.exe",
+    "layout": "unreal",
+    "unreal_project": "TQ2",
+    "io_store": true
+  },
+  {
+    "domain": "trepang2",
+    "name": "Trepang2",
+    "steam": 1164940,
+    "executable": "CPPFPS.exe",
+    "layout": "unreal",
+    "unreal_project": "CPPFPS"
+  },
+  {
+    "domain": "valormortis",
+    "name": "Valor Mortis",
+    "steam": 2828710,
+    "executable": "ValorMortis.exe",
+    "layout": "unreal",
+    "unreal_project": "ValorMortis",
+    "io_store": true
+  },
+  {
+    "domain": "vtmbloodlines2",
+    "name": "Vampire: The Masquerade - Bloodlines 2",
+    "steam": 532790,
+    "executable": "Launcher/dowser.exe",
+    "layout": "unreal",
+    "unreal_project": "Bloodlines2",
+    "io_store": true
+  },
+  {
+    "domain": "vein",
+    "name": "Vein",
+    "steam": 1857950,
+    "executable": "Vein.exe",
+    "layout": "unreal",
+    "unreal_project": "Vein"
+  },
+  {
+    "domain": "voidtrain",
+    "name": "Voidtrain",
+    "steam": 1159690,
+    "executable": "VoidTrain.exe",
+    "layout": "unreal",
+    "unreal_project": "VoidTrain"
+  },
+  {
+    "domain": "warhammer40000boltgun",
+    "name": "Warhammer 40,000: Boltgun",
+    "steam": 2005010,
+    "executable": "Warhammer 40,000 Boltgun.exe",
+    "layout": "unreal",
+    "unreal_project": "Boltgun",
+    "pak_root": true
+  },
+  {
+    "domain": "warhammer40000boltgun2",
+    "name": "Warhammer 40,000: Boltgun 2",
+    "steam": 3115160,
+    "executable": "Boltgun2.exe",
+    "layout": "unreal",
+    "unreal_project": "Boltgun2",
+    "io_store": true
+  },
+  {
     "domain": "warhammersurvivors",
     "name": "Warhammer Survivors",
     "steam": 3669620,
     "executable": "WarhammerSurvivors.exe",
     "layout": "bepinex"
+  },
+  {
+    "domain": "whiskerwood",
+    "name": "Whiskerwood",
+    "steam": 2489330,
+    "executable": "Whiskerwood.exe",
+    "layout": "unreal",
+    "unreal_project": "Whiskerwood"
+  },
+  {
+    "domain": "witchfire",
+    "name": "Witchfire",
+    "steam": 3156770,
+    "executable": "Witchfire.exe",
+    "layout": "unreal",
+    "unreal_project": "Witchfire"
+  },
+  {
+    "domain": "wuchangfallenfeathers",
+    "name": "Wuchang: Fallen Feathers",
+    "steam": 2277560,
+    "executable": "Project_Plague.exe",
+    "layout": "unreal",
+    "unreal_project": "Project_Plague"
   }
 ]

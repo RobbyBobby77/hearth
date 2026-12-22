@@ -168,13 +168,59 @@ fn community_plugins_use_the_same_manual_and_automatic_rules() {
 #[test]
 fn community_catalog_routes_each_supported_plugin_shape() {
     use hearth_core::install_rules::Framework;
-    let mut counts = [0; 4];
+    let mut counts = [0; 7];
     for game in hearth_games::builtin_games()
         .into_iter()
         .filter(|g| g.support == hearth_core::GameSupport::Community)
     {
         let id = game.id.as_str();
-        match game.install_rules.rules.as_slice() {
+        let rules = &game.install_rules.rules;
+        if let hearth_core::install_rules::RuleMatch::UnrealPak { io_store } = rules[0].matcher {
+            let dir = &game.required_files[0];
+            let project = dir.strip_suffix("/Content/Paks").unwrap();
+            let folder = match id {
+                "borderlands4"
+                | "warhammer40000boltgun"
+                | "dragonquest1and2hd2dremake"
+                | "ofashandsteel" => dir.clone(),
+                _ => format!("{dir}/~mods"),
+            };
+            assert_eq!(
+                plan(id, &[("Pack/Tool.pak", "")]),
+                [format!("{folder}/Tool.pak")],
+                "{id}"
+            );
+            counts[4] += 1;
+            let trio = plan(
+                id,
+                &[("Tool.pak", ""), ("Tool.ucas", ""), ("Tool.utoc", "")],
+            );
+            if io_store {
+                assert_eq!(trio.len(), 3, "{id}");
+                assert!(
+                    trio.iter()
+                        .all(|path| path.starts_with(&format!("{folder}/Tool.")))
+                );
+                counts[5] += 1;
+            } else {
+                assert!(trio.is_empty(), "{id}");
+            }
+            let scripts = plan(id, &[("Mods/Tool/Scripts/main.lua", "")]);
+            if matches!(id, "tekken8" | "fantasylifeithegirlwhostealstime") {
+                assert!(scripts.is_empty(), "{id}");
+            } else {
+                assert_eq!(
+                    scripts,
+                    [format!(
+                        "{project}/Binaries/Win64/ue4ss/Mods/Tool/Scripts/main.lua"
+                    )],
+                    "{id}"
+                );
+                counts[6] += 1;
+            }
+            continue;
+        }
+        match rules.as_slice() {
             [single] => {
                 let (index, src, expected) = match single.framework {
                     Some(Framework::BepInEx) => (0, "Tool.dll", "BepInEx/plugins/Tool.dll"),
@@ -195,7 +241,7 @@ fn community_catalog_routes_each_supported_plugin_shape() {
             _ => panic!("missing archive fixture for {id}"),
         }
     }
-    assert_eq!(counts, [34, 8, 14, 7]);
+    assert_eq!(counts, [34, 8, 14, 7, 87, 64, 85]);
 }
 
 #[test]

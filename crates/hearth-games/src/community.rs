@@ -16,6 +16,10 @@ struct Definition {
     executable: String,
     layout: Layout,
     unreal_project: Option<String>,
+    #[serde(default)]
+    io_store: bool,
+    #[serde(default)]
+    pak_root: bool,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +49,7 @@ fn safe_segment(value: &str) -> bool {
         && !value.ends_with([' ', '.'])
         && value
             .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b" ._-'()".contains(&c))
+            .all(|c| c.is_ascii_alphanumeric() || b" ,._-'()".contains(&c))
         && !matches!(stem.as_str(), "CON" | "AUX" | "PRN" | "NUL")
         && !["COM", "LPT"].iter().any(|prefix| {
             stem.strip_prefix(prefix)
@@ -104,6 +108,8 @@ impl Definition {
             || self.steam == 0
             || !self.executable.to_ascii_lowercase().ends_with(".exe")
             || !self.executable.split('/').all(safe_segment)
+            || ((self.io_store || self.pak_root)
+                && !matches!(self.layout, Layout::UnrealPak | Layout::Unreal))
             || (!unreal && (self.executable.contains('/') || self.unreal_project.is_some()))
         {
             return None;
@@ -115,7 +121,22 @@ impl Definition {
             Some(_) => return None,
             None => (String::new(), String::new()),
         };
-        let pak = || loose("pak", &format!("{content}Content/Paks/~mods"), None);
+        let paks = format!("{content}Content/Paks");
+        let pak = || {
+            let destination = if self.pak_root {
+                paks.clone()
+            } else {
+                format!("{paks}/~mods")
+            };
+            rule(
+                RuleMatch::UnrealPak {
+                    io_store: self.io_store,
+                },
+                StripFolders::FileParent,
+                &destination,
+                None,
+            )
+        };
         let ue4ss = || {
             rule(
                 RuleMatch::TopFolder("Mods".into()),
@@ -152,7 +173,9 @@ impl Definition {
                 ..Default::default()
             },
             executable: self.executable,
-            required_files: vec![],
+            // A launcher can be shared by unrelated games. Verify the project
+            // before letting an install create a mod directory beneath it.
+            required_files: if unreal { vec![paks] } else { vec![] },
             mod_dir: String::new(),
             install_rules: InstallRules {
                 rules,
@@ -181,7 +204,7 @@ mod tests {
     #[test]
     fn every_definition_is_valid() {
         let defs: Vec<Definition> = serde_json::from_str(PACK).unwrap();
-        assert_eq!(defs.len(), 63);
+        assert_eq!(defs.len(), 150);
         let domains: serde_json::Value = serde_json::from_str(include_str!(
             "../../../tools/vortex-import/nexus-domains.json"
         ))
@@ -210,7 +233,11 @@ mod tests {
             let exe = temp.path().join(&def.executable);
             std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
             std::fs::write(exe, []).unwrap();
-            assert!(crate::verify_install(&game, temp.path()));
+            if let Some(project) = &def.unreal_project {
+                assert!(!crate::verify_install(&game, temp.path()), "{}", def.domain);
+                std::fs::create_dir_all(temp.path().join(project).join("Content/Paks")).unwrap();
+            }
+            assert!(crate::verify_install(&game, temp.path()), "{}", def.domain);
         }
         assert_eq!(defs.len(), games().len());
         for layout in [
@@ -223,7 +250,9 @@ mod tests {
         ] {
             let mut def: Definition = serde_json::from_str::<Vec<Definition>>(PACK)
                 .unwrap()
-                .remove(0);
+                .into_iter()
+                .find(|d| d.domain == "lethalcompany")
+                .unwrap();
             def.layout = serde_json::from_value(serde_json::json!(layout)).unwrap();
             let game = def.game().unwrap();
             assert_eq!(game.support, GameSupport::Community);
@@ -253,6 +282,8 @@ mod tests {
             executable: "Build/Sample/Binaries/Win64/Sample-Win64-Shipping.exe".into(),
             layout: Layout::Unreal,
             unreal_project: Some(project.into()),
+            io_store: false,
+            pak_root: false,
         }
     }
 
@@ -284,6 +315,7 @@ mod tests {
         let exe = temp.path().join(&game.executable);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(exe, []).unwrap();
+        std::fs::create_dir_all(temp.path().join("Build/Sample/Content/Paks")).unwrap();
         assert!(crate::verify_install(&game, temp.path()));
     }
 

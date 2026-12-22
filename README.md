@@ -56,9 +56,10 @@ For a game that isn’t listed, Ask Hearth can work out a setup with you.
   launch. Remove mods and loaders before going online.
 - **Mount & Blade II: Bannerlord** previews single-player module order before
   launch. Only base modules and enabled Hearth mods are included.
-- **[63 Community games](docs/community-games.md)** include Lethal Company,
-  Hollow Knight, Schedule I and Resident Evil 4 (2023). Install the matching
-  loader separately. Support covers specific plugin or script layouts.
+- **[150 Community games](docs/community-games.md)** include Lethal Company,
+  Hollow Knight, Resident Evil 4 (2023) and 87 Unreal Engine games such as
+  Clair Obscur: Expedition 33. Check the supported file types for each game
+  and install any required loader separately.
 
 The first three games are labelled **Beta**. Try one mod before installing
 a collection. See [game setup and limitations](docs/game-support.md).

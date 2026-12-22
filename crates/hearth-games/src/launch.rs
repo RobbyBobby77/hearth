@@ -107,6 +107,20 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
     if def.executable.is_empty() {
         return false;
     }
+    // Daemon X Machina and Rune Factory both use Game.exe and Game/Content/Paks.
+    // In a Steam library the app manifest distinguishes the two installations.
+    if def.support == hearth_core::GameSupport::Community
+        && def.executable.eq_ignore_ascii_case("Game.exe")
+        && let Some(common) = path.parent().filter(|p| crate::steam::is_steamapps_common(p))
+        && let Some(steamapps) = common.parent()
+        && !def.store_ids.steam.iter().any(|id| {
+            let manifest = steamapps.join(format!("appmanifest_{id}.acf"));
+            matches!((crate::steam::read_install_dir(&manifest), path.file_name()),
+                (Ok(Some(folder)), Some(name)) if name.eq_ignore_ascii_case(std::ffi::OsStr::new(&folder)))
+        })
+    {
+        return false;
+    }
     if matches!(def.id.as_str(), "enderalse" | "skyrimse") {
         let enderal = crate::game_path(path, "Data/Enderal - Forgotten Stories.esm").is_file();
         if enderal != (def.id.as_str() == "enderalse") {
@@ -114,7 +128,14 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
         }
     }
     game_executable(def, path).is_file()
-        && def.required_files.iter().all(|file| crate::game_path(path, file).exists())
+        && def.required_files.iter().all(|file| {
+            let required = crate::game_path(path, file);
+            if def.support == hearth_core::GameSupport::Community && file.ends_with("Content/Paks") {
+                required.is_dir()
+            } else {
+                required.exists()
+            }
+        })
 }
 
 /// The Game Pass launcher every Xbox PC title ships. It says nothing about
@@ -403,6 +424,11 @@ fn system_executable(path: &str) -> PathBuf {
 #[cfg(windows)]
 fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<String> {
     match (def.id.as_str(), store) {
+        // Keep the normal Steam launch options and protected launchers intact.
+        (_, GameStore::Steam) if def.support == hearth_core::GameSupport::Community
+            && def.install_rules.rules.iter().any(|rule| matches!(
+                rule.matcher, hearth_core::install_rules::RuleMatch::UnrealPak { .. }
+            )) => Some(format!("steam://rungameid/{}", def.store_ids.steam.first()?)),
         // Steam and the EA app handle account linking and license checks.
         // https://developer.valvesoftware.com/wiki/Steam_browser_protocol
         ("thesims4" | "reddeadredemption2" | "monsterhunterworld", GameStore::Steam) => Some(format!(
@@ -550,6 +576,40 @@ mod tests {
 
     fn skyrim() -> GameDef {
         find_game(&GameId::new("skyrimse")).unwrap()
+    }
+
+    #[test]
+    fn identical_unreal_layouts_use_the_correct_steam_manifest() {
+        let temp = tempfile::tempdir().unwrap();
+        let apps = temp.path().join("steamapps");
+        let root = apps.join("common/Example");
+        std::fs::create_dir_all(root.join("Game/Content/Paks")).unwrap();
+        std::fs::write(root.join("Game.exe"), []).unwrap();
+        for (id, folder) in [(1342490, "Other"), (2864560, "Example")] {
+            std::fs::write(
+                apps.join(format!("appmanifest_{id}.acf")),
+                format!(r#""AppState" {{ "appid" "{id}" "installdir" "{folder}" }}"#),
+            ).unwrap();
+        }
+        let rune = find_game(&GameId::new("runefactoryguardiansofazuma")).unwrap();
+        let daemon = find_game(&GameId::new("daemonxmachinatitanicscion")).unwrap();
+        assert!(verify_install(&rune, &root));
+        assert!(!verify_install(&daemon, &root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unreal_uses_the_store_launcher_and_checks_the_project() {
+        let game = find_game(&GameId::new("halloweenthegame")).unwrap();
+        let other = find_game(&GameId::new("gearsofwareday")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("start_protected_game.exe"), []).unwrap();
+        std::fs::create_dir_all(root.join("Ravage/Content/Paks")).unwrap();
+        assert!(verify_install(&game, root));
+        assert!(!verify_install(&other, root));
+        assert_eq!(store_target(&game, root, GameStore::Steam).as_deref(), Some("steam://rungameid/3219630"));
+        assert_eq!(store_target(&game, root, GameStore::Manual), None);
     }
 
     #[test]

@@ -1276,8 +1276,13 @@ argument to Bannerlord.exe. No launcher settings are written.
 The reviewed [JSON catalog](crates/hearth-games/src/community.json) builds
 Community definitions using built-in presets. Entries provide a Steam ID,
 Nexus domain, name, executable and preset. Unreal presets can also specify a
-validated relative project folder. Only the preset determines the PAK and
-UE4SS suffixes. UE4SS markers resolve beside the configured binary directory.
+validated relative project folder. Detection checks the executable and the
+project’s Content/Paks directory. Steam launches go through the store.
+The `pak_root` flag selects Content/Paks directly instead of its `~mods`
+subfolder. With `io_store`, the planner accepts standalone PAK files and
+matching PAK/UCAS/UTOC sets. It groups by source folder and stem before
+flattening, then applies the normal destination collision checks. UE4SS
+markers resolve in the configured binary directory.
 Unity games with two loaders use the archive folder to route DLLs. Missing
 or conflicting loader folders cannot produce an automatic plan.
 The app does not evaluate extension code or import runtime instructions. `hearth-health` checks the selected

@@ -87,6 +87,27 @@ try {
     assert.ok(!fs.existsSync(path.join(root, dest)));
   }
   console.log("PASS  Community script and plugin deployment, loader warnings and purge");
+
+  const expedition = await manage("clairobscurexpedition33", "Expedition");
+  await install("Outfit.zip");
+  const files = [
+    ...["pak", "ucas", "utoc"].map(ext => path.join(expedition, "Sandfall/Content/Paks/~mods", "Outfit." + ext)),
+    path.join(expedition, "Sandfall/Binaries/Win64/ue4ss/Mods/Outfit/Scripts/main.lua"),
+  ];
+  for (const file of files) assert.ok(fs.existsSync(file), file);
+  await invoke("rescan_health");
+  assert.match(await health(), /UE4SS/);
+  await invoke("purge");
+  for (const file of files) assert.ok(!fs.existsSync(file), file);
+  console.log("PASS  Unreal IoStore and UE4SS install, loader warning and purge");
+
+  const borderlands = await manage("borderlands4", "Borderlands");
+  const original = path.join(borderlands, "OakGame/Content/Paks/Original.pak");
+  await install("Original.zip");
+  assert.equal(fs.readFileSync(original, "utf8"), "replacement");
+  await invoke("purge");
+  assert.equal(fs.readFileSync(original, "utf8"), "original");
+  console.log("PASS  Paks root deployment restores the original after purge");
 } finally {
   await browser.close();
 }

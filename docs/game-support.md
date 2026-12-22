@@ -86,12 +86,19 @@ build time. No game or account data belongs in a definition.
 | melon_loader | Mod DLLs | Mods |
 | unity_plugins | DLLs in BepInEx/plugins or Mods | Keep the named plugin tree |
 | re_framework | Lua scripts | reframework/autorun |
-| unreal_pak | Single-file PAK mods | Content/Paks/~mods |
+| unreal_pak | PAK files and optional IoStore sets | Content/Paks/~mods |
 | ue4ss | A Mods tree | ue4ss/Mods |
 | unreal | PAK files and a Mods tree | Both Unreal destinations above |
 | asi | ASI plugins | Game folder |
 
 ### Unreal Engine project folders
+
+See the [87 Unreal games and supported layouts](community-games.md#unreal-engine).
+Select the Steam installation folder that contains both the configured
+executable and the project's Content/Paks directory. For a detected Steam
+installation, Play opens Steam so the game's normal launcher and options apply.
+If you use a protected or online mode, check the game's rules first. A
+successful deployment does not guarantee the game accepts a mod.
 
 For `unreal_pak`, `ue4ss` or `unreal`, set `unreal_project` when the
 game keeps its content in a subfolder. This fictional example accepts
@@ -104,10 +111,16 @@ both mod types.
   "steam": 123,
   "executable": "Sample/Binaries/Win64/Sample-Win64-Shipping.exe",
   "layout": "unreal",
-  "unreal_project": "Sample"
+  "unreal_project": "Sample",
+  "io_store": true
 }
 ```
 
+- Set `io_store` to true for games accepting [IoStore containers](https://dev.epicgames.com/documentation/unreal-engine/project-section-of-the-unreal-engine-project-settings?lang=en-US).
+  Hearth accepts a standalone PAK or a matching set such as `Style.pak`,
+  `Style.ucas` and `Style.utoc` in one archive folder. Partial sets are refused.
+- Set `pak_root` to true only for games that load mods directly from
+  `Content/Paks`. Leave it off for the default `~mods` subfolder.
 - A standalone PAK goes to `Sample/Content/Paks/~mods`.
 - `Mods/Tool/Scripts/main.lua` goes to
   `Sample/Binaries/Win64/ue4ss/Mods/Tool/Scripts/main.lua`. Install
@@ -118,5 +131,5 @@ Omit `unreal_project` for the root-relative destinations in the table.
 The executable may be at the root or in a subfolder for Unreal layouts.
 Other layouts require a root executable. Use forward slashes and ordinary
 folder names. Absolute paths, parent references and Windows device names
-are rejected. Multi-file IoStore packages, custom setup and special load
-orders need separate support. Install frameworks separately.
+are rejected. LogicMods, custom setup and special load orders need separate
+support. Install frameworks separately.
