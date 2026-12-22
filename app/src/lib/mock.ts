@@ -26,6 +26,7 @@ import type {
   SaveView,
   Selections,
 } from "./api";
+import { mockAssistant } from "./mockAssistant";
 
 const listeners = new Map<string, Set<(p: unknown) => void>>();
 
@@ -651,6 +652,7 @@ const wait = (ms: number) =>
 
 export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
   await wait(60);
+  if (cmd.startsWith("assistant_") || cmd === "remove_custom_game") return mockAssistant(cmd, args, state, emit, wait);
   switch (cmd) {
     case "app_state":
     case "detect_games":

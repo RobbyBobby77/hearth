@@ -8,6 +8,7 @@
 //! Store ids were checked against `vortex/extensions/games/`.
 
 mod community_imported;
+mod custom;
 mod defs;
 #[cfg(any(windows, test))]
 mod epic;
@@ -15,6 +16,8 @@ mod error;
 mod imported;
 mod ini_profile;
 mod launch;
+mod library;
+mod probe;
 #[cfg(any(not(target_os = "linux"), test))]
 mod sims;
 mod steam;
@@ -31,6 +34,9 @@ mod registry;
 #[cfg(windows)]
 mod winutil;
 
+pub use custom::{ModLayout, SetupProblem, SetupRequest, custom_game, is_custom, same_game};
+pub use library::{InstalledTitle, containing_title, find_titles, installed_titles};
+pub use probe::{FolderListing, FolderProblem, GameFindings, list_folder, probe_game};
 pub use defs::{
     StoreLayout, builtin_games, find_game, local_app_data_dir, my_games_dir, store_layout,
 };

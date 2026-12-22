@@ -1,5 +1,5 @@
-use crate::{InstallError, InstallPlan, paths, simple};
-use hearth_core::install_rules::{RuleMatch, StripFolders};
+use crate::{InstallError, InstallPlan, PlannedFile, paths, simple};
+use hearth_core::install_rules::{InstallRules, RuleMatch, StripFolders};
 use hearth_core::{DeployTarget, GameDef};
 use std::collections::HashSet;
 use std::path::Path;
@@ -22,7 +22,9 @@ fn directory(name: &str) -> Result<String, InstallError> {
 pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, InstallError> {
     let rules = &game.install_rules;
     let mod_dir = directory(&game.mod_dir)?;
-    let files = paths::files(root)?;
+    let mut files = paths::files(root)?;
+    let extras = Extras::of(rules, &files);
+    unwrap(rules, &extras, &mut files);
     let mut prepared = Vec::new();
     let mut names = HashSet::new();
     for target in &rules.mod_types {
@@ -32,11 +34,9 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
         directory(&target.location.path)?;
     }
     for rule in &rules.rules {
-        let (RuleMatch::Extension(value)
-        | RuleMatch::TopFolder(value)
-        | RuleMatch::FileName(value)
-        | RuleMatch::MarkerFile(value)) = &rule.matcher;
-        component(value)?;
+        if let Some(name) = rule.matcher.name() {
+            component(name)?;
+        }
         if let StripFolders::UpTo(folder) | StripFolders::Through(folder) = &rule.strip {
             component(folder)?;
         }
@@ -69,6 +69,10 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
     let mut installed = Vec::new();
     let mut destinations = HashSet::new();
     for mut file in files.iter().cloned() {
+        // Even a mod loader's own package has these beside the loader.
+        if extras.package && extras.skip(&file.dst) {
+            continue;
+        }
         let mut winner = None;
         for (rule, prefix, markers) in &prepared {
             if winner
@@ -81,10 +85,10 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
             let mut marker_parent = None;
             let matches = match &rule.matcher {
                 RuleMatch::Extension(ext) => simple::extension(name).eq_ignore_ascii_case(ext),
-                RuleMatch::TopFolder(folder) => file
-                    .dst
-                    .split_once('/')
-                    .is_some_and(|(first, _)| first.eq_ignore_ascii_case(folder)),
+                RuleMatch::TopFolder(folder) | RuleMatch::UnwrappedFolder(folder) => {
+                    in_folder(&file.dst, folder)
+                }
+                RuleMatch::Rest => !extras.skip(&file.dst),
                 RuleMatch::FileName(expected) => name.eq_ignore_ascii_case(expected),
                 RuleMatch::MarkerFile(_) => {
                     let mut candidates =
@@ -123,7 +127,7 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
         let Some((_, destination)) = winner else {
             // Only skip conventional top-level docs. An unmatched payload must be
             // visible in the picker instead of disappearing from the install.
-            if documentation(&file.dst) {
+            if extras.skip(&file.dst) {
                 continue;
             }
             return Ok(None);
@@ -149,6 +153,73 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
         files: installed,
         target: DeployTarget::GameRoot,
     }))
+}
+
+/// Top-level files that describe an archive and aren't part of the mod.
+struct Extras {
+    /// `manifest.json` and `icon.png` side by side are a Thunderstore package's
+    /// own files. Only mod loaders' rules that take every file need this.
+    package: bool,
+}
+
+impl Extras {
+    fn of(rules: &InstallRules, files: &[PlannedFile]) -> Self {
+        let has = |name: &str| files.iter().any(|file| file.dst.eq_ignore_ascii_case(name));
+        let for_loader = rules
+            .rules
+            .iter()
+            .any(|rule| rule.matcher == RuleMatch::Rest && rule.framework.is_some());
+        Self {
+            package: for_loader && has("manifest.json") && has("icon.png"),
+        }
+    }
+
+    fn skip(&self, path: &str) -> bool {
+        documentation(path)
+            || (self.package
+                && ["manifest.json", "icon.png"].iter().any(|name| path.eq_ignore_ascii_case(name)))
+    }
+}
+
+/// Drops a folder that holds the whole archive when a folder the rules look
+/// for sits right inside it. A folder they look for is never the wrapper.
+fn unwrap(rules: &InstallRules, extras: &Extras, files: &mut [PlannedFile]) {
+    let Some(wrapper) = wrapper(files, extras).map(str::to_owned) else {
+        return;
+    };
+    let mut folders = rules.rules.iter().filter_map(|rule| match &rule.matcher {
+        RuleMatch::UnwrappedFolder(folder) => Some(folder.as_str()),
+        _ => None,
+    });
+    let is_wrapper = |folder: &str| folder.eq_ignore_ascii_case(&wrapper);
+    if folders.clone().any(is_wrapper)
+        || !folders.any(|folder| {
+            files.iter().filter_map(|file| below(&file.dst, &wrapper)).any(|path| in_folder(path, folder))
+        })
+    {
+        return;
+    }
+    for file in files {
+        if let Some(path) = below(&file.dst, &wrapper).map(str::to_owned) {
+            file.dst = path;
+        }
+    }
+}
+
+fn wrapper<'a>(files: &'a [PlannedFile], extras: &Extras) -> Option<&'a str> {
+    let mut found = None;
+    for file in files.iter().filter(|file| !extras.skip(&file.dst)) {
+        let (top, _) = file.dst.split_once('/')?;
+        if found.is_some_and(|seen| seen != top) {
+            return None;
+        }
+        found = Some(top);
+    }
+    found
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    path.split_once('/').is_some_and(|(first, _)| first.eq_ignore_ascii_case(folder))
 }
 
 fn documentation(path: &str) -> bool {

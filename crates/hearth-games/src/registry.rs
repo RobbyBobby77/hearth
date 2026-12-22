@@ -40,6 +40,32 @@ pub(crate) fn sims4_registry_value(name: &str) -> Option<String> {
 
 pub(crate) fn gog_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
     let mut found = Vec::new();
+    for entry in gog_entries() {
+        let Some(def) = defs.iter().find(|def| {
+            def.store_ids
+                .gog
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&entry.id) || id.eq_ignore_ascii_case(&entry.key))
+        }) else {
+            continue;
+        };
+        push_install(&mut found, &def.id, entry.path, GameStore::Gog);
+    }
+    found
+}
+
+pub(crate) struct GogEntry {
+    /// The registry key's own name, usually the same as `id`.
+    pub key: String,
+    pub id: String,
+    pub name: Option<String>,
+    pub path: PathBuf,
+    /// An add-on for another game.
+    pub add_on: bool,
+}
+
+pub(crate) fn gog_entries() -> Vec<GogEntry> {
+    let mut found = Vec::new();
     for root in [
         r"SOFTWARE\WOW6432Node\GOG.com\Games",
         r"SOFTWARE\GOG.com\Games",
@@ -61,19 +87,14 @@ pub(crate) fn gog_installs(defs: &[GameDef]) -> Vec<DetectedInstall> {
             let Some(path) = reg_value(&game_key, &name, "path") else {
                 continue;
             };
-            let game_id = game_key
-                .get_string("gameID")
-                .unwrap_or_else(|_| name.clone());
-            let Some(def) = defs.iter().find(|def| {
-                def.store_ids
-                    .gog
-                    .iter()
-                    .any(|id| id.eq_ignore_ascii_case(&game_id) || id.eq_ignore_ascii_case(&name))
-            }) else {
-                continue;
-            };
-            if let Some(install) = trim_path(&path) {
-                push_install(&mut found, &def.id, install, GameStore::Gog);
+            if let Some(path) = trim_path(&path) {
+                found.push(GogEntry {
+                    id: game_key.get_string("gameID").unwrap_or_else(|_| name.clone()),
+                    name: reg_value(&game_key, &name, "gameName").filter(|name| !name.trim().is_empty()),
+                    add_on: reg_value(&game_key, &name, "dependsOn").is_some_and(|id| !id.trim().is_empty()),
+                    key: name,
+                    path,
+                });
             }
         }
     }

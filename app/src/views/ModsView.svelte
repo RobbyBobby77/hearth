@@ -22,12 +22,13 @@
     TriangleAlert,
     X,
   } from "@lucide/svelte";
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { api, isTauri, type CategoryView, type ModView, type RemoveModsResult } from "../lib/api";
   import Modal from "../lib/components/Modal.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
   import ConflictDetails from "./ConflictDetails.svelte";
   import { menuKeyboard } from "../lib/components/menuKeyboard";
+  import { assistant } from "../lib/assistant.svelte";
   import { updateDetail, updateProgress, updateSummary } from "../lib/modUpdates";
   import { nudge, Reorder } from "../lib/reorder.svelte";
   import { app, formatBytes, formatClock, timeAgo } from "../lib/state.svelte";
@@ -102,6 +103,20 @@
       ...matching.filter((m) => !app.currentModUpdates.get(m.id)?.collection),
       ...matching.filter((m) => app.currentModUpdates.get(m.id)?.collection),
     ];
+  });
+
+  // Ask Hearth points at a mod: show it, whatever the list was narrowed to.
+  $effect(() => {
+    const id = assistant.highlightMod;
+    if (id === null) return;
+    untrack(() => {
+      if (shown.some((mod) => mod.id === id) && !groupBy) return;
+      filter = "all";
+      query = "";
+      categoryFilter = "all";
+      collapsed = [];
+      app.modsCollectionFilter = "all";
+    });
   });
 
   const canReorder = $derived(filter === "all" && !query.trim() && categoryFilter === "all" && app.modsCollectionFilter === "all");
@@ -672,7 +687,7 @@
                 onclick={(event) => onRowClick(event, mod)}
                 onkeydown={(e) => onRowKey(e, mod, group.mods)}
                 class="focus-inset group relative grid grid-cols-[24px_28px_44px_minmax(0,1fr)_175px_120px_80px_84px_36px] items-center gap-2 border-b border-line-soft px-2 py-[7px] last:border-b-0 hover:bg-hover/60 focus-visible:bg-hover
-                  {isSelected ? 'bg-hover' : ''} {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''}"
+                  {isSelected ? 'bg-hover' : ''} {isDragging ? 'opacity-40' : ''} {!mod.enabled ? 'text-mute' : ''} {assistant.highlightMod === mod.id ? 'ring-2 ring-ember ring-inset' : ''}"
               >
                 {#if draggingInGroup && reorder.over === i}
                   <div class="pointer-events-none absolute -top-px right-2 left-2 h-0.5 rounded-full bg-ember"></div>

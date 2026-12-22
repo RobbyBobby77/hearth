@@ -468,6 +468,26 @@ pub(crate) fn activation_reason(error: &CmdError) -> String {
     }
 }
 
+/// Drops the record of a game that has none of Hearth's files left in it, so
+/// the game can be added again from another folder. `false` when some are
+/// left. The caller holds `deploy_lock`.
+pub(crate) fn release(paths: &hearth_core::AppPaths, game: &GameId) -> CmdResult<bool> {
+    let backups = paths.backups(game);
+    let path = paths.deploy_manifests().join(format!("{game}.json"));
+    let manifest = match hearth_deploy::checkpoint(&backups)? {
+        Some(saved) => Some(saved),
+        None if path.is_file() => Some(Manifest::load(&path)?),
+        None => None,
+    };
+    if hearth_deploy::has_pending(&backups) || manifest.is_some_and(|manifest| manifest.files().next().is_some()) {
+        return Ok(false);
+    }
+    if path.is_file() {
+        std::fs::remove_file(&path)?;
+    }
+    Ok(true)
+}
+
 /// Removes everything Hearth deployed for the active game and restores originals.
 pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
     let _guard = ctx.deploy_lock.lock().await;
@@ -721,6 +741,37 @@ mod tests {
     fn activation_reasons_say_what_to_do() {
         let other = activation_reason(&CmdError::user("Something odd happened"));
         assert!(other.starts_with("Something odd happened.") && other.contains("next deploy"));
+    }
+
+    #[test]
+    fn a_removed_game_can_come_back_in_another_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = hearth_core::AppPaths::at(temp.path().join("hearth"));
+        let game = GameId::new("custom-example-quest");
+        assert!(release(&paths, &game).unwrap(), "nothing was ever deployed");
+
+        let staging = temp.path().join("staging");
+        write(&staging.join("Example.esp"), "mod");
+        let mods = vec![DeployMod { id: 1, name: "Example".into(), staging_dir: staging, target: DeployTarget::ModDir }];
+        let plan = |folder: &str| {
+            let root = temp.path().join(folder);
+            std::fs::create_dir_all(root.join("Data")).unwrap();
+            let input = DeployInput { game_root: root, mod_dir: "Data".into(), mods: mods.clone(), generated: Vec::new() };
+            hearth_deploy::plan(&input).unwrap()
+        };
+        let backups = paths.backups(&game);
+        std::fs::create_dir_all(paths.deploy_manifests()).unwrap();
+        let record = paths.deploy_manifests().join("custom-example-quest.json");
+        let deployed = hearth_deploy::deploy(&plan("First"), None, &backups, noop_sink()).unwrap();
+        deployed.save(&record).unwrap();
+        assert!(!release(&paths, &game).unwrap(), "a mod's file is still in the game");
+        assert!(record.is_file());
+
+        hearth_deploy::purge(&deployed, &backups, noop_sink()).unwrap();
+        assert!(release(&paths, &game).unwrap());
+        assert!(!record.exists());
+        assert!(hearth_deploy::deploy(&plan("Second"), None, &backups, noop_sink()).is_ok());
+        assert_eq!(std::fs::read_to_string(temp.path().join("Second/Data/Example.esp")).unwrap(), "mod");
     }
 
     #[test]

@@ -16,6 +16,11 @@ pub(crate) fn cleanup(paths: &AppPaths) {
                 clean_collection(&cache.path());
             }
         }
+        // Mods that Ask Hearth looked into. It unpacks them again if needed.
+        let samples = temp.join("assistant");
+        if owned_dir(&samples) {
+            remove(&samples, true);
+        }
     }
     // Custom staging roots can be anywhere, including inside the game.
     // Only visit the built-in locations under Hearth's own data directory.
@@ -153,8 +158,9 @@ mod tests {
         let install = staging.join(".hearth-tmp").join("broken-install");
         let installed = staging.join("published-mod");
         let game = sandbox.path().join("game").join(".hearth-tmp");
+        let sample = paths.temp().join("assistant").join("chat").join("mod-1");
         for path in [
-            &saved, &legacy, &staged, &old_temp, &install, &installed, &game,
+            &saved, &legacy, &staged, &old_temp, &install, &installed, &game, &sample,
         ] {
             fs::create_dir_all(path).unwrap();
             fs::write(path.join("payload"), b"test").unwrap();
@@ -210,7 +216,7 @@ mod tests {
         for path in [&saved, &legacy, &installed, &game] {
             assert_eq!(fs::read(path.join("payload")).unwrap(), b"test");
         }
-        for path in [&staged, &old_temp, &install, &partial_pointer] {
+        for path in [&staged, &old_temp, &install, &partial_pointer, &sample] {
             assert!(!path.exists());
         }
     }

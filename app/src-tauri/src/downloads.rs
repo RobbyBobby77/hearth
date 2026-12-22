@@ -49,6 +49,9 @@ pub struct DlMeta {
     /// domain and none of them was active, so any of them may install it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub game_guessed: bool,
+    /// What to call a game set up on this PC, which can be removed again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_name: Option<String>,
 }
 
 /// Which game a Nexus file belongs to.
@@ -75,7 +78,7 @@ pub(crate) fn resolve_domain_game<'a>(
 ) -> DomainGame<'a> {
     let candidates: Vec<&GameDef> = games
         .iter()
-        .filter(|game| game.nexus_domain.eq_ignore_ascii_case(domain))
+        .filter(|game| !domain.is_empty() && game.nexus_domain.eq_ignore_ascii_case(domain))
         .collect();
     if candidates.is_empty() {
         return DomainGame::Unsupported;
@@ -99,10 +102,10 @@ pub(crate) fn resolve_domain_game<'a>(
 }
 
 /// [`resolve_domain_game`] with the app's active game and set-up games.
-pub(crate) fn domain_game<'a>(ctx: &'a Ctx, domain: &str) -> CmdResult<DomainGame<'a>> {
+pub(crate) fn domain_game<'a>(ctx: &Ctx, games: &'a [GameDef], domain: &str) -> CmdResult<DomainGame<'a>> {
     let active = ctx.active_game_id()?;
     let managed: HashSet<GameId> = ctx.store().installs()?.into_iter().map(|i| i.game).collect();
-    Ok(resolve_domain_game(&ctx.games, domain, active.as_ref(), &managed))
+    Ok(resolve_domain_game(games, domain, active.as_ref(), &managed))
 }
 
 /// "Skyrim Special Edition or Skyrim VR".
@@ -121,7 +124,7 @@ fn builtin_games() -> &'static [GameDef] {
 fn download_game_label(meta: &DlMeta) -> String {
     let games = builtin_games();
     let Some(game) = games.iter().find(|game| game.id == meta.game) else {
-        return meta.game.to_string();
+        return meta.game_name.clone().unwrap_or_else(|| meta.game.to_string());
     };
     if !meta.game_guessed {
         return game.name.clone();
@@ -860,7 +863,7 @@ pub fn archive_for_install(
         .filter(|_| rec.state == RecState::Completed)
         .ok_or_else(|| CmdError::user("That download hasn't finished."))?;
     if let Some(meta) = &rec.meta {
-        check_download_game(meta, &active.def, &ctx.games)?;
+        check_download_game(meta, &active.def, &ctx.games())?;
     }
     let mut meta = match &rec.meta {
         Some(m) => install_meta(m, &rec.name, rec.id),
@@ -1006,11 +1009,12 @@ pub async fn start_nexus_file(
         DownloadPurpose::Collection(tag) => crate::collections::session_game(ctx, &tag.session),
         _ => None,
     };
+    let games = ctx.games();
     let (game, game_guessed) = match (&purpose, session_game) {
         (DownloadPurpose::Update(game), _) => (ctx.game_def(game)?, false),
         // A collection's files go to the game the collection installs into.
         (_, Some(game)) => (game, false),
-        _ => match domain_game(ctx, domain)? {
+        _ => match domain_game(ctx, &games, domain)? {
             DomainGame::Chosen { game, guessed } => {
                 if guessed {
                     tracing::info!(domain, game = %game.id, "several set-up games share this Nexus domain; picked the first");
@@ -1023,11 +1027,14 @@ pub async fn start_nexus_file(
                     either_name(&games)
                 )));
             }
-            DomainGame::Unsupported => {
-                return Err(CmdError::user(format!(
-                    "Hearth doesn't support the game \"{domain}\" yet."
-                )));
-            }
+            DomainGame::Unsupported => match crate::custom_games::claim_page(ctx, domain).await? {
+                Some(game) => (game, false),
+                None => {
+                    return Err(CmdError::user(format!(
+                        "Hearth doesn't support the game \"{domain}\" yet."
+                    )));
+                }
+            },
         },
     };
     if ctx.store().install(&game.id)?.is_none() {
@@ -1090,6 +1097,7 @@ pub async fn start_nexus_file(
             _ => None,
         },
         game_guessed,
+        game_name: hearth_games::is_custom(&game.id).then(|| game.name.clone()),
     };
     let dest = ctx.paths.downloads(&game.id);
     std::fs::create_dir_all(&dest)?;
@@ -1173,7 +1181,7 @@ pub async fn resume_download(
     let mut book = lock(&dl.book);
     // The new download starts over, so nothing can use the old partial file.
     if let Some(old) = book.items.remove(&id) {
-        dispose_partial(&book.items, &old, download_dir(&ctx.games, &ctx.paths, &old).as_deref());
+        dispose_partial(&book.items, &old, download_dir(&ctx.games(), &ctx.paths, &old).as_deref());
     }
     dl.save(&book);
     Ok(())
@@ -1314,9 +1322,11 @@ fn redirected(metadata: &std::fs::Metadata) -> bool {
     metadata.is_symlink()
 }
 
+/// A game set up on this PC keeps its folder after it was removed, so that
+/// its archives can still be deleted from Downloads.
 fn download_dir(games: &[GameDef], paths: &hearth_core::AppPaths, rec: &Record) -> Option<PathBuf> {
     rec.meta.as_ref()
-        .filter(|meta| games.iter().any(|game| game.id == meta.game))
+        .filter(|meta| hearth_games::is_custom(&meta.game) || games.iter().any(|game| game.id == meta.game))
         .map(|meta| paths.downloads(&meta.game))
 }
 
@@ -1400,7 +1410,8 @@ pub async fn remove_download(ctx: State<'_, Ctx>, id: u64) -> CmdResult<Option<S
     let ctx = ctx.inner().clone();
     blocking(move || {
         let dl = ctx.app.state::<Downloads>();
-        let dir_for = |rec: &Record| download_dir(&ctx.games, &ctx.paths, rec);
+        let games = ctx.games();
+        let dir_for = |rec: &Record| download_dir(&games, &ctx.paths, rec);
         let unproven = {
             let mut book = lock(&dl.book);
             match forget_record(&mut book, id, &dir_for) {
@@ -1502,8 +1513,9 @@ fn clear_book(
 /// stay listed so Remove can check and delete them one at a time.
 #[tauri::command]
 pub fn clear_installed_downloads(ctx: State<'_, Ctx>, dl: State<'_, Downloads>) -> CmdResult<ClearedDownloads> {
+    let games = ctx.games();
     let mut book = lock(&dl.book);
-    let (cleared, jobs) = clear_book(&mut book, &|rec| download_dir(&ctx.games, &ctx.paths, rec));
+    let (cleared, jobs) = clear_book(&mut book, &|rec| download_dir(&games, &ctx.paths, rec));
     for job in jobs {
         dl.manager.cancel(job);
     }
@@ -1602,6 +1614,7 @@ mod tests {
                         mod_update: false,
                          nexus_category_id: None,
                         game_guessed: false,
+                        game_name: None,
                     }),
                     installed: false,
                     stamp: None,
@@ -1676,6 +1689,7 @@ mod tests {
             mod_update: false,
             nexus_category_id: None,
             game_guessed: guessed,
+            game_name: None,
         }
     }
 
@@ -1707,6 +1721,46 @@ mod tests {
         let DomainGame::NotSetUp(candidates) = not_set_up else { panic!("{not_set_up:?}") };
         assert_eq!(either_name(&candidates), "Skyrim Special Edition or Skyrim VR");
         assert_eq!(resolve_domain_game(&games, "witcher3", None, &ids(&["fallout4"])), DomainGame::Unsupported);
+    }
+
+    #[test]
+    fn a_game_without_a_nexus_page_gets_no_downloads_by_mistake() {
+        let own = GameDef { id: GameId::new("custom-example-quest"), nexus_domain: String::new(), ..game("skyrimse") };
+        let managed = HashSet::from([own.id.clone()]);
+        assert_eq!(resolve_domain_game(std::slice::from_ref(&own), "", Some(&own.id), &managed), DomainGame::Unsupported);
+        let linked = GameDef { nexus_domain: "examplequest".into(), ..own };
+        let games = [linked.clone()];
+        let found = resolve_domain_game(&games, "examplequest", None, &managed);
+        assert!(matches!(found, DomainGame::Chosen { game, guessed: false } if game.id == linked.id), "{found:?}");
+    }
+
+    #[test]
+    fn a_download_outlives_the_game_it_was_for() {
+        let mut meta = meta_for("custom-example-quest", false);
+        assert_eq!(download_game_label(&meta), "custom-example-quest");
+        meta.game_name = Some("Example Quest".into());
+        assert_eq!(download_game_label(&meta), "Example Quest");
+
+        // Its archives can still be deleted after the game was removed.
+        let paths = hearth_core::AppPaths::at(PathBuf::from("hearth"));
+        let mut rec = Record {
+            id: 1,
+            name: "Better Lanterns.zip".into(),
+            state: RecState::Completed,
+            received: 7,
+            total: Some(7),
+            error: None,
+            path: None,
+            partial_path: None,
+            md5: None,
+            meta: Some(meta),
+            installed: false,
+            stamp: None,
+            speed: 0.0,
+        };
+        assert_eq!(download_dir(&[], &paths, &rec), Some(paths.downloads(&GameId::new("custom-example-quest"))));
+        rec.meta = Some(meta_for("skyrimse", false));
+        assert_eq!(download_dir(&[], &paths, &rec), None);
     }
 
     #[test]
@@ -2026,6 +2080,7 @@ mod tests {
             mod_update: false,
             nexus_category_id: None,
             game_guessed: false,
+            game_name: None,
         });
         assert!(rec.mark_interrupted());
         assert!(!rec.mark_interrupted());

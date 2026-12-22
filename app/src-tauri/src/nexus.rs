@@ -116,7 +116,7 @@ fn credential_service() -> String {
 }
 
 /// Where saved logins live, for messages.
-const CREDENTIAL_STORE: &str = if cfg!(windows) {
+pub(crate) const CREDENTIAL_STORE: &str = if cfg!(windows) {
     "Windows Credential Manager"
 } else {
     "your system keyring"
@@ -130,7 +130,7 @@ fn delete_credential(entry: Result<keyring::Entry, CmdError>) -> Result<(), Stri
     }
 }
 
-fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
+pub(crate) fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
     #[cfg(debug_assertions)]
     if let Some(fixture) = env_override("HEARTH_E2E_FIXTURE") {
         let path = std::path::Path::new(&fixture).join(format!("{user}.test-secret"));

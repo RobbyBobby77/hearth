@@ -18,9 +18,10 @@ with them, stop and say so.
 1. **Tests never touch real user data.** Not the real `%APPDATA%\Hearth` (use
    `HEARTH_DATA_DIR`), not the real Documents folder (use
    `HEARTH_DOCUMENTS_DIR`), not real game folders, not the OS credential store,
-   not real Nexus Mods accounts, not the network. Use temp dirs, the fixtures
-   and the mock Nexus server (`tests/e2e/mock-nexus.mjs`,
-   `HEARTH_NEXUS_API_BASE`).
+   not real Nexus Mods accounts, not real AI services, not the network. Use temp
+   dirs, the fixtures, the mock Nexus server (`tests/e2e/mock-nexus.mjs`,
+   `HEARTH_NEXUS_API_BASE`) and the mock AI services (`tests/e2e/mock-ai.mjs`,
+   `HEARTH_ASSISTANT_API_BASE`).
 2. **Game folders change only through the deploy engine** (`crates/hearth-deploy`).
    It journals, backs up originals, checks ownership and can purge. Don't
    write, move or delete files in a game folder any other way.
@@ -87,6 +88,11 @@ Read the surrounding comments and tests before touching these:
   SVGs (`tools/appimage_privacy.py`) and checks the bundle before upload.
 - The e2e runner deletes only sandbox folders that hold its
   `.hearth-e2e-sandbox` marker.
+- Whatever Ask Hearth changes waits on a card, and saying yes runs the saved
+  `Action` behind that card, never something the model wrote later. Cards expire
+  when the game, folder or profile changes. Everything sent to an AI service goes
+  through `assistant/privacy.rs`.
+- Ask Hearth has no tools that read Nexus Mods, because of its terms on AI.
 
 ## Project map
 
@@ -105,6 +111,7 @@ Read the surrounding comments and tests before touching these:
 | `crates/hearth-collections` | Collection parsing and install planning |
 | `crates/hearth-health` | Setup and install health checks (deployments, dependencies, collections, save compatibility) |
 | `crates/hearth-redarchive` | Cyberpunk 2077 archive conflicts |
+| `crates/hearth-assistant` | Ask Hearth: AI services, the skills the model reads (`skills/*/SKILL.md`) and the tool loop |
 | `app/src-tauri` | The desktop app: Tauri commands and wiring |
 | `app/src` | Svelte 5 interface |
 | `tests/e2e` | End-to-end suites that drive the real app (Windows; `e2e-linux.mjs` on Linux) |
@@ -125,7 +132,7 @@ $env:HEARTH_7ZIP = & .\tools\fetch-7zip.ps1   # first: archive tests skip withou
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cd app; npx svelte-check --threshold warning; npm run build; cd ..   # if app/src changed
-node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs
+node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs app/src/lib/assistantText.test.mjs
 node tests/a11y/run.mjs                                    # if app/src changed
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-privacy.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e\run.ps1   # all suites

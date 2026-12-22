@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 md-5 = "0.10"
 hearth-core.workspace = true
+hearth-assistant = { path = "../../crates/hearth-assistant" }
 hearth-games = { path = "../../crates/hearth-games" }
 hearth-bg3 = { path = "../../crates/hearth-bg3" }
 hearth-nexus = { path = "../../crates/hearth-nexus" }

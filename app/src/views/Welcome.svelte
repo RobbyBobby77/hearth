@@ -4,9 +4,10 @@
   // "My game isn't here" for the rare install Hearth can't find. "Skip for
   // now" opens the full app without a game; Games adds one later.
 
-  import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck } from "@lucide/svelte";
+  import { ArrowRight, Check, FolderSearch, LoaderCircle, PlugZap, ShieldCheck, Sparkles } from "@lucide/svelte";
   import { onMount, tick } from "svelte";
   import { isTauri, type GameView } from "../lib/api";
+  import { assistant } from "../lib/assistant.svelte";
   import BasicBadge from "../lib/components/BasicBadge.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
   import { app } from "../lib/state.svelte";
@@ -22,7 +23,10 @@
 
   // Start keyboard focus in the page, so Tab reaches the welcome's own
   // buttons before the window buttons in the title bar.
-  onMount(() => heading?.focus());
+  onMount(() => {
+    heading?.focus();
+    void assistant.refresh();
+  });
 
   async function revealOtherGames() {
     showOthers = true;
@@ -59,7 +63,7 @@
   }
 </script>
 
-<main class="relative min-h-0 flex-1 overflow-y-auto">
+<main class="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
   <!-- Soft ember glow behind the heading -->
   <div class="pointer-events-none absolute inset-x-0 top-0 h-[340px] opacity-60" style="background: radial-gradient(60% 100% at 50% 0%, var(--color-ember-lo), transparent 70%)"></div>
 
@@ -104,7 +108,7 @@
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
                     <span class="truncate font-display text-[17px] font-semibold text-white">{g.name}</span>
-                    <BasicBadge support={g.support} />
+                    <BasicBadge support={g.support} custom={g.custom} />
                   </div>
                   <div class="truncate text-[12px] text-white">{store ? `${store} · ` : ""}{g.detected[0].path}</div>
                 </div>
@@ -142,11 +146,17 @@
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
                     <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
-                    <BasicBadge support={g.support} />
+                    <BasicBadge support={g.support} custom={g.custom} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}
                   </button>
                 {/each}
               </div>
+              <button class="mt-2 flex w-full items-center gap-2.5 rounded-lg border-t border-line-soft p-2 text-left text-[13px] transition-colors hover:bg-hover"
+                onclick={() => assistant.askAbout("Set up a game for me: ")}>
+                <Sparkles size={15} class="shrink-0 text-ember" />
+                <span class="min-w-0 flex-1">Not in this list? Ask Hearth can work out how to set it up.</span>
+                <ArrowRight size={14} class="shrink-0 text-mute" />
+              </button>
             </div>
           {/if}
         </div>
@@ -186,9 +196,31 @@
       </div>
     </section>
 
+    <!-- Step 3: Ask Hearth (optional) -->
+    <section class="mt-8" aria-labelledby="w-ask">
+      <div class="mb-3 flex items-baseline gap-2.5">
+        <span class="grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold {assistant.status.ready ? 'bg-ok text-on-accent' : 'bg-raised text-dim'}">
+          {#if assistant.status.ready}<Check size={12} strokeWidth={3} />{:else}3{/if}
+        </span>
+        <h2 id="w-ask" class="font-display text-[16px] font-semibold">Set up Ask Hearth</h2>
+        <span class="text-[12px] text-mute">optional</span>
+      </div>
+      <div class="flex items-center gap-4 rounded-[14px] border border-line bg-surface p-4">
+        <div class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ember-lo text-ember"><Sparkles size={19} /></div>
+        <div class="min-w-0 flex-1">
+          <div class="font-medium">{assistant.status.ready ? `Ready with ${assistant.status.model?.name}` : "Get help when something goes wrong"}</div>
+          <div class="text-[12.5px] text-dim">An AI helper that explains crashes and warnings, and can set up games Hearth doesn't know. Use it with your own Claude, OpenAI or OpenCode key, or with Ollama for free.</div>
+        </div>
+        <button class="btn btn-outline shrink-0" onclick={() => assistant.setOpen(true)}>{assistant.status.ready ? "Open" : "Set up"}</button>
+      </div>
+    </section>
+
     <p class="mt-8 flex items-center justify-center gap-2 text-center text-[12.5px] text-mute">
       <ShieldCheck size={14} class="shrink-0 text-ok" />
       Your game folder isn't changed until you turn a mod on, and Hearth can put it back exactly as it was.
+    </p>
+    <p class="mx-auto mt-2 max-w-xl text-center text-[12.5px] text-mute">
+      Mods can get you banned from online games. Hearth's developers aren't responsible for bans, and Hearth comes with no warranty.
     </p>
 
     <div class="mt-6 flex justify-center">

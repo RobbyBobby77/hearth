@@ -35,7 +35,8 @@
   let destroyed = false;
   let hiddenForModal = false;
 
-  const domain = $derived(app.game?.nexusDomain ?? null);
+  // A game set up on this PC may have no page on Nexus Mods.
+  const domain = $derived(app.game?.nexusDomain || null);
   const home = $derived(domain ? `https://www.nexusmods.com/games/${domain}` : "https://www.nexusmods.com/");
   const latestToast = $derived(app.toasts.at(-1));
 

@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { CircleAlert, Info, ShieldCheck, TriangleAlert, Wrench } from "@lucide/svelte";
+  import { CircleAlert, Info, ShieldCheck, Sparkles, TriangleAlert, Wrench } from "@lucide/svelte";
   import type { IssueView } from "../lib/api";
+  import { assistant } from "../lib/assistant.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -54,7 +55,7 @@
       <h3 class="mb-2 text-[11px] font-semibold tracking-wider text-mute uppercase">{g.label}</h3>
       <ul class="mb-5 flex flex-col gap-2 last:mb-0">
         {#each g.items as i (i.id)}
-          <li class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
+          <li id="issue-{i.id}" class="flex gap-3 rounded-[10px] border border-line bg-surface p-3">
             <div class="mt-0.5 shrink-0">
               {#if i.severity === "error"}<CircleAlert size={16} class="text-bad" />
               {:else if i.severity === "warning"}<TriangleAlert size={16} class="text-warn" />
@@ -71,6 +72,11 @@
                   {#if i.plugin}<span class="rounded bg-raised px-1.5 py-px font-mono text-dim ring-1 ring-line">{i.plugin}</span>{/if}
                 </div>
               {/if}
+              <button class="mt-1.5 inline-flex items-center gap-1.5 rounded text-[12px] font-medium text-ember underline-offset-2 hover:underline"
+                aria-label="Ask Hearth about {i.title}"
+                onclick={() => assistant.askAbout(`Hearth's health check says: "${i.title}". ${i.detail} What should I do?`)}>
+                <Sparkles size={12} /> Ask Hearth
+              </button>
             </div>
             {#if i.id.startsWith("collection-") || i.id.startsWith("save-")}
               <button class="btn btn-outline h-8 shrink-0 self-center" onclick={() => { app.healthOpen = false; app.view = i.id.startsWith("save-") ? "saves" : "collections"; }}>

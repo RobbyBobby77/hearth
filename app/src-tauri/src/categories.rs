@@ -61,7 +61,8 @@ async fn pass(ctx: &Ctx) -> CmdResult<()> {
     let installs = ctx.store().installs()?;
     let mut changed = false;
     for install in installs {
-        let Some(def) = hearth_games::find_game(&install.game) else {
+        // A game set up on this PC may have no page on Nexus Mods yet.
+        let Some(def) = ctx.game_def(&install.game).ok().filter(|def| !def.nexus_domain.is_empty()) else {
             continue;
         };
         // A few short iterations cover a small library when quota is healthy.
@@ -185,7 +186,7 @@ pub fn after_install(ctx: Ctx, game: GameId, mod_id: ModId, nexus_category: u64)
         // One at a time, so the mods of a collection share one list fetch.
         static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _turn = TURN.lock().await;
-        let Some(def) = hearth_games::find_game(&game) else {
+        let Ok(def) = ctx.game_def(&game) else {
             return;
         };
         let Ok(client) = ctx.app.state::<crate::nexus::NexusState>().client() else {

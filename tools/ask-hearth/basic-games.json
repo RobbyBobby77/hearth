@@ -1,0 +1,162 @@
+[
+  {
+    "id": "breaking-wheel",
+    "input": {
+      "game": "Ellie_Ball_Project.exe\nEllie_Ball_Project_Data/\nModdingTools/\nModdingTools/Spiral/track.json\nStreamingAssets/",
+      "archive": "CopperSlope/track.json\nCopperSlope/surface.png",
+      "instructions": ""
+    },
+    "expected": "ModdingTools",
+    "group": "basic"
+  },
+  {
+    "id": "carrier-command-2",
+    "input": {
+      "game": "carrier_command.exe\nrom_0/\nrom_0/textures/sea.png\nResources/\nAudio/\nTemplates/",
+      "archive": "textures/lighthouse.png",
+      "instructions": ""
+    },
+    "expected": "rom_0",
+    "group": "basic"
+  },
+  {
+    "id": "coral-island",
+    "input": {
+      "game": "ProjectCoral.exe\nEngine/\nProjectCoral/Binaries/\nProjectCoral/Content/Paks/\nProjectCoral/Content/Paks/mods/\nProjectCoral/Content/Paks/mods/SeaGrass.pak",
+      "archive": "ShellGarden.pak",
+      "instructions": ""
+    },
+    "expected": "ProjectCoral/Content/Paks/mods",
+    "group": "basic"
+  },
+  {
+    "id": "elex",
+    "input": {
+      "game": "system/ELEX.exe\nsystem/\ndata/compiled/\ndata/packed/\ndata/packed/terrain.pak\ndata/raw/",
+      "archive": "DuskSky.pak",
+      "instructions": ""
+    },
+    "expected": "data/packed",
+    "group": "basic"
+  },
+  {
+    "id": "enderal",
+    "input": {
+      "game": "Enderal Launcher.exe\nTESV.exe\nData/\nData/textures/landscape/frost.dds\nLauncher/\nShaders/\nTools/",
+      "archive": "textures/landscape/white_cliff.dds\ntextures/landscape/white_cliff_n.dds",
+      "instructions": ""
+    },
+    "expected": "Data",
+    "group": "basic"
+  },
+  {
+    "id": "farthest-frontier",
+    "input": {
+      "game": "Farthest Frontier.exe\nFarthest Frontier_Data/\nUserData/\nResources/\nMods/",
+      "archive": "TimberMarket/manifest.json\nTimberMarket/market.png",
+      "instructions": ""
+    },
+    "expected": "Mods",
+    "group": "basic"
+  },
+  {
+    "id": "godsworn",
+    "input": {
+      "game": "Godsworn.exe\nBepInEx/core/\nBepInEx/core/BepInEx.dll\nBepInEx/plugins/\nBepInEx/plugins/Heraldry.dll\nBepInEx/config/\nGodsworn_Data/",
+      "archive": "plugins/Heraldry/crest.png\nplugins/Heraldry/shield.png",
+      "instructions": ""
+    },
+    "expected": "BepInEx/plugins",
+    "group": "basic"
+  },
+  {
+    "id": "grim-dawn",
+    "input": {
+      "game": "Grim Dawn.exe\ndatabase/\nresources/\nmods/\nmods/FoggyValley/database/FoggyValley.arz\nsettings/",
+      "archive": "BrightFen/database/BrightFen.arz\nBrightFen/resources/landscape.arc",
+      "instructions": ""
+    },
+    "expected": "mods",
+    "group": "basic"
+  },
+  {
+    "id": "kerbal-space-program",
+    "input": {
+      "game": "KSP_x64.exe\nKSP_x64_Data/\nShips/\nParts/\nGameData/\nGameData/Squad/Parts/gear/strut.cfg",
+      "archive": "MoonSkiff/Parts/nozzle/part.cfg\nMoonSkiff/Parts/nozzle/nozzle.dds",
+      "instructions": ""
+    },
+    "expected": "GameData",
+    "group": "basic"
+  },
+  {
+    "id": "luma-island",
+    "input": {
+      "game": "Luma Island.exe\nBepInEx/plugins/\nBepInEx/plugins/FlowerAtlas.dll\nLuma Island_Data/\nBepInEx/core/\nBepInEx/core/BepInEx.dll\nBepInEx/patchers/",
+      "archive": "plugins/FlowerAtlas/blooms.json",
+      "instructions": ""
+    },
+    "expected": "BepInEx/plugins",
+    "group": "basic"
+  },
+  {
+    "id": "my-time-at-sandrock",
+    "input": {
+      "game": "Sandrock.exe\nSandrock_Data/\nBepInEx/config/\nBepInEx/core/\nBepInEx/core/BepInEx.dll\nBepInEx/plugins/\nBepInEx/plugins/DesertSigns.dll",
+      "archive": "plugins/DesertSigns/icons/windmill.png",
+      "instructions": ""
+    },
+    "expected": "BepInEx/plugins",
+    "group": "basic"
+  },
+  {
+    "id": "potion-permit",
+    "input": {
+      "game": "Potion Permit.exe\nPotion Permit_Data/\nBepInEx/core/\nBepInEx/core/BepInEx.dll\nBepInEx/plugins/\nBepInEx/plugins/GlassVials.dll\nBepInEx/config/",
+      "archive": "plugins/GlassVials/flask.png\nplugins/GlassVials/bottle.png",
+      "instructions": ""
+    },
+    "expected": "BepInEx/plugins",
+    "group": "basic"
+  },
+  {
+    "id": "state-of-decay",
+    "input": {
+      "game": "StateOfDecay.exe\ngame/\ngame/textures/signs/bridge.dds\nengine/\nlocalization/\nsystem/",
+      "archive": "textures/signs/detour.dds",
+      "instructions": ""
+    },
+    "expected": "game",
+    "group": "basic"
+  },
+  {
+    "id": "team-fortress-2",
+    "input": {
+      "game": "tf_win64.exe\ntf/gameinfo.txt\ntf/maps/\ntf/custom/\ntf/custom/old_clock.vpk\ntf/materials/\nplatform/",
+      "archive": "painted_canteen.vpk",
+      "instructions": ""
+    },
+    "expected": "tf/custom",
+    "group": "basic"
+  },
+  {
+    "id": "the-witcher",
+    "input": {
+      "game": "system/witcher.exe\nsystem/\nData/\nData/Movies/\nData/Override/\nData/Override/RainStones/cook.hash",
+      "archive": "GranitePath/cook.hash\nGranitePath/stone.dds",
+      "instructions": ""
+    },
+    "expected": "Data/Override",
+    "group": "basic"
+  },
+  {
+    "id": "the-witcher-2",
+    "input": {
+      "game": "bin/witcher2.exe\nbin/userContentManager.exe\nCookedPC/\nCookedPC/base.dzip\nUserContent/\nUserContent/Ferry/cook.hash\nbin/\nConfig/",
+      "archive": "CopperMine/cook.hash\nCopperMine/landscape.dzip",
+      "instructions": ""
+    },
+    "expected": "UserContent",
+    "group": "basic"
+  }
+]

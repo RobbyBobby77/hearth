@@ -659,26 +659,35 @@ pub fn health_issues(ctx: State<'_, Ctx>) -> Vec<IssueView> {
     active_issue_views(&ctx)
 }
 
-fn current_fix(ctx: &AppCtx, game: &GameId, id: &str) -> Option<Fix> {
-    all_issues(&ctx.app.state::<Health>(), Some(game))
-        .into_iter()
-        .find(|shown| issue_id(&shown.issue) == id)?
-        .issue
-        .fix
+/// The fix Hearth has for a problem right now.
+pub(crate) struct OfferedFix {
+    pub title: String,
+    /// The text on its button.
+    pub label: String,
+    pub fix: Fix,
 }
 
-pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
-    let active = ctx.active()?;
+pub(crate) fn offered_fix(ctx: &AppCtx, active: &ActiveGame, id: &str) -> CmdResult<OfferedFix> {
     let health = ctx.app.state::<Health>();
     if !lock(&health.status).get(&active.def.id).is_some_and(|s| s.profile == active.profile && s.checked_at.is_some()) {
         return Err(CmdError::user("Check this profile again before applying a fix."));
     }
-    let fix = current_fix(ctx, &active.def.id, id)
-        .ok_or_else(|| CmdError::user("That problem has already been resolved."))?;
-    run_fix(ctx, &active, fix).await
+    let issue = all_issues(&health, Some(&active.def.id))
+        .into_iter()
+        .find(|shown| issue_id(&shown.issue) == id)
+        .ok_or_else(|| CmdError::user("That problem has already been resolved."))?
+        .issue;
+    let fix = issue.fix.ok_or_else(|| CmdError::user("Hearth can't fix that problem by itself."))?;
+    Ok(OfferedFix { title: issue.title, label: fix_label(&fix), fix })
 }
 
-async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
+pub async fn apply_fix(ctx: &Ctx, id: &str) -> CmdResult<()> {
+    let active = ctx.active()?;
+    let offered = offered_fix(ctx, &active, id)?;
+    run_fix(ctx, &active, offered.fix).await
+}
+
+pub(crate) async fn run_fix(ctx: &Ctx, active: &ActiveGame, fix: Fix) -> CmdResult<()> {
     match fix {
         Fix::EnablePlugin { name } => {
             let c = ctx.clone();

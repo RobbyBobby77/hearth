@@ -38,8 +38,9 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
     let store = ctx.store();
     let installs = store.installs()?;
     let detected = lock(&ctx.detected).clone();
-    let mut games = Vec::with_capacity(ctx.games.len());
-    for def in &ctx.games {
+    let defs = ctx.games();
+    let mut games = Vec::with_capacity(defs.len());
+    for def in defs.iter() {
         let install = installs.iter().find(|i| i.game == def.id);
         let profiles = if install.is_some() {
             store.profiles(&def.id)?
@@ -58,6 +59,7 @@ pub fn build_state(ctx: &AppCtx) -> CmdResult<AppStateView> {
             nexus_domain: def.nexus_domain.clone(),
             family: def.family,
             support: def.support,
+            custom: hearth_games::is_custom(&def.id),
             managed: install.is_some(),
             path: install.map(|i| i.path.display().to_string()),
             store: install.map(|i| i.store),
@@ -132,8 +134,8 @@ pub fn app_state(ctx: State<'_, Ctx>) -> CmdResult<AppStateView> {
 #[tauri::command]
 pub async fn detect_games(ctx: State<'_, Ctx>) -> CmdResult<AppStateView> {
     let ctx = ctx.inner().clone();
-    let defs = ctx.games.clone();
-    let found = blocking(move || Ok(hearth_games::detect_installs(&defs))).await?;
+    let worker = ctx.clone();
+    let found = blocking(move || Ok(crate::custom_games::detect(&worker))).await?;
     *lock(&ctx.detected) = found;
     build_state(&ctx)
 }
@@ -167,8 +169,8 @@ pub async fn games_overview(ctx: State<'_, Ctx>) -> CmdResult<Vec<GameOverview>>
                 .collect::<CmdResult<Vec<_>>>()?
         };
         for summary in &mut overview {
-            if let Some(def) = ctx.games.iter().find(|def| def.id.as_str() == summary.id) {
-                summary.last_deployed_at = crate::deploy::last_deployed_at(&ctx, def);
+            if let Ok(def) = ctx.game_def(&GameId::new(summary.id.as_str())) {
+                summary.last_deployed_at = crate::deploy::last_deployed_at(&ctx, &def);
             }
         }
         Ok(overview)
@@ -295,6 +297,9 @@ fn manage_game_blocking(ctx: Ctx, game: String, path: String) -> CmdResult<AppSt
                 GameStore::Manual
             }
         });
+    if let Some(problem) = crate::custom_games::folder_conflict(&def, &path, &ctx.store().installs()?, &ctx.games()) {
+        return Err(CmdError::user(problem));
+    }
     let external_mods = hearth_games::game_external_mods(&def, &path, store_kind)?;
     let staging = default_staging(&ctx, &id, external_mods.as_deref().unwrap_or(&path));
     {
@@ -305,6 +310,11 @@ fn manage_game_blocking(ctx: Ctx, game: String, path: String) -> CmdResult<AppSt
             Some(p) => p.id,
             None => store.create_profile(&id, "Default")?.id,
         };
+        if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id)
+            || existing.as_ref().is_some_and(|install| install.path != path)
+        {
+            crate::assistant::expire_approvals(&store)?;
+        }
         store.upsert_install(&GameInstall {
             game: id.clone(),
             path,
@@ -345,6 +355,7 @@ fn set_active_game_blocking(ctx: Ctx, game: String) -> CmdResult<AppStateView> {
     {
         let store = ctx.store();
         if store.get_setting::<GameId>("active_game")?.as_ref() != Some(&id) {
+            crate::assistant::expire_approvals(&store)?;
             store.set_setting("active_game", &id)?;
         }
     }
@@ -398,6 +409,7 @@ fn create_profile_blocking(ctx: Ctx, name: String) -> CmdResult<AppStateView> {
     crate::plugin_profiles::capture(&ctx, &active);
     {
         let store = ctx.store();
+        crate::assistant::expire_approvals(&store)?;
         let mut install = active.install;
         install.active_profile = Some(new_id);
         store.upsert_install(&install)?;
@@ -515,6 +527,7 @@ fn delete_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
             .ok_or_else(|| CmdError::user("That profile doesn't exist."))?
     };
     let files = crate::saves::prepare_profile_delete(&ctx, &active, profile, next, &profiles)?;
+    crate::assistant::expire_approvals(&ctx.store())?;
     if active.profile == profile {
         let mut install = active.install;
         install.active_profile = Some(next.id);
@@ -551,6 +564,9 @@ fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     }
     {
         let store = ctx.store();
+        if profile != active.profile {
+            crate::assistant::expire_approvals(&store)?;
+        }
         let mut install = active.install.clone();
         install.active_profile = Some(profile);
         store.upsert_install(&install)?;
