@@ -6,6 +6,9 @@ support. Basic games install files with limited extras. Community games use
 reviewed definitions. Beta games have their own rules, but still need testing
 with the real game. Experimental games are ones you set up with Ask Hearth.
 
+Readmes, web links and preview pictures that come beside a mod are left out.
+Pictures inside the mod's own folders are installed with it.
+
 ## Monster Hunter: World
 
 Choose the folder with MonsterHunterWorld.exe. Keep the nativePC folder in
@@ -73,7 +76,9 @@ DLL alone cannot tell Hearth which version to install.
 [Lethal Company](https://steamdb.info/app/1966720/config/) is the first
 example. Install [BepInEx](https://www.nexusmods.com/lethalcompany/mods/42)
 first. Start with an archive containing a plugin DLL. Mixed packages with
-configuration, dependencies or other assets need separate review.
+configuration, dependencies or other assets need separate review. That
+includes a picture next to a loose DLL, because the plugin might load it.
+Thunderstore's own manifest.json and icon.png are left out.
 
 Share a proposed entry in [community.json](../crates/hearth-games/src/community.json)
 through a pull request. Include the source for each game fact, a synthetic

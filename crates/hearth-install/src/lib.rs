@@ -3,6 +3,7 @@
 mod archive;
 mod baldurs_gate_3;
 mod elden_ring;
+mod extras;
 mod hogwarts;
 pub mod fomod;
 mod generic;

@@ -380,7 +380,13 @@ def make_game_packages(out: Path):
         folder.mkdir(parents=True)
         (folder / "SubModule.xml").write_text(f'<Module><Id value="{name}"/></Module>')
     (out / "game/World/dinput8.dll").write_bytes(b"original")
-    write_zip(archive / "Armor.zip", {"Pack/nativePC/plugins/armor.dll": b"plugin"})
+    write_zip(archive / "Armor.zip", {
+        "Pack/nativePC/plugins/armor.dll": b"plugin",
+        "Pack/modinfo.ini": b"name=Armor\n",
+        "Pack/preview.png": PNG,
+        "Pack/Mod page.url": b"[InternetShortcut]\n",
+        "Pack/Screenshots/1.png": PNG,
+    })
     write_zip(archive / "Loader.zip", {file: b"loader" for file in ["loader.dll", "loader-config.json", "dinput8.dll"]})
     write_zip(archive / "Horse.zip", {"lml/Horse/install.xml": b"<install/>", "Horse.asi": b"script"})
     write_zip(archive / "Kingdom.zip", {
@@ -392,7 +398,9 @@ def make_game_packages(out: Path):
     })
     write_zip(archive / "Script.zip", {"Script.lua": b"fake script"})
     write_zip(archive / "Labelled.zip", {"Mods/Example.dll": b"fake mod"})
-    write_zip(archive / "Tool.zip", {"Tool.dll": b"fake plugin"})
+    write_zip(archive / "Tool.zip", {
+        "Tool.dll": b"fake plugin", "manifest.json": b"{}", "icon.png": PNG, "README.md": b"readme",
+    })
 
 
 def make_monster_hunter_wilds(out: Path):

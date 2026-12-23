@@ -1261,6 +1261,13 @@ An unknown layout needs a folder choice. A rejected wizard result returns
 `UnsupportedFomodLayout`. Every accepted destination is relative to GameRoot.
 Only the deploy engine publishes or removes those files.
 
+`hearth-install::extras` names files that only describe a package, such as
+readmes, web links, preview pictures and Fluffy Mod Manager's `modinfo.ini`.
+These three games and Community definitions leave them out when they lie
+outside the mod's own folders. A picture beside a loose script or DLL may be
+part of that mod: Red Dead Redemption 2 installs it there, and a Community
+definition asks for a folder choice.
+
 `hearth-core::dependencies` orders required edges and keeps input priority
 among available modules. `hearth-core::bannerlord` uses the workspace's
 quick-xml parser with a 512 KiB limit per manifest, 48 levels, 256 dependencies

@@ -1,6 +1,6 @@
 //! Route the same package layouts for automatic, manual and FOMOD installs.
 //! Stop at a known game folder. Only peel a wrapper shared by every payload.
-use crate::{InstallError, InstallPlan, PlannedFile, paths, simple};
+use crate::{InstallError, InstallPlan, PlannedFile, extras, paths, simple};
 use hearth_core::DeployTarget;
 use std::collections::HashSet;
 use std::path::Path;
@@ -33,19 +33,16 @@ pub(crate) fn plan_files(
     let mut wrappers = 0;
     loop {
         files.retain(|f| f.dst.contains('/') || !simple::documentation(&f.dst));
-        let Some(first) = files.first() else {
+        if extras::drop_loose(&mut files, 0) {
+            drop_picture_folders(&mut files, anchors);
+        }
+        if files.is_empty() {
             return Ok(None);
-        };
-        let Some((folder, _)) = first.dst.split_once('/') else {
+        }
+        let Some(folder) = extras::only_folder(&files, 0) else {
             break;
         };
-        if anchors.contains(&folder.to_ascii_lowercase().as_str())
-            || files.iter().any(|f| {
-                !f.dst
-                    .split_once('/')
-                    .is_some_and(|(dir, _)| dir.eq_ignore_ascii_case(folder))
-            })
-        {
+        if anchors.contains(&folder.to_ascii_lowercase().as_str()) {
             break;
         }
         // Preserve a named module or LML package even when it is the only one.
@@ -74,7 +71,7 @@ pub(crate) fn plan_files(
         }
     }
     let valid = match id {
-        "monsterhunterworld" => crate::monster_hunter_world::route(&files, &names),
+        "monsterhunterworld" => crate::monster_hunter_world::route(&mut files),
         "reddeadredemption2" => red_dead(&mut files, &names),
         _ => bannerlord(&mut files),
     };
@@ -100,9 +97,31 @@ pub(crate) fn plan_files(
     }))
 }
 
-fn red_dead(files: &mut [PlannedFile], names: &HashSet<String>) -> bool {
+/// Drops folders of pictures and documents, such as Screenshots. The game's
+/// own folders stay, whatever is in them.
+fn drop_picture_folders(files: &mut Vec<PlannedFile>, anchors: &[&str]) {
+    let folder = |file: &PlannedFile| {
+        file.dst
+            .split_once('/')
+            .map(|(dir, _)| dir.to_ascii_lowercase())
+    };
+    let kept: HashSet<_> = files
+        .iter()
+        .filter(|file| !extras::describes(&file.dst))
+        .filter_map(folder)
+        .chain(anchors.iter().map(|anchor| (*anchor).to_owned()))
+        .collect();
+    files.retain(|file| folder(file).is_some_and(|dir| kept.contains(&dir)));
+}
+
+fn red_dead(files: &mut Vec<PlannedFile>, names: &HashSet<String>) -> bool {
     let lml = names.contains("vfs.asi");
     let hook = names.contains("scripthookrdr2.dll");
+    // Only a script can read pictures that lie loose in the game folder.
+    let script = names
+        .iter()
+        .any(|name| name.ends_with(".asi") && !name.contains('/'));
+    files.retain(|file| script || file.dst.contains('/') || !extras::picture(&file.dst));
     for file in files {
         let path = file.dst.to_ascii_lowercase();
         if let Some((dir, tail)) = path.split_once('/') {
@@ -116,6 +135,9 @@ fn red_dead(files: &mut [PlannedFile], names: &HashSet<String>) -> bool {
                 file.dst.insert_str(0, "lml/");
                 continue;
             }
+            if script && extras::picture(&path) {
+                continue;
+            }
             return false;
         }
         let companion = path
@@ -123,6 +145,7 @@ fn red_dead(files: &mut [PlannedFile], names: &HashSet<String>) -> bool {
             .is_some_and(|stem| names.contains(&format!("{stem}.asi")));
         let allowed = path.ends_with(".asi")
             || companion
+            || extras::picture(&path)
             || hook && matches!(path.as_str(), "scripthookrdr2.dll" | "dinput8.dll")
             || lml
                 && matches!(
@@ -136,7 +159,17 @@ fn red_dead(files: &mut [PlannedFile], names: &HashSet<String>) -> bool {
     true
 }
 
-fn bannerlord(files: &mut [PlannedFile]) -> bool {
+/// The folder a file belongs to in a Bannerlord package, in lower case.
+fn module_folder(path: &str) -> String {
+    let lower = path.to_ascii_lowercase();
+    lower
+        .split('/')
+        .take(if lower.starts_with("modules/") { 2 } else { 1 })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn bannerlord(files: &mut Vec<PlannedFile>) -> bool {
     let mut modules = std::collections::HashMap::new();
     let mut ids = HashSet::new();
     for file in files.iter() {
@@ -172,13 +205,13 @@ fn bannerlord(files: &mut [PlannedFile]) -> bool {
     if modules.is_empty() {
         return false;
     }
+    if !modules.contains_key("") {
+        files.retain(|file| {
+            modules.contains_key(&module_folder(&file.dst)) || !extras::describes(&file.dst)
+        });
+    }
     for file in files {
-        let lower = file.dst.to_ascii_lowercase();
-        let parent = lower
-            .split('/')
-            .take(if lower.starts_with("modules/") { 2 } else { 1 })
-            .collect::<Vec<_>>()
-            .join("/");
+        let parent = module_folder(&file.dst);
         let (folder, tail) = if let Some(folder) = modules.get("") {
             if modules.len() != 1 {
                 return false;

@@ -31,6 +31,9 @@ try {
   const world = await manage("monsterhunterworld", "World");
   await install("Armor.zip");
   assert.ok(fs.existsSync(path.join(world, "nativePC/plugins/armor.dll")));
+  for (const extra of ["modinfo.ini", "preview.png", "Mod page.url", "Screenshots"]) {
+    assert.ok(!fs.existsSync(path.join(world, extra)), extra);
+  }
   await page.waitForTimeout(600);
   assert.match(await health(), /Stracker/);
   await install("Loader.zip");
@@ -69,6 +72,7 @@ try {
   assert.equal(await page.evaluate(() => window.__hearth.game.support), "community");
   await install("Tool.zip");
   assert.ok(fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
+  assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/icon.png")));
   await invoke("purge");
   assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
   console.log("PASS  Community definition routes and purges BepInEx plugins");

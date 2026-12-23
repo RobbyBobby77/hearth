@@ -1,5 +1,5 @@
-use crate::{InstallError, InstallPlan, PlannedFile, paths, simple};
-use hearth_core::install_rules::{Framework, InstallRules, RuleMatch, StripFolders};
+use crate::{InstallError, InstallPlan, PlannedFile, extras, paths, simple};
+use hearth_core::install_rules::{Framework, InstallRule, InstallRules, RuleMatch, StripFolders};
 use hearth_core::{DeployTarget, GameDef};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -56,6 +56,9 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
     let rules = &game.install_rules;
     let mod_dir = directory(&game.mod_dir)?;
     let mut files = files.to_vec();
+    if game.support == hearth_core::GameSupport::Community {
+        drop_extras(rules, &mut files);
+    }
     let extras = Extras::of(rules, &files);
     unwrap(rules, &extras, &mut files);
     let mut prepared = Vec::new();
@@ -214,6 +217,49 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
         files: installed,
         target: DeployTarget::GameRoot,
     }))
+}
+
+/// Leaves out what describes a Community package, beside the mod and in the
+/// folders around all of it. The rules name only the files they install, so
+/// everything else would need a choice. Paths stay as they are.
+fn drop_extras(rules: &InstallRules, files: &mut Vec<PlannedFile>) {
+    let unreal = |rule: &InstallRule| matches!(rule.matcher, RuleMatch::UnrealPak { .. });
+    if rules.rules.iter().any(unreal) {
+        // A PAK can't read loose files. A script mod can, in its own folder.
+        files.retain(|file| in_folder(&file.dst, "Mods") || !extras::describes(&file.dst));
+        return;
+    }
+    // Thunderstore adds both of these to every package.
+    let thunderstore = ["manifest.json", "icon.png"];
+    let mut top = 0;
+    loop {
+        let named = |file: &PlannedFile, name: &str| file.dst[top..].eq_ignore_ascii_case(name);
+        if thunderstore
+            .iter()
+            .all(|name| files.iter().any(|file| named(file, name)))
+        {
+            files.retain(|file| !thunderstore.iter().any(|name| named(file, name)));
+        }
+        extras::drop_loose(files, top);
+        match extras::only_folder(files, top) {
+            Some(folder) if !mod_folder(rules, folder) => top += folder.len() + 1,
+            _ => return,
+        }
+    }
+}
+
+/// True for a folder on the way to where the rules install mods.
+fn mod_folder(rules: &InstallRules, folder: &str) -> bool {
+    rules
+        .rules
+        .iter()
+        .filter_map(|rule| rules.location(&rule.target))
+        .any(|location| {
+            location
+                .path
+                .split('/')
+                .any(|part| part.eq_ignore_ascii_case(folder))
+        })
 }
 
 /// Top-level files that describe an archive and aren't part of the mod.

@@ -4,6 +4,9 @@ use std::{fs, path::Path};
 const WORLD: &str = "monsterhunterworld";
 const WEST: &str = "reddeadredemption2";
 const BANNER: &str = "mountandblade2bannerlord";
+const LETHAL: &str = "lethalcompany";
+const RE4: &str = "residentevil42023";
+const UNREAL: &str = "clairobscurexpedition33";
 
 fn write(root: &Path, rel: &str, data: &str) {
     let file = root.join(rel);
@@ -30,6 +33,12 @@ fn plan(id: &str, files: &[(&str, &str)]) -> Vec<String> {
         }
         _ => panic!("unexpected wizard"),
     }
+}
+
+fn sorted(id: &str, files: &[(&str, &str)]) -> Vec<String> {
+    let mut paths = plan(id, files);
+    paths.sort_unstable();
+    paths
 }
 #[test]
 fn world_preserves_native_tree_and_refuses_partial_loader() {
@@ -300,6 +309,182 @@ fn protected_files_are_refused_even_in_mixed_packages() {
             &[("One/SubModule.xml", xml), ("Two/SubModule.xml", xml)]
         )
         .is_empty()
+    );
+}
+
+#[test]
+fn files_that_only_describe_a_package_are_left_out() {
+    let xml = r#"<Module><Id value="Example"/></Module>"#;
+    for extra in [
+        "cover.jpeg",
+        "Pack/modinfo.ini",
+        "Pack/preview.png",
+        "Pack/Read me first.html",
+        "Pack/Mod page.url",
+        "Pack/LICENSE",
+        "Pack/Screenshots/1.JPG",
+        "Pack/Docs/en/Guide.pdf",
+    ] {
+        assert_eq!(
+            plan(WORLD, &[("Pack/nativePC/pl/body.tex", ""), (extra, "")]),
+            ["nativePC/pl/body.tex"],
+            "{extra}"
+        );
+        assert_eq!(
+            plan(WEST, &[("Pack/Horse/install.xml", ""), (extra, "")]),
+            ["lml/Horse/install.xml"],
+            "{extra}"
+        );
+        assert_eq!(
+            plan(BANNER, &[("Pack/Folder/SubModule.xml", xml), (extra, "")]),
+            ["Modules/Folder/SubModule.xml"],
+            "{extra}"
+        );
+    }
+    // These sit beside the modules and belong to none of them.
+    for extra in ["Modules/readme.html", "Modules/cover.png", "Modules/Screens/1.png"] {
+        assert_eq!(
+            plan(BANNER, &[("Modules/Folder/SubModule.xml", xml), (extra, "")]),
+            ["Modules/Folder/SubModule.xml"],
+            "{extra}"
+        );
+    }
+}
+
+#[test]
+fn a_mods_own_pictures_stay_with_it() {
+    let xml = r#"<Module><Id value="Example"/></Module>"#;
+    for (id, files) in [
+        (WORLD, vec!["nativePC/ui/icon.png"]),
+        (WEST, vec!["lml/Horse/install.xml", "lml/Horse/preview.png"]),
+        // An ASI script can load pictures from beside it or from its own folder.
+        (WEST, vec!["Map.asi", "Map.png", "Map/pin.png"]),
+        (BANNER, vec!["Modules/Folder/GUI/icon.png", "Modules/Folder/SubModule.xml"]),
+    ] {
+        let named: Vec<_> = files
+            .iter()
+            .map(|path| (*path, if path.ends_with("SubModule.xml") { xml } else { "" }))
+            .collect();
+        assert_eq!(sorted(id, &named), files, "{id}");
+    }
+    assert_eq!(
+        sorted(BANNER, &[("SubModule.xml", xml), ("cover.png", ""), ("GUI/icon.png", "")]),
+        [
+            "Modules/Example/GUI/icon.png",
+            "Modules/Example/SubModule.xml",
+            "Modules/Example/cover.png"
+        ]
+    );
+}
+
+#[test]
+fn loaders_and_presets_ignore_pictures_but_not_textures() {
+    assert_eq!(
+        sorted(WEST, &[("ScriptHookRDR2.dll", ""), ("dinput8.dll", ""), ("logo.png", "")]),
+        ["ScriptHookRDR2.dll", "dinput8.dll"]
+    );
+    let loader = [
+        ("loader.dll", ""),
+        ("loader-config.json", ""),
+        ("dinput8.dll", ""),
+        ("logo.png", ""),
+    ];
+    assert_eq!(plan(WORLD, &loader).len(), 3);
+    let text = "Techniques=Film\nTechniqueSorting=Film\nPreprocessorDefinitions=TEX=\"Paper.png\"";
+    for picture in ["before.jpg", "Absolute Warmth.png"] {
+        assert_eq!(plan(WORLD, &[("Warm.ini", text), (picture, "")]), ["Warm.ini"], "{picture}");
+    }
+    // Textures go in ReShade's own folder, which Hearth can't know.
+    for texture in ["paper.PNG", "Warm LUT.png", "MultiLut_2.png", "Textures/before.jpg"] {
+        assert!(plan(WORLD, &[("Warm.ini", text), (texture, "")]).is_empty(), "{texture}");
+    }
+}
+
+#[test]
+fn unknown_files_beside_a_mod_still_need_a_choice() {
+    let xml = r#"<Module><Id value="Example"/></Module>"#;
+    for extra in ["Pack/settings.cfg", "Pack/Tools/setup.exe", "Pack/New/body.dds", "Pack/Map.ini"] {
+        for (id, path) in [
+            (WORLD, "Pack/nativePC/pl/body.tex"),
+            (WEST, "Pack/Horse/install.xml"),
+            (BANNER, "Pack/Folder/SubModule.xml"),
+        ] {
+            assert!(plan(id, &[(path, xml), (extra, "")]).is_empty(), "{id} {extra}");
+        }
+    }
+}
+
+#[test]
+fn community_packages_can_describe_themselves() {
+    // Thunderstore adds these to every package.
+    for top in ["", "Author-Tool-1.0.0/"] {
+        let names = ["manifest.json", "icon.png", "README.md", "CHANGELOG.md", "Tool.dll"]
+            .map(|name| format!("{top}{name}"));
+        let files: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+        assert_eq!(plan(LETHAL, &files), ["BepInEx/plugins/Tool.dll"], "{top}");
+    }
+    for extra in ["preview.png", "Pack/preview.png", "Pack/Install.html", "Pack/Notes.txt"] {
+        assert_eq!(
+            plan(LETHAL, &[("Pack/BepInEx/plugins/Tool.dll", ""), (extra, "")]),
+            ["BepInEx/plugins/Tool.dll"],
+            "{extra}"
+        );
+    }
+    assert_eq!(plan("schedule1", &[("Mods/Tool.dll", ""), ("cover.jpg", "")]), ["Mods/Tool.dll"]);
+    // Most Resident Evil mods are packed for Fluffy Mod Manager.
+    assert_eq!(
+        plan(
+            RE4,
+            &[
+                ("Pack/modinfo.ini", ""),
+                ("Pack/screenshot.png", ""),
+                ("Pack/reframework/autorun/Tool.lua", "")
+            ]
+        ),
+        ["reframework/autorun/Tool.lua"]
+    );
+    assert_eq!(
+        plan(
+            UNREAL,
+            &[
+                ("Pack/Tool.pak", ""),
+                ("Pack/Tool.png", ""),
+                ("Pack/How to install.txt", ""),
+                ("Pack/Screens/1.jpg", "")
+            ]
+        ),
+        ["Sandfall/Content/Paks/~mods/Tool.pak"]
+    );
+}
+
+#[test]
+fn community_files_a_mod_might_read_still_need_a_choice() {
+    for extra in [
+        "icon.png",
+        "words.txt",
+        "manifest.json",
+        "Assets/icon.png",
+        "BepInEx/icon.png",
+        "BepInEx/config/Tool.cfg",
+    ] {
+        assert!(plan(LETHAL, &[("Tool.dll", ""), (extra, "")]).is_empty(), "{extra}");
+    }
+    assert!(plan(LETHAL, &[("BepInEx/plugins/Tool.dll", ""), ("BepInEx/plugins/Tool/icon.png", "")]).is_empty());
+    for extra in ["Engine.ini", "Tool.bk2", "Mods/mods.txt"] {
+        assert!(plan(UNREAL, &[("Tool.pak", ""), (extra, "")]).is_empty(), "{extra}");
+    }
+    let scripts = "Sandfall/Binaries/Win64/ue4ss/Mods/Tool";
+    assert_eq!(
+        sorted(
+            UNREAL,
+            &[
+                ("Mods/Tool/Scripts/main.lua", ""),
+                ("Mods/Tool/enabled.txt", ""),
+                ("Mods/Tool/icon.png", ""),
+                ("cover.png", "")
+            ]
+        ),
+        ["Scripts/main.lua", "enabled.txt", "icon.png"].map(|path| format!("{scripts}/{path}"))
     );
 }
 
