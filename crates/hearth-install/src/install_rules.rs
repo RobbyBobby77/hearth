@@ -25,7 +25,7 @@ pub(crate) fn plan(root: &Path, game: &GameDef) -> Result<Option<InstallPlan>, I
 
 // A missing sidecar makes an IoStore package unusable. Group before
 // flattening so files from different archive folders cannot complete a set.
-fn valid_unreal_sets(files: &[PlannedFile], io_store: bool) -> bool {
+fn valid_unreal_sets(files: &[PlannedFile], io_store: bool, logic: bool) -> bool {
     let mut sets = HashMap::<String, u8>::new();
     for file in files {
         let Some((stem, ext)) = file.dst.rsplit_once('.') else { continue };
@@ -37,7 +37,9 @@ fn valid_unreal_sets(files: &[PlannedFile], io_store: bool) -> bool {
             _ => continue,
         };
         // Blueprint packages need a separate loader and location.
-        if stem.split('/').any(|part| part.eq_ignore_ascii_case("LogicMods")) {
+        if stem.split('/').any(|part| part.eq_ignore_ascii_case("LogicMods"))
+            && (!logic || !parent_and_name(stem).0.rsplit('/').next().is_some_and(|s| s.eq_ignore_ascii_case("LogicMods")))
+        {
             return false;
         }
         *sets.entry(stem.to_lowercase()).or_default() |= bit;
@@ -59,6 +61,8 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
     if game.support == hearth_core::GameSupport::Community {
         drop_extras(rules, &mut files);
     }
+    let logic = game.support == hearth_core::GameSupport::Community
+        && rules.rules.iter().any(|r| r.framework == Some(Framework::UE4SS));
     let extras = Extras::of(rules, &files);
     unwrap(rules, &extras, &mut files);
     let mut prepared = Vec::new();
@@ -71,7 +75,7 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
     }
     for rule in &rules.rules {
         if let RuleMatch::UnrealPak { io_store } = rule.matcher
-            && !valid_unreal_sets(&files, io_store)
+            && !valid_unreal_sets(&files, io_store, logic)
         {
             return Ok(None);
         }
@@ -107,6 +111,11 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
     }
     prepared.sort_by_key(|(rule, _, _)| rule.priority);
 
+    if game.support == hearth_core::GameSupport::Community
+        && let Some(layout) = package::recognize(rules, &files)
+    {
+        return Ok(layout);
+    }
     let mut plugin_root = None;
     let mut installed = Vec::new();
     let mut destinations = HashSet::new();
@@ -179,7 +188,14 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
             if rule.framework == Some(Framework::UE4SS) && !relative.contains('/') {
                 return Ok(None);
             }
-            let destination = paths::join(prefix, relative);
+            let destination = if matches!(rule.matcher, RuleMatch::UnrealPak { .. })
+                && file.dst.split('/').any(|s| s.eq_ignore_ascii_case("LogicMods"))
+            {
+                let paks = prefix.strip_suffix("/~mods").unwrap_or(prefix);
+                paths::join(&paths::join(paks, "LogicMods"), relative)
+            } else {
+                paths::join(prefix, relative)
+            };
             if let Some((_, previous)) = &winner {
                 if previous != &destination {
                     return Ok(None);
@@ -202,6 +218,12 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
         file.dst = destination;
         installed.push(file);
     }
+    Ok(finish(installed, destinations))
+}
+
+mod package;
+
+fn finish(installed: Vec<PlannedFile>, destinations: HashSet<String>) -> Option<InstallPlan> {
     if installed.is_empty()
         || destinations.iter().any(|destination| {
             destination
@@ -209,14 +231,14 @@ pub(crate) fn plan_files(files: &[PlannedFile], game: &GameDef) -> Result<Option
                 .any(|(offset, _)| destinations.contains(&destination[..offset]))
         })
     {
-        return Ok(None);
+        return None;
     }
     // A single staging tree can hold both root-relative and mod-dir-relative
     // rules once every destination has been resolved relative to the game.
-    Ok(Some(InstallPlan {
+    Some(InstallPlan {
         files: installed,
         target: DeployTarget::GameRoot,
-    }))
+    })
 }
 
 /// Leaves out what describes a Community package, beside the mod and in the

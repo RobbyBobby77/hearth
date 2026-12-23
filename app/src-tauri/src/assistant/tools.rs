@@ -264,7 +264,9 @@ pub(super) fn list_health(host: &Host) -> Result<Value, String> {
         })
     });
     let (list, _) = fit(rows, LIST_BYTES);
-    Ok(json!({ "count": count, "truncated": list.len() < count, "issues": list }))
+    // Readiness contains only built-in loader names, version numbers and switches.
+    let readiness = crate::health::readiness(&host.ctx, open(host)?);
+    Ok(json!({ "count": count, "truncated": list.len() < count, "issues": list, "readiness": readiness }))
 }
 
 pub(super) async fn recent_logs(host: &Host) -> Result<Value, String> {

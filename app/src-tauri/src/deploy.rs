@@ -195,9 +195,11 @@ fn deployed_plugins(def: &GameDef, keys: impl IntoIterator<Item = FileKey>) -> V
     }).collect()
 }
 
-fn plan(input: &DeployInput, family: GameFamily) -> CmdResult<hearth_deploy::DeployPlan> {
-    let redirect = (family == GameFamily::OblivionRemastered && obr::is_xbox(&input.game_root))
-        .then_some((Path::new(obr::WIN64), Path::new(obr::WINGDK)));
+fn plan(input: &DeployInput, game: &GameDef) -> CmdResult<hearth_deploy::DeployPlan> {
+    let xbox = crate::readiness::xbox_redirect(game, &input.game_root);
+    let redirect = (game.family == GameFamily::OblivionRemastered && obr::is_xbox(&input.game_root))
+        .then_some((Path::new(obr::WIN64), Path::new(obr::WINGDK)))
+        .or_else(|| xbox.as_ref().map(|(from, to)| (from.as_path(), to.as_path())));
     Ok(hearth_deploy::plan_with_game_root_redirect(input, redirect)?)
 }
 
@@ -302,7 +304,19 @@ async fn run_locked_with(
             if location.external {
                 std::fs::create_dir_all(&location.input.game_root)?;
             }
-            let mut plan = plan(&location.input, family)?;
+            let mut deployment = plan(&location.input, &active_game.def)?;
+            let mut markers = None;
+            if active_game.def.support == hearth_core::GameSupport::Community {
+                let options = crate::readiness::options(&ctx2, &active_game)?;
+                if options.activate_scripts {
+                    markers = crate::readiness::activate(&mut location.input, &deployment, previous.as_ref(), &modlist_dir)?;
+                    if markers.is_some() {
+                        deployment = plan(&location.input, &active_game.def)?;
+                    }
+                }
+                deployment.unreal_packages(options.order_paks.then_some(location.input.mods.as_slice()))?;
+            }
+            let mut plan = deployment;
             if let Some(prefixes) = pak_prefixes {
                 plan.prefix_pak_folders(&prefixes)?;
             }
@@ -310,6 +324,7 @@ async fn run_locked_with(
             if let Some(dir) = location.manifest.parent() {
                 std::fs::create_dir_all(dir)?;
             }
+            drop(markers);
             drop(generated_source);
             manifest.save(&location.manifest)?;
             let keys = file_keys(&manifest);
@@ -631,7 +646,12 @@ pub async fn refresh_conflicts(ctx: Ctx) -> CmdResult<()> {
                 // With no Mods folder yet, only relative paths matter.
                 location.input.game_root = active.install.path.clone();
             }
-            let mut plan = plan(&location.input, active.def.family)?;
+            let mut plan = plan(&location.input, &active.def)?;
+            if active.def.support == hearth_core::GameSupport::Community
+                && crate::readiness::options(&ctx2, &active)?.order_paks
+            {
+                let _ = plan.unreal_packages(Some(&location.input.mods));
+            }
             if active.def.family == GameFamily::HogwartsLegacy && !location.external
                 && let Ok(prefixes) = crate::hogwarts::pak_prefixes(&ctx2, &active)
             {

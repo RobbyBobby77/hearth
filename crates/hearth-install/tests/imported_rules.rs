@@ -138,7 +138,7 @@ fn unreal_containers_must_be_complete_in_one_folder() {
         &["Tool.pak", "Tool.ucas", "Other.utoc"],
         &["A/Tool.pak", "B/Tool.ucas", "B/Tool.utoc"],
         &["Tool.pak", "Tool.utoc"],
-        &["LogicMods/Tool.pak"],
+        &["LogicMods/Options/Tool.pak"],
         &["A/Tool.pak", "B/tool.PAK"],
     ] {
         let (_temp, analysis) = extract_fixture(&game, entries);

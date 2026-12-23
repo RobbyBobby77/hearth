@@ -91,6 +91,19 @@ pub enum Framework {
 }
 
 impl Framework {
+    /// UE4SS sits next to the shipping binary, below the game's launcher.
+    /// Archives use Win64 even when Xbox deploys them under WinGDK.
+    pub fn directory(self, location: &InstallLocation, xbox: bool) -> String {
+        if self != Self::UE4SS {
+            return String::new();
+        }
+        let dir = location.path.strip_suffix("ue4ss/Mods").unwrap_or("").trim_end_matches('/');
+        if xbox && let Some(project) = dir.strip_suffix("/Binaries/Win64") {
+            return format!("{project}/Binaries/WinGDK");
+        }
+        dir.to_owned()
+    }
+
     pub fn details(self) -> (&'static str, &'static [&'static str], &'static str) {
         match self {
             Self::REFramework => ("REFramework", &["dinput8.dll"], "https://github.com/praydog/REFramework"),
