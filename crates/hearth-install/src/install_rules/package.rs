@@ -48,7 +48,13 @@ fn tree(files: &[PlannedFile], wrapper: &str, loader: Framework) -> Option<Insta
             BepInEx if lower.starts_with("bepinex/plugins/") && (ext == "dll" || config) => {
                 ("BepInEx/plugins", ext == "dll")
             }
-            BepInEx if lower.starts_with("bepinex/config/") && config => ("BepInEx/config", false),
+            BepInEx
+                if lower.starts_with("bepinex/config/")
+                    && config
+                    && lower != "bepinex/config/bepinex.cfg" =>
+            {
+                ("BepInEx/config", false)
+            }
             MelonLoader if lower.starts_with("mods/") && ext == "dll" => ("Mods", true),
             MelonLoader if lower.starts_with("userlibs/") && ext == "dll" => ("UserLibs", false),
             MelonLoader
@@ -70,10 +76,20 @@ fn tree(files: &[PlannedFile], wrapper: &str, loader: Framework) -> Option<Insta
             }
             REFramework
                 if (lower.starts_with("natives/stm/") || lower.starts_with("natives/x64/"))
-                    && !matches!(
-                        ext,
-                        "" | "dll" | "pak" | "bat" | "cmd" | "ps1" | "com" | "scr"
-                    ) =>
+                    && (ext.parse::<u64>().is_ok()
+                        || matches!(
+                            ext,
+                            "mesh"
+                                | "tex"
+                                | "mdf2"
+                                | "mot"
+                                | "pfb"
+                                | "scn"
+                                | "user"
+                                | "msg"
+                                | "bnk"
+                                | "wem"
+                        )) =>
             {
                 ("natives", true)
             }

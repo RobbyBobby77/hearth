@@ -1305,6 +1305,26 @@ The app does not evaluate extension code or import runtime instructions. `hearth
 framework markers. Community installers route manual choices and FOMOD files
 through the same rule engine as ordinary archives.
 
+Optional Epic, GOG and Xbox IDs come from the linked layout sources in
+[Community games](docs/community-games.md). A shared Xbox launcher requires
+the matching package identity. The Community WinGDK redirect runs before
+deployment conflict resolution. Explicit Unity and RE Framework trees retain
+their subdirectories. The installer refuses mixed loaders and unsupported
+companions. LogicMods use the project's Paks folder on combined Unreal presets.
+
+Community deployment verifies that every IoStore group of winners belongs
+to one mod. Profile switches for priority filenames and UE4SS activation
+default off. Priority prefixes affect only ~mods and run after conflict
+resolution. Activation uses independent temporary sources and journaled
+generated files. Existing packaged and manual markers take precedence.
+
+The setup scan reads version resources without executing loaders. It keeps
+one local compatibility snapshot per game and profile. It compares enabled
+mod IDs, versions, install times, priorities, loader markers and versions,
+deployment options, purge state and readable executable version. Only the
+summary is serialized for Setup health and Ask Hearth. Safe mode uses the
+existing disabled-mod snapshot and deployment path.
+
 ### Monster Hunter Wilds (`re_engine`)
 
 Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The

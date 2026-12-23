@@ -79,13 +79,43 @@ either BepInEx/plugins or Mods at its top level. If the author ships both
 versions, select the folder containing just the version you need. A loose
 DLL alone cannot tell Hearth which version to install.
 
+### Check a setup before playing
+
+Open **Setup health** and select **Troubleshoot** to check the active profile,
+including deployed files. **Game readiness** shows loader files and any
+versions Hearth could read. A plugin can still require a particular loader
+build. Check the author's instructions. **Ask Hearth about this setup**
+prepares a question. You can review it before sending and approve any
+proposed fix separately.
+
+After playing, choose **Works** or **Has problems**. Hearth saves the latest
+result locally for that profile. Changing the enabled mods, priority, detected
+loaders, deployment options or a known game version can make it out of date.
+When a readable executable version changes, check compatibility and record a
+new result after testing.
+
+To isolate a problem, close the game, select **Safe mode** and confirm.
+Hearth uses the profile's Disable all and Restore controls. Wait for deployment
+to finish. Manual files, loaders and external Workshop mods may still run.
+Avoid overwriting saves that need mods. After closing the game, select
+**Restore** in Setup health to turn the same managed mods back on.
+
+### Store discovery
+
+The [Community list](community-games.md#unreal-engine) also identifies Epic,
+GOG and Xbox PC editions with catalog IDs. An Xbox install using the shared
+launcher needs the expected package identity and project folder. Check the
+mod's edition before using it. Xbox builds can use WinGDK where Steam uses
+Win64. Hearth never disables anti-cheat or signed content checks.
+
 ## Contribute a Community definition
 
 [Lethal Company](https://steamdb.info/app/1966720/config/) is the first
 example. Install [BepInEx](https://www.nexusmods.com/lethalcompany/mods/42)
-first. Start with an archive containing a plugin DLL. Mixed packages with
-configuration, dependencies or other assets need separate review. That
-includes a picture next to a loose DLL, because the plugin might load it.
+first. Explicit BepInEx plugin trees can include DLL dependencies and config
+files. Keep BepInEx/config beside BepInEx/plugins. MelonLoader packages can
+pair Mods with UserLibs DLLs and per-mod UserData configuration. A picture
+next to a loose DLL may be loaded by the plugin and still needs review.
 Thunderstore's own manifest.json and icon.png are left out.
 
 Share a proposed entry in [community.json](../crates/hearth-games/src/community.json)
@@ -98,7 +128,7 @@ build time. No game or account data belongs in a definition.
 | bepinex | Plugin DLLs | BepInEx/plugins |
 | melon_loader | Mod DLLs | Mods |
 | unity_plugins | DLLs in BepInEx/plugins or Mods | Keep the named plugin tree |
-| re_framework | Lua scripts | reframework/autorun |
+| re_framework | Lua, plugin DLLs, mod data and native assets | reframework/autorun, reframework/plugins, reframework/data, natives/stm or natives/x64 |
 | unreal_pak | PAK files and optional IoStore sets | Content/Paks/~mods |
 | ue4ss | A Mods tree | ue4ss/Mods |
 | unreal | PAK files and a Mods tree | Both Unreal destinations above |
@@ -107,7 +137,7 @@ build time. No game or account data belongs in a definition.
 ### Unreal Engine project folders
 
 See the [87 Unreal games and supported layouts](community-games.md#unreal-engine).
-Select the Steam installation folder that contains both the configured
+Select the installation folder that contains both the configured
 executable and the project's Content/Paks directory. For a detected Steam
 installation, Play opens Steam so the game's normal launcher and options apply.
 If you use a protected or online mode, check the game's rules first. A
@@ -144,5 +174,17 @@ Omit `unreal_project` for the root-relative destinations in the table.
 The executable may be at the root or in a subfolder for Unreal layouts.
 Other layouts require a root executable. Use forward slashes and ordinary
 folder names. Absolute paths, parent references and Windows device names
-are rejected. LogicMods, custom setup and special load orders need separate
-support. Install frameworks separately.
+are rejected. Install frameworks separately.
+
+For presets supporting both PAKs and UE4SS, put Blueprint packages directly
+in a LogicMods folder. Check the Blueprint loader named in the mod instructions.
+Hearth keeps the files under Content/Paks/LogicMods. If a partial set or a
+mixture of winners would split an IoStore package, disable the conflicting
+mod or move the complete set to higher priority.
+
+**Unreal deployment options** in Setup health apply to the current profile.
+Both start off. Prefixing names in ~mods can influence load order in games
+that sort by filename. Leave this off for packages with required names.
+UE4SS activation adds enabled.txt to named script or native mods with a
+Scripts/main.lua or dlls/main.dll entry point. Hearth leaves the shared
+loader list alone. Only enable code you trust.

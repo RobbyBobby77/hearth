@@ -72,7 +72,9 @@
     {/if}
   </div>
   {#if confirm && !app.restorable}
-    <p>Close the game first. Hearth will turn off the enabled mods in this profile. Manual files stay in place. Avoid saving over a modded save. Return here to restore your mods.</p>
+    <p>Close the game first. Hearth will turn off the enabled mods in this profile. Manual files stay in place.
+      {#if game === "mountandblade2bannerlord"}Bannerlord can still load modules enabled in its launcher, including Workshop mods.{/if}
+      Avoid saving over a modded save. Return here to restore your mods.</p>
     <button class="btn btn-primary h-8" disabled={blocked} onclick={() => run(() => app.disableAllMods())}>Turn off managed mods</button>
     <button class="btn btn-ghost h-8" onclick={() => confirm = false}>Keep mods on</button>
   {/if}

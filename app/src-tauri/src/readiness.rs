@@ -38,6 +38,23 @@ pub(crate) struct Readiness {
     options: Options,
 }
 
+// Layout sources for these titles flag signature checks. Keep in sync
+// with the game list. File deployment cannot establish online safety.
+const SIGNED: &[&str] = &[
+    "beastofreincarnation",
+    "blackmythwukong",
+    "dragonballsparkingzero",
+    "fatekeeper",
+    "frostpunk2",
+    "hellisus",
+    "lostsoulaside",
+    "mandragorawhispersofthewitchtree",
+    "metaleden",
+    "mortalkombat",
+    "myheroacademiaallsjustice",
+    "wuchangfallenfeathers",
+];
+
 fn capabilities(game: &GameDef) -> (bool, bool) {
     if game.support != GameSupport::Community {
         return (false, false);
@@ -88,7 +105,9 @@ pub async fn unreal_options(
         ));
     }
     if crate::deploy::mods_removed(&ctx.store(), &active.def.id) {
-        return Err(CmdError::user("Deploy your mods before changing Unreal options."));
+        return Err(CmdError::user(
+            "Deploy your mods before changing Unreal options.",
+        ));
     }
     let old = self::options(&ctx, &active)?;
     ctx.store().set_setting(&key(profile), &options)?;
@@ -236,6 +255,34 @@ pub async fn record_compatibility(
     Ok(())
 }
 
+fn version_warnings(saved: &Snapshot, current: &Snapshot, issues: &mut Vec<Issue>) {
+    if let (Some(before), Some(after)) = (&saved.version, &current.version)
+        && before != after
+    {
+        issues.push(finding(
+            "game-version-changed",
+            Severity::Warning,
+            "The game executable changed version".into(),
+            "Check loader and mod compatibility after the update. Test the profile, then record how it ran in Setup health.",
+        ));
+    }
+    for (name, _, version) in &current.loaders {
+        let Some((_, _, Some(old))) = saved.loaders.iter().find(|(n, _, _)| n == name) else {
+            continue;
+        };
+        if let Some(new) = version
+            && old.split('.').next() != new.split('.').next()
+        {
+            issues.push(finding(
+                &format!("loader-version-{}",name.to_ascii_lowercase()),
+                Severity::Warning,
+                format!("{name} changed major version"),
+                "Check that your plugins support this loader version before playing. Record a new result after testing.",
+            ));
+        }
+    }
+}
+
 pub(crate) fn inspect(
     ctx: &Ctx,
     active: &ActiveGame,
@@ -245,10 +292,30 @@ pub(crate) fn inspect(
     let root = &active.install.path;
     let (can_order, can_activate) = capabilities(game);
     let exe = hearth_games::game_executable(game, root);
-    let game_version = file_version(&exe).map(to_string);
+    // The shared Xbox helper has its own version, unrelated to the game.
+    let game_version = if exe
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("gamelaunchhelper.exe"))
+    {
+        None
+    } else {
+        file_version(&exe).map(to_string)
+    };
     let loaders = loaders(game, root, issues);
     let options = options(ctx, active)?;
     let snapshot = Snapshot::capture(ctx, active, game_version.clone(), &loaders, options)?;
+    if game.support == GameSupport::Community
+        && SIGNED.contains(&game.id.as_str())
+        && !snapshot.removed
+        && !snapshot.mods.is_empty()
+    {
+        issues.push(finding(
+            "signed-content",
+            Severity::Warning,
+            "This game checks content signatures".into(),
+            "The game may reject modified files. Check the game's rules and use only permitted mods and modes.",
+        ));
+    }
     let key = report_key(active);
     let mut report = None;
     let mut changed = false;
@@ -258,12 +325,7 @@ pub(crate) fn inspect(
         } else {
             changed = result.is_some()
         }
-        if let (Some(before), Some(after)) = (&saved.version, &game_version)
-            && before != after
-        {
-            issues.push(finding("game-version-changed",Severity::Warning,"The game executable changed version".into(),
-                "Check loader and mod compatibility after the update. Test the profile, then record how it ran in Setup health."));
-        }
+        version_warnings(&saved, &snapshot, issues);
     } else {
         ctx.store().set_setting(&key, &(&snapshot, None::<bool>))?;
     }
@@ -342,6 +404,90 @@ pub(crate) fn activate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activation_preserves_existing_markers_and_skips_libraries() {
+        use hearth_core::DeployTarget;
+        use hearth_deploy::{DeployInput, DeployMod, plan};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("game");
+        let staging = temp.path().join("staging");
+        let mods = Path::new("Project/Binaries/Win64/ue4ss/Mods");
+        for (dir, relative) in [
+            (&root, "Manual/enabled.txt"),
+            (&staging, "Manual/Scripts/main.lua"),
+            (&staging, "Bundled/Scripts/main.lua"),
+            (&staging, "Bundled/enabled.txt"),
+            (&staging, "Library/Scripts/extra.lua"),
+            (&staging, "Example/Dlls/main.dll"),
+            (&staging, "Example/Scripts/main.lua"),
+        ] {
+            let path = dir.join(mods).join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "original").unwrap();
+        }
+        let mut input = DeployInput {
+            game_root: root.clone(),
+            mod_dir: PathBuf::new(),
+            mods: vec![DeployMod {
+                id: 1,
+                name: "Example".into(),
+                staging_dir: staging,
+                target: DeployTarget::GameRoot,
+            }],
+            generated: vec![],
+        };
+        let initial = plan(&input).unwrap();
+        let _sources = activate(&mut input, &initial, None, temp.path()).unwrap();
+        assert_eq!(input.generated.len(), 1);
+        assert_eq!(
+            input.generated[0].rel_path,
+            mods.join("Example/enabled.txt")
+        );
+        assert!(!root.join(mods).join("Example/enabled.txt").exists());
+        assert_eq!(
+            std::fs::read(root.join(mods).join("Manual/enabled.txt")).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn signed_games_match_the_documented_sources() {
+        let docs = include_str!("../../../docs/community-games.md");
+        let rows: Vec<_> = docs
+            .lines()
+            .filter(|line| line.starts_with('|') && line.contains("Signature checks"))
+            .collect();
+        assert_eq!(SIGNED.len(), rows.len());
+        for domain in SIGNED {
+            assert!(
+                rows.iter()
+                    .any(|row| row.contains(&format!("nexusmods.com/{domain})")))
+            );
+        }
+    }
+
+    #[test]
+    fn version_changes_need_known_evidence() {
+        let saved = Snapshot {
+            version: Some("1.0.0.0".into()),
+            mods: vec![],
+            loaders: vec![("BepInEx".into(), true, Some("5.1.0.0".into()))],
+            options: (false, false),
+            removed: false,
+        };
+        let mut current = saved.clone();
+        current.version = None;
+        current.loaders[0].2 = Some("5.2.0.0".into());
+        let mut issues = vec![];
+        version_warnings(&saved, &current, &mut issues);
+        assert!(issues.is_empty());
+        current.version = Some("1.1.0.0".into());
+        current.loaders[0].2 = Some("6.0.0.0".into());
+        version_warnings(&saved, &current, &mut issues);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[1].code, "loader-version-bepinex");
+    }
+
     #[test]
     fn markers_distinguish_legacy_and_xbox_layouts() {
         let dir = tempfile::tempdir().unwrap();

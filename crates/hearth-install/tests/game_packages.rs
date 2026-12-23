@@ -525,9 +525,11 @@ fn preserve_loader_trees_without_mixing_alternatives() {
         let wrapped = paths.map(|path| format!("Pack/{path}"));
         assert_eq!(sorted(id, &wrapped.each_ref().map(|path| (path.as_str(), ""))), paths);
     }
-    for path in ["BepInEx/core/other.dll", "Mods/Other.dll", "BepInEx/config/bad.dll"] {
+    for path in ["BepInEx/core/other.dll", "Mods/Other.dll", "BepInEx/config/bad.dll", "BepInEx/config/BepInEx.cfg"] {
         assert!(plan(LETHAL, &[("BepInEx/plugins/Tool.dll", ""), (path, "")]).is_empty());
     }
-    assert!(plan(RE4, &[("natives/stm/game.pak", "")]).is_empty());
+    for invalid in ["natives/stm/game.pak", "natives/stm/setup.lnk", "natives/x64/Tool.dll"] {
+        assert!(plan(RE4, &[(invalid, "")]).is_empty());
+    }
     assert_eq!(plan(UNREAL, &[("Pack/LogicMods/Tool.pak", "")]), ["Sandfall/Content/Paks/LogicMods/Tool.pak"]);
 }
