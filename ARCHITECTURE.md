@@ -1273,7 +1273,16 @@ among available modules. `hearth-core::bannerlord` uses the workspace's
 quick-xml parser with a 512 KiB limit per manifest, 48 levels, 256 dependencies
 per module and 512 modules per launch. The app command `bannerlord_order`
 reads the five base manifests and compares enabled staged modules against
-the deployed ones. `launch_game` accepts an expected game ID and optional
+the deployed ones. `hearth-games::bannerlord::lineup` puts those modules after
+the ones Bannerlord's own launcher has turned on. It reads the launcher's
+LauncherData.xml with an 8 MiB limit and finds the modules in the Modules
+folder, then in the Steam Workshop folder of the same library. A module the
+launcher hasn't listed starts only if the game turns it on by default, and
+Native always starts. A module without its requirements stays out, unless an
+enabled Hearth mod needs it: then the launch stops with `ModuleError::TurnedOff`
+or `Missing`, and Health shows the same message. The returned `Lineup` holds the
+module IDs, their display names and notes that name everything added from
+outside Hearth or left off. `launch_game` accepts an expected game ID and optional
 module order. It recalculates the Bannerlord order under the deploy lock and
 requires an exact match before passing the calculated order as a single
 argument to Bannerlord.exe. No launcher settings are written.

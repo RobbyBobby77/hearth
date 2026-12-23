@@ -56,11 +56,19 @@ Enable the mods you want for this profile and press Play. Review the proposed
 order. Hearth reads required DependedModules entries, uses profile priority
 to break ties and checks for missing requirements, duplicate IDs and loops.
 Install any missing libraries named in the message, then redeploy.
-Version constraints, optional expansions, Workshop modules, BLSE-specific
-rules and multiplayer are outside this first integration.
+Version constraints, optional requirements, BLSE-specific rules and
+multiplayer are outside this first integration.
 
-Play passes the five base modules and enabled Hearth modules to Bannerlord.exe.
-It leaves LauncherData.xml alone. See [TaleWorlds’ module guide](https://moddocs.bannerlord.com/asset-management/quickguide_create_a_mod/)
+Play starts your enabled Hearth mods together with the modules that are turned
+on in Bannerlord's own launcher: the game's own parts, War Sails, Steam
+Workshop mods and mods you added by hand. The preview names the ones from
+outside Hearth, and the ones that stay off and why. To change them, open the
+launcher, turn modules on or off, close it and press Play again. Keep Steam
+running for Workshop mods. If Hearth can't read the launcher's list, only the
+modules Bannerlord turns on by default load with your mods.
+
+Hearth reads that list from `Documents\Mount and Blade II Bannerlord\Configs\LauncherData.xml`
+and never changes it. See [TaleWorlds’ module guide](https://moddocs.bannerlord.com/asset-management/quickguide_create_a_mod/)
 and the [single-player launch example](https://github.com/Atria-Bannerlord-Modding/BannerlordModdingDocumentation/blob/master/docs/_tutorials/basic-csharp-mod.md).
 
 ## Community games

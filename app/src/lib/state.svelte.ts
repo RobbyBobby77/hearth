@@ -24,6 +24,7 @@ import {
   type SaveCollectionInput,
   type CategoryView,
   type ModView,
+  type ModuleLineup,
   type PluginView,
   type ProgressEvent,
   type RemoveModsResult,
@@ -542,14 +543,18 @@ class App {
       const game = this.game;
       if (game?.id === id) {
         const profile = game.activeProfile;
-        let modules: string[] | undefined;
+        let lineup: ModuleLineup | undefined;
         if (id === "mountandblade2bannerlord") {
-          modules = await this.guard("Check Bannerlord modules", api.bannerlordOrder);
-          if (!modules) return;
+          lineup = await this.guard("Check Bannerlord modules", api.bannerlordOrder);
+          if (!lineup) return;
         }
-        if (game.managesInis || modules || id === "reddeadredemption2") {
-          const warning = modules
-            ? "Only base modules and enabled Hearth mods will load. The launcher settings stay unchanged.\n\n" + modules.join(" → ")
+        if (game.managesInis || lineup || id === "reddeadredemption2") {
+          const warning = lineup
+            ? [
+                "Bannerlord will start with these modules, in this order. Hearth doesn't change the settings of the game's own launcher.",
+                lineup.names.join(" → "),
+                ...lineup.notes,
+              ].join("\n\n")
             : id === "reddeadredemption2"
             ? "Use mods in Story Mode only. Remove deployed mods and any manually installed loaders before joining Red Dead Online."
             : await api.saveWarning().catch(() => "Hearth couldn't check the latest save. Review it in Saves before loading it.");
@@ -565,7 +570,7 @@ class App {
             return;
           }
         }
-        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender, id, modules));
+        await this.guard("Couldn't launch", () => api.launchGame(!this.state?.linux && game.hasScriptExtender, id, lineup?.modules));
       }
     } finally {
       setTimeout(() => (this.launchingGame = null), 2500);

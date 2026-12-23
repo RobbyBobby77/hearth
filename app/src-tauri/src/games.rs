@@ -5,8 +5,10 @@ use crate::dto::{
     AppStateView, DetectedInstallView, GameOverview, GameView, NexusUserView, ProfileView,
 };
 use crate::error::{CmdError, CmdResult};
+use hearth_core::bannerlord::ModuleError;
 use hearth_core::store::GameInstall;
 use hearth_core::{GameDef, GameId, GameStore};
+use hearth_games::bannerlord::{self, Lineup};
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -575,17 +577,32 @@ fn switch_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     build_state(&ctx)
 }
 
-fn module_order(app: &AppCtx, active: &crate::ctx::ActiveGame) -> CmdResult<Vec<String>> {
+/// What Play would start for Bannerlord. The inner error is the player's to fix.
+pub(crate) fn module_lineup(
+    app: &AppCtx,
+    active: &crate::ctx::ActiveGame,
+) -> CmdResult<Result<Lineup, ModuleError>> {
+    let input = crate::deploy::deploy_input(app, active, None, &Default::default())?;
+    let enabled: Vec<_> = input.mods.iter().map(|m| m.staging_dir.as_path()).collect();
+    let all = app.store().mods_for_game(&active.def.id)?;
+    let disabled: Vec<_> = all
+        .iter()
+        .map(|m| m.staging_dir.as_path())
+        .filter(|dir| !enabled.contains(dir))
+        .collect();
+    let launcher = bannerlord::launcher_data();
+    Ok(bannerlord::lineup(&active.install.path, &enabled, &disabled, launcher.as_deref()))
+}
+
+fn module_order(app: &AppCtx, active: &crate::ctx::ActiveGame) -> CmdResult<Lineup> {
     if active.def.id.as_str() != "mountandblade2bannerlord" {
         return Err(CmdError::user("Switch to Bannerlord and try again."));
     }
-    let input = crate::deploy::deploy_input(app, active, None, &Default::default())?;
-    hearth_games::bannerlord::order(&active.install.path, input.mods.iter().map(|m| m.staging_dir.as_path()))
-        .map_err(|e| CmdError::user(e.to_string()))
+    module_lineup(app, active)?.map_err(|e| CmdError::user(e.to_string()))
 }
 
 #[tauri::command]
-pub async fn bannerlord_order(ctx: State<'_, Ctx>) -> CmdResult<Vec<String>> {
+pub async fn bannerlord_order(ctx: State<'_, Ctx>) -> CmdResult<Lineup> {
     let app = ctx.inner().clone();
     let _deploy = app.deploy_lock.lock().await;
     let current = app.clone();
@@ -612,11 +629,11 @@ pub async fn launch_game(
             return Err(CmdError::user("The active game changed. Press Play again."));
         }
         if active.def.id.as_str() == "mountandblade2bannerlord" {
-            let current = module_order(&app, &active)?;
+            let current = module_order(&app, &active)?.modules;
             if modules.as_ref() != Some(&current) {
                 return Err(CmdError::user("The module order changed. Press Play again to review it."));
             }
-            return hearth_games::bannerlord::launch(&active.install.path, &current)
+            return bannerlord::launch(&active.install.path, &current)
                 .map_err(|e| CmdError::user(e.to_string()));
         }
         // Save the owning profile's INIs back before the game can edit them.

@@ -397,9 +397,7 @@ async fn scan(ctx: &Ctx, verify: bool) {
             plugins: &plugins,
         });
         if active.def.id.as_str() == "mountandblade2bannerlord"
-            && let Err(problem) = hearth_games::bannerlord::order(
-                &active.install.path, inventory.enabled.iter().map(|(_, root)| root.as_path()),
-            )
+            && let Err(problem) = crate::games::module_lineup(&ctx2, &active)?
         {
             issues.push(Issue {
                 code: "bannerlord-module-order".into(),
