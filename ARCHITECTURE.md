@@ -1247,6 +1247,64 @@ the same language's pak, so its paths are keyed by the pak's name too. It tells 
 `-devmode +exec user.cfg` when a mod page asks, and it does not edit store
 launch options.
 
+### Additional Windows game layouts
+
+Monster Hunter: World, Red Dead Redemption 2 and Mount & Blade II: Bannerlord
+use `GameFamily::Generic` and their own IDs. Each is marked Beta in
+the Windows catalog. Linux keeps its existing Steam allowlist. See the
+[game guide](docs/game-support.md) for supported archives and references.
+
+`hearth-install::packages` routes automatic installs, folder picks and resolved
+FOMOD plans through the same game rules. It strips up to 16 common wrappers
+and checks paths, case-insensitive collisions and file/directory clashes.
+An unknown layout needs a folder choice. A rejected wizard result returns
+`UnsupportedFomodLayout`. Every accepted destination is relative to GameRoot.
+Only the deploy engine publishes or removes those files.
+
+`hearth-install::extras` names files that only describe a package, such as
+readmes, web links, preview pictures and Fluffy Mod Manager's `modinfo.ini`.
+These three games and Community definitions leave them out when they lie
+outside the mod's own folders. A picture beside a loose script or DLL may be
+part of that mod: Red Dead Redemption 2 installs it there, and a Community
+definition asks for a folder choice.
+
+`hearth-core::dependencies` orders required edges and keeps input priority
+among available modules. `hearth-core::bannerlord` uses the workspace's
+quick-xml parser with a 512 KiB limit per manifest, 48 levels, 256 dependencies
+per module and 512 modules per launch. The app command `bannerlord_order`
+reads the five base manifests and compares enabled staged modules against
+the deployed ones. `hearth-games::bannerlord::lineup` puts those modules after
+the ones Bannerlord's own launcher has turned on. It reads the launcher's
+LauncherData.xml with an 8 MiB limit and finds the modules in the Modules
+folder, then in the Steam Workshop folder of the same library. A module the
+launcher hasn't listed starts only if the game turns it on by default, and
+Native always starts. A module without its requirements stays out, unless an
+enabled Hearth mod needs it: then the launch stops with `ModuleError::TurnedOff`
+or `Missing`, and Health shows the same message. The returned `Lineup` holds the
+module IDs, their display names and notes that name everything added from
+outside Hearth or left off. `launch_game` accepts an expected game ID and optional
+module order. It recalculates the Bannerlord order under the deploy lock and
+requires an exact match before passing the calculated order as a single
+argument to Bannerlord.exe. No launcher settings are written.
+
+`GameSupport` adds `community` and `beta` to `full` and `basic`. Players see
+**Beta** because **Experimental** already marks games set up with Ask Hearth.
+The reviewed [JSON catalog](crates/hearth-games/src/community.json) builds
+Community definitions using built-in presets. Entries provide a Steam ID,
+Nexus domain, name, executable and preset. Unreal presets can also specify a
+validated relative project folder. Detection checks the executable and the
+project’s Content/Paks directory. Steam launches go through the store.
+The `pak_root` flag selects Content/Paks directly instead of its `~mods`
+subfolder. With `io_store`, the planner accepts standalone PAK files and
+matching PAK/UCAS/UTOC sets. It groups by source folder and stem before
+flattening, then applies the normal destination collision checks. UE4SS
+markers resolve in the configured binary directory.
+Unity games with two loaders use the archive folder to route DLLs. Missing
+or conflicting loader folders cannot produce an automatic plan.
+The app does not evaluate extension code or import runtime instructions. `hearth-health` checks the selected
+framework markers. Community installers route manual choices and FOMOD files
+through the same rule engine as ordinary archives.
+
 ### Monster Hunter Wilds (`re_engine`)
 
 Wilds is an RE Engine game. `re_engine` is not CDPR's `red_engine`. The

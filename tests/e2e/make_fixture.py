@@ -175,6 +175,7 @@ def main():
     make_oblivion_remastered(out)
     make_kcd2(out)
     make_monster_hunter_wilds(out)
+    make_game_packages(out)
     make_elden_ring(out)
     make_hogwarts_legacy(out)
     make_basic_games(out)
@@ -344,6 +345,92 @@ def make_kcd2(out: Path):
     write_zip(kcd / "User Cfg-3-1-0-1700000003.zip", {
         "user.cfg": b"sys_maxfps = 60\n",
     })
+
+
+def make_game_packages(out: Path):
+    archive = out / "archives" / "packages"
+    archive.mkdir(parents=True)
+    for name in ["MonsterHunterWorld.exe", "PlayRDR2.exe", "RDR2.exe", "Lethal Company.exe",
+                 "re4.exe", "Schedule I.exe", "Megabonk.exe",
+                 "bin/Win64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher.exe",
+                 "bin/Win64_Shipping_Client/Bannerlord.exe"]:
+        folder = {"MonsterHunterWorld.exe": "World", "Lethal Company.exe": "Lethal",
+                  "re4.exe": "VillageSquare", "Schedule I.exe": "Schedule", "Megabonk.exe": "Megabonk",
+                  "PlayRDR2.exe": "RedDead", "RDR2.exe": "RedDead"}.get(name, "steamapps/common/Bannerlord")
+        exe = out / "game" / folder / name
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"fake game")
+    for folder, exe, project in [
+        ("Expedition", "Expedition33_Steam.exe", "Sandfall"),
+        ("Borderlands", "OakGame/Binaries/Win64/Borderlands4.exe", "OakGame"),
+    ]:
+        root = out / "game" / folder
+        (root / exe).parent.mkdir(parents=True, exist_ok=True)
+        (root / exe).write_bytes(b"fake game")
+        paks = root / project / "Content/Paks"
+        paks.mkdir(parents=True)
+        (paks / "Original.pak").write_bytes(b"original")
+    write_zip(archive / "Outfit.zip", {
+        "Outfit.pak": b"pak", "Outfit.ucas": b"data", "Outfit.utoc": b"index",
+        "Mods/Outfit/Scripts/main.lua": b"fake script",
+    })
+    write_zip(archive / "Original.zip", {"Original.pak": b"replacement"})
+    make_bannerlord(out)
+    (out / "game/World/dinput8.dll").write_bytes(b"original")
+    write_zip(archive / "Armor.zip", {
+        "Pack/nativePC/plugins/armor.dll": b"plugin",
+        "Pack/modinfo.ini": b"name=Armor\n",
+        "Pack/preview.png": PNG,
+        "Pack/Mod page.url": b"[InternetShortcut]\n",
+        "Pack/Screenshots/1.png": PNG,
+    })
+    write_zip(archive / "Loader.zip", {file: b"loader" for file in ["loader.dll", "loader-config.json", "dinput8.dll"]})
+    write_zip(archive / "Horse.zip", {"lml/Horse/install.xml": b"<install/>", "Horse.asi": b"script"})
+    write_zip(archive / "Kingdom.zip", {
+        "Modules/Extra/SubModule.xml": b'<Module><Id value="Extra"/><DependedModules><DependedModule Id="Library"/></DependedModules></Module>',
+        "Modules/Library/SubModule.xml": b'<Module><Id value="Library"/></Module>',
+    })
+    write_zip(archive / "Fleet.zip", {
+        "Modules/Fleet/SubModule.xml": b'<Module><Id value="Fleet"/><DependedModules><DependedModule Id="Quarry"/></DependedModules></Module>',
+    })
+    write_zip(archive / "Missing.zip", {
+        "Modules/Quest/SubModule.xml": b'<Module><Id value="Quest"/><DependedModules><DependedModule Id="MissingLib"/></DependedModules></Module>',
+    })
+    write_zip(archive / "Script.zip", {"Script.lua": b"fake script"})
+    write_zip(archive / "Labelled.zip", {"Mods/Example.dll": b"fake mod"})
+    write_zip(archive / "Tool.zip", {
+        "Tool.dll": b"fake plugin", "manifest.json": b"{}", "icon.png": PNG, "README.md": b"readme",
+    })
+
+
+def make_bannerlord(out: Path):
+    """Bannerlord's modules in a Steam library, with an expansion, two Workshop
+    mods and the list its own launcher keeps."""
+    steam = out / "game/steamapps"
+    official, optional = (f'<ModuleType value="{kind}"/>' for kind in ["Official", "OfficialOptional"])
+    # Id, folder, tags, and whether the launcher has it turned on.
+    modules = [
+        ("Native", "Native", official, True),
+        ("SandBoxCore", "SandBoxCore", official, True),
+        ("CustomBattle", "CustomBattle", official, False),
+        ("Sandbox", "SandBox", official, True),
+        ("StoryMode", "StoryMode", official, True),
+        ("NavalDLC", "NavalDLC", optional, True),
+        ("Taverns", "1", '<Name value="Tavern Keepers"/>', True),
+        ("Quarry", "2", "", False),
+    ]
+    rows = ""
+    for name, folder, tags, on in modules:
+        parent = "workshop/content/261550" if folder.isdigit() else "common/Bannerlord/Modules"
+        module = steam / parent / folder
+        module.mkdir(parents=True)
+        (module / "SubModule.xml").write_text(f'<Module><Id value="{name}"/>{tags}</Module>')
+        rows += f"<UserModData><Id>{name}</Id><IsSelected>{str(on).lower()}</IsSelected></UserModData>"
+    configs = out / "documents/Mount and Blade II Bannerlord/Configs"
+    configs.mkdir(parents=True)
+    (configs / "LauncherData.xml").write_text(
+        f"<UserData><SingleplayerData><ModDatas>{rows}</ModDatas></SingleplayerData></UserData>"
+    )
 
 
 def make_monster_hunter_wilds(out: Path):

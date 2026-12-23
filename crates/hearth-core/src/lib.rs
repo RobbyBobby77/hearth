@@ -6,7 +6,9 @@
 //! deploy, plugins) depend on this and never on each other; the Tauri app is
 //! the only place they are wired together.
 
+pub mod bannerlord;
 pub mod categories;
+pub mod dependencies;
 pub mod elden;
 pub mod error;
 pub mod file_version;

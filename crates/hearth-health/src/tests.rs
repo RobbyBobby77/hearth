@@ -236,6 +236,33 @@ fn imported_bepinex_plugins_warn_until_a_core_file_is_present() {
     assert!(check_mod(&check).is_empty());
 }
 
+#[test]
+fn nested_ue4ss_checks_only_the_configured_binary_directory() {
+    use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, RuleMatch, RuleTarget, StripFolders};
+    let mut fixture = Fixture::new("stardewvalley");
+    fixture.game.id = GameId::new("test-ue4ss");
+    fixture.game.support = GameSupport::Community;
+    fixture.game.install_rules.rules = vec![InstallRule {
+        priority: 10,
+        matcher: RuleMatch::TopFolder("Mods".into()),
+        target: RuleTarget::Fixed(InstallLocation {
+            base: DeployTarget::GameRoot,
+            path: "Sample/Binaries/Win64/ue4ss/Mods".into(),
+        }),
+        strip: StripFolders::Through("Mods".into()),
+        framework: Some(Framework::UE4SS),
+    }];
+    let mut input = fixture.check_mod();
+    input.target = DeployTarget::GameRoot;
+    write(&fixture.staging, "Sample/Content/Paks/~mods/Example.pak", []);
+    assert!(check_mod(&input).is_empty());
+    write(&fixture.staging, "Sample/Binaries/Win64/ue4ss/Mods/Example/Scripts/main.lua", []);
+    write(&fixture.game_root, "ue4ss/UE4SS.dll", []);
+    assert_eq!(codes(&check_mod(&input)), ["missing-ue4ss"]);
+    write(&fixture.game_root, "Sample/Binaries/Win64/ue4ss/UE4SS.dll", []);
+    assert!(check_mod(&input).is_empty());
+}
+
 impl Fixture {
     fn new(id: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -283,6 +310,46 @@ fn write(root: &Path, name: &str, contents: impl AsRef<[u8]>) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
+}
+
+#[test]
+fn world_only_requires_stracker_for_plugins_and_counts_enabled_staging() {
+    let mut f = Fixture::new("stardewvalley");
+    f.game.id = GameId::new("monsterhunterworld");
+    f.game.nexus_domain = "monsterhunterworld".into();
+    write(&f.staging, "nativePC/pl/body.tex", []);
+    let mut input = f.check_mod();
+    input.target = DeployTarget::GameRoot;
+    assert!(!codes(&check_mod(&input)).contains(&"missing-stracker"));
+    write(&f.staging, "nativePC/plugins/example.dll", []);
+    assert!(codes(&check_mod(&input)).contains(&"missing-stracker"));
+    let loader = tempfile::tempdir().unwrap();
+    let enabled = [loader.path()];
+    input.other_enabled_staging = &enabled;
+    for name in ["loader.dll", "loader-config.json"] {
+        write(loader.path(), name, []);
+    }
+    assert!(codes(&check_mod(&input)).contains(&"missing-stracker"));
+    write(loader.path(), "dinput8.dll", []);
+    assert!(!codes(&check_mod(&input)).contains(&"missing-stracker"));
+}
+
+#[test]
+fn red_dead_checks_lml_asi_and_script_hook_separately() {
+    let mut f = Fixture::new("stardewvalley");
+    f.game.id = GameId::new("reddeadredemption2");
+    write(&f.staging, "lml/Horse/install.xml", []);
+    write(&f.staging, "Horse.asi", []);
+    let mut input = f.check_mod();
+    input.target = DeployTarget::GameRoot;
+    let before = check_mod(&input);
+    for code in ["missing-lml", "missing-asi-loader", "check-script-hook", "rdr2-story-mode"] {
+        assert!(codes(&before).contains(&code));
+    }
+    for file in ["vfs.asi", "version.dll", "ScriptHookRDR2.dll"] {
+        write(&f.game_root, file, []);
+    }
+    assert_eq!(codes(&check_mod(&input)), ["rdr2-story-mode"]);
 }
 
 fn cyberpunk_fixture() -> Fixture {
