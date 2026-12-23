@@ -308,12 +308,8 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
         Some((rules.location(&rule.target)?, rule.framework?))
     }) {
         let (name, markers, url) = framework.details();
-        // UE4SS lives beside the shipping binary, which can be below the launcher.
-        let loader_dir = if framework == hearth_core::install_rules::Framework::UE4SS {
-            location.path.strip_suffix("ue4ss/Mods").unwrap_or("")
-        } else {
-            ""
-        };
+        let xbox = !input.game.store_ids.xbox.is_empty() && input.game_root.join("gamelaunchhelper.exe").is_file();
+        let loader_dir = framework.directory(location, xbox);
         let folder = if loader_dir.is_empty() {
             "the game folder".to_owned()
         } else {
@@ -324,14 +320,35 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
             (actual, expected) if actual == expected => input.staging_dir.join(&location.path),
             _ => continue,
         };
+        let mut staged = vec![staged_dir.clone()];
+        if input.game.support == hearth_core::GameSupport::Community {
+            use hearth_core::install_rules::Framework;
+            if framework == Framework::REFramework {
+                staged.push(input.staging_dir.join("reframework/plugins"));
+                staged.push(input.staging_dir.join("natives"));
+            }
+            if framework == Framework::UE4SS
+                && let Some(paks) = input.game.required_files.iter().find(|path| path.ends_with("Content/Paks"))
+            {
+                let logic = input.staging_dir.join(paks).join("LogicMods");
+                if contains_files(vec![logic.clone()]).unwrap_or(false)
+                    && !input.game_root.join(&loader_dir).join("ue4ss/Mods/BPModLoaderMod/Scripts/main.lua").is_file()
+                {
+                    issues.push(Issue::new("missing-blueprint-loader", Severity::Warning,
+                        "Check the Blueprint loader",
+                        "This LogicMods package needs a Blueprint loader. Check the mod instructions and enable BPModLoaderMod in UE4SS if required."));
+                }
+                staged.push(logic);
+            }
+        }
         let code = format!("missing-{}", name.to_ascii_lowercase());
         if !checked.insert((code.clone(), staged_dir.clone()))
             || issues.iter().any(|issue: &Issue| issue.code == code)
-            || !contains_files(vec![staged_dir]).unwrap_or(false)
+            || !staged.into_iter().any(|dir| contains_files(vec![dir]).unwrap_or(false))
             || markers.iter().any(|marker| {
                 std::iter::once(input.game_root)
                     .chain((input.target == DeployTarget::GameRoot).then_some(input.staging_dir))
-                    .any(|root| root.join(loader_dir).join(marker).is_file())
+                    .any(|root| root.join(&loader_dir).join(marker).is_file())
             })
         {
             continue;

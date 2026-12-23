@@ -2,6 +2,7 @@
   import { CircleAlert, Info, ShieldCheck, Sparkles, TriangleAlert, Wrench } from "@lucide/svelte";
   import type { IssueView } from "../lib/api";
   import { assistant } from "../lib/assistant.svelte";
+  import ReadinessPanel from "./ReadinessPanel.svelte";
   import Modal from "../lib/components/Modal.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -41,6 +42,11 @@
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard scrolling when there are no fix buttons.) -->
   <div class="focus-inset min-h-[200px] flex-1 overflow-y-auto p-5" role="region" aria-label="Health check results" tabindex="0">
+    {#if app.healthReady && app.healthScan?.readiness && app.game}
+      {#key app.game.id + "/" + app.healthScan.profile}
+        <ReadinessPanel status={app.healthScan.readiness} game={app.game.id} profile={app.healthScan.profile} />
+      {/key}
+    {/if}
     {#if !app.healthReady}
       <p role="status" class="text-dim">{app.healthFailed ? "Hearth couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements…" : "Run a check for this profile."}</p>
     {:else if app.health.length === 0}

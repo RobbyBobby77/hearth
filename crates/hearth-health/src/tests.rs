@@ -237,6 +237,37 @@ fn imported_bepinex_plugins_warn_until_a_core_file_is_present() {
 }
 
 #[test]
+fn community_frameworks_cover_native_plugins_and_blueprints() {
+    for (id, path, code) in [
+        ("residentevil42023", "natives/stm/player.mesh.123", "missing-reframework"),
+        ("residentevil42023", "reframework/plugins/Tool.dll", "missing-reframework"),
+        ("clairobscurexpedition33", "Sandfall/Content/Paks/LogicMods/Tool.pak", "missing-blueprint-loader"),
+    ] {
+        use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, RuleMatch, RuleTarget, StripFolders};
+        let mut fixture = Fixture::new("stardewvalley");
+        fixture.game.id = GameId::new(id);
+        fixture.game.support = GameSupport::Community;
+        fixture.game.required_files = vec!["Sandfall/Content/Paks".into()];
+        let (framework, folder) = if id == "residentevil42023" {
+            (Framework::REFramework, "reframework/autorun")
+        } else {
+            (Framework::UE4SS, "Sandfall/Binaries/Win64/ue4ss/Mods")
+        };
+        fixture.game.install_rules.rules = vec![InstallRule {
+            priority: 10,
+            matcher: RuleMatch::TopFolder("Mods".into()),
+            target: RuleTarget::Fixed(InstallLocation { base: DeployTarget::GameRoot, path: folder.into() }),
+            strip: StripFolders::None,
+            framework: Some(framework),
+        }];
+        let mut input = fixture.check_mod();
+        input.target = DeployTarget::GameRoot;
+        write(&fixture.staging, path, []);
+        assert!(codes(&check_mod(&input)).contains(&code));
+    }
+}
+
+#[test]
 fn nested_ue4ss_checks_only_the_configured_binary_directory() {
     use hearth_core::install_rules::{Framework, InstallLocation, InstallRule, RuleMatch, RuleTarget, StripFolders};
     let mut fixture = Fixture::new("stardewvalley");

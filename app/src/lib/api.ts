@@ -34,6 +34,21 @@ export interface GameOverview {
   lastDeployedAt: number | null;
 }
 
+export interface UnrealOptions {
+  orderPaks: boolean;
+  activateScripts: boolean;
+}
+
+export interface Readiness {
+  gameVersion: string | null;
+  loaders: { name: string; found: boolean; version: string | null }[];
+  canOrder: boolean;
+  canActivate: boolean;
+  options: UnrealOptions;
+  report: boolean | null;
+  changed: boolean;
+}
+
 export interface GameView {
   id: string;
   name: string;
@@ -753,7 +768,11 @@ export const api = {
   browserNavigate: (url: string) => call<void>("browser_navigate", { url }),
   browserGo: (action: "back" | "forward" | "reload") => call<void>("browser_go", { action }),
 
-  healthStatus: () => call<{ profile: number; checking: boolean; failed: boolean; checkedAt: number | null; verified: boolean }>("health_status"),
+  healthStatus: () => call<{ profile: number; checking: boolean; failed: boolean; checkedAt: number | null; verified: boolean; readiness?: Readiness | null }>("health_status"),
+  unrealOptions: (game: string, profile: number, options: UnrealOptions) =>
+    call<void>("unreal_options", { game, profile, options }),
+  recordCompatibility: (game: string, profile: number, works: boolean) =>
+    call<void>("record_compatibility", { game, profile, works }),
   rescanHealth: () => call<void>("rescan_health"),
   saveWarning: () => call<string | null>("save_warning"),
   healthIssues: () => call<IssueView[]>("health_issues"),

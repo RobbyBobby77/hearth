@@ -107,6 +107,14 @@ pub fn verify_install(def: &GameDef, path: &Path) -> bool {
     if def.executable.is_empty() {
         return false;
     }
+    #[cfg(any(windows, test))]
+    if def.support == hearth_core::GameSupport::Community
+        && !def.store_ids.xbox.is_empty()
+        && path.join("gamelaunchhelper.exe").is_file()
+        && !is_shared_xbox_launcher(&game_executable(def, path))
+    {
+        return false;
+    }
     // Daemon X Machina and Rune Factory both use Game.exe and Game/Content/Paks.
     // In a Steam library the app manifest distinguishes the two installations.
     if def.support == hearth_core::GameSupport::Community
@@ -145,7 +153,16 @@ pub(crate) fn is_shared_xbox_launcher(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("gamelaunchhelper.exe"))
 }
 
-pub(crate) fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
+pub fn game_executable(def: &GameDef, install: &Path) -> PathBuf {
+    #[cfg(any(windows, test))]
+    if def.support == hearth_core::GameSupport::Community
+        && !def.store_ids.xbox.is_empty()
+        && install.join("gamelaunchhelper.exe").is_file()
+        && let Some(identity) = crate::xbox::read_identity(&install.join("appxmanifest.xml"))
+        && def.store_ids.xbox.iter().any(|id| id.eq_ignore_ascii_case(&identity))
+    {
+        return install.join("gamelaunchhelper.exe");
+    }
     if def.family == GameFamily::OblivionRemastered {
         // The Xbox launcher is shared by many games. Require a game-specific
         // executable for discovery, even if we use the launcher to start it.
@@ -435,6 +452,10 @@ fn store_target(def: &GameDef, install: &Path, store: GameStore) -> Option<Strin
             "steam://rungameid/{}",
             def.store_ids.steam.first()?
         )),
+        (_, GameStore::Epic) if def.support == hearth_core::GameSupport::Community => {
+            let id = def.store_ids.epic.first()?;
+            Some(format!("com.epicgames.launcher://apps/{id}?action=launch&silent=true"))
+        }
         ("fallout3", GameStore::Epic) if !fallout_3_patched(def, install) => {
             // vortex/src/renderer/src/util/EpicGamesLauncher.ts
             let id = def.store_ids.epic.first()?;

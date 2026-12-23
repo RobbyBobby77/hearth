@@ -206,7 +206,7 @@ fn find_xbox_def<'a>(defs: &'a [GameDef], identity: &str) -> Option<&'a GameDef>
     })
 }
 
-fn read_identity(path: &Path) -> Option<String> {
+pub(crate) fn read_identity(path: &Path) -> Option<String> {
     let text = match read_text(path) {
         Ok(text) => text,
         Err(err) if is_not_found(&err) => return None,

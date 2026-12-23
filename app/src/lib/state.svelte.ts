@@ -334,7 +334,7 @@ class App {
     if (n === undefined) return;
     await this.refreshMods();
     this.scheduleDeploy(0);
-    this.toast("ok", `Turned off ${n} mod${n === 1 ? "" : "s"}`, "Your game now starts without mods. Restore turns the same ones back on.");
+    this.toast("ok", `Turned off ${n} mod${n === 1 ? "" : "s"}`, "Restore turns the same mods back on. Manually installed files stay in place.");
   }
 
   /** Turns back on exactly the mods that were on before "Disable all". */
@@ -543,6 +543,13 @@ class App {
       const game = this.game;
       if (game?.id === id) {
         const profile = game.activeProfile;
+        if (game.support === "community" && !game.modsRemoved && this.mods.some((m) => m.enabled)) {
+          const allow = await new Promise<boolean>((resolve) => {
+            this.#answerLaunch = resolve;
+            this.launchWarning = "Some games use anti-cheat or require signed content. Check the game's rules and use mods only in permitted modes. Before going online, remove managed mods and any manually installed loaders.";
+          });
+          if (!allow || this.game?.id !== id || this.game.activeProfile !== profile || this.deploying || this.deployDirty) return;
+        }
         let lineup: ModuleLineup | undefined;
         if (id === "mountandblade2bannerlord") {
           lineup = await this.guard("Check Bannerlord modules", api.bannerlordOrder);
