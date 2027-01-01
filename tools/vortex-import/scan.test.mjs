@@ -3,8 +3,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { classify, communityDomains, readDomains } from "./generate.mjs";
 import { licenseAt, licenseStatus } from "./community-license.mjs";
 import { relativePath, scan, scanExtension } from "./scan.mjs";
+
+test("reviewed Community games keep their domains and cannot be imported twice", () => {
+  const domains = readDomains();
+  const reviewed = communityDomains();
+  assert.ok(reviewed.includes("schedule1"));
+  for (const domain of reviewed) assert.ok(domains.has(domain), domain);
+  const report = reviewed.map((domain) => ({
+    simple: true, registrations: [{ id: domain, nexusDomain: domain }],
+  }));
+  for (const entry of classify(report, domains)) assert.equal(entry.status, "already supported");
+});
 
 test("community imports require a recognized compatible license", (t) => {
   const root = mkdtempSync(path.join(tmpdir(), "hearth-vortex-license-"));

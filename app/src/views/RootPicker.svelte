@@ -60,6 +60,12 @@
           Pick the folder containing the .package or .ts4script files you want in The Sims 4 Mods folder.
         {:else if app.game?.family === "kingdom_come"}
           Pick the folder that contains mod.manifest, or the Data folder that contains the .pak files. A user.cfg at the archive root installs into the game folder.
+        {:else if app.game?.id === "monsterhunterworld"}
+          Pick a folder containing nativePC or the complete Stracker’s Loader package. Keep alternate versions separate.
+        {:else if app.game?.id === "reddeadredemption2"}
+          Choose the folder containing lml, an ASI plugin or the loader files. For Lenny’s Mod Loader, pick ModLoader.
+        {:else if app.game?.id === "mountandblade2bannerlord"}
+          Pick the folder containing Modules or a single mod’s SubModule.xml.
         {:else if app.game?.family === "re_engine"}
           Pick the folder that contains natives, reframework, or the .pak files. dinput8.dll installs into the game folder. Fluffy presets and modinfo.ini are not installed.
         {:else if app.game?.family === "elden_ring"}

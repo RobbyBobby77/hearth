@@ -89,12 +89,16 @@ pub fn builtin_games() -> Vec<GameDef> {
         sims_4(),
         cyberpunk_2077(),
         kingdom_come_2(),
+        monster_hunter_world(),
+        red_dead(),
+        bannerlord(),
         monster_hunter_wilds(),
         elden_ring(),
         hogwarts_legacy(),
     ];
     games.extend(crate::imported::games());
     games.extend(crate::community_imported::games());
+    games.extend(crate::community::games());
     games
 }
 
@@ -519,6 +523,71 @@ fn kingdom_come_2() -> GameDef {
     }
 }
 
+fn monster_hunter_world() -> GameDef {
+    // Steam and layout reference: Nexus Mods' Vortex (GPL-3.0).
+    // https://github.com/Nexus-Mods/Vortex/tree/116c8aba95ae2ef31dfdc7083eb909d611d3712a/extensions/games/game-monster-hunter-world
+    GameDef {
+        id: GameId::new("monsterhunterworld"),
+        name: "Monster Hunter: World".into(),
+        nexus_domain: "monsterhunterworld".into(),
+        family: GameFamily::Generic,
+        support: GameSupport::Beta,
+        store_ids: StoreIds {
+            steam: vec![582_010],
+            ..StoreIds::default()
+        },
+        executable: "MonsterHunterWorld.exe".into(),
+        required_files: vec![],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn red_dead() -> GameDef {
+    GameDef {
+        id: GameId::new("reddeadredemption2"),
+        name: "Red Dead Redemption 2".into(),
+        nexus_domain: "reddeadredemption2".into(),
+        family: GameFamily::Generic,
+        support: GameSupport::Beta,
+        store_ids: StoreIds {
+            steam: vec![1_174_180],
+            ..StoreIds::default()
+        },
+        executable: "RDR2.exe".into(),
+        required_files: vec!["PlayRDR2.exe".into()],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
+fn bannerlord() -> GameDef {
+    GameDef {
+        id: GameId::new("mountandblade2bannerlord"),
+        name: "Mount & Blade II: Bannerlord".into(),
+        nexus_domain: "mountandblade2bannerlord".into(),
+        family: GameFamily::Generic,
+        support: GameSupport::Beta,
+        store_ids: StoreIds {
+            steam: vec![261_550],
+            ..StoreIds::default()
+        },
+        executable: "bin/Win64_Shipping_Client/TaleWorlds.MountAndBlade.Launcher.exe".into(),
+        required_files: vec!["bin/Win64_Shipping_Client/Bannerlord.exe".into()],
+        mod_dir: String::new(),
+        install_rules: Default::default(),
+        script_extender: None,
+        local_app_data_dir: None,
+        my_games_dir: None,
+    }
+}
+
 fn monster_hunter_wilds() -> GameDef {
     // Steam app 2246340 and the Steam benchmark 3424520. Both ship
     // MonsterHunterWilds.exe. Vortex leaves Epic, GOG, and Xbox ids null.
@@ -767,6 +836,32 @@ mod tests {
             ["ProjectCoral/Binaries/Win64/ProjectCoral-Win64-Shipping.exe"]
         );
         assert_eq!(game.mod_dir, "ProjectCoral/Content/Paks/mods");
+    }
+
+    #[test]
+    fn new_games_verify_the_correct_executable_and_required_companions() {
+        for (id, steam) in [
+            ("monsterhunterworld", 582010),
+            ("reddeadredemption2", 1174180),
+            ("mountandblade2bannerlord", 261550),
+            ("lethalcompany", 1966720),
+        ] {
+            let def = find_game(&GameId::new(id)).unwrap();
+            assert_eq!(def.store_ids.steam, [steam]);
+            assert_eq!(def.nexus_domain, id);
+            assert_eq!(def.family, GameFamily::Generic);
+            // "Experimental" is what players see for games set up with Ask Hearth.
+            let label = serde_json::to_string(&def.support).unwrap();
+            assert_eq!(label, if id == "lethalcompany" { "\"community\"" } else { "\"beta\"" });
+            let temp = tempfile::tempdir().unwrap();
+            for file in std::iter::once(&def.executable).chain(&def.required_files) {
+                assert!(!crate::verify_install(&def, temp.path()));
+                let path = temp.path().join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, []).unwrap();
+            }
+            assert!(crate::verify_install(&def, temp.path()));
+        }
     }
 
     #[test]

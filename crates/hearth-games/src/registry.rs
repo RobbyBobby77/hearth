@@ -11,6 +11,12 @@ use crate::DetectedInstall;
 use crate::defs::bethesda_registry_subkey;
 use crate::util::{push_install, push_unique, trim_path};
 
+pub(crate) fn rockstar_install() -> Option<PathBuf> {
+    [r"SOFTWARE\Rockstar Games\Red Dead Redemption 2", r"SOFTWARE\WOW6432Node\Rockstar Games\Red Dead Redemption 2"]
+        .iter()
+        .find_map(|key| existing_dir(&reg_string(LOCAL_MACHINE, key, "InstallFolder")?))
+}
+
 pub(crate) fn steam_install_dir() -> Option<PathBuf> {
     if let Some(path) = reg_string(CURRENT_USER, r"Software\Valve\Steam", "SteamPath")
         && let Some(path) = existing_dir(&path)

@@ -39,7 +39,7 @@ export interface GameView {
   name: string;
   nexusDomain: string;
   family: GameFamily;
-  support: "full" | "basic";
+  support: "full" | "basic" | "community" | "beta";
   managed: boolean;
   path: string | null;
   store: GameStore | null;
@@ -67,6 +67,15 @@ export interface IniFileView {
 export interface IniText {
   text: string;
   revision: string;
+}
+
+/** What Play starts for Bannerlord, and what the player should know about it. */
+export interface ModuleLineup {
+  /** Module ids in load order. `launchGame` takes these back. */
+  modules: string[];
+  /** The same modules by name. */
+  names: string[];
+  notes: string[];
 }
 
 export interface SaveGapView {
@@ -764,7 +773,9 @@ export const api = {
   takePendingLinks: () => call<void>("take_pending_links"),
   openUrl: (url: string) => call<void>("open_url", { url }),
 
-  launchGame: (useScriptExtender: boolean) => call<void>("launch_game", { useScriptExtender }),
+  bannerlordOrder: () => call<ModuleLineup>("bannerlord_order"),
+  launchGame: (useScriptExtender: boolean, expectedGame: string, modules?: string[]) =>
+    call<void>("launch_game", { useScriptExtender, expectedGame, modules }),
 
   assistantStatus: () => call<AssistantStatus>("assistant_status"),
   /** Checks a key and saves it. Leave `key` empty to use the one already saved, or set

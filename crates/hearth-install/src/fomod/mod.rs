@@ -24,6 +24,12 @@ pub fn resolve_for_game(
         GameFamily::OblivionRemastered => return crate::oblivion_remastered::route_fomod(plan),
         GameFamily::EldenRing => crate::elden_ring::plan_files(&plan.files),
         GameFamily::HogwartsLegacy => crate::hogwarts::plan_files(&plan.files),
+        GameFamily::Generic if game.support == hearth_core::GameSupport::Community => {
+            crate::install_rules::plan_files(&plan.files, game)
+        }
+        GameFamily::Generic if crate::packages::supported(game.id.as_str()) => {
+            crate::packages::plan_files(game.id.as_str(), &plan.files)
+        }
         GameFamily::ReEngine => crate::monster_hunter::plan_files(&plan.files, ""),
         GameFamily::KingdomCome => crate::kingdom_come::plan_fomod(&plan.files, &base.join(".hearth-kcd")),
         _ => return Ok(plan),

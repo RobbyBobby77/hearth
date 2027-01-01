@@ -3,13 +3,16 @@
 mod archive;
 mod baldurs_gate_3;
 mod elden_ring;
+mod extras;
 mod hogwarts;
 pub mod fomod;
 mod generic;
 mod install_rules;
 mod kingdom_come;
 mod monster_hunter;
+mod monster_hunter_world;
 mod oblivion_remastered;
+mod packages;
 mod paths;
 mod red_engine;
 mod sample;

@@ -84,7 +84,7 @@ pub(crate) fn mods_by_id(
 }
 
 /// Enabled mods of the active profile, lowest priority first.
-fn deploy_input(
+pub(crate) fn deploy_input(
     ctx: &AppCtx, active: &ActiveGame, replacement: Option<&ModRecord>, excluded: &HashSet<ModId>,
 ) -> CmdResult<DeployInput> {
     let store = ctx.store();

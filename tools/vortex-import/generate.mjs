@@ -6,10 +6,20 @@ import { scan } from "./scan.mjs";
 const repoFile = (name) => fileURLToPath(new URL(`../../${name}`, import.meta.url));
 const fixture = new URL("./nexus-domains.json", import.meta.url);
 
+// The reviewed presets share the same ID and Nexus domain.
+export function communityDomains() {
+  const catalog = JSON.parse(readFileSync(repoFile("crates/hearth-games/src/community.json"), "utf8"));
+  return catalog.map((game) => game.domain);
+}
+
 export function classify(report, domains) {
   const defs = readFileSync(repoFile("crates/hearth-games/src/defs.rs"), "utf8");
   const existingIds = new Set([...defs.matchAll(/\bid: (?:GameId::new\()?"([^"]+)"/g)].map((m) => m[1]));
   const existingDomains = new Set([...defs.matchAll(/\b(?:domain|nexus_domain): "([^"]+)"/g)].map((m) => m[1]));
+  for (const domain of communityDomains()) {
+    existingIds.add(domain);
+    existingDomains.add(domain);
+  }
   const seenIds = new Set();
   const seenDomains = new Set();
   return report.map((entry) => {
@@ -146,6 +156,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const report = scan(vortexRoot);
   if (publicCatalog) {
     const candidateDomains = new Set(report.flatMap(({ registrations }) => registrations.map((game) => game.nexusDomain)));
+    for (const domain of communityDomains()) candidateDomains.add(domain);
     const community = repoFile("crates/hearth-games/src/community_imported.rs");
     if (existsSync(community)) {
       for (const [, domain] of readFileSync(community, "utf8").matchAll(/\bnexus_domain: "([^"]+)"/g)) {

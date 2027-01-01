@@ -21,6 +21,10 @@ pub struct InstallRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RuleMatch {
     Extension(String),
+    /// DLL already under the target plugin directory. Never guess a Unity loader.
+    PluginDll,
+    /// A standalone PAK or a PAK with both IoStore sidecars.
+    UnrealPak { io_store: bool },
     TopFolder(String),
     FileName(String),
     /// Matches files in the same subtree as this marker file.
@@ -42,7 +46,7 @@ impl RuleMatch {
             | Self::FileName(name)
             | Self::MarkerFile(name)
             | Self::UnwrappedFolder(name) => Some(name),
-            Self::Rest => None,
+            Self::PluginDll | Self::UnrealPak { .. } | Self::Rest => None,
         }
     }
 }
@@ -81,11 +85,17 @@ pub enum StripFolders {
 pub enum Framework {
     BepInEx,
     MelonLoader,
+    REFramework,
+    UE4SS,
+    AsiLoader,
 }
 
 impl Framework {
     pub fn details(self) -> (&'static str, &'static [&'static str], &'static str) {
         match self {
+            Self::REFramework => ("REFramework", &["dinput8.dll"], "https://github.com/praydog/REFramework"),
+            Self::UE4SS => ("UE4SS", &["ue4ss/UE4SS.dll", "UE4SS.dll"], "https://docs.ue4ss.com/"),
+            Self::AsiLoader => ("ASI Loader", &["dinput8.dll", "version.dll"], "https://github.com/ThirteenAG/Ultimate-ASI-Loader"),
             Self::BepInEx => (
                 "BepInEx",
                 &["BepInEx/core/BepInEx.dll", "BepInEx/core/BepInEx.Core.dll"],

@@ -396,6 +396,20 @@ async fn scan(ctx: &Ctx, verify: bool) {
             mod_dir: &mod_dir,
             plugins: &plugins,
         });
+        if active.def.id.as_str() == "mountandblade2bannerlord"
+            && let Err(problem) = crate::games::module_lineup(&ctx2, &active)?
+        {
+            issues.push(Issue {
+                code: "bannerlord-module-order".into(),
+                severity: Severity::Error,
+                title: "Check Bannerlord’s single-player modules".into(),
+                detail: problem.to_string(),
+                mod_id: None,
+                plugin: None,
+                fix: None,
+                shared: None,
+            });
+        }
         if active.def.family == GameFamily::BaldursGate3 {
             issues.extend(crate::baldurs_gate_3::check(&active)?);
         }

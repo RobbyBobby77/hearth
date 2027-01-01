@@ -142,6 +142,12 @@ fn analyze_layout(extracted: &Path, game: &GameDef) -> Result<Analysis, InstallE
             }
             return red_engine::analyze(&extracted, &candidate);
         }
+        if crate::packages::supported(game.id.as_str()) {
+            return match crate::packages::plan(game.id.as_str(), &extracted)? {
+                Some(plan) => Ok(Analysis::Simple { plan }),
+                None => manual(&extracted),
+            };
+        }
         if game.family == GameFamily::Generic {
             if !game.install_rules.rules.is_empty() || !game.install_rules.mod_types.is_empty() {
                 return match crate::install_rules::plan(&extracted, game)? {
@@ -291,6 +297,18 @@ fn build_plan(root: &Path, game: &GameDef) -> Result<InstallPlan, InstallError> 
         return Ok(plan?.unwrap_or(InstallPlan {
             files: Vec::new(),
             target: DeployTarget::ModDir,
+        }));
+    }
+    if game.support == GameSupport::Community {
+        return Ok(crate::install_rules::plan(root, game)?.unwrap_or(InstallPlan {
+            files: Vec::new(),
+            target: DeployTarget::GameRoot,
+        }));
+    }
+    if crate::packages::supported(game.id.as_str()) {
+        return Ok(crate::packages::plan(game.id.as_str(), root)?.unwrap_or(InstallPlan {
+            files: Vec::new(),
+            target: DeployTarget::GameRoot,
         }));
     }
     if game.family == GameFamily::KingdomCome {

@@ -102,6 +102,51 @@ fn imported_archive_survey() {
 }
 
 #[test]
+fn combined_unreal_archive_keeps_the_script_tree_beside_the_shipping_binary() {
+    let game = game("clairobscurexpedition33");
+    let (_temp, analysis) = extract_fixture(
+        &game,
+        &["Pack/Appearance.pak", "Mods/Tool/Scripts/main.lua"],
+    );
+    let Analysis::Simple { plan } = analysis else {
+        panic!("{analysis:?}")
+    };
+    let mut paths: Vec<_> = plan.files.iter().map(|f| f.dst.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, [
+        "Sandfall/Binaries/Win64/ue4ss/Mods/Tool/Scripts/main.lua",
+        "Sandfall/Content/Paks/~mods/Appearance.pak",
+    ]);
+    for entries in [
+        ["Mods/Tool/ambiguous.pak", "Example.pak"],
+        ["Example.pak", "Example.ucas"],
+        ["Mods/Tool/Scripts/main.lua", "Mods/mods.txt"],
+    ] {
+        let (_temp, analysis) = extract_fixture(&game, &entries);
+        assert!(matches!(analysis, Analysis::NeedsManual { .. }));
+    }
+}
+
+#[test]
+fn unreal_containers_must_be_complete_in_one_folder() {
+    let game = game("clairobscurexpedition33");
+    let (_temp, analysis) = extract_fixture(&game, &["A/Tool.PAK", "A/Tool.ucas", "A/Tool.UTOC"]);
+    let Analysis::Simple { plan } = analysis else { panic!("{analysis:?}") };
+    assert_eq!(plan.files.len(), 3);
+    for entries in [
+        &["Tool.ucas", "Tool.utoc"][..],
+        &["Tool.pak", "Tool.ucas", "Other.utoc"],
+        &["A/Tool.pak", "B/Tool.ucas", "B/Tool.utoc"],
+        &["Tool.pak", "Tool.utoc"],
+        &["LogicMods/Tool.pak"],
+        &["A/Tool.pak", "B/tool.PAK"],
+    ] {
+        let (_temp, analysis) = extract_fixture(&game, entries);
+        assert!(matches!(analysis, Analysis::NeedsManual { .. }), "{entries:?}");
+    }
+}
+
+#[test]
 fn all_generated_rules_use_safe_paths() {
     let extracted = tempfile::tempdir().unwrap();
     for game in hearth_games::builtin_games() {

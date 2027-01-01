@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { licenseAt, licenseStatus } from "./community-license.mjs";
 import { writeCredits } from "./credits.mjs";
-import { renderRust, readDomains } from "./generate.mjs";
+import { communityDomains, renderRust, readDomains } from "./generate.mjs";
 import { scanExtension } from "./scan.mjs";
 
 const [, , cache, gamesFile, downloadsFile] = process.argv;
@@ -140,6 +140,7 @@ function scanSources() {
 }
 const defs = read(repoFile("crates/hearth-games/src/defs.rs")) + read(repoFile("crates/hearth-games/src/imported.rs"));
 const existing = new Set([...defs.matchAll(/\b(?:id|domain|nexus_domain): (?:GameId::new\()?"([^"]+)"/g)].map((match) => match[1]));
+for (const domain of communityDomains()) existing.add(domain);
 for (const { registrations: [{ id, nexusDomain }] } of independent) {
   existing.add(id);
   existing.add(nexusDomain);

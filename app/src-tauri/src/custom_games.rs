@@ -5,7 +5,7 @@ use crate::ctx::{AppCtx, Ctx, blocking, lock};
 use crate::dto::AppStateView;
 use crate::error::{CmdError, CmdResult};
 use hearth_core::store::{GameInstall, Store};
-use hearth_core::{GameDef, GameId, GameStore, StoreIds};
+use hearth_core::{GameDef, GameId, GameStore, GameSupport, StoreIds};
 use hearth_games::{DetectedInstall, is_custom, same_game};
 use hearth_nexus::{NexusClient, NexusError};
 use serde::{Deserialize, Serialize};
@@ -119,13 +119,19 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a.starts_with(&b) || b.starts_with(&a))
 }
 
-/// Why `def` can't be added in `folder`: another game already works there,
-/// and one of the two was set up on this PC. Each would take the other's mod
-/// files for changes to the game. A setup never turns into a built-in game by
-/// itself, because its mods were installed under other rules.
+/// Custom layouts need exclusive trees. Community games can have identical
+/// executables and mod paths, so they also need exclusive installation roots.
 pub(crate) fn folder_conflict(def: &GameDef, folder: &Path, installs: &[GameInstall], games: &[GameDef]) -> Option<String> {
     let other = installs.iter().find(|install| {
-        install.game != def.id && (is_custom(&install.game) || is_custom(&def.id)) && overlaps(&install.path, folder)
+        if install.game == def.id {
+            return false;
+        }
+        if is_custom(&install.game) || is_custom(&def.id) {
+            return overlaps(&install.path, folder);
+        }
+        let community = def.support == GameSupport::Community
+            || games.iter().any(|g| g.id == install.game && g.support == GameSupport::Community);
+        community && same_folder(&install.path, folder)
     })?;
     let name = games.iter().find(|game| game.id == other.game).map_or(other.game.as_str(), |game| &game.name);
     Some(if is_custom(&other.game) {
@@ -357,6 +363,25 @@ mod tests {
         assert_eq!(folder_conflict(&built_in, elsewhere.path(), &set_up, &games), None);
         let other = hearth_games::supported_games().remove(1);
         assert_eq!(folder_conflict(&other, &quest.folder, &known, &games), None);
+    }
+
+    #[test]
+    fn community_games_cannot_share_a_manual_install() {
+        let games = ["daemonxmachinatitanicscion", "runefactoryguardiansofazuma"]
+            .map(|id| hearth_games::find_game(&GameId::new(id)).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Game");
+        let other = dir.path().join("Other");
+        std::fs::create_dir_all(root.join("Content")).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        for (owner, candidate) in [(&games[0], &games[1]), (&games[1], &games[0])] {
+            let installs = [managed(&owner.id, &root)];
+            assert!(folder_conflict(candidate, &root.join("Content/.."), &installs, &games).is_some());
+            #[cfg(windows)]
+            assert!(folder_conflict(candidate, &dir.path().join("GAME"), &installs, &games).is_some());
+            assert!(folder_conflict(owner, &root, &installs, &games).is_none());
+            assert!(folder_conflict(candidate, &other, &installs, &games).is_none());
+        }
     }
 
     fn client(server: &MockServer) -> Option<NexusClient> {

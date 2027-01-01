@@ -5,6 +5,7 @@ mod extenders;
 mod hogwarts;
 mod kingdom_come;
 mod oblivion_remastered;
+mod loaders;
 mod re_engine;
 mod plugin_header;
 mod red_engine;
@@ -179,7 +180,7 @@ fn sorted_issues(mut issues: Vec<Issue>) -> Vec<Issue> {
 
 /// Check the contents of one newly installed mod before it is deployed.
 pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
-    if input.game.support == GameSupport::Basic {
+    if matches!(input.game.support, GameSupport::Basic | GameSupport::Community) {
         return check_imported_frameworks(input);
     }
     let mut issues = Vec::new();
@@ -242,6 +243,7 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
     if input.target == DeployTarget::ModDir && input.game.family != GameFamily::RedEngine {
         check_packaging(input, &entries, &mut issues);
     }
+    loaders::check(input, &mut issues);
     if input.game.family == GameFamily::RedEngine {
         red_engine::check(input, &mut issues);
     }
@@ -306,6 +308,17 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
         Some((rules.location(&rule.target)?, rule.framework?))
     }) {
         let (name, markers, url) = framework.details();
+        // UE4SS lives beside the shipping binary, which can be below the launcher.
+        let loader_dir = if framework == hearth_core::install_rules::Framework::UE4SS {
+            location.path.strip_suffix("ue4ss/Mods").unwrap_or("")
+        } else {
+            ""
+        };
+        let folder = if loader_dir.is_empty() {
+            "the game folder".to_owned()
+        } else {
+            loader_dir.trim_end_matches('/').to_owned()
+        };
         let staged_dir = match (input.target, location.base) {
             (DeployTarget::GameRoot, DeployTarget::ModDir) => input.staging_dir.join(&input.game.mod_dir).join(&location.path),
             (actual, expected) if actual == expected => input.staging_dir.join(&location.path),
@@ -318,7 +331,7 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
             || markers.iter().any(|marker| {
                 std::iter::once(input.game_root)
                     .chain((input.target == DeployTarget::GameRoot).then_some(input.staging_dir))
-                    .any(|root| root.join(marker).is_file())
+                    .any(|root| root.join(loader_dir).join(marker).is_file())
             })
         {
             continue;
@@ -327,10 +340,10 @@ fn check_imported_frameworks(input: &ModCheck<'_>) -> Vec<Issue> {
             &code,
             Severity::Warning,
             &format!("This mod needs {name}"),
-            format!("Install {name} in the game folder before playing with this mod."),
+            format!("Install {name} in {folder} before playing with this mod."),
         ).shared(
             format!("Mods need {name}"),
-            format!("Install {name} in the game folder before playing with these mods."),
+            format!("Install {name} in {folder} before playing with these mods."),
         ).with_fix(Fix::OpenUrl { url: url.to_owned() }));
     }
     issues

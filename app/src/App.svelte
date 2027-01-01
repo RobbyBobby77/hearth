@@ -234,12 +234,18 @@
 <ModUpdateHistory />
 <Modal open={!!app.launchWarning} onclose={() => app.answerLaunch(false)} labelledby="launch-warning" width="460px">
   <div class="p-5">
-    <h2 id="launch-warning" class="font-display text-[16px] font-semibold">Check your latest save</h2>
-    <p class="mt-2 break-words text-dim">{app.launchWarning}</p>
+    <h2 id="launch-warning" class="font-display text-[16px] font-semibold">
+      {app.launchingGame === "mountandblade2bannerlord" ? "Single-player module order" : app.launchingGame === "reddeadredemption2" ? "Use Story Mode only" : "Check your latest save"}
+    </h2>
+    <p class="mt-2 max-h-[55vh] overflow-auto whitespace-pre-line break-words text-dim">{app.launchWarning}</p>
     <div class="mt-5 flex justify-end gap-2">
       <button class="btn btn-ghost" onclick={() => app.answerLaunch(false)}>Cancel</button>
+      {#if app.launchingGame === "mountandblade2bannerlord" || app.launchingGame === "reddeadredemption2"}
+        <button class="btn btn-primary" onclick={() => app.answerLaunch(true)}>{app.launchingGame === "mountandblade2bannerlord" ? "Play single-player" : "Continue to game"}</button>
+      {:else}
       <button class="btn btn-outline" onclick={() => app.answerLaunch(true)}>Play anyway</button>
       <button class="btn btn-primary" onclick={() => { app.answerLaunch(false); app.view = "saves"; }}>Review saves</button>
+      {/if}
     </div>
   </div>
 </Modal>
