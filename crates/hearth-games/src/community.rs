@@ -13,6 +13,9 @@ struct Definition {
     domain: String,
     name: String,
     steam: u32,
+    epic: Option<String>,
+    gog: Option<String>,
+    xbox: Option<String>,
     executable: String,
     layout: Layout,
     unreal_project: Option<String>,
@@ -106,6 +109,18 @@ impl Definition {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
             || self.name.trim().is_empty()
             || self.steam == 0
+            || self
+                .epic
+                .as_ref()
+                .is_some_and(|id| id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+            || self
+                .gog
+                .as_ref()
+                .is_some_and(|id| id.parse::<u64>().unwrap_or_default() == 0)
+            || self
+                .xbox
+                .as_ref()
+                .is_some_and(|id| !unreal || !safe_segment(id) || !id.contains('.'))
             || !self.executable.to_ascii_lowercase().ends_with(".exe")
             || !self.executable.split('/').all(safe_segment)
             || ((self.io_store || self.pak_root)
@@ -170,7 +185,9 @@ impl Definition {
             support: GameSupport::Community,
             store_ids: StoreIds {
                 steam: vec![self.steam],
-                ..Default::default()
+                epic: self.epic.into_iter().collect(),
+                gog: self.gog.into_iter().collect(),
+                xbox: self.xbox.into_iter().collect(),
             },
             executable: self.executable,
             // A launcher can be shared by unrelated games. Verify the project
@@ -279,6 +296,9 @@ mod tests {
             name: "Example".into(),
             domain: "example".into(),
             steam: 1,
+            epic: None,
+            gog: None,
+            xbox: None,
             executable: "Build/Sample/Binaries/Win64/Sample-Win64-Shipping.exe".into(),
             layout: Layout::Unreal,
             unreal_project: Some(project.into()),
@@ -334,6 +354,45 @@ mod tests {
         def.layout = Layout::Bepinex;
         def.executable = "Game.exe".into();
         assert!(def.game().is_none());
+    }
+
+    #[test]
+    fn additional_store_ids_are_unique_and_xbox_requires_the_right_game() {
+        let games = games();
+        for (count, ids) in [
+            (
+                35,
+                games
+                    .iter()
+                    .flat_map(|g| &g.store_ids.epic)
+                    .collect::<Vec<_>>(),
+            ),
+            (21, games.iter().flat_map(|g| &g.store_ids.gog).collect()),
+            (41, games.iter().flat_map(|g| &g.store_ids.xbox).collect()),
+        ] {
+            assert_eq!(ids.len(), count);
+            assert_eq!(
+                ids.into_iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                count
+            );
+        }
+        let game = crate::find_game(&GameId::new("manorlords")).unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("gamelaunchhelper.exe"), "").unwrap();
+        std::fs::create_dir_all(root.join("ManorLords/Content/Paks")).unwrap();
+        for (name, valid) in [("Example.Other", false), ("HoodedHorse.ManorLords", true)] {
+            std::fs::write(
+                root.join("appxmanifest.xml"),
+                format!(r#"<Package><Identity Name="{name}"/></Package>"#),
+            )
+            .unwrap();
+            assert_eq!(crate::verify_install(&game, root), valid);
+        }
+        std::fs::remove_dir(root.join("ManorLords/Content/Paks")).unwrap();
+        assert!(!crate::verify_install(&game, root));
     }
 
     #[test]

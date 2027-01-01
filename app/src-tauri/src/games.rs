@@ -419,20 +419,24 @@ fn create_profile_blocking(ctx: Ctx, name: String) -> CmdResult<AppStateView> {
     build_state(&ctx)
 }
 
-/// Settings stored per profile. Load orders are copied when a profile is
-/// duplicated; everything listed here is deleted with the profile.
-fn profile_setting_keys(profile: hearth_core::ProfileId, include_snapshot: bool) -> Vec<String> {
-    let mut keys = vec![
+/// Settings that determine what a copy will deploy and in which order.
+fn copied_settings(profile: hearth_core::ProfileId) -> Vec<String> {
+    vec![
         crate::plugin_profiles::state_key(profile),
         crate::cyberpunk::setting_key(profile),
         crate::kingdom_come::setting_key(profile),
         crate::elden_ring::setting_key(profile),
         crate::hogwarts::setting_key(profile),
         crate::deploy::pending_activation_key(profile),
-    ];
-    if include_snapshot {
-        keys.push(crate::mods::disabled_snapshot_key(profile));
-    }
+        crate::readiness::options_key(profile),
+    ]
+}
+
+// A restore point and a player's test result belong only to the original profile.
+fn deleted_settings(game: &GameId, profile: hearth_core::ProfileId) -> Vec<String> {
+    let mut keys = copied_settings(profile);
+    keys.push(crate::mods::disabled_snapshot_key(profile));
+    keys.push(crate::readiness::report_key(game, profile));
     keys
 }
 
@@ -494,10 +498,10 @@ fn duplicate_profile_blocking(ctx: Ctx, profile: i64, name: String) -> CmdResult
     let copy = {
         let mut store = ctx.store();
         let name = profile_name(&store, &active.def.id, &name, None)?;
-        store.duplicate_profile(profile, &active.def.id, &name, |id| profile_setting_keys(id, false))?
+        store.duplicate_profile(profile, &active.def.id, &name, copied_settings)?
     };
     if let Err(error) = crate::saves::copy_profile_files(&ctx, &active, profile, &copy) {
-        ctx.store().delete_profile(copy.id, &profile_setting_keys(copy.id, true))?;
+        ctx.store().delete_profile(copy.id, &deleted_settings(&active.def.id, copy.id))?;
         return Err(error);
     }
     build_state(&ctx)
@@ -541,7 +545,7 @@ fn delete_profile_blocking(ctx: Ctx, profile: i64) -> CmdResult<AppStateView> {
     if let Some(files) = files {
         files.remove_profile(profile)?;
     }
-    ctx.store().delete_profile(profile, &profile_setting_keys(profile, true))?;
+    ctx.store().delete_profile(profile, &deleted_settings(&active.def.id, profile))?;
     lock(&ctx.conflicts).clear();
     build_state(&ctx)
 }
@@ -669,4 +673,33 @@ pub fn open_url(ctx: State<'_, Ctx>, url: String) -> CmdResult<()> {
         .opener()
         .open_url(parsed.as_str(), None::<&str>)
         .map_err(|e| CmdError::user(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::readiness::{Options, options_key, report_key};
+    use hearth_core::store::Store;
+
+    #[test]
+    fn profile_copy_preserves_unreal_choices_but_has_its_own_report() {
+        let mut store = Store::open_in_memory().unwrap();
+        let game = GameId::new("clairobscurexpedition33");
+        let source = store.create_profile(&game, "Source").unwrap().id;
+        let options = Options { order_paks: true, activate_scripts: true };
+        store.set_setting(&options_key(source), &options).unwrap();
+        store.set_setting(&report_key(&game, source), &true).unwrap();
+
+        let copy = store.duplicate_profile(source, &game, "Copy", copied_settings).unwrap().id;
+        let copied = store.get_setting::<Options>(&options_key(copy)).unwrap().unwrap();
+        assert!(copied.order_paks && copied.activate_scripts);
+        assert_eq!(store.get_setting::<bool>(&report_key(&game, copy)).unwrap(), None);
+
+        store.set_setting(&report_key(&game, copy), &false).unwrap();
+        store.delete_profile(copy, &deleted_settings(&game, copy)).unwrap();
+        assert!(store.get_setting::<Options>(&options_key(copy)).unwrap().is_none());
+        assert_eq!(store.get_setting::<bool>(&report_key(&game, copy)).unwrap(), None);
+        assert_eq!(store.get_setting::<bool>(&report_key(&game, source)).unwrap(), Some(true));
+        assert!(store.get_setting::<Options>(&options_key(source)).unwrap().is_some());
+    }
 }

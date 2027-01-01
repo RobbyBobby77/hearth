@@ -343,6 +343,12 @@ pub struct ScanStatus {
     failed: bool,
     checked_at: Option<u64>,
     verified: bool,
+    readiness: Option<crate::readiness::Readiness>,
+}
+
+pub(crate) fn readiness(ctx: &Ctx, active: &ActiveGame) -> Option<crate::readiness::Readiness> {
+    let health = ctx.app.state::<Health>();
+    lock(&health.status).get(&active.def.id).filter(|s| s.profile == active.profile)?.readiness.clone()
 }
 
 #[tauri::command]
@@ -426,12 +432,14 @@ async fn scan(ctx: &Ctx, verify: bool) {
         if active.def.family == GameFamily::HogwartsLegacy {
             issues.extend(crate::hogwarts::setup_issues(&ctx2, &active)?);
         }
-        Ok(issues)
+        let readiness = crate::readiness::inspect(&ctx2, &active, &mut issues)?;
+        Ok((issues, readiness))
     })
     .await;
     let mut status = ScanStatus { profile, ..Default::default() };
     match res {
-        Ok(issues) => {
+        Ok((issues, readiness)) => {
+            status.readiness = Some(readiness);
             lock(&health.setup).insert(game.clone(), issues);
             status.checked_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs());
             status.verified = verify;
@@ -445,7 +453,7 @@ async fn scan(ctx: &Ctx, verify: bool) {
     ctx.emit("health-changed", ());
 }
 
-fn finding(code: &str, severity: Severity, title: String, detail: &str) -> Issue {
+pub(crate) fn finding(code: &str, severity: Severity, title: String, detail: &str) -> Issue {
     Issue {
         code: code.into(), severity, title, detail: detail.into(),
         mod_id: None, plugin: None, fix: None, shared: None,

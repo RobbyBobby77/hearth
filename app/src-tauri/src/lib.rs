@@ -20,6 +20,7 @@ mod error;
 mod fixture;
 mod games;
 mod health;
+mod readiness;
 mod hogwarts;
 mod install;
 mod kingdom_come;
@@ -269,6 +270,8 @@ pub fn run() {
             collections::installed::collection_remove,
             health::health_issues,
             health::health_status,
+            readiness::unreal_options,
+            readiness::record_compatibility,
             health::rescan_health,
             saves::save_warning,
             health::health_fix,

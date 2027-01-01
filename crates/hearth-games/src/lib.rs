@@ -45,7 +45,7 @@ pub use defs::{
 pub use ini_profile::{IniText, ProfileFiles, decode_ini, ini_get, ini_set, manages_inis, manages_local_saves, validate_ini};
 pub use error::GameError;
 pub use hearth_core::{GameDef, GameFamily, GameId, GameStore, GameSupport, StoreIds};
-pub use launch::{game_is_running, launch, launch_for_store, verify_install};
+pub use launch::{game_executable, game_is_running, launch, launch_for_store, verify_install};
 pub use hearth_core::paths::game_path;
 pub use paths::{game_external_mods, game_local_data, game_my_games};
 

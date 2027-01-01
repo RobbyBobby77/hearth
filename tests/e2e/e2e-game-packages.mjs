@@ -114,6 +114,23 @@ try {
   await install("Tool.zip");
   assert.ok(fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
   assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/icon.png")));
+  await cancelPlay("Check the game’s mod rules");
+  await invoke("rescan_health");
+  await health();
+  await page.evaluate(() => { window.__hearth.healthOpen = true; });
+  const readiness = page.getByRole("region", { name: "Game readiness" });
+  await readiness.getByRole("button", { name: "Works", exact: true }).click();
+  await readiness.getByText("You marked this setup as working.").waitFor();
+  await readiness.getByRole("button", { name: "Safe mode" }).click();
+  await readiness.getByRole("button", { name: "Turn off managed mods" }).click();
+  await page.waitForFunction(() => window.__hearth.restorable && !window.__hearth.deploying && !window.__hearth.deployDirty);
+  assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
+  await readiness.getByText("This setup has changed since your last report.").waitFor();
+  await readiness.getByRole("button", { name: /Restore 1 mod/ }).click();
+  await page.waitForFunction(() => !window.__hearth.restorable && !window.__hearth.deploying && !window.__hearth.deployDirty);
+  assert.ok(fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
+  await page.evaluate(() => { window.__hearth.healthOpen = false; });
+  console.log("PASS  Community launch warning, local report, safe mode and restore");
   await invoke("purge");
   assert.ok(!fs.existsSync(path.join(lethal, "BepInEx/plugins/Tool.dll")));
   console.log("PASS  Community definition routes and purges BepInEx plugins");
@@ -142,7 +159,46 @@ try {
   for (const file of files) assert.ok(fs.existsSync(file), file);
   await invoke("rescan_health");
   assert.match(await health(), /UE4SS/);
+  const marker = path.join(expedition, "Sandfall/Binaries/Win64/ue4ss/Mods/Outfit/enabled.txt");
+  assert.ok(!fs.existsSync(marker));
+  const options = (orderPaks, activateScripts) => page.evaluate(([orderPaks, activateScripts]) => {
+    const game = window.__hearth.game;
+    return window.__TAURI_INTERNALS__.invoke("unreal_options", {
+      game: game.id, profile: game.activeProfile, options: { orderPaks, activateScripts },
+    });
+  }, [orderPaks, activateScripts]);
+  await options(true, true);
+  assert.ok(fs.existsSync(marker));
+  for (const file of files.slice(0, 3)) {
+    assert.ok(!fs.existsSync(file));
+    assert.ok(fs.existsSync(file.replace("Outfit.", "000001-Outfit.")));
+  }
+  const originalProfile = await page.evaluate(() => window.__hearth.game.activeProfile);
+  const copy = await page.evaluate(async (id) => {
+    const app = window.__hearth;
+    if (!await app.duplicateProfile(id, "Outfit copy")) throw new Error("Could not copy profile");
+    return app.game.profiles.find((p) => p.name === "Outfit copy").id;
+  }, originalProfile);
+  async function switchTo(id) {
+    await page.evaluate((id) => window.__hearth.switchProfile(id), id);
+    await page.waitForFunction((id) => window.__hearth.game.activeProfile === id &&
+      !window.__hearth.deploying && !window.__hearth.deployDirty, id);
+  }
+  await switchTo(copy);
+  assert.ok(fs.existsSync(marker));
+  const prefixed = files[0].replace("Outfit.", "000001-Outfit.");
+  assert.ok(fs.existsSync(prefixed));
+  await options(false, false);
+  assert.ok(!fs.existsSync(marker) && !fs.existsSync(prefixed));
+  await switchTo(originalProfile);
+  assert.ok(fs.existsSync(marker) && fs.existsSync(prefixed));
+  assert.ok(await page.evaluate((id) => window.__hearth.deleteProfile(id), copy));
+  console.log("PASS  Copied profiles keep Unreal deployment choices and can change them independently");
+  await options(false, true);
+  assert.ok(fs.existsSync(marker));
+  for (const file of files) assert.ok(fs.existsSync(file));
   await invoke("purge");
+  assert.ok(!fs.existsSync(marker));
   for (const file of files) assert.ok(!fs.existsSync(file), file);
   console.log("PASS  Unreal IoStore and UE4SS install, loader warning and purge");
 

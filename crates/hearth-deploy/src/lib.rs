@@ -19,6 +19,8 @@ type Result<T> = std::result::Result<T, DeployError>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeployError {
+    #[error("The Unreal files for {0} are incomplete or come from different mods. Disable one package or move the complete set to higher priority.")]
+    UnrealSet(PathBuf),
     #[error("I/O error at {path}: {source}")]
     Io {
         path: PathBuf,
@@ -99,6 +101,8 @@ pub struct DeployPlan {
     /// Index into `winners` of each conflict's deployed file.
     conflict_winners: Vec<usize>,
 }
+
+mod unreal;
 
 impl DeployPlan {
     pub fn winners(&self) -> &[PlannedFile] {
