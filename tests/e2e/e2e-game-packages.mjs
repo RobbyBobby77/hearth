@@ -72,6 +72,13 @@ try {
   await cancelPlay("Single-player module order", "so also loading: War Sails and Tavern Keepers.");
   assert.equal(fs.readFileSync(launcher, "utf8"), choices);
   console.log("PASS  Bannerlord loads its own launcher's choices with Hearth's mods and names the rest");
+  await invoke("purge");
+  assert.deepEqual((await invoke("bannerlord_order")).modules, lineup.modules.slice(0, 6));
+  await invoke("rescan_health");
+  assert.doesNotMatch(await health(), /Check Bannerlord/);
+  await invoke("deploy");
+  assert.deepEqual((await invoke("bannerlord_order")).modules, lineup.modules);
+  console.log("PASS  Purging Bannerlord keeps launcher and Workshop choices until redeployment");
   await install("Fleet.zip");
   await assert.rejects(invoke("bannerlord_order"), /Fleet needs Quarry, which is installed but not turned on/);
   // Do what the message says: turn it on in Bannerlord's own launcher.
@@ -146,6 +153,12 @@ try {
   await invoke("purge");
   assert.equal(fs.readFileSync(original, "utf8"), "original");
   console.log("PASS  Paks root deployment restores the original after purge");
+
+  const manual = await manage("daemonxmachinatitanicscion", "ManualSample");
+  await assert.rejects(page.evaluate((root) => window.__TAURI_INTERNALS__.invoke("manage_game", {
+    game: "runefactoryguardiansofazuma", path: root,
+  }), manual), /already looks after Daemon X Machina/);
+  console.log("PASS  Community games with an identical layout cannot share a manual install");
 } finally {
   await browser.close();
 }
