@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as tcpServer } from "node:net";
-import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir } from "node:fs/promises";
+import { cleanupLinuxFixture } from "./cleanup-linux.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -196,5 +197,5 @@ try {
     try { process.kill(-child.pid, "SIGTERM"); }
     catch (error) { if (error.code !== "ESRCH") throw error; }
   }
-  await rm(fixture, { recursive: true, force: true });
+  await cleanupLinuxFixture(fixture);
 }
