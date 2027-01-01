@@ -15,17 +15,17 @@
   import { desktop, type TitleBarChoice, type TitleBarMode } from "../lib/desktop.svelte";
 
   const titleBarLabels: Record<TitleBarMode, string> = {
-    hearth: "Hearth's title bar",
+    hearth: "Firefellow's title bar",
     system: "Your desktop's title bar",
     none: "No window buttons",
   };
   const titleBarHints: Record<TitleBarMode, string> = {
-    hearth: "Hearth draws the window buttons and you drag it by the top bar.",
+    hearth: "Firefellow draws the window buttons and you drag it by the top bar.",
     system: "Uses the title bar your desktop draws, so it matches your other windows.",
     none: "For tiling window managers, which place windows themselves.",
   };
   const titleBarChoices: TitleBarChoice[] = ["auto", "hearth", "system", "none"];
-  const autoLabels: Record<TitleBarMode, string> = { hearth: "Hearth's", system: "your desktop's", none: "no buttons" };
+  const autoLabels: Record<TitleBarMode, string> = { hearth: "Firefellow's", system: "your desktop's", none: "no buttons" };
 
   const sourceUrl = "https://github.com/RobbyBobby77/hearth";
   const licenseUrl = `${sourceUrl}/blob/main/LICENSE.md`;
@@ -113,7 +113,7 @@
     const s = await app.guard("Couldn't register link handler", () => api.registerNxm());
     if (s) {
       app.state = s;
-      app.toast("ok", "Hearth now handles Nexus Mods download buttons");
+      app.toast("ok", "Firefellow now handles Nexus Mods download buttons");
     }
   }
 </script>
@@ -168,10 +168,10 @@
 
       <div class="mt-5 flex items-center gap-3 border-t border-line-soft pt-4">
         <div class="min-w-0 flex-1">
-          <div class="font-medium">Play the intro when Hearth opens</div>
-          <div class="text-[12.5px] text-mute">Shows the animated Hearth logo for about three seconds. Click or press any key to skip it. It doesn't play when {app.state?.linux ? "your desktop has animations turned off" : "animation effects are off in Windows"}.</div>
+          <div class="font-medium">Play the intro when Firefellow opens</div>
+          <div class="text-[12.5px] text-mute">Shows the animated Firefellow logo for about three seconds. Click or press any key to skip it. It doesn't play when {app.state?.linux ? "your desktop has animations turned off" : "animation effects are off in Windows"}.</div>
         </div>
-        <Toggle checked={intro} label="Play the intro when Hearth opens" onchange={setIntro} />
+        <Toggle checked={intro} label="Play the intro when Firefellow opens" onchange={setIntro} />
       </div>
 
       {#if desktop.linux}
@@ -193,7 +193,7 @@
           </div>
           <p class="mt-2 text-[12px] text-mute">
             {titleBarHints[desktop.titleBar]}
-            {#if desktop.titleBarChoice === "auto" && desktop.appearance.tiling}Hearth found a tiling window manager.{/if}
+            {#if desktop.titleBarChoice === "auto" && desktop.appearance.tiling}Firefellow found a tiling window manager.{/if}
           </p>
         </div>
       {/if}
@@ -222,7 +222,7 @@
           <button class="btn btn-outline" onclick={() => app.connectNexus()}>Use an API key instead</button>
         </div>
       {:else}
-        <p class="mt-1 text-dim">Connect your account to download mods and collections. It takes two clicks: Hearth opens your key page and walks you through it.</p>
+        <p class="mt-1 text-dim">Connect your account to download mods and collections. It takes two clicks: Firefellow opens your key page and walks you through it.</p>
         <button class="btn btn-primary mt-3" onclick={() => app.connectNexus()}>
           <KeyRound size={15} /> Connect Nexus Mods
         </button>
@@ -239,10 +239,10 @@
         <Link2 size={16} class="text-mute" />
         <div class="flex-1">
           <div class="font-medium">Mod Manager Download links</div>
-          <div class="text-[12.5px] text-mute">{app.state?.nxmRegistered ? "Hearth opens nxm:// links from your browser." : "Another app (or none) handles nxm:// links right now."}</div>
+          <div class="text-[12.5px] text-mute">{app.state?.nxmRegistered ? "Firefellow opens nxm:// links from your browser." : "Another app (or none) handles nxm:// links right now."}</div>
         </div>
         {#if !app.state?.nxmRegistered}
-          <button class="btn btn-outline" onclick={registerNxm}>Use Hearth</button>
+          <button class="btn btn-outline" onclick={registerNxm}>Use Firefellow</button>
         {:else}
           <span class="text-[12.5px] text-ok">Active</span>
         {/if}
@@ -252,22 +252,22 @@
         <RefreshCw size={16} class="text-mute" />
         <div class="min-w-0 flex-1">
           <div class="font-medium">Check for mod updates automatically</div>
-          <div class="text-[12.5px] text-mute">When Hearth opens, it asks Nexus Mods for new versions of your mods (at most every six hours) and fills in missing categories. When this is off, Hearth contacts Nexus Mods only for things you do, like installing a mod or clicking Check for updates.</div>
+          <div class="text-[12.5px] text-mute">When Firefellow opens, it asks Nexus Mods for new versions of your mods (at most every six hours) and fills in missing categories. When this is off, Firefellow contacts Nexus Mods only for things you do, like installing a mod or clicking Check for updates.</div>
         </div>
         <Toggle checked={app.state?.automaticChecks ?? true} label="Check for mod updates automatically" onchange={setAutomaticChecks} />
       </div>
     </section>
 
-    <!-- Ask Hearth -->
+    <!-- Ask Firefellow -->
     <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-ask">
       <div class="flex items-center gap-3">
-        <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Hearth</h2>
+        <h2 id="s-ask" class="font-display text-[15px] font-semibold">Ask Firefellow</h2>
         {#if assistant.status.ready && assistant.status.provider}
           <span class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-dim"><CircleCheck size={14} class="shrink-0 text-ok" /> <span class="truncate">{providerInfo(assistant.status.provider).label} · {assistant.status.model?.name}</span></span>
           <button class="btn btn-ghost ml-auto h-8" onclick={() => assistant.setOpen(true)}>Open chat</button>
         {/if}
       </div>
-      <p class="mt-1 mb-4 text-dim">An AI helper that explains crashes and warnings, and can set up games Hearth doesn't know. It asks before it changes anything.</p>
+      <p class="mt-1 mb-4 text-dim">An AI helper that explains crashes and warnings, and can set up games Firefellow doesn't know. It asks before it changes anything.</p>
       <AssistantSetup />
     </section>
 
@@ -350,22 +350,22 @@
     <section class="rounded-[12px] border border-line bg-surface p-5" aria-labelledby="s-updates">
       <div class="flex items-center gap-3">
         <h2 id="s-updates" class="flex-1 font-display text-[15px] font-semibold">Updates</h2>
-        <span class="text-[12px] text-mute tabular">Hearth {app.state?.version}</span>
+        <span class="text-[12px] text-mute tabular">Firefellow {app.state?.version}</span>
       </div>
       <div class="mt-3 flex items-center gap-3">
         <div class="min-w-0 flex-1 text-dim">
           {#if updates.stage === "checking"}
             Checking for a new version…
           {:else if updates.stage === "downloading"}
-            Downloading Hearth {updates.version}{updates.total ? ` · ${Math.round((updates.received / updates.total) * 100)}%` : "…"}
+            Downloading Firefellow {updates.version}{updates.total ? ` · ${Math.round((updates.received / updates.total) * 100)}%` : "…"}
           {:else if updates.stage === "ready" || updates.stage === "installing"}
-            <span class="text-fg">Hearth {updates.version} is ready.</span> It installs in a few seconds and Hearth reopens by itself.
+            <span class="text-fg">Firefellow {updates.version} is ready.</span> It installs in a few seconds and Firefellow reopens by itself.
           {:else if updates.stage === "error"}
-            Couldn't reach the update server{updates.lastChecked ? "" : " yet"}. Hearth will try again later.
+            Couldn't reach the update server{updates.lastChecked ? "" : " yet"}. Firefellow will try again later.
           {:else if updates.lastChecked}
             You're up to date. Last checked {updates.lastChecked.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
           {:else}
-            Hearth checks for new versions by itself and gets them ready in the background.
+            Firefellow checks for new versions by itself and gets them ready in the background.
           {/if}
         </div>
         {#if updates.stage === "ready" || updates.stage === "installing"}
@@ -404,23 +404,23 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 id="s-about" class="font-display text-[15px] font-semibold">About &amp; credits</h2>
         {#if app.state?.version}
-          <span class="text-[12px] text-mute tabular">Hearth {app.state.version}</span>
+          <span class="text-[12px] text-mute tabular">Firefellow {app.state.version}</span>
         {/if}
       </div>
       <p class="mt-2 text-dim">
-        Hearth is free software under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+        Firefellow is free software under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
           onclick={(event) => openCreditLink(event, sourceUrl)}>Get the source code on GitHub</a>.
       </p>
       <p class="mt-2 text-dim">
-        Hearth works with Nexus Mods and Vortex collections. Hearth is not affiliated with or endorsed by Nexus Mods or the Vortex team.
+        Firefellow works with Nexus Mods and Vortex collections. Firefellow is not affiliated with or endorsed by Nexus Mods or the Vortex team.
       </p>
       <h3 class="mt-4 font-medium">Use at your own risk</h3>
       <p class="mt-1 text-dim">
-        Mods can get you banned from online games. Check a game's rules before you play online with mods installed. Hearth warns you about some games, but it can't check every game's rules. Hearth's developers aren't responsible for any ban, whether it comes from a game, a platform such as Steam, or Nexus Mods.
+        Mods can get you banned from online games. Check a game's rules before you play online with mods installed. Firefellow warns you about some games, but it can't check every game's rules. Firefellow's developers aren't responsible for any ban, whether it comes from a game, a platform such as Steam, or Nexus Mods.
       </p>
       <p class="mt-2 text-dim">
-        Hearth comes with no warranty. As far as the law allows, its developers aren't responsible for any damage, such as lost saves or a broken game. The full terms are in sections 15 and 16 of the
+        Firefellow comes with no warranty. As far as the law allows, its developers aren't responsible for any damage, such as lost saves or a broken game. The full terms are in sections 15 and 16 of the
         <a href={licenseUrl} target="_blank" rel="noopener noreferrer" class="text-ember underline"
           onclick={(event) => openCreditLink(event, licenseUrl)}>GNU GPL v3</a>.
       </p>
@@ -447,7 +447,7 @@
     <div class="p-5">
       <h2 id="disconnect-title" class="font-display text-[16px] font-semibold">Disconnect from Nexus Mods?</h2>
       <p class="mt-2 text-dim">
-        Hearth forgets your sign-in. Your mods and downloads stay, but new downloads, collection installs and update checks need you to connect again.
+        Firefellow forgets your sign-in. Your mods and downloads stay, but new downloads, collection installs and update checks need you to connect again.
       </p>
       <div class="mt-5 flex justify-end gap-2">
         <!-- svelte-ignore a11y_autofocus (Start on the safe action in the confirmation dialog.) -->
@@ -461,7 +461,7 @@
 <Modal open={purgeOpen} onclose={() => (purgeOpen = false)} label="Purge deployment" width="460px">
   <div class="p-5">
     <h2 class="font-display text-[16px] font-semibold">Remove all mods from the game folder?</h2>
-    <p class="mt-2 text-dim">Hearth removes every file it deployed and restores any original game files it replaced. Your installed mods stay in Hearth; deploy again to put them back.</p>
+    <p class="mt-2 text-dim">Firefellow removes every file it deployed and restores any original game files it replaced. Your installed mods stay in Firefellow; deploy again to put them back.</p>
     <div class="mt-5 flex justify-end gap-2">
       <button class="btn btn-ghost" onclick={() => (purgeOpen = false)}>Cancel</button>
       <button class="btn bg-bad text-white hover:brightness-110" onclick={async () => { purgeOpen = false; if (await app.purge()) app.toast("ok", "Game folder restored"); }}>Remove</button>

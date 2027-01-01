@@ -64,7 +64,7 @@
   {/if}
   <div class="flex flex-wrap gap-2">
     <button class="btn btn-outline h-8" disabled={blocked} onclick={() => app.rescanHealth()}>Troubleshoot</button>
-    <button class="btn btn-outline h-8" onclick={() => assistant.askAbout("Use list_health to explain why my enabled mods might not load. Check the loader files and game version. Propose available fixes for my approval.")}>Ask Hearth about this setup</button>
+    <button class="btn btn-outline h-8" onclick={() => assistant.askAbout("Use list_health to explain why my enabled mods might not load. Check the loader files and game version. Propose available fixes for my approval.")}>Ask Firefellow about this setup</button>
     {#if app.restorable}
       <button class="btn btn-outline h-8" disabled={blocked} onclick={() => run(() => app.restoreDisabledMods())}>Restore {app.restorable} mod{app.restorable === 1 ? "" : "s"}</button>
     {:else if enabled && !app.game?.modsRemoved}
@@ -72,7 +72,7 @@
     {/if}
   </div>
   {#if confirm && !app.restorable}
-    <p>Close the game first. Hearth will turn off the enabled mods in this profile. Manual files stay in place.
+    <p>Close the game first. Firefellow will turn off the enabled mods in this profile. Manual files stay in place.
       {#if game === "mountandblade2bannerlord"}Bannerlord can still load modules enabled in its launcher, including Workshop mods.{/if}
       Avoid saving over a modded save. Return here to restore your mods.</p>
     <button class="btn btn-primary h-8" disabled={blocked} onclick={() => run(() => app.disableAllMods())}>Turn off managed mods</button>

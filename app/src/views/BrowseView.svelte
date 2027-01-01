@@ -209,7 +209,7 @@
       <MousePointerClick size={17} class="shrink-0 text-info" />
       <div class="min-w-0 flex-1 text-[12.5px]">
         <span class="font-semibold text-fg">{g.kind === "update" ? "Mod update" : "Collection download"} {g.index} of {g.count}: {g.modName}.</span>
-        <span class="text-dim">Click <b>Slow download</b> (or <b>Mod Manager Download</b>) {external ? "in your browser" : "below"}. Hearth continues automatically.</span>
+        <span class="text-dim">Click <b>Slow download</b> (or <b>Mod Manager Download</b>) {external ? "in your browser" : "below"}. Firefellow continues automatically.</span>
       </div>
       {#if g.kind === "update"}
         <button class="btn btn-ghost h-7 text-[12px]" onclick={() => api.cancelModUpdateGuide()}>Cancel</button>
@@ -231,7 +231,7 @@
   <div bind:this={host} class="relative min-h-0 flex-1 bg-bg">
     {#if external}
       <div class="grid h-full place-items-center text-center">
-        <p class="text-dim">Open Nexus Mods in your browser and register Nexus links in Hearth Settings to start downloads from there.</p>
+        <p class="text-dim">Open Nexus Mods in your browser and register Nexus links in Firefellow Settings to start downloads from there.</p>
       </div>
     {:else if !isTauri}
       <div class="grid h-full place-items-center text-center">

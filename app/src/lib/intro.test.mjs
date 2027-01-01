@@ -71,10 +71,11 @@ function played(name, { within = 60_000, fontSize = 20, until = 60_000 } = {}) {
   return { mark, drawn: [...drawn], finished };
 }
 
-test("the wordmark matches the website's", () => {
+test("the website hero renders the Firefellow emblem and wordmark", () => {
   const page = readFileSync(new URL("../../../docs/index.html", import.meta.url), "utf8");
-  const pre = page.match(/<pre class="ascii"[^>]*>\r?\n?([\s\S]*?)<\/pre>/)[1];
-  assert.deepEqual(pre.split(/\r?\n/).filter((line) => line.trim()), WORDMARK);
+  assert.match(page, /<div class="hero-logo"[^>]*aria-label="Firefellow">/);
+  assert.match(page, /src="assets\/firefellow-guy\.png"/);
+  assert.match(page, /src="assets\/firefellow-plaque\.png"/);
 });
 
 test("every effect ends on the finished wordmark in the theme's colors", () => {

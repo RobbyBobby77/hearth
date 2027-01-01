@@ -67,7 +67,7 @@ class Updates {
     }
     if (this.stage === "checking" || this.stage === "downloading" || this.stage === "installing") return;
     if (this.stage === "ready") {
-      if (manual) app.toast("info", `Hearth ${this.version} is ready`, "Click \"Restart to update\" in the top bar.");
+      if (manual) app.toast("info", `Firefellow ${this.version} is ready`, "Click \"Restart to update\" in the top bar.");
       return;
     }
     this.stage = "checking";
@@ -78,7 +78,7 @@ class Updates {
       this.lastChecked = new Date();
       if (!update) {
         this.stage = "idle";
-        if (manual) app.toast("ok", "Hearth is up to date", `You have the latest version (${app.state?.version ?? ""}).`);
+        if (manual) app.toast("ok", "Firefellow is up to date", `You have the latest version (${app.state?.version ?? ""}).`);
         return;
       }
       this.#pending = update;
@@ -104,7 +104,7 @@ class Updates {
   get busyReason(): string | null {
     if (app.collections.some((c) => ["downloading", "deploying", "ordering"].includes(c.stage))) return "A collection is still installing.";
     if (app.activeDownloads) return `${app.activeDownloads} download${app.activeDownloads > 1 ? "s are" : " is"} still running.`;
-    if (app.deploying) return "Hearth is deploying your mods.";
+    if (app.deploying) return "Firefellow is deploying your mods.";
     return null;
   }
 

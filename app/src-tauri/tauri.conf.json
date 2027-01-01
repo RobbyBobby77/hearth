@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Hearth",
+  "productName": "Firefellow",
   "identifier": "app.hearth.modmanager",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Hearth",
+        "title": "Firefellow",
         "width": 1280,
         "height": 800,
         "minWidth": 960,
@@ -50,6 +50,12 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "installerHooks": "installer/tokyo-night.nsh"
       }
     },
     "createUpdaterArtifacts": true

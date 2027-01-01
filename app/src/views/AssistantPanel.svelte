@@ -39,7 +39,7 @@
     return info.app ? "Stays on this PC" : `Goes to ${info.to}`;
   });
   const ideas = $derived([
-    { icon: Gamepad2, label: "Set up a game Hearth doesn't support", question: "Set up a game for me: ", show: true },
+    { icon: Gamepad2, label: "Set up a game Firefellow doesn't support", question: "Set up a game for me: ", show: true },
     { icon: Bug, label: "Find out why my game crashes", question: "My game crashes when ", show: !!app.game },
     {
       icon: ShieldAlert, label: "Explain my health warnings", show: !!app.game && app.health.some((issue) => issue.severity !== "info"),
@@ -208,7 +208,7 @@
       <Gamepad2 size={18} class="shrink-0 text-ok" />
       <div class="min-w-0 flex-1">
         <div class="truncate font-medium">{row.name}</div>
-        <div class="text-[12px] text-dim">{open ? "Open in Hearth now" : "Set up and ready to open"}</div>
+        <div class="text-[12px] text-dim">{open ? "Open in Firefellow now" : "Set up and ready to open"}</div>
       </div>
       {#if !open}
         <button class="btn btn-primary h-8 shrink-0" disabled={assistant.busy || app.switchingGame} onclick={() => assistant.openGame(row.id, row.path)}>
@@ -233,11 +233,11 @@
     style="animation: assistant-in 160ms ease-out"
     role={over ? "dialog" : "complementary"}
     aria-modal={over || undefined}
-    aria-label="Ask Hearth"
+    aria-label="Ask Firefellow"
   >
     <div class="flex h-12 shrink-0 items-center gap-1 border-b border-line-soft pr-2 pl-3">
       <Sparkles size={16} class="shrink-0 text-ember" />
-      <h2 class="ml-1.5 shrink-0 font-display text-[14px] font-semibold">Ask Hearth</h2>
+      <h2 class="ml-1.5 shrink-0 font-display text-[14px] font-semibold">Ask Firefellow</h2>
       <div class="flex min-w-0 flex-1 justify-end">
         {#if !setup && status.model}
           <button
@@ -257,7 +257,7 @@
           <SquarePen size={15} />
         </button>
       {/if}
-      <button class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-fg" title="Close" aria-label="Close Ask Hearth" onclick={() => assistant.setOpen(false)}>
+      <button class="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-dim hover:bg-hover hover:text-fg" title="Close" aria-label="Close Ask Firefellow" onclick={() => assistant.setOpen(false)}>
         <X size={16} />
       </button>
     </div>
@@ -322,7 +322,7 @@
             rows="2"
             placeholder={assistant.pending ? "Or say what should be different" : "Ask about a crash, a warning, a mod or a new game"}
             onkeydown={onBoxKey}
-            aria-label="Message Ask Hearth"
+            aria-label="Message Ask Firefellow"
           ></textarea>
           <div class="flex items-center gap-2 pr-2 pb-2 pl-3">
             <span class="min-w-0 flex-1 truncate text-[11px] text-mute">{goesTo}</span>

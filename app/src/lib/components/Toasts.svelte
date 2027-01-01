@@ -5,7 +5,7 @@
 
   function ask(toast: Toast) {
     app.dismiss(toast.id);
-    assistant.askAbout(`Hearth said: "${toast.title}${toast.body ? `. ${toast.body}` : ""}" What does that mean, and what should I do?`);
+    assistant.askAbout(`Firefellow said: "${toast.title}${toast.body ? `. ${toast.body}` : ""}" What does that mean, and what should I do?`);
   }
 </script>
 
@@ -40,7 +40,7 @@
               Report
             </button>
             <button type="button" class="mt-1 ml-3 text-[12px] font-medium text-ember underline-offset-2 hover:underline" onclick={() => ask(t)}>
-              Ask Hearth
+              Ask Firefellow
             </button>
           {/if}
         </div>

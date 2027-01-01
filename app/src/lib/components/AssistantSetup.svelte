@@ -154,7 +154,7 @@
     <div style="animation: rise 160ms ease-out">
       <h3 bind:this={heading} tabindex="-1" class="font-display text-[15px] font-semibold focus:outline-none">Choose an AI service</h3>
       <p class="mt-1 text-[12.5px] leading-relaxed text-dim">
-        Ask Hearth answers through your own account. Nothing is sent until you connect one and ask something.
+        Ask Firefellow answers through your own account. Nothing is sent until you connect one and ask something.
       </p>
 
       <div class="mt-3 grid grid-cols-2 gap-2 @min-[600px]:grid-cols-4">
@@ -328,7 +328,7 @@
         {#if !info.app}
           <p class="mt-3 flex gap-2 text-[12px] leading-relaxed text-mute">
             <Lock size={13} class="mt-0.5 shrink-0" />
-            <span>The key is kept in {app.state?.linux ? "your system's keyring" : "Windows Credential Manager"} on this PC. Hearth sends it to {info.to} and nowhere else.</span>
+            <span>The key is kept in {app.state?.linux ? "your system's keyring" : "Windows Credential Manager"} on this PC. Firefellow sends it to {info.to} and nowhere else.</span>
           </p>
         {/if}
       {/if}

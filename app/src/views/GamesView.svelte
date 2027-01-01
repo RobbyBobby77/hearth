@@ -216,7 +216,7 @@
                           <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start" onclick={() => { closeMenu(true); app.openIniEditor(game.id); }}>Game INI files…</button>
                         {/if}
                         {#if game.custom}
-                          <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start text-bad hover:text-bad" disabled={busy} onclick={() => { closeMenu(true); forgetting = game; }}><Trash2 size={14} /> Remove from Hearth…</button>
+                          <button role="menuitem" tabindex="-1" class="btn btn-ghost w-full justify-start text-bad hover:text-bad" disabled={busy} onclick={() => { closeMenu(true); forgetting = game; }}><Trash2 size={14} /> Remove from Firefellow…</button>
                         {/if}
                       </div>
                     {/if}
@@ -247,7 +247,7 @@
                       {#if adding === game.id}<LoaderCircle size={14} class="animate-spin" /> Setting up…{:else}Start modding <ArrowRight size={14} />{/if}
                     </button>
                     {#if game.custom}
-                      <button class="btn btn-ghost h-8 px-2 text-bad hover:text-bad" title="Remove from Hearth" aria-label="Remove {game.name} from Hearth" disabled={busy} onclick={() => (forgetting = game)}><Trash2 size={14} /></button>
+                      <button class="btn btn-ghost h-8 px-2 text-bad hover:text-bad" title="Remove from Firefellow" aria-label="Remove {game.name} from Firefellow" disabled={busy} onclick={() => (forgetting = game)}><Trash2 size={14} /></button>
                     {/if}
                   </div>
                 </div>
@@ -287,7 +287,7 @@
         <div class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ember-lo text-ember"><Sparkles size={19} /></div>
         <div class="min-w-0 flex-1">
           <h2 id="other-game" class="font-display text-[15px] font-semibold">Is your game missing?</h2>
-          <p class="mt-0.5 text-[12.5px] leading-relaxed text-dim">Ask Hearth can look at the game, work out where its mods go, and set it up. You see the setup and approve it first.</p>
+          <p class="mt-0.5 text-[12.5px] leading-relaxed text-dim">Ask Firefellow can look at the game, work out where its mods go, and set it up. You see the setup and approve it first.</p>
         </div>
         <button class="btn btn-outline shrink-0" onclick={() => assistant.askAbout("Set up a game for me: ")}>Set up another game</button>
       </section>
@@ -297,8 +297,8 @@
 
 <Modal open={forgetting !== null} onclose={() => (forgetting = null)} labelledby="forget-game" width="420px">
   <div class="p-5">
-    <h2 id="forget-game" class="font-display text-[16px] font-semibold">Remove {forgetting?.name} from Hearth?</h2>
-    <p class="mt-2 text-dim">Hearth forgets how this game's mods are installed. The game itself isn't touched, and Ask Hearth can set it up again.</p>
+    <h2 id="forget-game" class="font-display text-[16px] font-semibold">Remove {forgetting?.name} from Firefellow?</h2>
+    <p class="mt-2 text-dim">Firefellow forgets how this game's mods are installed. The game itself isn't touched, and Ask Firefellow can set it up again.</p>
     <div class="mt-5 flex justify-end gap-2">
       <button class="btn btn-ghost" onclick={() => (forgetting = null)}>Cancel</button>
       <button class="btn btn-primary" onclick={forget}>Remove</button>

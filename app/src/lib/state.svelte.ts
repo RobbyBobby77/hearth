@@ -532,7 +532,7 @@ class App {
     if (!s) return;
     this.state = s;
     await this.refreshAll();
-    this.toast("ok", `Removed ${game.name} from Hearth`);
+    this.toast("ok", `Removed ${game.name} from Firefellow`);
   }
 
   async playGame(id = this.game?.id) {
@@ -558,13 +558,13 @@ class App {
         if (game.managesInis || lineup || id === "reddeadredemption2") {
           const warning = lineup
             ? [
-                "Bannerlord will start with these modules, in this order. Hearth doesn't change the settings of the game's own launcher.",
+                "Bannerlord will start with these modules, in this order. Firefellow doesn't change the settings of the game's own launcher.",
                 lineup.names.join(" → "),
                 ...lineup.notes,
               ].join("\n\n")
             : id === "reddeadredemption2"
             ? "Use mods in Story Mode only. Remove deployed mods and any manually installed loaders before joining Red Dead Online."
-            : await api.saveWarning().catch(() => "Hearth couldn't check the latest save. Review it in Saves before loading it.");
+            : await api.saveWarning().catch(() => "Firefellow couldn't check the latest save. Review it in Saves before loading it.");
           if (warning) {
             const allow = await new Promise<boolean>((resolve) => {
               this.#answerLaunch = resolve;
@@ -871,8 +871,8 @@ class App {
       this.#closeFailed = true;
       this.toast(
         "error",
-        "Hearth stayed open because deployment failed",
-        "Your latest mod changes aren't in the game folder yet. Fix the problem and press Deploy now in Settings, or close Hearth again to quit anyway.",
+        "Firefellow stayed open because deployment failed",
+        "Your latest mod changes aren't in the game folder yet. Fix the problem and press Deploy now in Settings, or close Firefellow again to quit anyway.",
       );
       return false;
     } finally {
@@ -923,7 +923,7 @@ class App {
       this.toast(
         "info",
         `${result.preserved.length} changed file(s) left in place`,
-        "They were edited outside Hearth, so they weren't overwritten.",
+        "They were edited outside Firefellow, so they weren't overwritten.",
       );
     }
     const failed = result.pluginFailures ?? [];
