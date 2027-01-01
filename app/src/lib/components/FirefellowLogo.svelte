@@ -1,10 +1,13 @@
 <script lang="ts">
-  // Firefellow's cutout illustrated fire guy + riveted FIREFELLOW nameplate,
-  // with living flame squash-and-stretch dance, Mario-style bounce entrance,
-  // metallic gleam sweep, and rising ember sparks in the active Omarchy theme.
+  // Firefellow's cutout illustrated fire guy + riveted FIREFELLOW nameplate.
+  // Uses a real-time WebGL living-fire shader (rising flame-tongue waves, warm
+  // core flicker, blinking eyes, hover/click stoke flare) paired with Mario-
+  // style drop-in bounce, metallic plaque sheen, and rising Omarchy embers.
 
+  import { onMount } from "svelte";
   import firefellowGuy from "../../assets/firefellow-guy.png?inline";
   import firefellowPlaque from "../../assets/firefellow-plaque.png?inline";
+  import { attachFireShader, type FireShaderHandle } from "../fireShader";
 
   let {
     variant = "mark",
@@ -19,60 +22,112 @@
     interactive?: boolean;
     class?: string;
   } = $props();
+
+  let canvas = $state<HTMLCanvasElement>();
+  let shaderReady = $state(false);
+  let handle: FireShaderHandle | null = null;
+  let hopping = $state(false);
+
+  onMount(() => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!animate || reduced || !canvas) return;
+    handle = attachFireShader(canvas, firefellowGuy, {
+      intensity: variant === "mark" ? (size <= 32 ? 0.95 : 1.15) : 1.22,
+      blink: true,
+    });
+    if (handle) shaderReady = true;
+    return () => {
+      handle?.destroy();
+      handle = null;
+    };
+  });
+
+  function stokeGuy() {
+    if (!interactive && variant === "mark") return;
+    handle?.stoke(0.95);
+    hopping = false;
+    requestAnimationFrame(() => {
+      hopping = true;
+      window.setTimeout(() => (hopping = false), 520);
+    });
+  }
 </script>
 
 {#if variant === "mark"}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <span
-    class="ff-mark-wrap inline-grid place-items-center shrink-0 {animate ? 'ff-mark-live' : ''} {interactive ? 'ff-interactive' : ''} {className}"
+    class="ff-mark-wrap relative inline-grid place-items-center shrink-0 {interactive ? 'ff-interactive' : ''} {hopping ? 'ff-hopping' : ''} {className}"
     style="width:{size}px;height:{size}px;"
     aria-hidden="true"
+    onmouseenter={stokeGuy}
   >
-    <img
-      src={firefellowGuy}
-      alt=""
-      width={size}
-      height={size}
-      draggable="false"
-      class="ff-mark-img block h-full w-full object-contain"
-    />
+    <canvas
+      bind:this={canvas}
+      class="ff-fire-canvas pointer-events-none block"
+      style="width:{Math.round(size * 1.32)}px;height:{Math.round(size * 1.44)}px;margin-top:{-Math.round(size * 0.16)}px;"
+      class:hidden={!shaderReady}
+    ></canvas>
+    {#if !shaderReady}
+      <img
+        src={firefellowGuy}
+        alt=""
+        width={size}
+        height={size}
+        draggable="false"
+        class="ff-mark-img block h-full w-full object-contain"
+      />
+    {/if}
   </span>
 {:else}
   <div
     class="ff-lockup relative inline-flex flex-col items-center select-none {className}"
     aria-hidden="true"
   >
-    <!-- Animated cutout little Firefellow fire guy perched right above the nameplate -->
-    <div class="relative z-10 -mb-2 flex items-center justify-center w-[124px] sm:w-[144px]">
+    <!-- Living-fire cutout Firefellow guy perched right above the nameplate -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div
+      class="relative z-10 -mb-3 flex items-center justify-center w-[156px] sm:w-[180px]"
+      onmouseenter={stokeGuy}
+      onpointerdown={stokeGuy}
+    >
       <!-- Warm Omarchy firelight halo -->
       <div
-        class="pointer-events-none absolute -inset-4 rounded-full blur-2xl {animate ? 'ff-glow' : ''}"
+        class="pointer-events-none absolute inset-2 rounded-full blur-2xl {animate ? 'ff-glow' : ''}"
         style="background: radial-gradient(circle, color-mix(in srgb, var(--color-ember) 60%, transparent), transparent 70%);"
       ></div>
 
       <!-- Rising ember particles -->
       <svg
-        viewBox="0 0 160 190"
-        class="pointer-events-none absolute -inset-4 h-[calc(100%+32px)] w-[calc(100%+32px)] overflow-visible"
+        viewBox="0 0 180 215"
+        class="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
       >
         {#if animate}
-          <circle class="ff-ember" style="--ex:-14px;--ed:0s" cx="56" cy="54" r="3" fill="var(--color-ember-hi)" />
-          <circle class="ff-ember" style="--ex:16px;--ed:0.55s" cx="108" cy="48" r="2.6" fill="var(--color-warn)" />
-          <circle class="ff-ember" style="--ex:3px;--ed:1.1s" cx="82" cy="30" r="2.8" fill="var(--color-fg)" />
-          <circle class="ff-ember" style="--ex:-10px;--ed:1.65s" cx="68" cy="68" r="2.2" fill="var(--color-warn)" />
-          <circle class="ff-ember" style="--ex:12px;--ed:2.05s" cx="98" cy="62" r="2.4" fill="var(--color-ember-hi)" />
+          <circle class="ff-ember" style="--ex:-16px;--ed:0s" cx="62" cy="68" r="3.1" fill="var(--color-ember-hi)" />
+          <circle class="ff-ember" style="--ex:18px;--ed:0.48s" cx="122" cy="62" r="2.7" fill="var(--color-warn)" />
+          <circle class="ff-ember" style="--ex:4px;--ed:0.96s" cx="92" cy="44" r="2.9" fill="var(--color-fg)" />
+          <circle class="ff-ember" style="--ex:-11px;--ed:1.45s" cx="76" cy="84" r="2.3" fill="var(--color-warn)" />
+          <circle class="ff-ember" style="--ex:13px;--ed:1.92s" cx="110" cy="78" r="2.5" fill="var(--color-ember-hi)" />
+          <circle class="ff-ember" style="--ex:-4px;--ed:2.25s" cx="88" cy="58" r="2.1" fill="var(--color-warn)" />
         {/if}
       </svg>
 
-      <!-- The little Firefellow guy: hops in with squash-and-stretch, then dances like a living flame -->
-      <div class="{variant === 'intro' && animate ? 'ff-guy-enter' : ''} w-full">
-        <img
-          src={firefellowGuy}
-          alt=""
-          width="297"
-          height="388"
-          draggable="false"
-          class="ff-guy-img relative block h-auto w-full {animate ? 'ff-guy-dance' : ''}"
-        />
+      <!-- Real-time WebGL living-fire canvas (drops in with Mario bounce on intro) -->
+      <div class="{variant === 'intro' && animate ? 'ff-guy-enter' : ''} {hopping ? 'ff-hopping' : ''} relative w-full">
+        <canvas
+          bind:this={canvas}
+          class="ff-fire-canvas relative block w-full aspect-[392/481]"
+          class:hidden={!shaderReady}
+        ></canvas>
+        {#if !shaderReady}
+          <img
+            src={firefellowGuy}
+            alt=""
+            width="297"
+            height="379"
+            draggable="false"
+            class="ff-guy-fallback relative mx-auto block h-auto w-[76%]"
+          />
+        {/if}
       </div>
     </div>
 
@@ -96,33 +151,26 @@
 {/if}
 
 <style>
-  .ff-mark-img {
-    transform-origin: 50% 90%;
+  .ff-fire-canvas {
+    transform-origin: 50% 88%;
+    filter: drop-shadow(0 6px 16px color-mix(in srgb, var(--color-ember) 48%, transparent));
+  }
+
+  .ff-mark-wrap .ff-fire-canvas {
     filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-ember) 45%, transparent));
-    transition: transform 200ms cubic-bezier(0.22, 1.35, 0.36, 1), filter 180ms ease;
   }
 
-  .ff-mark-live .ff-mark-img {
-    animation: ff-mini-dance 2.2s ease-in-out infinite;
+  .ff-interactive {
+    cursor: pointer;
   }
 
-  .ff-interactive:hover .ff-mark-img {
-    animation: ff-hop 520ms cubic-bezier(0.22, 1.3, 0.36, 1);
-    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--color-ember) 75%, transparent));
-  }
-
-  .ff-guy-img {
-    transform-origin: 50% 92%;
-    filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--color-ember) 45%, transparent));
+  .ff-hopping {
+    animation: ff-hop 500ms cubic-bezier(0.22, 1.32, 0.36, 1);
   }
 
   .ff-guy-enter {
-    transform-origin: 50% 92%;
+    transform-origin: 50% 88%;
     animation: ff-mario-drop 760ms cubic-bezier(0.22, 1.25, 0.36, 1) 180ms both;
-  }
-
-  .ff-guy-dance {
-    animation: ff-flame-dance 2.2s ease-in-out infinite;
   }
 
   .ff-plaque-wrap {
@@ -147,26 +195,13 @@
   }
 
   .ff-glow {
-    animation: ff-glow-pulse 2.6s ease-in-out infinite;
+    animation: ff-glow-pulse 2.4s ease-in-out infinite;
   }
 
   .ff-ember {
     transform-box: fill-box;
     transform-origin: center;
-    animation: ff-ember-rise 2.3s ease-out var(--ed, 0s) infinite;
-  }
-
-  @keyframes ff-mini-dance {
-    0%, 100% { transform: scale(1, 1) skewX(0deg); }
-    30% { transform: scale(0.95, 1.07) skewX(-3deg) translateY(-1px); }
-    65% { transform: scale(1.05, 0.95) skewX(2.5deg) translateY(0.5px); }
-  }
-
-  @keyframes ff-flame-dance {
-    0%, 100% { transform: translateY(0) scale(1, 1) skewX(0deg); filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--color-ember) 45%, transparent)) brightness(1); }
-    28% { transform: translateY(-4px) scale(0.95, 1.06) skewX(-2.8deg); filter: drop-shadow(0 12px 24px color-mix(in srgb, var(--color-ember) 65%, transparent)) brightness(1.07); }
-    58% { transform: translateY(1px) scale(1.05, 0.95) skewX(2.4deg); filter: drop-shadow(0 6px 16px color-mix(in srgb, var(--color-ember) 42%, transparent)) brightness(1.01); }
-    82% { transform: translateY(-2px) scale(0.98, 1.03) skewX(-1.4deg); filter: drop-shadow(0 10px 20px color-mix(in srgb, var(--color-ember) 55%, transparent)) brightness(1.05); }
+    animation: ff-ember-rise 2.2s ease-out var(--ed, 0s) infinite;
   }
 
   @keyframes ff-mario-drop {
@@ -179,8 +214,8 @@
 
   @keyframes ff-hop {
     0% { transform: translateY(0) scale(1.12, 0.85); }
-    38% { transform: translateY(-6px) scale(0.9, 1.15) rotate(-5deg); }
-    72% { transform: translateY(1px) scale(1.08, 0.92) rotate(2deg); }
+    38% { transform: translateY(-12px) scale(0.91, 1.14) rotate(-4deg); }
+    72% { transform: translateY(2px) scale(1.07, 0.93) rotate(2deg); }
     100% { transform: translateY(0) scale(1, 1); }
   }
 
@@ -197,13 +232,13 @@
   }
 
   @keyframes ff-glow-pulse {
-    0%, 100% { opacity: 0.65; transform: scale(0.94); }
-    50% { opacity: 1; transform: scale(1.09); }
+    0%, 100% { opacity: 0.62; transform: scale(0.94); }
+    50% { opacity: 1; transform: scale(1.1); }
   }
 
   @keyframes ff-ember-rise {
-    0% { transform: translate(0, 12px) scale(0.45); opacity: 0; }
-    22% { opacity: 0.95; }
-    100% { transform: translate(var(--ex, 0px), -54px) scale(0.95); opacity: 0; }
+    0% { transform: translate(0, 14px) scale(0.45); opacity: 0; }
+    22% { opacity: 0.96; }
+    100% { transform: translate(var(--ex, 0px), -58px) scale(0.95); opacity: 0; }
   }
 </style>

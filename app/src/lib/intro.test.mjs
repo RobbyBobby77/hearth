@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { blinkAmount } from "./fireShader.ts";
 import { EFFECTS, WORDMARK, introEnabled, setIntroEnabled, themePalette, wordmark } from "./intro.ts";
 
 // A clock and animation frames the tests move by hand.
@@ -149,6 +150,15 @@ test("theme colors come from the CSS tokens", () => {
   const odd = themePalette({ getPropertyValue: (name) => ({ "--color-fg": " #abc", "--color-bad": "rgb(1 2 3)" })[name] ?? "" });
   assert.deepEqual(odd.fg, [0xaa, 0xbb, 0xcc]);
   assert.deepEqual(odd.bad, [136, 136, 136], "an unreadable token falls back to gray");
+});
+
+test("firefellow eye blinks stay open most of the time and close briefly", () => {
+  assert.equal(blinkAmount(0.5), 0);
+  assert.equal(blinkAmount(2.0), 0);
+  assert.ok(blinkAmount(2.89) > 0.9, "primary blink peaks near closed");
+  assert.equal(blinkAmount(3.5), 0);
+  // Second cycle (cycle % 3 === 1) includes a quick double-blink
+  assert.ok(blinkAmount(4.1 + 3.18) > 0.9, "double-blink peaks near closed");
 });
 
 test("the intro is on unless turned off", () => {

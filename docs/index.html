@@ -72,9 +72,21 @@
     .hero-guy-stage {
       position: relative;
       z-index: 2;
-      width: clamp(104px, 19vw, 146px);
-      margin-bottom: -10px;
+      width: clamp(134px, 24vw, 184px);
+      margin-bottom: -14px;
       cursor: pointer;
+    }
+    .hero-guy-stage.is-hopping {
+      animation: ff-hop 500ms cubic-bezier(.22,1.32,.36,1);
+    }
+    .hero-guy-canvas {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 392 / 481;
+      transform-origin: 50% 88%;
+      filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--ember) 48%, transparent));
+      animation: ff-mario-drop 760ms cubic-bezier(.22,1.25,.36,1) 160ms both;
     }
     .hero-mark-glow {
       position: absolute;
