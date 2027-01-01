@@ -132,7 +132,7 @@ $env:HEARTH_7ZIP = & .\tools\fetch-7zip.ps1   # first: archive tests skip withou
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cd app; npx svelte-check --threshold warning; npm run build; cd ..   # if app/src changed
-node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs app/src/lib/assistantText.test.mjs
+node --test tools/vortex-import/scan.test.mjs tools/themes/omarchy.test.mjs tools/clean-build-cache.test.mjs app/src/lib/intro.test.mjs app/src/lib/modUpdates.test.mjs app/src/lib/assistantText.test.mjs tests/e2e/cleanup-linux.test.mjs
 node tests/a11y/run.mjs                                    # if app/src changed
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-privacy.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e\run.ps1   # all suites
