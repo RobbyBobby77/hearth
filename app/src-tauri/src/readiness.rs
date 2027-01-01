@@ -73,14 +73,14 @@ fn capabilities(game: &GameDef) -> (bool, bool) {
     (pak, scripts)
 }
 
-fn key(profile: i64) -> String {
+pub(crate) fn options_key(profile: i64) -> String {
     format!("unreal.options.{profile}")
 }
 
 pub(crate) fn options(ctx: &Ctx, active: &ActiveGame) -> CmdResult<Options> {
     Ok(ctx
         .store()
-        .get_setting(&key(active.profile))?
+        .get_setting(&options_key(active.profile))?
         .unwrap_or_default())
 }
 
@@ -110,9 +110,9 @@ pub async fn unreal_options(
         ));
     }
     let old = self::options(&ctx, &active)?;
-    ctx.store().set_setting(&key(profile), &options)?;
+    ctx.store().set_setting(&options_key(profile), &options)?;
     if let Err(error) = crate::deploy::run_locked(&ctx, &active, None).await {
-        ctx.store().set_setting(&key(profile), &old)?;
+        ctx.store().set_setting(&options_key(profile), &old)?;
         return Err(error);
     }
     Ok(())
@@ -222,12 +222,8 @@ impl Snapshot {
     }
 }
 
-fn report_key(active: &ActiveGame) -> String {
-    format!(
-        "compatibility.{}.{}",
-        active.def.id.as_str(),
-        active.profile
-    )
+pub(crate) fn report_key(game: &hearth_core::GameId, profile: i64) -> String {
+    format!("compatibility.{}.{profile}", game.as_str())
 }
 
 #[tauri::command]
@@ -250,7 +246,7 @@ pub async fn record_compatibility(
         return Err(stale());
     }
     ctx.store()
-        .set_setting(&report_key(&active), &(current.snapshot, Some(works)))?;
+        .set_setting(&report_key(&active.def.id, active.profile), &(current.snapshot, Some(works)))?;
     crate::health::check_setup(&ctx).await;
     Ok(())
 }
@@ -316,7 +312,7 @@ pub(crate) fn inspect(
             "The game may reject modified files. Check the game's rules and use only permitted mods and modes.",
         ));
     }
-    let key = report_key(active);
+    let key = report_key(&active.def.id, active.profile);
     let mut report = None;
     let mut changed = false;
     if let Some((saved, result)) = ctx.store().get_setting::<(Snapshot, Option<bool>)>(&key)? {

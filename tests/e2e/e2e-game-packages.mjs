@@ -173,6 +173,27 @@ try {
     assert.ok(!fs.existsSync(file));
     assert.ok(fs.existsSync(file.replace("Outfit.", "000001-Outfit.")));
   }
+  const originalProfile = await page.evaluate(() => window.__hearth.game.activeProfile);
+  const copy = await page.evaluate(async (id) => {
+    const app = window.__hearth;
+    if (!await app.duplicateProfile(id, "Outfit copy")) throw new Error("Could not copy profile");
+    return app.game.profiles.find((p) => p.name === "Outfit copy").id;
+  }, originalProfile);
+  async function switchTo(id) {
+    await page.evaluate((id) => window.__hearth.switchProfile(id), id);
+    await page.waitForFunction((id) => window.__hearth.game.activeProfile === id &&
+      !window.__hearth.deploying && !window.__hearth.deployDirty, id);
+  }
+  await switchTo(copy);
+  assert.ok(fs.existsSync(marker));
+  const prefixed = files[0].replace("Outfit.", "000001-Outfit.");
+  assert.ok(fs.existsSync(prefixed));
+  await options(false, false);
+  assert.ok(!fs.existsSync(marker) && !fs.existsSync(prefixed));
+  await switchTo(originalProfile);
+  assert.ok(fs.existsSync(marker) && fs.existsSync(prefixed));
+  assert.ok(await page.evaluate((id) => window.__hearth.deleteProfile(id), copy));
+  console.log("PASS  Copied profiles keep Unreal deployment choices and can change them independently");
   await options(false, true);
   assert.ok(fs.existsSync(marker));
   for (const file of files) assert.ok(fs.existsSync(file));

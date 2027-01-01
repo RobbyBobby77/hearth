@@ -186,7 +186,10 @@ mixture of winners would split an IoStore package, disable the conflicting
 mod or move the complete set to higher priority.
 
 **Unreal deployment options** in Setup health apply to the current profile.
-Both start off. Prefixing names in ~mods can influence load order in games
+Both start off in a new profile. Copying a profile copies both options,
+including script activation. Changes to the copy leave the original profile
+alone. Record a separate compatibility result for each profile.
+Prefixing names in ~mods can influence load order in games
 that sort by filename. Leave this off for packages with required names.
 UE4SS activation adds enabled.txt to named script or native mods with a
 Scripts/main.lua or dlls/main.dll entry point. Hearth leaves the shared

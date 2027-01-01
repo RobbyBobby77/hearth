@@ -1318,7 +1318,9 @@ companions. LogicMods use the project's Paks folder on combined Unreal presets.
 
 Community deployment verifies that every IoStore group of winners belongs
 to one mod. Profile switches for priority filenames and UE4SS activation
-default off. Priority prefixes affect only ~mods and run after conflict
+default off for new profiles. Copies inherit both switches, but each profile
+keeps its own compatibility result. Deleting a profile clears its switches
+and result. Priority prefixes affect only ~mods and run after conflict
 resolution. Activation uses independent temporary sources and journaled
 generated files. Existing packaged and manual markers take precedence.
 
