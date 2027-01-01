@@ -583,7 +583,13 @@ pub(crate) fn module_lineup(
     active: &crate::ctx::ActiveGame,
 ) -> CmdResult<Result<Lineup, ModuleError>> {
     let input = crate::deploy::deploy_input(app, active, None, &Default::default())?;
-    let enabled: Vec<_> = input.mods.iter().map(|m| m.staging_dir.as_path()).collect();
+    // A purge keeps the profile choices for the next deploy. Only check
+    // managed manifests while those modules should be in the game folder.
+    let enabled: Vec<_> = if crate::deploy::mods_removed(&app.store(), &active.def.id) {
+        Vec::new()
+    } else {
+        input.mods.iter().map(|m| m.staging_dir.as_path()).collect()
+    };
     let all = app.store().mods_for_game(&active.def.id)?;
     let disabled: Vec<_> = all
         .iter()

@@ -361,6 +361,7 @@ def make_game_packages(out: Path):
         exe.parent.mkdir(parents=True, exist_ok=True)
         exe.write_bytes(b"fake game")
     for folder, exe, project in [
+        ("ManualSample", "Game.exe", "Game"),
         ("Expedition", "Expedition33_Steam.exe", "Sandfall"),
         ("Borderlands", "OakGame/Binaries/Win64/Borderlands4.exe", "OakGame"),
     ]:

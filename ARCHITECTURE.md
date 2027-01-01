@@ -1286,6 +1286,8 @@ outside Hearth or left off. `launch_game` accepts an expected game ID and option
 module order. It recalculates the Bannerlord order under the deploy lock and
 requires an exact match before passing the calculated order as a single
 argument to Bannerlord.exe. No launcher settings are written.
+After purge, Play and health checks omit managed modules until deployment
+restores them. The launcher's own modules and Workshop choices still apply.
 
 `GameSupport` adds `community` and `beta` to `full` and `basic`. Players see
 **Beta** because **Experimental** already marks games set up with Ask Hearth.
@@ -1294,6 +1296,8 @@ Community definitions using built-in presets. Entries provide a Steam ID,
 Nexus domain, name, executable and preset. Unreal presets can also specify a
 validated relative project folder. Detection checks the executable and the
 project’s Content/Paks directory. Steam launches go through the store.
+If either game is a Community definition, the app rejects a second game
+using the same installation root, including manually selected folders.
 The `pak_root` flag selects Content/Paks directly instead of its `~mods`
 subfolder. With `io_store`, the planner accepts standalone PAK files and
 matching PAK/UCAS/UTOC sets. It groups by source folder and stem before

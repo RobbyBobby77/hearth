@@ -56,6 +56,9 @@ Enable the mods you want for this profile and press Play. Review the proposed
 order. Hearth reads required DependedModules entries, uses profile priority
 to break ties and checks for missing requirements, duplicate IDs and loops.
 Install any missing libraries named in the message, then redeploy.
+Removing mods from the game folder leaves your profile choices intact.
+Until you deploy again, Play uses only the game's own modules and launcher
+choices, including Workshop mods.
 Version constraints, optional requirements, BLSE-specific rules and
 multiplayer are outside this first integration.
 
