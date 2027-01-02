@@ -5,7 +5,7 @@
 
   import {
     ArrowLeft, ArrowRight, ArrowUp, BookOpen, Bug, Check, ChevronDown, CircleAlert, Gamepad2, GitCompare,
-    ShieldAlert, Sparkles, Square, SquarePen, X,
+    ShieldAlert, Square, SquarePen, X,
   } from "@lucide/svelte";
   import { tick, untrack } from "svelte";
   import type { AssistantItem } from "../lib/api";
@@ -15,6 +15,7 @@
   import AssistantCard from "../lib/components/AssistantCard.svelte";
   import AssistantSetup from "../lib/components/AssistantSetup.svelte";
   import AssistantText from "../lib/components/AssistantText.svelte";
+  import FirefellowLogo from "../lib/components/FirefellowLogo.svelte";
   import { app } from "../lib/state.svelte";
 
   type Work = { kind: "work"; steps: { text: string; skill?: boolean }[]; thinking: string };
@@ -236,7 +237,7 @@
     aria-label="Ask Firefellow"
   >
     <div class="flex h-12 shrink-0 items-center gap-1 border-b border-line-soft pr-2 pl-3">
-      <Sparkles size={16} class="shrink-0 text-ember" />
+      <FirefellowLogo variant="mark" size={20} interactive={true} />
       <h2 class="ml-1.5 shrink-0 font-display text-[14px] font-semibold">Ask Firefellow</h2>
       <div class="flex min-w-0 flex-1 justify-end">
         {#if !setup && status.model}
@@ -276,7 +277,9 @@
           <div class="relative flex min-h-full flex-col justify-center px-5 py-8">
             <div class="pointer-events-none absolute inset-x-0 top-0 h-64 opacity-70" style="background: radial-gradient(70% 100% at 50% 0%, var(--color-ember-lo), transparent 72%)"></div>
             <div class="relative text-center" style="animation: rise 240ms ease-out">
-              <div class="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-ember/30 bg-ember-lo text-ember shadow-[0_0_36px_-8px_var(--color-ember)]"><Sparkles size={22} /></div>
+              <div class="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-ember/30 bg-ember-lo shadow-[0_0_36px_-8px_var(--color-ember)]">
+                <FirefellowLogo variant="mark" size={34} interactive={true} />
+              </div>
               <h3 class="mt-4 font-display text-[18px] font-semibold">What can I help with?</h3>
               <p class="mx-auto mt-1 max-w-[290px] text-[12.5px] leading-relaxed text-dim">
                 I can look at your games, mods and warnings. I always ask before I change anything.
@@ -301,7 +304,12 @@
             {#each rows as row, i (i)}{@render line(row, false)}{/each}
             {#each draft as row, i (i)}{@render line(row, true)}{/each}
             {#if assistant.busy && !writing}
-              <p class="thinking w-fit text-[12.5px] font-medium">Working on it…</p>
+              <p class="flex w-fit items-center gap-2 text-[12.5px] font-medium">
+                <span class="ff-thinking-mark inline-grid shrink-0 place-items-center" aria-hidden="true">
+                  <FirefellowLogo variant="mark" size={18} />
+                </span>
+                <span class="thinking">Working on it…</span>
+              </p>
             {/if}
           </div>
         {/if}
@@ -352,7 +360,19 @@
     animation: shimmer 1.8s linear infinite reverse;
   }
 
+  .ff-thinking-mark {
+    animation: ff-think-pulse 1.5s ease-in-out infinite;
+  }
+
+  @keyframes ff-think-pulse {
+    0%, 100% { transform: scale(1); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-ember) 45%, transparent)); }
+    50% { transform: scale(1.12); filter: drop-shadow(0 0 9px color-mix(in srgb, var(--color-warn) 70%, transparent)); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .ff-thinking-mark {
+      animation: none;
+    }
     .thinking {
       color: var(--color-dim);
       background: none;

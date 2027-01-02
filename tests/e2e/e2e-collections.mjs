@@ -138,7 +138,7 @@ const armorLinkRequests = async () => (await fetch(`${MOCK}/__requests`).then((r
 const armorLinksBefore = await armorLinkRequests();
 await fetch(`${MOCK}/__set?rateLimit=1&rateLimitSeconds=5&rateLimitPath=${encodeURIComponent(armorLink)}`);
 await hearth(() => window.__hearth.installCollection([])); // no optional mods
-check(await page.getByText(/Nexus Mods is limiting requests from your account, so downloads are waiting\. Hearth continues at .+\. You can leave Hearth open\./)
+check(await page.getByText(/Nexus Mods is limiting requests from your account, so downloads are waiting\. Firefellow continues at .+\. You can leave Firefellow open\./)
   .waitFor({ timeout: 15000 }).then(() => true, () => false), "a spent Nexus Mods allowance pauses downloads and says when they continue");
 await shot("c01b-request-limit");
 let s = await waitFor((s) => state(s, "ENB Binaries") === "waitingUser", "the ENB item to wait for the user");

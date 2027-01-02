@@ -35,7 +35,7 @@ await welcomeKey.click();
 await page.waitForFunction(() => window.__hearth.view === "browse" && window.__hearth.nexusGuide, null, { timeout: 10000 });
 await page.getByRole("button", { name: "Back to setup" }).click();
 await settle(500);
-check(await page.getByRole("heading", { name: "Welcome to Hearth" }).isVisible()
+check(await page.getByRole("heading", { name: "Welcome to Firefellow" }).isVisible()
   && await hearth(() => !window.__hearth.nexusGuide), "Back to setup returns to the welcome screen");
 
 await hearth(() => (window.__hearth.view = "settings"));

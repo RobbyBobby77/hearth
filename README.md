@@ -76,12 +76,13 @@ These views use sample data.
 
 ## Install
 
-Download `Firefellow_<version>_x64-setup.exe` from the
-[latest release](https://github.com/RobbyBobby77/hearth/releases/latest) and
-run it. Firefellow updates itself after that: when a new version is ready, it
-shows *Restart to update*. Every update is signed, and Firefellow refuses any
-that isn't. On first launch, select a detected game or choose its install
-folder. Connect a Nexus Mods account when you’re ready to download mods.
+Download the Windows installer (`*_x64-setup.exe`, currently `Hearth_0.2.30_x64-setup.exe`)
+from the [latest release](https://github.com/RobbyBobby77/hearth/releases/latest)
+and run it. Every published release update is signed, and the app refuses any
+that isn't. Existing Hearth installs stay on Hearth until the first signed
+Firefellow release is published and the upgrade path is verified. On first
+launch, select a detected game or choose its install folder. Connect a Nexus
+Mods account when you’re ready to download mods.
 
 ## Use at your own risk
 

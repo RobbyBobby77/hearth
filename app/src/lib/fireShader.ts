@@ -226,9 +226,39 @@ export function attachFireShader(
     }
   }
 
-  function draw(now: number) {
-    if (destroyed) return;
+  function shouldAnimate() {
+    return !destroyed && ready && !paused && visible;
+  }
+
+  function cancel() {
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  }
+
+  function renderFrame() {
+    if (destroyed || !ready || !gl) return;
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1f(uTime, simTime);
+    gl.uniform1f(uIntensity, baseIntensity + stokeBoost);
+    gl.uniform1f(uBlink, doBlink ? blinkAmount(simTime) : 0);
+    gl.uniform4f(uPad, padLeft, padTop, scaleX, scaleY);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function onFrame(now: number) {
     raf = 0;
+    if (destroyed) return;
     const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
     lastNow = now;
 
@@ -237,33 +267,16 @@ export function attachFireShader(
       stokeBoost = Math.max(0, stokeBoost - dt * 1.45);
     }
 
-    if (ready && gl) {
-      resize();
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.useProgram(program);
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.enableVertexAttribArray(posLoc);
-      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.uniform1f(uTime, simTime);
-      gl.uniform1f(uIntensity, baseIntensity + stokeBoost);
-      gl.uniform1f(uBlink, doBlink ? blinkAmount(simTime) : 0);
-      gl.uniform4f(uPad, padLeft, padTop, scaleX, scaleY);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-
-    if (!paused && visible) {
-      raf = requestAnimationFrame(draw);
+    renderFrame();
+    if (shouldAnimate()) {
+      raf = requestAnimationFrame(onFrame);
     }
   }
 
-  function kick() {
-    if (destroyed || paused || !visible || raf) return;
+  function schedule() {
+    if (!shouldAnimate() || raf) return;
     lastNow = performance.now();
-    raf = requestAnimationFrame(draw);
+    raf = requestAnimationFrame(onFrame);
   }
 
   const img = new Image();
@@ -273,40 +286,45 @@ export function attachFireShader(
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     ready = true;
-    draw(performance.now());
-    kick();
+    renderFrame();
+    schedule();
   };
   img.src = imageSrc;
 
-  const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => draw(performance.now())) : null;
+  const ro =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => {
+          if (destroyed || !ready) return;
+          renderFrame();
+          schedule();
+        })
+      : null;
   ro?.observe(canvas);
 
   const io =
     typeof IntersectionObserver !== "undefined"
       ? new IntersectionObserver(([entry]) => {
           visible = entry.isIntersecting;
-          if (visible) kick();
+          if (visible) schedule();
+          else cancel();
         })
       : null;
   io?.observe(canvas);
 
   return {
     stoke(boost = 0.85) {
+      if (destroyed) return;
       stokeBoost = Math.min(1.15, Math.max(stokeBoost, boost));
-      kick();
+      schedule();
     },
     setPaused(next: boolean) {
       paused = next;
-      if (paused && raf) {
-        cancelAnimationFrame(raf);
-        raf = 0;
-      } else if (!paused) {
-        kick();
-      }
+      if (paused) cancel();
+      else schedule();
     },
     destroy() {
       destroyed = true;
-      if (raf) cancelAnimationFrame(raf);
+      cancel();
       ro?.disconnect();
       io?.disconnect();
       gl.deleteTexture(tex);

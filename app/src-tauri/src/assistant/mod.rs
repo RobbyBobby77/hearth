@@ -52,7 +52,7 @@ pub struct AssistantGate {
 
 impl AssistantGate {
     fn begin(&self) -> CmdResult<tokio::sync::MutexGuard<'_, ()>> {
-        self.turn.try_lock().map_err(|_| CmdError::user("Ask Hearth is still answering."))
+        self.turn.try_lock().map_err(|_| CmdError::user("Ask Firefellow is still answering."))
     }
 }
 

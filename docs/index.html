@@ -50,8 +50,10 @@
     nav a { text-decoration: none; color: var(--dim); font-size: .93rem; }
     nav a:hover { color: var(--fg); }
     .hero {
-      position: relative; overflow: clip; padding-block: clamp(3.5rem, 8vw, 6rem) 3rem;
-      background: radial-gradient(ellipse 48% 48% at 50% 30%, color-mix(in srgb, var(--ember) 14%, transparent) 0%, transparent 100%);
+      position: relative; overflow: clip; padding-block: clamp(1.8rem, 4.2vw, 3rem) 2.5rem;
+      background:
+        radial-gradient(ellipse 46% 42% at 50% 24%, color-mix(in srgb, var(--color-warn) 11%, transparent) 0%, transparent 100%),
+        radial-gradient(ellipse 52% 48% at 50% 30%, color-mix(in srgb, var(--ember) 14%, transparent) 0%, transparent 100%);
     }
     .hero::before {
       content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -66,7 +68,7 @@
       display: inline-flex;
       flex-direction: column;
       align-items: center;
-      margin: 1rem auto .45rem;
+      margin: .55rem auto .25rem;
       user-select: none;
     }
     .hero-guy-stage {
@@ -90,10 +92,10 @@
     }
     .hero-mark-glow {
       position: absolute;
-      inset: -18px;
+      inset: -22px;
       border-radius: 50%;
-      background: radial-gradient(circle, color-mix(in srgb, var(--ember) 60%, transparent), transparent 70%);
-      filter: blur(18px);
+      background: radial-gradient(circle, color-mix(in srgb, var(--color-warn) 38%, var(--ember) 52%), color-mix(in srgb, var(--ember) 28%, transparent) 48%, transparent 72%);
+      filter: blur(20px);
       animation: ff-glow 2.6s ease-in-out infinite;
     }
     .hero-guy {
@@ -143,11 +145,11 @@
     @keyframes ff-sheen { 0%, 58% { transform: translateX(-125%); opacity: 0; } 70% { opacity: .9; } 100% { transform: translateX(130%); opacity: 0; } }
     @keyframes ff-glow { 0%, 100% { opacity: .65; transform: scale(.94); } 50% { opacity: 1; transform: scale(1.09); } }
     @keyframes ff-ember { 0% { transform: translate(0, 12px) scale(.45); opacity: 0; } 22% { opacity: .95; } 100% { transform: translate(var(--ex, 0px), -54px) scale(.95); opacity: 0; } }
-    .hero-logo-toggle { display: block; margin: 0 auto 1.1rem; padding: .2rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--mute); font: inherit; font-size: .8rem; cursor: pointer; }
+    .hero-logo-toggle { display: block; margin: 0 auto .65rem; padding: .2rem .6rem; border: 0; border-radius: 6px; background: none; color: var(--mute); font: inherit; font-size: .8rem; cursor: pointer; }
     .hero-logo-toggle:hover { color: var(--fg); }
     .hero-logo-toggle[hidden] { display: none; }
     .hero p.lede { max-width: 640px; margin-inline: auto; font-size: clamp(1.07rem, 2.4vw, 1.28rem); }
-    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .8rem; margin: 1.8rem 0 2.9rem; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .8rem; margin: 1.25rem 0 2rem; }
     .button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; color: var(--fg); padding: .55rem 1.05rem; text-decoration: none; font-weight: 650; }
     .button:hover { border-color: var(--ember-hi); }
     .primary { background: var(--ember); color: var(--on-accent); border-color: var(--ember); }
@@ -358,7 +360,7 @@
     </section>
     <section class="section" id="download">
       <div class="shell download">
-        <div><h2>Download Firefellow</h2><p>Free for Windows 10 and 11. Download <strong>Firefellow_&lt;version&gt;_x64-setup.exe</strong> from the latest release and run it. After that, Firefellow keeps itself up to date: when a new version is ready, it shows <em>Restart to update</em>. Every update is signed, and each release includes its source code.</p><p>Mods can get you banned from online games, and Firefellow comes with no warranty. <a href="credits.html#own-risk">Use it at your own risk</a>.</p></div>
+        <div><h2>Download Firefellow</h2><p>Free for Windows 10 and 11. Download the Windows installer (<strong>*_x64-setup.exe</strong>, currently <strong>Hearth_0.2.30_x64-setup.exe</strong>) from the latest release and run it. Every published release update is signed, and each release includes its source code. Existing Hearth installs stay on Hearth until the first Firefellow release and upgrade path are verified.</p><p>Mods can get you banned from online games, and Firefellow comes with no warranty. <a href="credits.html#own-risk">Use it at your own risk</a>.</p></div>
         <a class="button primary" href="https://github.com/RobbyBobby77/hearth/releases/latest">Latest release</a>
       </div>
     </section>

@@ -214,19 +214,19 @@ pub async fn remove_custom_game(ctx: State<'_, Ctx>, game: String) -> CmdResult<
 fn remove(ctx: &Ctx, id: &GameId) -> CmdResult<AppStateView> {
     let _files = lock(&ctx.profile_files_lock);
     if !is_custom(id) {
-        return Err(CmdError::user("Hearth supports this game itself, so it stays in the list."));
+        return Err(CmdError::user("Firefellow supports this game itself, so it stays in the list."));
     }
     let def = ctx.game_def(id)?;
     ctx.app.state::<crate::collections::Collections>().allow_profile_change(id)?;
     if !ctx.store().mods_for_game(id)?.is_empty() {
         return Err(CmdError::user(format!(
-            "{} still has mods in Hearth. Remove them on its Mods page first, then remove the game.",
+            "{} still has mods in Firefellow. Remove them on its Mods page first, then remove the game.",
             def.name
         )));
     }
     if !crate::deploy::release(&ctx.paths, id)? {
         return Err(CmdError::user(format!(
-            "Some mod files are still in {}'s folder. Open the game in Hearth, choose \"Remove all mods from game folder\" in Settings, then remove the game.",
+            "Some mod files are still in {}'s folder. Open the game in Firefellow, choose \"Remove all mods from game folder\" in Settings, then remove the game.",
             def.name
         )));
     }

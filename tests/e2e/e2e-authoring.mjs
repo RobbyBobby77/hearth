@@ -245,7 +245,7 @@ check(await wizard.getByRole("textbox", { name: "Collection author" }).inputValu
 await wizard.getByRole("textbox", { name: "Collection name" }).fill("Riverhold Setup");
 await wizard.getByRole("textbox", { name: "Collection summary" }).fill("Lighting, a banner, and an optional wrap.");
 check(
-  await wizard.getByText("Hearth can't upload collections to Nexus Mods yet.").isVisible(),
+  await wizard.getByText("Firefellow can't upload collections to Nexus Mods yet.").isVisible(),
   "saving explains how to upload on the Nexus website",
 );
 await shot("a02-authoring");

@@ -181,11 +181,11 @@ pub(super) struct Service {
 
 pub(super) async fn service(ctx: &Ctx, session: &str) -> CmdResult<Service> {
     let connection = Connection::load(ctx);
-    let preset = connection.provider.ok_or_else(|| CmdError::user("Choose a service for Ask Hearth first."))?;
-    let model = connection.models.get(&preset).cloned().ok_or_else(|| CmdError::user("Choose a model for Ask Hearth first."))?;
+    let preset = connection.provider.ok_or_else(|| CmdError::user("Choose a service for Ask Firefellow first."))?;
+    let model = connection.models.get(&preset).cloned().ok_or_else(|| CmdError::user("Choose a model for Ask Firefellow first."))?;
     let key = blocking(move || Ok(saved_key(preset))).await?;
     if key.is_none() && preset.requires_key() {
-        return Err(CmdError::user(format!("Hearth has no {} key any more. Add one in Ask Hearth's settings.", preset.label())));
+        return Err(CmdError::user(format!("Firefellow has no {} key any more. Add one in Ask Firefellow's settings.", preset.label())));
     }
     let client = client(preset, &connection.custom_base, key.as_deref())?.with_wire(model.wire).with_session(session);
     Ok(Service { on_this_pc: runs_here(preset, &connection.custom_base, &model.id), preset, model, client })

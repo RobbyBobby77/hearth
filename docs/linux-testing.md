@@ -1,4 +1,4 @@
-# Test Hearth on Linux and Steam Deck
+# Test Firefellow on Linux and Steam Deck
 
 ## Install and detect Steam games
 
@@ -7,10 +7,11 @@
    is on the repository’s default branch, run it from **Actions** and download
    the `hearth-linux-test-x86_64` artifact from the completed run. Extract
    the artifact ZIP and copy the AppImage to your Linux machine. Run
-   `chmod +x Hearth*.AppImage` and open it. On Steam Deck, switch to Desktop
-   Mode first. Test builds do not self-update. A signed release AppImage
-   with updates will come later. If your machine lacks FUSE support, use
-   `APPIMAGE_EXTRACT_AND_RUN=1 ./Hearth*.AppImage`.
+   `chmod +x Firefellow*.AppImage` (or `Hearth*.AppImage` on older builds) and
+   open it. On Steam Deck, switch to Desktop Mode first. Test builds do not
+   self-update. A signed release AppImage with updates will come later. If your
+   machine lacks FUSE support, use
+   `APPIMAGE_EXTRACT_AND_RUN=1 ./Firefellow*.AppImage`.
 2. Install the Steam versions of Skyrim Special Edition, Fallout 4,
    Cyberpunk 2077, Baldur's Gate 3, Monster Hunter Wilds, Elden Ring, and
    Hogwarts Legacy. If Steam offers a native build, select
