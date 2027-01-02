@@ -359,7 +359,7 @@ fn copy_archive(source: &Path, destination: &Path, cancel: ExtractCancel<'_>) ->
 fn check_archive_size(bytes: u64) -> CmdResult<()> {
     if bytes > LOCAL_ARCHIVE_LIMIT {
         return Err(CmdError::user(
-            "This collection archive is larger than Hearth's local cache limit.",
+            "This collection archive is larger than Firefellow's local cache limit.",
         ));
     }
     Ok(())

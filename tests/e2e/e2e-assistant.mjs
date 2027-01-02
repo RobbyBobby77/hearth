@@ -88,7 +88,7 @@ try {
     check(await panel.getByText(step, { exact: true }).isVisible(), `the chat shows: ${step}`);
   }
   const guide = JSON.stringify((await chats()).at(-1).body.messages);
-  check(guide.includes("Set up a game Hearth doesn't support") && guide.includes("Pick the layout"), "the model read the game setup skill");
+  check(guide.includes("Set up a game Firefellow doesn't support") && guide.includes("Pick the layout"), "the model read the game setup skill");
 
   // The system's file picker can't be driven from here, so this is what it returns.
   await hearth((file) => window.__assistant.approve(window.__assistant.card, file), lanterns);
@@ -133,7 +133,7 @@ try {
 
   await follow("nxm://someothergame/mods/1/files/1?user_id=1");
   const toast = page.getByLabel("Notifications");
-  await toast.getByText('Hearth doesn\'t support the game "someothergame" yet.').waitFor();
+  await toast.getByText('Firefellow doesn\'t support the game "someothergame" yet.').waitFor();
   await toast.getByRole("button", { name: "Ask Firefellow" }).first().click();
   check((await panel.getByLabel("Message Ask Firefellow").inputValue()).includes("someothergame"), "an error can be handed to Ask Firefellow");
   await panel.getByLabel("Message Ask Firefellow").fill("");

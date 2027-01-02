@@ -15,7 +15,7 @@ use hearth_health::Issue;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-const EXTERNAL: &str = "Not from a Hearth mod";
+const EXTERNAL: &str = "Not from a Firefellow mod";
 const SEAMLESS_DLL: &str = "../SeamlessCoop/ersc.dll";
 const OLD_SEAMLESS_DLL: &str = "../SeamlessCoop/elden_ring_seamless_coop.dll";
 

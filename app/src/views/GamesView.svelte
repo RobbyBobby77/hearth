@@ -271,7 +271,7 @@
           <ul class="grid grid-cols-2 gap-x-5 gap-y-1 border-t border-line-soft px-4 py-2 @min-[1400px]:grid-cols-3">
             {#each other as game (game.id)}
               <li class="flex min-w-0 items-center gap-2 py-1">
-                <GameArt name={game.name} steamAppId={game.steamAppId} class="h-7 w-[60px] shrink-0 rounded-md" text="text-[11px]" />
+                <GameArt lazy name={game.name} steamAppId={game.steamAppId} class="h-7 w-[60px] shrink-0 rounded-md" text="text-[11px]" />
                 <span class="min-w-0 flex-1 truncate" title={game.name}>{game.name}</span>
                  <BasicBadge support={game.support} custom={game.custom} />
                 <button class="btn btn-ghost h-8 shrink-0" aria-label={`Locate folder for ${game.name}`} disabled={busy} onclick={() => addGame(game)}>

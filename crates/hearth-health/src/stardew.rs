@@ -8,10 +8,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     let current = manifests(input.staging_dir);
     if current.is_empty() {
         issues.push(Issue::new(
-            "smapi-manifest-missing", Severity::Warning, "Hearth couldn’t read this mod’s manifest",
+            "smapi-manifest-missing", Severity::Warning, "Firefellow couldn’t read this mod’s manifest",
             "SMAPI looks for a manifest.json in each mod folder. Download the current SMAPI version of this mod and reinstall it.",
         ).shared(
-            "Hearth couldn’t read some mods’ manifests",
+            "Firefellow couldn’t read some mods’ manifests",
             "SMAPI looks for a manifest.json in each mod folder. Download the current SMAPI version of these mods and reinstall them.",
         ));
         return;
@@ -20,10 +20,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
     if !loader.is_file() {
         issues.push(Issue::new(
             "smapi-missing", Severity::Warning, "Stardew Valley needs SMAPI to load this mod",
-            "Download SMAPI and run its Windows installer. Then start Stardew Valley from Hearth.",
+            "Download SMAPI and run its Windows installer. Then start Stardew Valley from Firefellow.",
         ).shared(
             "Stardew Valley needs SMAPI to load these mods",
-            "Download SMAPI and run its Windows installer. Then start Stardew Valley from Hearth.",
+            "Download SMAPI and run its Windows installer. Then start Stardew Valley from Firefellow.",
         ).with_fix(nexus(2400, "SMAPI")));
     } else if input.store == GameStore::Xbox
         && !is_xbox_smapi_setup(&loader, &input.game_root.join(&input.game.executable))
@@ -31,7 +31,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
         // https://stardewvalleywiki.com/Modding:Installing_SMAPI_on_Windows#Xbox_app
         issues.push(Issue::new(
             "smapi-xbox-setup", Severity::Warning, "Finish setting up SMAPI for Xbox",
-            "SMAPI is installed, but the Xbox app still starts the original game. Follow the Xbox section of the SMAPI guide, then start Stardew Valley from Hearth.",
+            "SMAPI is installed, but the Xbox app still starts the original game. Follow the Xbox section of the SMAPI guide, then start Stardew Valley from Firefellow.",
         ).with_fix(Fix::OpenUrl { url: "https://stardewvalleywiki.com/Modding:Installing_SMAPI_on_Windows#Xbox_app".into() }));
     }
     let available: HashSet<_> = manifests(&input.game_root.join(&input.game.mod_dir))

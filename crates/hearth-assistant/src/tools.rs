@@ -99,13 +99,13 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
     let mut tools = vec![
         read(
             "read_skill",
-            "Open one of Hearth's guides. Do this before helping with anything a guide covers, then follow it.",
+            "Open one of Firefellow's guides. Do this before helping with anything a guide covers, then follow it.",
             object(json!({ "name": { "type": "string", "enum": skill_names } }), &["name"]),
         ),
         // The game open in Hearth.
         read(
             "get_setup",
-            "Read which game and profile are open in Hearth, the store it came from, its script extender, \
+            "Read which game and profile are open in Firefellow, the store it came from, its script extender, \
              and how many mods and health warnings there are.",
             nothing(),
         ),
@@ -130,12 +130,12 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         read(
             "list_health",
             "List current health warnings: id, severity, title, detail, the related mod or plugin, \
-             and whether Hearth has a fix for it.",
+             and whether Firefellow has a fix for it.",
             nothing(),
         ),
         read(
             "recent_logs",
-            "Read Hearth's newest warnings and errors. Personal folders are already hidden.",
+            "Read Firefellow's newest warnings and errors. Personal folders are already hidden.",
             nothing(),
         ),
         ask_first(
@@ -159,14 +159,14 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         ask_first(
             "apply_health_fix",
-            "Apply the fix Hearth already offers for a health warning. Does nothing if that warning has no fix.",
+            "Apply the fix Firefellow already offers for a health warning. Does nothing if that warning has no fix.",
             object(json!({ "issue_id": text(400, "The warning's id from list_health.") }), &["issue_id"]),
         ),
         // Games Hearth doesn't know yet.
         read(
             "find_games",
             "Look for an installed game by name in Steam, GOG, Epic Games and Xbox. Returns a game handle for \
-             the other tools, and whether Hearth already supports the game.",
+             the other tools, and whether Firefellow already supports the game.",
             object(json!({ "name": text(120, "The game's name, or part of it.") }), &["name"]),
         ),
         ask_first(
@@ -177,11 +177,11 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         read(
             "look_in_game_folder",
-            "List one folder of a game. Leave out folder to get the top folder plus what Hearth recognized: \
+            "List one folder of a game. Leave out folder to get the top folder plus what Firefellow recognized: \
              the engine, programs, mod loaders, folders that already hold mods, and anti-cheat.",
             object(
                 json!({
-                    "game": text(40, "A game handle such as game-1, or \"open\" for the game open in Hearth."),
+                    "game": text(40, "A game handle such as game-1, or \"open\" for the game open in Firefellow."),
                     "folder": text(400, "A folder inside the game, such as Game/Content/Paks."),
                 }),
                 &["game"],
@@ -195,7 +195,7 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         read(
             "look_in_mod_file",
-            "List what's inside a mod the player picked: its files (capped), its text files, and what Hearth \
+            "List what's inside a mod the player picked: its files (capped), its text files, and what Firefellow \
              recognized in it.",
             object(json!({ "mod": text(40, "A mod handle such as mod-1.") }), &["mod"]),
         ),
@@ -212,7 +212,7 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
         ),
         ask_first(
             "propose_game_setup",
-            "Suggest how Hearth should install mods for a game it doesn't support. Hearth checks the suggestion \
+            "Suggest how Firefellow should install mods for a game it doesn't support. Firefellow checks the suggestion \
              first and tells you what's wrong with it. If it passes, the player sees it and decides. \
              Read the game-setup skill before using this.",
             object(

@@ -226,7 +226,7 @@ impl Chat {
     }
 
     pub fn write(&self, path: &Path) -> CmdResult<()> {
-        let failed = || CmdError::user("Hearth couldn't save this chat. Check that there's space left on the drive.");
+        let failed = || CmdError::user("Firefellow couldn't save this chat. Check that there's space left on the drive.");
         let folder = path.parent().ok_or_else(failed)?;
         std::fs::create_dir_all(folder)?;
         let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -550,7 +550,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let file = data.path().join("chat.json");
         let (mut chat, card) = waiting();
-        chat.approve(&card, Err("Hearth closed before this finished.".into()));
+        chat.approve(&card, Err("Firefellow closed before this finished.".into()));
         chat.write(&file).unwrap();
 
         let chat = Chat::open(&file, &scope(1));

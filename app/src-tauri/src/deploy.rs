@@ -474,12 +474,12 @@ pub(crate) fn forget_pending_activation(store: &Store, profile: hearth_core::Pro
 pub(crate) fn activation_reason(error: &CmdError) -> String {
     match error {
         CmdError::Plugins(e) if e.is_plugin_limit() => {
-            "The game's plugin limit is reached. Turn some plugins off in Load order; Hearth tries again on the next deploy.".into()
+            "The game's plugin limit is reached. Turn some plugins off in Load order; Firefellow tries again on the next deploy.".into()
         }
         CmdError::Plugins(e) if e.is_file_access() => {
-            "Hearth couldn't write the game's plugin list. Make sure plugins.txt isn't read-only or open in another program; Hearth tries again on the next deploy.".into()
+            "Firefellow couldn't write the game's plugin list. Make sure plugins.txt isn't read-only or open in another program; Firefellow tries again on the next deploy.".into()
         }
-        other => format!("{other}. Hearth tries again on the next deploy, or turn it on in Load order."),
+        other => format!("{other}. Firefellow tries again on the next deploy, or turn it on in Load order."),
     }
 }
 
@@ -572,13 +572,13 @@ pub async fn purge_all(ctx: Ctx) -> CmdResult<()> {
         ctx.toast(
             "info",
             format!("{preserved} changed file(s) left in place"),
-            Some("They were modified outside Hearth, so they weren't removed.".into()),
+            Some("They were modified outside Firefellow, so they weren't removed.".into()),
         );
     }
     Ok(())
 }
 
-pub(crate) const INTERRUPTED_DEPLOY: &str = "Hearth's last change to the game folder was interrupted and couldn't be finished, so the game wasn't started. Close anything that's using the game folder, then press Play again. If it keeps happening, press Report.";
+pub(crate) const INTERRUPTED_DEPLOY: &str = "Firefellow's last change to the game folder was interrupted and couldn't be finished, so the game wasn't started. Close anything that's using the game folder, then press Play again. If it keeps happening, press Report.";
 
 /// Finishes a deployment an earlier run left half done, so the game never
 /// starts on a half-written folder. Recovery only: a fresh deploy here would

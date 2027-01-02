@@ -745,7 +745,7 @@ async fn after_complete(ctx: Ctx, rec: Record) {
             let started = name(intended).unwrap_or_else(|| "another profile".into());
             let current = name(active.profile).unwrap_or_else(|| "the current profile".into());
             Some(format!(
-                "It was started in profile {started}, so Hearth didn't install it into {current}. \
+                "It was started in profile {started}, so Firefellow didn't install it into {current}. \
                  Install it from Downloads in the profile you want."
             ))
         }
@@ -1031,7 +1031,7 @@ pub async fn start_nexus_file(
                 Some(game) => (game, false),
                 None => {
                     return Err(CmdError::user(format!(
-                        "Hearth doesn't support the game \"{domain}\" yet."
+                        "Firefellow doesn't support the game \"{domain}\" yet."
                     )));
                 }
             },
@@ -1395,7 +1395,7 @@ fn forget_record(
 /// Shown when Remove leaves an older download's file in place.
 fn kept_file_note(path: &Path) -> String {
     format!(
-        "Hearth couldn't confirm that {} is still the file it downloaded, so it left the file in place. \
+        "Firefellow couldn't confirm that {} is still the file it downloaded, so it left the file in place. \
          Delete it yourself if you don't need it.",
         path.display()
     )

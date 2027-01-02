@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 const MAX_MODLIST_BYTES: u64 = 1024 * 1024;
 const MAX_SCAN_HASHES: usize = 2_000_000;
-const EXTERNAL: &str = "Not from a Hearth mod";
+const EXTERNAL: &str = "Not from a Firefellow mod";
 
 pub fn setting_key(profile: ProfileId) -> String {
     format!("red_engine.archive_order.{profile}")

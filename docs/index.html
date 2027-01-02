@@ -98,6 +98,7 @@
       filter: blur(20px);
       animation: ff-glow 2.6s ease-in-out infinite;
     }
+    .hero-guy[hidden] { display: none; }
     .hero-guy {
       position: relative;
       display: block;
@@ -214,7 +215,12 @@
       .download { align-items: flex-start; flex-direction: column; }
       .actions { margin-bottom: 2rem; }
     }
-    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      /* Pausing the entry animation freezes the artwork at zero opacity. */
+      .hero-logo * { animation: none !important; transition: none !important; }
+      .hero-sheen, .hero-mark-embers { display: none; }
+    }
   </style>
 </head>
 <body>

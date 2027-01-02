@@ -139,7 +139,7 @@
               <div class="grid gap-1.5 sm:grid-cols-2">
                 {#each others as g (g.id)}
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
-                    <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
+                    <GameArt lazy name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
                     <BasicBadge support={g.support} custom={g.custom} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}

@@ -104,7 +104,7 @@ pub async fn handle(app: &AppHandle, link: &str, source: LinkSource) {
                     ctx.toast(
                         "error",
                         "This download link is for another account",
-                        Some("It was made for a different Nexus Mods account than the one Hearth uses. Sign in to nexusmods.com with the same account, then click the download button again.".into()),
+                        Some("It was made for a different Nexus Mods account than the one Firefellow uses. Sign in to nexusmods.com with the same account, then click the download button again.".into()),
                     );
                     return;
                 }
@@ -114,7 +114,7 @@ pub async fn handle(app: &AppHandle, link: &str, source: LinkSource) {
                 Ok(_) if only_download => ctx.toast(
                     "info",
                     "Downloading without installing",
-                    Some("Hearth can't tell this link came from your Nexus Mods account, so it won't install the mod by itself. If you trust it, install it from Downloads when it finishes.".into()),
+                    Some("Firefellow can't tell this link came from your Nexus Mods account, so it won't install the mod by itself. If you trust it, install it from Downloads when it finishes.".into()),
                 ),
                 Ok(_) => {}
                 Err(e) => ctx.toast("error", "Couldn't start download", Some(e.to_string())),

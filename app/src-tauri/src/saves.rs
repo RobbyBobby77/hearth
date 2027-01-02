@@ -190,7 +190,7 @@ pub fn ensure_game_closed(active: &ActiveGame) -> CmdResult<()> {
 }
 
 fn require_files(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<ProfileFiles> {
-    open_files(ctx, active)?.ok_or_else(|| CmdError::user("This game doesn't have game settings Hearth can edit."))
+    open_files(ctx, active)?.ok_or_else(|| CmdError::user("This game doesn't have game settings Firefellow can edit."))
 }
 
 fn saves_dir(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<PathBuf> {
@@ -316,7 +316,7 @@ pub(crate) fn latest_warning(ctx: &AppCtx, active: &ActiveGame) -> CmdResult<Opt
         return Ok(None);
     };
     let Some(names) = save.plugins else {
-        return Ok(Some("Hearth couldn't check the plugins in the most recently modified save. Review it in Saves.".into()));
+        return Ok(Some("Firefellow couldn't check the plugins in the most recently modified save. Review it in Saves.".into()));
     };
     // Only deployed, active plugins can satisfy a save. An enabled staging
     // folder alone is insufficient after a purge or a failed deployment.

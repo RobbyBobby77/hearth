@@ -234,7 +234,7 @@ pub fn launch_for_store(
             tracing::warn!(error = %err, "couldn't run xdg-open");
             GameError::Launch {
                 path: executable.into(),
-                message: "Hearth asks Steam to start the game through it. Check that xdg-utils and Steam are installed, then try again.".into(),
+                message: "Firefellow asks Steam to start the game through it. Check that xdg-utils and Steam are installed, then try again.".into(),
             }
         })?;
     let pid = child.id();

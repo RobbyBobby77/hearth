@@ -88,9 +88,9 @@ pub enum FolderProblem {
     Outside,
     #[error("The game has no folder with that path. List the folder above it to see what's there.")]
     NotFound,
-    #[error("That looks like a folder for saves or personal files. Hearth doesn't share what's in those.")]
+    #[error("That looks like a folder for saves or personal files. Firefellow doesn't share what's in those.")]
     Personal,
-    #[error("Hearth couldn't open that folder.")]
+    #[error("Firefellow couldn't open that folder.")]
     Unreadable,
 }
 
@@ -489,7 +489,7 @@ fn notes(findings: &GameFindings, tree: &Tree) -> Vec<String> {
         notes.push("No Windows program was found in this folder. It may be the wrong folder, or a version of the game for another system.".to_owned());
     }
     if tree.cut {
-        notes.push("The folder is very large, so Hearth looked at only part of it.".to_owned());
+        notes.push("The folder is very large, so Firefellow looked at only part of it.".to_owned());
     }
     notes
 }

@@ -39,10 +39,10 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             input,
             "missing-reframework",
             &format!("{} needs REFramework", input.mod_name),
-            "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Hearth does not download it.",
+            "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Firefellow does not download it.",
         ).shared(
             "Installed mods need REFramework",
-            "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Hearth does not download it.",
+            "Loose files, scripts, and pak mods load through REFramework. Install it and leave dinput8.dll in the game folder. Firefellow does not download it.",
         ));
     }
     if natives {
@@ -50,7 +50,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "loose-file-loader",
             Severity::Info,
             "Loose files use the Loose File Loader",
-            "These files are deployed under natives/ for REFramework's Loose File Loader. Some builds show a black screen with that loader. If the game is black, update REFramework or use a pak version of the mod. Hearth does not change loader settings.",
+            "These files are deployed under natives/ for REFramework's Loose File Loader. Some builds show a black screen with that loader. If the game is black, update REFramework or use a pak version of the mod. Firefellow does not change loader settings.",
         ));
     }
     if pak_mods {
@@ -58,7 +58,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "pak-mods-hook",
             Severity::Info,
             "Pak mods load from pak_mods",
-            "This pak is deployed to pak_mods/ so it does not replace Capcom's re_chunk files. REFramework can list paks there, and some builds list them without applying them. The form the game loads is re_chunk_000.pak.sub_000.pak.patch_NNN.pak next to the official chunks. Hearth does not rename paks.",
+            "This pak is deployed to pak_mods/ so it does not replace Capcom's re_chunk files. REFramework can list paks there, and some builds list them without applying them. The form the game loads is re_chunk_000.pak.sub_000.pak.patch_NNN.pak next to the official chunks. Firefellow does not rename paks.",
         ));
     }
     if patch {
@@ -66,7 +66,7 @@ pub(super) fn check_mod(input: &ModCheck<'_>, issues: &mut Vec<Issue>) {
             "patch-pak-number",
             Severity::Warning,
             "Patch pak number has to match the game",
-            "This file is named like a game patch. It loads only when the number matches the current title update, and the same number replaces Capcom's file. Hearth leaves the number as the mod shipped it and does not delete other re_chunk paks.",
+            "This file is named like a game patch. It loads only when the number matches the current title update, and the same number replaces Capcom's file. Firefellow leaves the number as the mod shipped it and does not delete other re_chunk paks.",
         ));
     }
 }
@@ -83,7 +83,7 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
         "missing-reframework",
         Severity::Warning,
         "Installed mods need REFramework",
-        "The game folder has natives, REFramework scripts, or pak mods, and no dinput8.dll. Those files load through REFramework. Install it into the game folder. Hearth does not download it.",
+        "The game folder has natives, REFramework scripts, or pak mods, and no dinput8.dll. Those files load through REFramework. Install it into the game folder. Firefellow does not download it.",
     )
     .with_fix(Fix::OpenNexusMod {
         domain: "monsterhunterwilds".into(),

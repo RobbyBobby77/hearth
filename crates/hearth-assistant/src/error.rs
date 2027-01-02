@@ -49,22 +49,22 @@ impl AssistantError {
             Self::Unauthorized if preset.local() => {
                 format!("{name} refused the request. Check that it's set to accept requests without a key.")
             }
-            Self::Unauthorized => format!("{} didn't accept your API key. Check it in Ask Hearth's settings.", capitalized(name)),
+            Self::Unauthorized => format!("{} didn't accept your API key. Check it in Ask Firefellow's settings.", capitalized(name)),
             Self::NoCredit => format!("Your {name} account is out of credit. Add credit on its billing page, then try again."),
-            Self::NoAccess => format!("Your {name} key isn't allowed to use this model. Pick another model in Ask Hearth's settings."),
+            Self::NoAccess => format!("Your {name} key isn't allowed to use this model. Pick another model in Ask Firefellow's settings."),
             Self::KeyNeedsWorkspace => {
-                format!("This {name} key isn't tied to one workspace, so Hearth can't use it. Create a new key, choose a workspace for it, and paste that one.")
+                format!("This {name} key isn't tied to one workspace, so Firefellow can't use it. Create a new key, choose a workspace for it, and paste that one.")
             }
             Self::ModelNotFound if preset == Preset::Ollama => {
-                "Ollama doesn't have that model. Pick another one in Ask Hearth's settings, or download it in Ollama first.".into()
+                "Ollama doesn't have that model. Pick another one in Ask Firefellow's settings, or download it in Ollama first.".into()
             }
-            Self::ModelNotFound => format!("{} doesn't offer that model. Pick another one in Ask Hearth's settings.", capitalized(name)),
-            Self::ToolsUnsupported => "This model can't use Hearth's tools. Pick another one in Ask Hearth's settings.".into(),
+            Self::ModelNotFound => format!("{} doesn't offer that model. Pick another one in Ask Firefellow's settings.", capitalized(name)),
+            Self::ToolsUnsupported => "This model can't use Firefellow's tools. Pick another one in Ask Firefellow's settings.".into(),
             Self::TooLong if preset.local() => {
                 format!("This chat no longer fits the model. Start a new chat, or raise the context length in {name}. 32K works well.")
             }
             Self::TooLong => "This chat is too long for the model. Start a new chat.".into(),
-            Self::NotEnoughMemory => "This model needs more memory than your PC has free. Pick a smaller one in Ask Hearth's settings.".into(),
+            Self::NotEnoughMemory => "This model needs more memory than your PC has free. Pick a smaller one in Ask Firefellow's settings.".into(),
             Self::InvalidEndpoint => {
                 "That address doesn't work. Enter the server's base URL, such as https://example.com/v1 or http://localhost:8080/v1. Plain http only works for this PC.".into()
             }
@@ -73,8 +73,8 @@ impl AssistantError {
             }
             Self::RateLimited { .. } => format!("{} is limiting your requests right now. Wait a moment and try again.", capitalized(name)),
             Self::Overloaded => format!("{} is having trouble right now. Try again in a little while.", capitalized(name)),
-            Self::Network if preset.local() => format!("Hearth can't reach {name}. Make sure it's running on this PC, then try again."),
-            Self::Network => format!("Hearth can't reach {name}. Check your internet connection and try again."),
+            Self::Network if preset.local() => format!("Firefellow can't reach {name}. Make sure it's running on this PC, then try again."),
+            Self::Network => format!("Firefellow can't reach {name}. Check your internet connection and try again."),
             Self::Incomplete => "The answer stopped before it was finished. Try again.".into(),
             Self::Rejected { .. } => format!("{} couldn't answer that. Try again, or start a new chat.", capitalized(name)),
         }
@@ -292,7 +292,7 @@ mod tests {
         }
         assert_eq!(
             AssistantError::Network.user_message(Preset::Ollama),
-            "Hearth can't reach Ollama. Make sure it's running on this PC, then try again."
+            "Firefellow can't reach Ollama. Make sure it's running on this PC, then try again."
         );
         assert!(AssistantError::Overloaded.user_message(Preset::Custom).starts_with("Your AI server"));
     }

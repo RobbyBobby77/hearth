@@ -77,7 +77,7 @@ pub(super) fn check(
             "plugin-unreadable",
             Severity::Info,
             "Couldn’t check a plugin",
-            format!("Hearth couldn’t read {name} to check what it needs. If the mod fails to load, download it again or check the mod page for installation instructions."),
+            format!("Firefellow couldn’t read {name} to check what it needs. If the mod fails to load, download it again or check the mod page for installation instructions."),
         ).for_plugin(name));
         return;
     };

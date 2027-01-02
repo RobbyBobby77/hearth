@@ -5,8 +5,8 @@
   // style drop-in bounce, metallic plaque sheen, and rising Omarchy embers.
 
   import { onMount } from "svelte";
-  import firefellowGuy from "../../assets/firefellow-guy.png?inline";
-  import firefellowPlaque from "../../assets/firefellow-plaque.png?inline";
+  import firefellowGuy from "../../assets/firefellow-guy.png";
+  import firefellowPlaque from "../../assets/firefellow-plaque.png";
   import { attachFireShader, type FireShaderHandle } from "../fireShader";
 
   let {

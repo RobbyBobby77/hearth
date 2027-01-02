@@ -95,7 +95,7 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
     }
 }
 
-const MISSING_UE4SS_DETAIL: &str = "LogicMods paks and Win64/Mods lua scripts load through RE-UE4SS. Install it into the Hogwarts Legacy folder so Phoenix/Binaries/Win64/dwmapi.dll is present. Asset paks in ~mods do not need it. Hearth does not download UE4SS.";
+const MISSING_UE4SS_DETAIL: &str = "LogicMods paks and Win64/Mods lua scripts load through RE-UE4SS. Install it into the Hogwarts Legacy folder so Phoenix/Binaries/Win64/dwmapi.dll is present. Asset paks in ~mods do not need it. Firefellow does not download UE4SS.";
 
 fn missing_ue4ss(title: &str) -> Issue {
     Issue::new(

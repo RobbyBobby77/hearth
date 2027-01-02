@@ -121,7 +121,7 @@ pub(crate) fn saved_keys() -> impl Iterator<Item = String> {
 fn save_key(provider: Preset, key: &str) -> CmdResult<()> {
     entry(provider).and_then(|entry| entry.set_password(key)).map_err(|error| {
         tracing::warn!(service = provider.id(), %error, "couldn't save an API key");
-        CmdError::user(format!("Hearth couldn't save the key in {CREDENTIAL_STORE}. Try again, or restart your PC first."))
+        CmdError::user(format!("Firefellow couldn't save the key in {CREDENTIAL_STORE}. Try again, or restart your PC first."))
     })
 }
 
@@ -134,7 +134,7 @@ fn remove_key(provider: Preset) -> CmdResult<()> {
         Err(error) => {
             tracing::warn!(service = provider.id(), %error, "couldn't remove an API key");
             Err(CmdError::user(format!(
-                "Hearth couldn't remove the key from {CREDENTIAL_STORE}. Remove the Hearth entry for \"{}-api-key\" there by hand.",
+                "Firefellow couldn't remove the key from {CREDENTIAL_STORE}. Remove the Hearth entry for \"{}-api-key\" there by hand.",
                 provider.id()
             )))
         }
@@ -251,7 +251,7 @@ async fn look_up(client: &Client, provider: Preset) -> CmdResult<(Vec<ModelOptio
         AssistantError::NoAccess => {
             format!("This key isn't allowed to list {}'s models. You can still pick one of these.", provider.label())
         }
-        error => format!("{} The key is saved, but Hearth couldn't check it yet.", error.user_message(provider)),
+        error => format!("{} The key is saved, but Firefellow couldn't check it yet.", error.user_message(provider)),
     };
     Ok((suggested_models(provider), Some(note)))
 }

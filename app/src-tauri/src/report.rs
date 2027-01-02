@@ -124,7 +124,7 @@ fn report_items(facts: &ReportFacts, files: &[(String, String)]) -> Vec<ReportIt
         ReportItem {
             name: "system.txt".into(),
             summary: format!(
-                "Hearth {} on {}. Active game: {game} ({store}).",
+                "Firefellow {} on {}. Active game: {game} ({store}).",
                 facts.version, facts.windows
             ),
         },
@@ -174,7 +174,7 @@ fn report_items(facts: &ReportFacts, files: &[(String, String)]) -> Vec<ReportIt
 
 fn system_text(facts: &ReportFacts) -> String {
     format!(
-        "Hearth {}\nWindows {}\nActive game: {}\nStore: {}\n",
+        "Firefellow {}\nWindows {}\nActive game: {}\nStore: {}\n",
         facts.version,
         facts.windows,
         facts.game_id.as_deref().unwrap_or("none"),
@@ -584,7 +584,7 @@ mod tests {
                 .all(|name| *name != "downloads.json" && !name.ends_with(".db"))
         );
         let blob = built.text.clone();
-        assert!(blob.contains("Hearth 0.2.2"));
+        assert!(blob.contains("Firefellow 0.2.2"));
         assert!(blob.contains("skyrimse"));
         assert!(blob.contains("steam"));
         assert!(blob.contains("SkyUI 5.2 (nexus 12604 file 35407) enabled"));

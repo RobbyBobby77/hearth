@@ -27,6 +27,30 @@ const views = {
   welcome: ["mods", "Welcome to Firefellow", "window.__HEARTH_FIRST_RUN=true"],
 };
 
+// The public website has its own animation styles, separate from the app.
+async function checkWebsite(browser) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  try {
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.goto(pathToFileURL(join(repo, "docs/index.html")).href);
+    const image = page.locator(".hero-guy");
+    const plaque = page.locator(".hero-plaque-wrap");
+    for (const part of [image, plaque]) {
+      assert.equal(await part.evaluate((el) => getComputedStyle(el).opacity), "1",
+        "Reduced motion must show the logo immediately");
+      assert.ok(await part.isVisible());
+    }
+    assert.equal(await page.locator(".hero-logo").evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+    // Simulate the WebGL handoff even on CI runners without a GPU.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await image.evaluate((el) => { el.hidden = true; });
+    assert.ok(await image.isHidden(), "The fallback must disappear when the canvas takes over");
+    console.log("Website reduced motion and mascot handoff passed");
+  } finally {
+    await page.close();
+  }
+}
+
 let browser;
 try {
   if (!buildArg) {
@@ -41,6 +65,7 @@ try {
   }
 
   browser = await chromium.launch();
+  await checkWebsite(browser);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   let pageError;
   page.on("pageerror", (error) => { pageError ??= error; });
@@ -167,6 +192,9 @@ try {
     };
 
     await openView("welcome");
+    const mascot = page.locator(".ff-mark-img").first();
+    assert.ok(await mascot.evaluate((img) => img.src.startsWith("data:image/png") && img.naturalWidth > 0),
+      "Offline previews need a working static mascot");
     await opener.focus();
     await press("Enter");
     await focusIs(button("Close Ask Firefellow"));

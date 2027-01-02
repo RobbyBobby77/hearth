@@ -529,7 +529,7 @@ fn enrich(
             issues.push(issue);
         }
         for (id, (count, example)) in audit.changed {
-            let mut issue = finding("deployment-changed", Severity::Warning, "Files changed outside Hearth".into(),
+            let mut issue = finding("deployment-changed", Severity::Warning, "Files changed outside Firefellow".into(),
                 &changed_files_detail(count, &example));
             issue.mod_id = Some(id);
             issues.push(issue);
@@ -558,7 +558,7 @@ fn missing_files_detail(count: usize, example: &Path, can_fix: bool) -> String {
     let next = if can_fix {
         format!("Deploy again to put {it} back.")
     } else {
-        format!("Hearth puts {it} back the next time it deploys.")
+        format!("Firefellow puts {it} back the next time it deploys.")
     };
     format!("{what} A game update, repair or another tool may have removed {it}. {next}")
 }
@@ -566,12 +566,12 @@ fn missing_files_detail(count: usize, example: &Path, can_fix: bool) -> String {
 /// A changed file stops being Hearth's: deploy and purge leave it alone.
 fn changed_files_detail(count: usize, example: &Path) -> String {
     let (what, it) = if count == 1 {
-        (format!("{} changed after Hearth deployed it", example.display()), "it")
+        (format!("{} changed after Firefellow deployed it", example.display()), "it")
     } else {
-        (format!("{count} of this mod's files changed after Hearth deployed them, such as {}", example.display()), "them")
+        (format!("{count} of this mod's files changed after Firefellow deployed them, such as {}", example.display()), "them")
     };
     format!(
-        "{what}, by you, the game or another tool. Hearth won't overwrite or remove {it}. \
+        "{what}, by you, the game or another tool. Firefellow won't overwrite or remove {it}. \
          To go back to the mod's version, delete {it} and deploy again."
     )
 }
@@ -699,7 +699,7 @@ pub(crate) fn offered_fix(ctx: &AppCtx, active: &ActiveGame, id: &str) -> CmdRes
         .find(|shown| issue_id(&shown.issue) == id)
         .ok_or_else(|| CmdError::user("That problem has already been resolved."))?
         .issue;
-    let fix = issue.fix.ok_or_else(|| CmdError::user("Hearth can't fix that problem by itself."))?;
+    let fix = issue.fix.ok_or_else(|| CmdError::user("Firefellow can't fix that problem by itself."))?;
     Ok(OfferedFix { title: issue.title, label: fix_label(&fix), fix })
 }
 
@@ -783,7 +783,7 @@ mod tests {
         assert!(unfixable.starts_with("3 of this mod's files are gone"), "{unfixable}");
         assert!(!unfixable.contains("Deploy again"), "no button is offered, so none is promised: {unfixable}");
         let changed = changed_files_detail(2, one);
-        assert!(changed.contains("Hearth won't overwrite or remove them."), "{changed}");
+        assert!(changed.contains("Firefellow won't overwrite or remove them."), "{changed}");
         assert!(!changed.contains("identity") && !changed.contains("staging"), "{changed}");
         assert_eq!(capitalized("a newer revision is available"), "A newer revision is available");
         assert_eq!(capitalized(""), "");

@@ -140,7 +140,7 @@ pub(crate) fn folder_conflict(def: &GameDef, folder: &Path, installs: &[GameInst
             def.name
         )
     } else {
-        format!("Hearth already looks after {name} in this folder, so {} can't be added there too.", def.name)
+        format!("Firefellow already looks after {name} in this folder, so {} can't be added there too.", def.name)
     })
 }
 

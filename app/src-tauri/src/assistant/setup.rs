@@ -186,7 +186,7 @@ fn supported_names(known: &[GameDef], name: &str) -> Vec<String> {
 
 pub(super) fn ask_for_folder(name: &str) -> (Card, Action) {
     let mut card = Card::new(format!("Where is {name} installed?"), "Choose a folder…");
-    card.why = Some("Pick the folder that has the game's program in it. Hearth only looks inside.".into());
+    card.why = Some("Pick the folder that has the game's program in it. Firefellow only looks inside.".into());
     card.pick = Some(Pick::Folder);
     (card, Action::ChooseGameFolder { name: name.to_owned() })
 }
@@ -212,7 +212,7 @@ fn chosen_folder_now(host: &Host, name: String, folder: &Path) -> Result<Value, 
         }
     };
     if probe_game(&game.folder).programs.is_empty() {
-        return Err("Hearth found no program in that folder. Ask the player to pick the folder with the game's .exe in it.".into());
+        return Err("Firefellow found no program in that folder. Ask the player to pick the folder with the game's .exe in it.".into());
     }
     Ok(introduce(host, game))
 }
@@ -282,7 +282,7 @@ pub(super) fn ask_for_mod(why: &str) -> (Card, Action) {
 pub(super) fn chosen_mod(host: &Host, archive: PathBuf) -> Result<Value, String> {
     let readable = archive.extension().is_some_and(|kind| ["zip", "7z", "rar"].iter().any(|known| kind.eq_ignore_ascii_case(known)));
     if !readable || !archive.is_file() {
-        return Err("Hearth can only look inside zip, 7z and rar files. Ask the player to pick the mod's download.".into());
+        return Err("Firefellow can only look inside zip, 7z and rar files. Ask the player to pick the mod's download.".into());
     }
     let name = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
     if let Some(folder) = archive.parent() {
@@ -450,11 +450,11 @@ enum NotFit {
     OtherLoader(String, &'static str),
     #[error("With this setup, nothing in {0} ends up where {1} looks for mods. Pick another layout, or try another mod.")]
     NoMod(String, &'static str),
-    #[error("With this setup, Hearth can't tell where the files in {0} go. It has: {1}. Pick a layout that fits those.")]
+    #[error("With this setup, Firefellow can't tell where the files in {0} go. It has: {1}. Pick a layout that fits those.")]
     NoPlace(String, String),
-    #[error("{0} has its {1} next to its other files. The next mod would replace that, so this game needs a folder for each mod. Hearth can't set that up yet. Tell the player.")]
+    #[error("{0} has its {1} next to its other files. The next mod would replace that, so this game needs a folder for each mod. Firefellow can't set that up yet. Tell the player.")]
     NeedsOwnFolder(String, String),
-    #[error("Hearth couldn't try the setup on {0}. {1}")]
+    #[error("Firefellow couldn't try the setup on {0}. {1}")]
     Failed(String, String),
 }
 
@@ -562,9 +562,9 @@ fn card(proposal: &Proposal, checked: &Checked, why: Option<String>) -> Card {
         warnings.push(format!("This game uses {}. Playing online with mods can get you banned.", checked.findings.anti_cheat.join(" and ")));
     }
     match &checked.tried {
-        None => warnings.push("Hearth hasn't tried this with a real mod, so check that the first one you install works.".into()),
+        None => warnings.push("Firefellow hasn't tried this with a real mod, so check that the first one you install works.".into()),
         Some(Tried { program: Some(program), .. }) => {
-            warnings.push(format!("The mod Hearth looked at also has a program in it, {program}. Hearth never runs those."));
+            warnings.push(format!("The mod Firefellow looked at also has a program in it, {program}. Firefellow never runs those."));
         }
         Some(_) => {}
     }

@@ -66,14 +66,14 @@ if (!authorize || new URL(authorize).origin !== mock) {
 }
 
 let callbackPage = "";
-for (let i = 0; i < 15 && !callbackPage.includes("You can close this tab and return to Hearth."); i++) {
+for (let i = 0; i < 15 && !callbackPage.includes("You can close this tab and return to Firefellow."); i++) {
   try {
     callbackPage = await (await fetch(authorize)).text();
   } catch {
     await settle(200);
   }
 }
-check(callbackPage.includes("You can close this tab and return to Hearth."), "callback page tells the user to return to Hearth");
+check(callbackPage.includes("You can close this tab and return to Firefellow."), "callback page tells the user to return to Firefellow");
 
 await page.waitForFunction(() => window.__hearth.state?.nexus?.name === "Tester", null, { timeout: 20000 });
 check(true, "signed in as Tester");
