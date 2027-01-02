@@ -121,7 +121,7 @@ pub(crate) fn saved_keys() -> impl Iterator<Item = String> {
 fn save_key(provider: Preset, key: &str) -> CmdResult<()> {
     entry(provider).and_then(|entry| entry.set_password(key)).map_err(|error| {
         tracing::warn!(service = provider.id(), %error, "couldn't save an API key");
-        CmdError::user(format!("Hearth couldn't save the key in {CREDENTIAL_STORE}. Try again, or restart your PC first."))
+        CmdError::user(format!("Firefellow couldn't save the key in {CREDENTIAL_STORE}. Try again, or restart your PC first."))
     })
 }
 
@@ -134,7 +134,7 @@ fn remove_key(provider: Preset) -> CmdResult<()> {
         Err(error) => {
             tracing::warn!(service = provider.id(), %error, "couldn't remove an API key");
             Err(CmdError::user(format!(
-                "Hearth couldn't remove the key from {CREDENTIAL_STORE}. Remove the Hearth entry for \"{}-api-key\" there by hand.",
+                "Firefellow couldn't remove the key from {CREDENTIAL_STORE}. Remove the Hearth entry for \"{}-api-key\" there by hand.",
                 provider.id()
             )))
         }
@@ -181,11 +181,11 @@ pub(super) struct Service {
 
 pub(super) async fn service(ctx: &Ctx, session: &str) -> CmdResult<Service> {
     let connection = Connection::load(ctx);
-    let preset = connection.provider.ok_or_else(|| CmdError::user("Choose a service for Ask Hearth first."))?;
-    let model = connection.models.get(&preset).cloned().ok_or_else(|| CmdError::user("Choose a model for Ask Hearth first."))?;
+    let preset = connection.provider.ok_or_else(|| CmdError::user("Choose a service for Ask Firefellow first."))?;
+    let model = connection.models.get(&preset).cloned().ok_or_else(|| CmdError::user("Choose a model for Ask Firefellow first."))?;
     let key = blocking(move || Ok(saved_key(preset))).await?;
     if key.is_none() && preset.requires_key() {
-        return Err(CmdError::user(format!("Hearth has no {} key any more. Add one in Ask Hearth's settings.", preset.label())));
+        return Err(CmdError::user(format!("Firefellow has no {} key any more. Add one in Ask Firefellow's settings.", preset.label())));
     }
     let client = client(preset, &connection.custom_base, key.as_deref())?.with_wire(model.wire).with_session(session);
     Ok(Service { on_this_pc: runs_here(preset, &connection.custom_base, &model.id), preset, model, client })
@@ -251,7 +251,7 @@ async fn look_up(client: &Client, provider: Preset) -> CmdResult<(Vec<ModelOptio
         AssistantError::NoAccess => {
             format!("This key isn't allowed to list {}'s models. You can still pick one of these.", provider.label())
         }
-        error => format!("{} The key is saved, but Hearth couldn't check it yet.", error.user_message(provider)),
+        error => format!("{} The key is saved, but Firefellow couldn't check it yet.", error.user_message(provider)),
     };
     Ok((suggested_models(provider), Some(note)))
 }

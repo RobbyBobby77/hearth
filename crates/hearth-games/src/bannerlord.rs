@@ -276,7 +276,7 @@ fn notes(
             if listed {
                 "Not turned on in Bannerlord's own launcher, so staying off"
             } else {
-                "Staying off, because Hearth couldn't read the settings of Bannerlord's own launcher"
+                "Staying off, because Firefellow couldn't read the settings of Bannerlord's own launcher"
             },
             off.iter().map(|found| label(&found.module)).collect(),
         ),
@@ -288,7 +288,7 @@ fn notes(
                 .collect(),
         ),
         (
-            "Turned on in Bannerlord's own launcher, but Hearth can't find or read the files",
+            "Turned on in Bannerlord's own launcher, but Firefellow can't find or read the files",
             lost,
         ),
     ] {
@@ -547,7 +547,7 @@ mod tests {
                 lineup.notes,
                 [
                     "On by default in Bannerlord, so also loading: War Sails.",
-                    "Staying off, because Hearth couldn't read the settings of Bannerlord's own launcher: Taverns.",
+                    "Staying off, because Firefellow couldn't read the settings of Bannerlord's own launcher: Taverns.",
                     CHANGE,
                 ]
             );
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(
             lineup.notes,
             [
-                "Turned on in Bannerlord's own launcher, but Hearth can't find or read the files: Old.",
+                "Turned on in Bannerlord's own launcher, but Firefellow can't find or read the files: Old.",
                 CHANGE,
             ]
         );

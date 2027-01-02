@@ -90,11 +90,11 @@
         <p class="text-dim">Loading…</p>
       {:else if groups.length === 0}
         <div class="grid h-40 place-items-center text-center text-dim">
-          <p>{updating ? "Hearth is applying your changes. The list updates when it's done." : "This mod doesn't share any files with other enabled mods."}</p>
+          <p>{updating ? "Firefellow is applying your changes. The list updates when it's done." : "This mod doesn't share any files with other enabled mods."}</p>
         </div>
       {:else}
         {#if updating}
-          <p class="mb-3 text-[12.5px] text-mute">Hearth is applying your changes. The list updates when it's done.</p>
+          <p class="mb-3 text-[12.5px] text-mute">Firefellow is applying your changes. The list updates when it's done.</p>
         {/if}
         <ul class="flex flex-col gap-2">
           {#each groups as group (`${group.otherId}-${group.wins}`)}

@@ -28,7 +28,7 @@
         </div>
         <div class="mb-2 text-[12px] text-dim">{game?.name ?? run.game}</div>
         {#if !saved}
-          <p class="mb-2 text-[12px] text-warn">Hearth couldn’t save these results. They’re available until you close the app.</p>
+          <p class="mb-2 text-[12px] text-warn">Firefellow couldn’t save these results. They’re available until you close the app.</p>
         {/if}
         <ul class="rounded-[10px] border border-line-soft bg-surface">
           {#each run.items as item}
@@ -54,5 +54,5 @@
       </section>
     {/each}
   </div>
-  <footer class="border-t border-line px-5 py-3 text-[12px] text-mute">Hearth keeps the last 10 update runs across all games.</footer>
+  <footer class="border-t border-line px-5 py-3 text-[12px] text-mute">Firefellow keeps the last 10 update runs across all games.</footer>
 </Modal>

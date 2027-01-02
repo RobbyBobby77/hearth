@@ -52,7 +52,7 @@ pub struct AssistantGate {
 
 impl AssistantGate {
     fn begin(&self) -> CmdResult<tokio::sync::MutexGuard<'_, ()>> {
-        self.turn.try_lock().map_err(|_| CmdError::user("Ask Hearth is still answering."))
+        self.turn.try_lock().map_err(|_| CmdError::user("Ask Firefellow is still answering."))
     }
 }
 
@@ -281,7 +281,7 @@ impl Turn {
     /// Does what the player said yes to. The answer is on disk before
     /// anything happens, so a crash can never lead to doing it twice.
     async fn carry_out(&mut self, card: &str, action: Action, picked: Option<PathBuf>, stop: Pin<&mut impl Future<Output = ()>>) -> CmdResult<bool> {
-        self.chat.approve(card, Err("Hearth closed before this finished, so it may or may not have happened. Check before trying again.".into()));
+        self.chat.approve(card, Err("Firefellow closed before this finished, so it may or may not have happened. Check before trying again.".into()));
         self.save()?;
         let setup = matches!(action, Action::SaveSetup(_));
         let host = self.host.clone();
@@ -354,7 +354,7 @@ pub async fn assistant_new_chat(ctx: State<'_, Ctx>, gate: State<'_, AssistantGa
         let path = chat::path(&ctx.paths, game.as_ref().map(|game| &game.def.id))?;
         chat::delete(&ctx.paths, &path).map_err(|error| {
             tracing::warn!(%error, "couldn't delete a chat");
-            CmdError::user("Hearth couldn't delete the old chat. Close other programs that may be using it, then try again.")
+            CmdError::user("Firefellow couldn't delete the old chat. Close other programs that may be using it, then try again.")
         })?;
         Ok(Chat::start().view())
     })

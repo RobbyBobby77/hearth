@@ -61,17 +61,17 @@ trap cleanup EXIT
 
 window=""
 for _ in $(seq 1 90); do
-  kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; missing_libraries; fail "Hearth exited before its window opened"; }
-  window=$(xdotool search --name '^Hearth$' 2>/dev/null | head -n 1 || true)
+  kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; missing_libraries; fail "Firefellow exited before its window opened"; }
+  window=$(xdotool search --name '^Firefellow$' 2>/dev/null | head -n 1 || true)
   [ -n "$window" ] && break
   sleep 1
 done
-[ -n "$window" ] || { cat "$out/app.log" >&2; fail "no Hearth window after 90 seconds"; }
+[ -n "$window" ] || { cat "$out/app.log" >&2; fail "no Firefellow window after 90 seconds"; }
 pass "window opened"
 
 # Give the web view time to load and draw the first screen.
 sleep 12
-kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; fail "Hearth exited after opening its window"; }
+kill -0 "$app" 2>/dev/null || { cat "$out/app.log" >&2; fail "Firefellow exited after opening its window"; }
 pass "still running 12 seconds later"
 
 shot -window root "$out/screenshot.png"

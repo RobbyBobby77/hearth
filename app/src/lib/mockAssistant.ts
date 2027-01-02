@@ -76,7 +76,7 @@ const sort: AssistantCard = {
 type Script = (AssistantDelta | AssistantItem)[];
 
 const setUp: Script = [
-  { kind: "thinking", text: "The player wants to add a game Hearth doesn't know. I should read the setup guide before anything else." },
+  { kind: "thinking", text: "The player wants to add a game Firefellow doesn't know. I should read the setup guide before anything else." },
   { kind: "tool", text: "Read the game setup guide", skill: true },
   { kind: "tool", text: "Looked for the game" },
   { kind: "tool", text: "Looked in the game folder" },
@@ -91,7 +91,7 @@ const lookedAtMod: Script = [
 ];
 const saved: Script = [
   { kind: "game", id: GAME.id, name: GAME.name, path: GAME.detected[0].path },
-  { kind: "assistant", text: "Example Quest is set up. From now on Hearth installs its mods by itself.\n\n1. Open the game with the button above.\n2. Install one mod, turn it on, and start the game.\n3. Add more once that works.\n\nThis setup is experimental, so tell me if a mod doesn't show up." },
+  { kind: "assistant", text: "Example Quest is set up. From now on Firefellow installs its mods by itself.\n\n1. Open the game with the button above.\n2. Install one mod, turn it on, and start the game.\n3. Add more once that works.\n\nThis setup is experimental, so tell me if a mod doesn't show up." },
 ];
 const crash: Script = [
   { kind: "thinking", text: "A crash before the main menu is usually a missing master or an outdated script extender. I'll check both." },

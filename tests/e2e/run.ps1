@@ -126,6 +126,8 @@ function Start-App([switch]$OAuth) {
   # proxies for loopback, so Vite and the fixture servers are still reachable.
   $webviewArgs = "--remote-debugging-port=$env:HEARTH_E2E_CDP_PORT --proxy-server=$MockUrl"
   $sandbox = @{
+    # The collections test verifies the offline LOOT refusal via its info log.
+    RUST_LOG = "info"
     HEARTH_DATA_DIR = Join-Path $Fixture "hearth-data"
     HEARTH_E2E_FIXTURE = $Fixture
     HEARTH_SKIP_INSTALL_DISCOVERY = "1"

@@ -9,6 +9,7 @@
   import { isTauri, type GameView } from "../lib/api";
   import { assistant } from "../lib/assistant.svelte";
   import BasicBadge from "../lib/components/BasicBadge.svelte";
+  import FirefellowLogo from "../lib/components/FirefellowLogo.svelte";
   import GameArt from "../lib/components/GameArt.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -69,16 +70,10 @@
 
   <div class="relative mx-auto flex min-h-full w-full max-w-[780px] flex-col justify-center px-8 py-12" style="animation: rise 260ms ease-out">
     <header class="text-center">
-      <div class="mx-auto grid h-14 w-14 place-items-center rounded-2xl border border-ember/30 bg-ember-lo shadow-[0_0_40px_-8px_var(--color-ember)]">
-        <svg width="28" height="28" viewBox="0 -0.5 16 16" aria-hidden="true">
-          <path d="M2 13V8A6 6 0 0 1 14 8V13H11.6V8A3.6 3.6 0 0 0 4.4 8V13Z" fill="var(--color-dim)" />
-          <path
-            d="M8.6 6.5C8.6 8.2 10.4 9 10.4 10.8A2.4 2.4 0 0 1 5.6 10.8Q5.6 9.6 6.6 8.8L7.2 9.7Q7.2 8 8.6 6.5Z"
-            fill="var(--color-ember)"
-          />
-        </svg>
+      <div class="mx-auto inline-grid place-items-center">
+        <FirefellowLogo variant="mark" size={76} interactive />
       </div>
-      <h1 bind:this={heading} tabindex="-1" class="mt-5 font-display text-[32px] leading-tight font-semibold focus:outline-none">Welcome to Hearth</h1>
+      <h1 bind:this={heading} tabindex="-1" class="mt-5 font-display text-[32px] leading-tight font-semibold focus:outline-none">Welcome to Firefellow</h1>
       <p class="mx-auto mt-2 max-w-md text-[14px] text-dim">
         Install mods and whole collections from Nexus Mods in a click, and keep your game running smoothly.
       </p>
@@ -122,8 +117,8 @@
       {:else}
         <div class="rounded-[14px] border border-dashed border-line bg-surface/60 p-6 text-center">
           <div class="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-raised text-mute"><FolderSearch size={20} /></div>
-          <p class="mt-3 font-medium">Hearth didn't find a supported game on this PC.</p>
-          <p class="mt-1 text-[13px] text-dim">If it's installed somewhere unusual, choose it and show Hearth its folder.</p>
+          <p class="mt-3 font-medium">Firefellow didn't find a supported game on this PC.</p>
+          <p class="mt-1 text-[13px] text-dim">If it's installed somewhere unusual, choose it and show Firefellow its folder.</p>
           {#if !showOthers}
             <button class="btn btn-primary mx-auto mt-4" onclick={revealOtherGames}><FolderSearch size={15} /> Find my game</button>
           {/if}
@@ -140,11 +135,11 @@
             {/if}
           {:else}
             <div bind:this={otherGames} class="rounded-[12px] border border-line bg-surface p-3 text-left" style="animation: rise 160ms ease-out">
-              <div class="px-1 pb-2 text-[12px] text-mute">Choose the game, then show Hearth the folder it's installed in.</div>
+              <div class="px-1 pb-2 text-[12px] text-mute">Choose the game, then show Firefellow the folder it's installed in.</div>
               <div class="grid gap-1.5 sm:grid-cols-2">
                 {#each others as g (g.id)}
                   <button class="flex items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-hover disabled:opacity-60" disabled={adding !== null} onclick={() => locate(g)}>
-                    <GameArt name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
+                    <GameArt lazy name={g.name} steamAppId={g.steamAppId} class="h-8 w-[68px] shrink-0 rounded-md" text="text-[11px]" />
                     <span class="min-w-0 flex-1 truncate text-[13px]">{g.name}</span>
                     <BasicBadge support={g.support} custom={g.custom} />
                     {#if adding === g.id}<LoaderCircle size={14} class="animate-spin text-mute" />{:else}<FolderSearch size={14} class="text-mute" />{/if}
@@ -154,7 +149,7 @@
               <button class="mt-2 flex w-full items-center gap-2.5 rounded-lg border-t border-line-soft p-2 text-left text-[13px] transition-colors hover:bg-hover"
                 onclick={() => assistant.askAbout("Set up a game for me: ")}>
                 <Sparkles size={15} class="shrink-0 text-ember" />
-                <span class="min-w-0 flex-1">Not in this list? Ask Hearth can work out how to set it up.</span>
+                <span class="min-w-0 flex-1">Not in this list? Ask Firefellow can work out how to set it up.</span>
                 <ArrowRight size={14} class="shrink-0 text-mute" />
               </button>
             </div>
@@ -181,7 +176,7 @@
           </div>
         {:else}
           <div class="min-w-0 flex-1">
-            <div class="font-medium">Download mods and collections straight into Hearth</div>
+            <div class="font-medium">Download mods and collections straight into Firefellow</div>
             <div class="text-[12.5px] text-dim">{app.state?.nexusOauth ? "Log in with Nexus Mods, or use an API key." : "Takes two clicks. You can also do it later from the top bar."}</div>
           </div>
           {#if app.state?.nexusOauth}
@@ -196,20 +191,20 @@
       </div>
     </section>
 
-    <!-- Step 3: Ask Hearth (optional) -->
+    <!-- Step 3: Ask Firefellow (optional) -->
     <section class="mt-8" aria-labelledby="w-ask">
       <div class="mb-3 flex items-baseline gap-2.5">
         <span class="grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold {assistant.status.ready ? 'bg-ok text-on-accent' : 'bg-raised text-dim'}">
           {#if assistant.status.ready}<Check size={12} strokeWidth={3} />{:else}3{/if}
         </span>
-        <h2 id="w-ask" class="font-display text-[16px] font-semibold">Set up Ask Hearth</h2>
+        <h2 id="w-ask" class="font-display text-[16px] font-semibold">Set up Ask Firefellow</h2>
         <span class="text-[12px] text-mute">optional</span>
       </div>
       <div class="flex items-center gap-4 rounded-[14px] border border-line bg-surface p-4">
         <div class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-ember-lo text-ember"><Sparkles size={19} /></div>
         <div class="min-w-0 flex-1">
           <div class="font-medium">{assistant.status.ready ? `Ready with ${assistant.status.model?.name}` : "Get help when something goes wrong"}</div>
-          <div class="text-[12.5px] text-dim">An AI helper that explains crashes and warnings, and can set up games Hearth doesn't know. Use it with your own Claude, OpenAI or OpenCode key, or with Ollama for free.</div>
+          <div class="text-[12.5px] text-dim">An AI helper that explains crashes and warnings, and can set up games Firefellow doesn't know. Use it with your own Claude, OpenAI or OpenCode key, or with Ollama for free.</div>
         </div>
         <button class="btn btn-outline shrink-0" onclick={() => assistant.setOpen(true)}>{assistant.status.ready ? "Open" : "Set up"}</button>
       </div>
@@ -217,10 +212,10 @@
 
     <p class="mt-8 flex items-center justify-center gap-2 text-center text-[12.5px] text-mute">
       <ShieldCheck size={14} class="shrink-0 text-ok" />
-      Your game folder isn't changed until you turn a mod on, and Hearth can put it back exactly as it was.
+      Your game folder isn't changed until you turn a mod on, and Firefellow can put it back exactly as it was.
     </p>
     <p class="mx-auto mt-2 max-w-xl text-center text-[12.5px] text-mute">
-      Mods can get you banned from online games. Hearth's developers aren't responsible for bans, and Hearth comes with no warranty.
+      Mods can get you banned from online games. Firefellow's developers aren't responsible for bans, and Firefellow comes with no warranty.
     </p>
 
     <div class="mt-6 flex justify-center">

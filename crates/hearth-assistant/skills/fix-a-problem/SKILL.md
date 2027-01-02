@@ -1,6 +1,6 @@
 ---
 name: fix-a-problem
-description: Find out why a modded game crashes, won't start, or shows a black screen or missing textures, or why a mod does nothing, and fix it one small step at a time. Use when something is wrong with the game that's open in Hearth.
+description: Find out why a modded game crashes, won't start, or shows a black screen or missing textures, or why a mod does nothing, and fix it one small step at a time. Use when something is wrong with the game that's open in Firefellow.
 ---
 
 # Fix a problem with a modded game
@@ -24,13 +24,13 @@ If you don't know when it started, ask one question: what did they change just b
 | A mod does nothing | is it on, does another mod overwrite its files, does it need a script extender, a mod loader or another mod, and is its plugin active? |
 | It worked yesterday | a game update: script extenders, and mods built on them, need a matching version |
 
-`recent_logs` shows problems Hearth itself ran into, such as a failed install. It doesn't show the game's own crash logs.
+`recent_logs` shows problems Firefellow itself ran into, such as a failed install. It doesn't show the game's own crash logs.
 
 Name a mod as the cause only if something you read points to it.
 
 ## 3. Fix it in this order
 
-1. The fix Hearth offers for a health warning (`apply_health_fix`).
+1. The fix Firefellow offers for a health warning (`apply_health_fix`).
 2. Sorting the load order (`sort_plugins`), in games that have a plugin list.
 3. Changing which mod wins a file conflict (`move_mod_priority`).
 4. Turning off the mod you suspect (`set_mod_enabled`), so they can test without it.
@@ -43,5 +43,5 @@ Narrow it down with the player. First have them copy their profile, from the pro
 
 ## Never suggest
 
-- Deleting or moving files in the game folder by hand. Hearth keeps track of what it put there and can take it out again.
+- Deleting or moving files in the game folder by hand. Firefellow keeps track of what it put there and can take it out again.
 - Reinstalling the game as a first step.

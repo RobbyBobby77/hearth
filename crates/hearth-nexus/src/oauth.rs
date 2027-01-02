@@ -52,15 +52,15 @@ pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// Refresh when the access token has this many seconds or fewer left.
 pub(crate) const REFRESH_WITHIN_SECS: i64 = 300;
 
-const SUCCESS_HTML: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Hearth</title></head>\
+const SUCCESS_HTML: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Firefellow</title></head>\
 <body style=\"margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#1c1410;color:#f4efe8;font-family:Segoe UI,sans-serif;text-align:center\">\
 <main><h1 style=\"font-size:22px;font-weight:600;margin:0 0 8px\">Signed in</h1>\
-<p style=\"margin:0;color:#c8b8a4\">You can close this tab and return to Hearth.</p></main></body></html>";
+<p style=\"margin:0;color:#c8b8a4\">You can close this tab and return to Firefellow.</p></main></body></html>";
 
-const FAILURE_HTML: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Hearth</title></head>\
+const FAILURE_HTML: &str = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Firefellow</title></head>\
 <body style=\"margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#1c1410;color:#f4efe8;font-family:Segoe UI,sans-serif;text-align:center\">\
 <main><h1 style=\"font-size:22px;font-weight:600;margin:0 0 8px\">Sign-in didn't finish</h1>\
-<p style=\"margin:0;color:#c8b8a4\">You can close this tab and return to Hearth.</p></main></body></html>";
+<p style=\"margin:0;color:#c8b8a4\">You can close this tab and return to Firefellow.</p></main></body></html>";
 
 /// Access and refresh tokens. Debug output never includes the token strings.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -791,7 +791,7 @@ mod tests {
             .unwrap();
         let reflected_body = reflected.text().await.unwrap();
         assert!(!reflected_body.contains("<script>"));
-        assert!(reflected_body.contains("You can close this tab and return to Hearth."));
+        assert!(reflected_body.contains("You can close this tab and return to Firefellow."));
         let icon = http
             .get(format!("http://127.0.0.1:{port}/favicon.ico"))
             .send()
@@ -807,7 +807,7 @@ mod tests {
             .unwrap();
         assert_eq!(good.status(), 200);
         let page = good.text().await.unwrap();
-        assert!(page.contains("You can close this tab and return to Hearth."));
+        assert!(page.contains("You can close this tab and return to Firefellow."));
         let code = serve.await.unwrap().unwrap();
         assert_eq!(code, "good-code");
         let again = http
@@ -907,7 +907,7 @@ mod tests {
         let http = test_http_follow();
         let page = http.get(login.authorize_url()).send().await.unwrap();
         let html = page.text().await.unwrap();
-        assert!(html.contains("You can close this tab and return to Hearth."));
+        assert!(html.contains("You can close this tab and return to Firefellow."));
         let tokens = task.await.unwrap().unwrap();
         assert_eq!(tokens.access_token, "access-token-e2e");
         assert_eq!(tokens.refresh_token, "refresh-token-e2e");

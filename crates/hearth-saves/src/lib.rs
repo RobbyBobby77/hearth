@@ -362,7 +362,7 @@ fn summarize_all(kind: SaveKind, saves: &[&Found]) -> Vec<SaveSummary> {
         .into_iter()
         .zip(saves)
         .map(|(summary, save)| {
-            summary.unwrap_or_else(|| SaveSummary::unreadable(&save.file_name, "Hearth couldn't read this save.".into()))
+            summary.unwrap_or_else(|| SaveSummary::unreadable(&save.file_name, "Firefellow couldn't read this save.".into()))
         })
         .collect()
 }
@@ -426,7 +426,7 @@ pub fn compare_plugins(save_plugins: &[String], known: &[KnownPlugin]) -> Vec<Pl
 
 /// Shown instead of the gap sentence when a save's plugin list can't be read.
 pub const UNKNOWN_PLUGINS_SENTENCE: &str =
-    "Hearth couldn't read which mods this save needs, so it can't warn about missing ones. Make sure the mods you played it with are enabled before loading it.";
+    "Firefellow couldn't read which mods this save needs, so it can't warn about missing ones. Make sure the mods you played it with are enabled before loading it.";
 
 /// Gaps and the sentence for one readable save. An unread plugin list gives no
 /// gaps and [`UNKNOWN_PLUGINS_SENTENCE`], never a clean bill of health.

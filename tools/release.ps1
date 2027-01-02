@@ -59,7 +59,9 @@ Pop-Location
 $section = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root "Cargo.toml")), '(?ms)^\[workspace\.package\].*?(?=^\[|\z)').Value
 $Version = [regex]::Match($section, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 if (-not $Version) { Fail "No version under [workspace.package] in Cargo.toml" }
-Write-Host "Hearth $Version from $($commit.Substring(0, 10))"
+$productName = (Get-Content -Raw -Encoding utf8 (Join-Path $App "src-tauri\tauri.conf.json") | ConvertFrom-Json).productName
+if ($productName -notin @("Hearth", "Firefellow")) { Fail "Unexpected Tauri product name" }
+Write-Host "$productName $Version from $($commit.Substring(0, 10))"
 if (-not $DryRun) {
   foreach ($r in @($Repo, $BridgeRepo) | Where-Object { $_ }) {
     gh release view "v$Version" --repo $r *> $null
@@ -105,7 +107,7 @@ try {
   if ($built) { Fail "Build failed" }
 
   $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
-  $exeName = "Hearth_${Version}_x64-setup.exe"
+  $exeName = "${productName}_${Version}_x64-setup.exe"
   $exe = Join-Path $target "release\bundle\nsis\$exeName"
   $sig = "$exe.sig"
   if (-not (Test-Path $exe) -or -not (Test-Path $sig)) { Fail "Expected $exe and its .sig (is createUpdaterArtifacts on?)" }
@@ -158,7 +160,7 @@ try {
     Fail "The 7-Zip source archive did not match its pinned SHA-256"
   }
   $notesPath = Join-Path $out "notes.md"
-  $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it. Hearth updates itself after that.`n`nSource code for this build (GPL-3.0): **$sourceName**."
+  $body = $Notes.Trim() + "`n`n---`nInstall: download **$exeName** and run it.`n`nSource code for this build (GPL-3.0): **$sourceName**."
   $body += "`n`nThe installer includes 7-Zip 26.06 as a separate program. The corresponding upstream source is attached as **$sevenZipSourceName**. The installer includes License.txt and the full LGPL-2.1 text."
   [IO.File]::WriteAllText($notesPath, $body, $utf8)
 
@@ -181,14 +183,14 @@ try {
   if ($LASTEXITCODE) { Fail "Couldn't push the v$Version tag" }
 
   Step "Publishing v$Version to $Repo"
-  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "Hearth $Version" --notes-file $notesPath --verify-tag --latest
+  gh release create "v$Version" (Join-Path $out $exeName) $latestPath $sourceZip $sevenZipSource --repo $Repo --title "$productName $Version" --notes-file $notesPath --verify-tag --latest
   if ($LASTEXITCODE) { Fail "Publishing failed; the files are in $out" }
   Write-Host "`nPublished: https://github.com/$Repo/releases/tag/v$Version" -ForegroundColor Green
 
   if ($BridgeRepo) {
     Step "Pointing older copies at v$Version through $BridgeRepo"
-    $bridgeNotes = "Hearth has moved to https://github.com/$Repo/releases.`n`nHearth 0.2.16 and older check this page for updates. This entry only holds the update information that leads them to Hearth $Version. To download Hearth, use the link above."
-    gh release create "v$Version" $latestPath --repo $BridgeRepo --title "Hearth $Version (moved)" --notes $bridgeNotes --latest
+    $bridgeNotes = "Hearth has moved to https://github.com/$Repo/releases.`n`nHearth 0.2.16 and older check this page for updates. This entry only holds the update information that leads them to $productName $Version. To download $productName, use the link above."
+    gh release create "v$Version" $latestPath --repo $BridgeRepo --title "$productName $Version (moved)" --notes $bridgeNotes --latest
     if ($LASTEXITCODE) {
       Fail "v$Version is published, but the bridge release in $BridgeRepo failed. Older copies won't see it until you run: gh release create v$Version `"$latestPath`" --repo $BridgeRepo --latest"
     }

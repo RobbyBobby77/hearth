@@ -36,7 +36,7 @@ pub(crate) fn launch_advice(error: &std::io::Error) -> String {
         // ERROR_BAD_EXE_FORMAT, ERROR_EXE_MACHINE_TYPE_MISMATCH
         (Some(193 | 216), _) => format!("Windows says this program can't run on this PC. The file may be damaged or replaced by a mod. {VERIFY}"),
         // ERROR_ELEVATION_REQUIRED
-        (Some(740), _) => "It asks to run as administrator. Start the game once from its store, or start Hearth as administrator.".into(),
+        (Some(740), _) => "It asks to run as administrator. Start the game once from its store, or start Firefellow as administrator.".into(),
         (_, std::io::ErrorKind::NotFound) => format!("The file is missing. {VERIFY}"),
         (_, std::io::ErrorKind::PermissionDenied) => {
             "Windows blocked it. Check whether your antivirus quarantined it, then try again.".into()

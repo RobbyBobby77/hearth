@@ -11,5 +11,5 @@ html = html.replace(new RegExp(`<script[^>]*${main}[^>]*></script>`), "");
 const js = fs.readFileSync(path.join(assets, main), "utf8");
 const boot = (view ? `<script>window.__HEARTH_VIEW=${JSON.stringify(view)}</script>` : "") + (extra ? `<script>${extra}</script>` : "");
 html = html.replace("</body>", () => `${boot}<style>#app{height:780px}</style><script type="module">${js.replace(/<\/script/g,"<\/script")}</script></body>`);
-html = html.replace(/(\d+(?:\.\d+)?)(vh|dvh|svh)\b/g, (_, n) => `${Math.round(n * 7.8)}px`);
+html = html.replace(/(data:image\/[^"'`\s)]+)|(\d+(?:\.\d+)?)(vh|dvh|svh)\b/g, (_, data, n) => (data ? data : `${Math.round(n * 7.8)}px`));
 fs.writeFileSync(out, html);

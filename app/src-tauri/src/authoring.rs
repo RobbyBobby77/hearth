@@ -91,7 +91,7 @@ pub async fn save_authored_collection(ctx: State<'_, Ctx>, input: SaveCollection
     }
     if active.def.nexus_domain.is_empty() {
         return Err(CmdError::user(format!(
-            "A collection needs the game's page on Nexus Mods, and Hearth doesn't know the one for {} yet. Download a mod for it from Nexus Mods, then try again.",
+            "A collection needs the game's page on Nexus Mods, and Firefellow doesn't know the one for {} yet. Download a mod for it from Nexus Mods, then try again.",
             active.def.name
         )));
     }
@@ -324,7 +324,7 @@ fn share_source(record: &ModRecord, used: &mut HashSet<String>) -> CmdResult<(Dr
             Ok((DraftSource::Bundle { file_name: file_name.clone() }, Some(BundleFile { file_name, path: path.clone() })))
         }
         _ => Err(CmdError::user(format!(
-            "{} can't be shared. It has no Nexus file id and Hearth doesn't have its archive. Leave it out, or reinstall it from a file.",
+            "{} can't be shared. It has no Nexus file id and Firefellow doesn't have its archive. Leave it out, or reinstall it from a file.",
             record.name
         ))),
     }

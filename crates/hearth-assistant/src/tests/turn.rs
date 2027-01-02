@@ -24,7 +24,7 @@ async fn a_skill_is_read_without_asking_the_app() {
     assert_eq!(ran.load(Ordering::SeqCst), 0);
     let results = fake.body(2)["messages"].clone();
     let guide = results[2]["content"][0]["content"].as_str().unwrap();
-    assert!(guide.contains("Set up a game Hearth doesn't support") && guide.contains("propose_game_setup"));
+    assert!(guide.contains("Set up a game Firefellow doesn't support") && guide.contains("propose_game_setup"));
     // An unknown name comes back with the ones that exist.
     let error = &results[4]["content"][0];
     assert_eq!(error["is_error"], true);

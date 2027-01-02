@@ -92,7 +92,7 @@ struct Item {
     root: Option<crate::dto::RootChoiceView>,
 }
 
-const ROOT_NOTE: &str = "Hearth couldn't tell which folder holds this mod. Click Choose folder to pick it, or Skip.";
+const ROOT_NOTE: &str = "Firefellow couldn't tell which folder holds this mod. Click Choose folder to pick it, or Skip.";
 
 #[derive(Serialize, Deserialize)]
 struct Session {
@@ -335,7 +335,7 @@ fn pause_for_limit(ctx: &Ctx, id: &str, retry_at: Option<u64>) {
         None => "in a few minutes".to_string(),
     };
     let message = format!(
-        "Nexus Mods is still limiting requests from your account, so Hearth paused this collection. Resume it {when}."
+        "Nexus Mods is still limiting requests from your account, so Firefellow paused this collection. Resume it {when}."
     );
     let paused = with_running(ctx, id, |s| {
         s.paused = true;
@@ -961,7 +961,7 @@ fn finish_install(ctx: &Ctx, tag: &CollectionTag, res: CmdResult<crate::dto::Ins
         // Collections never ask about duplicates, so this is unexpected too.
         Ok(crate::dto::InstallOutcome::Duplicate { session, .. }) => {
             crate::install::discard_session(ctx, &session);
-            fail(ctx, tag, "Hearth couldn't tell whether to reuse the installed copy of this mod. Skip it here, then install it from Mods.".into());
+            fail(ctx, tag, "Firefellow couldn't tell whether to reuse the installed copy of this mod. Skip it here, then install it from Mods.".into());
         }
         Ok(crate::dto::InstallOutcome::Fomod { fomod }) => {
             // Collections always pass the installer's choices, so this is unexpected.
@@ -1421,7 +1421,7 @@ fn collection_game(ctx: &Ctx, domain: &str) -> CmdResult<hearth_core::GameDef> {
         DomainGame::Chosen { game, .. } => Ok(game.clone()),
         DomainGame::NotSetUp(games) => Ok(games[0].clone()),
         DomainGame::Unsupported => Err(CmdError::user(format!(
-            "Hearth doesn't support this collection's game ({domain}) yet."
+            "Firefellow doesn't support this collection's game ({domain}) yet."
         ))),
     }
 }

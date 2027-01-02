@@ -1090,7 +1090,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       const preview: ReportPreview = {
         defaultDirectory: "D:\\Reports",
         items: [
-          { name: "system.txt", summary: "Hearth 0.1.0-dev on Windows 11. Active game: skyrimse (steam)." },
+          { name: "system.txt", summary: "Firefellow 0.1.0-dev on Windows 11. Active game: skyrimse (steam)." },
           { name: "mods.txt", summary: "12 mods, 11 enabled. Names, versions and Nexus ids." },
           { name: "health.txt", summary: "2 current health issues." },
           { name: "deploy.json", summary: "Last deploy: 4182 files, 37 added, 2 removed, 6 conflicts." },
@@ -1099,7 +1099,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         ],
         text: [
           "===== system.txt =====",
-          "Hearth 0.1.0-dev",
+          "Firefellow 0.1.0-dev",
           "Windows 11 Pro",
           "Active game: skyrimse",
           "Store: steam",
@@ -1230,7 +1230,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
       validateIni(text);
       const key = iniKey(game, storage);
       if (args.revision !== iniRevision(key, iniBodies.get(key) ?? "[General]\n")) {
-        throw new Error(`${storage} changed outside Hearth after you opened it, so Hearth didn't save. Select it again to load the new version, then redo your edit.`);
+        throw new Error(`${storage} changed outside Firefellow after you opened it, so Firefellow didn't save. Select it again to load the new version, then redo your edit.`);
       }
       iniBodies.set(key, text);
       return iniRevision(key, text);
@@ -1244,7 +1244,7 @@ export async function mockInvoke(cmd: string, args: Record<string, unknown> = {}
         if (args.enabled === true && !game.managesLocalSaves) throw new Error("This game keeps its saves in one folder.");
         profile.localSaves = args.enabled === true;
       } else {
-        if (!game.managesInis) throw new Error("This game doesn't have game settings Hearth can edit.");
+        if (!game.managesInis) throw new Error("This game doesn't have game settings Firefellow can edit.");
         profile.separateSettings = args.enabled === true;
       }
       return structuredClone(state);

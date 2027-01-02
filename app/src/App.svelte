@@ -59,7 +59,7 @@
           dropping = null;
           const archive = e.payload.paths.find((p) => /\.(zip|7z|rar)$/i.test(p));
           if (card && archive) void assistant.approve(card, archive);
-          else app.toast("info", card ? "Choose a .zip, .7z or .rar file" : "Ask Hearth isn't waiting for a file", card ? undefined : "Drop mods on the rest of the window to install them.");
+          else app.toast("info", card ? "Choose a .zip, .7z or .rar file" : "Ask Firefellow isn't waiting for a file", card ? undefined : "Drop mods on the rest of the window to install them.");
         } else {
           dropping = null;
           const files = e.payload.paths.filter((p) => /\.(zip|7z|rar)$/i.test(p)
@@ -164,7 +164,7 @@
     <div class="rounded-[18px] border-2 border-dashed border-ember px-14 py-10 text-center" style="animation: rise 120ms ease-out">
       {#if dropping === "ask"}
         <FileArchive size={34} class="mx-auto text-ember" />
-        <div class="mt-3 font-display text-[18px] font-semibold">Drop to let Ask Hearth look inside</div>
+        <div class="mt-3 font-display text-[18px] font-semibold">Drop to let Ask Firefellow look inside</div>
         <div class="mt-1 text-dim">Nothing gets installed</div>
       {:else}
         <PackagePlus size={34} class="mx-auto text-ember" />
@@ -193,7 +193,7 @@
 <Modal open={app.oauthPending} onclose={() => app.cancelNexusLogin()} labelledby="nexus-oauth-title" width="420px">
   <div class="p-5">
     <h2 id="nexus-oauth-title" class="font-display text-[16px] font-semibold">Finish signing in</h2>
-    <p class="mt-2 text-dim">Finish signing in in the browser, then come back to Hearth.</p>
+    <p class="mt-2 text-dim">Finish signing in in the browser, then come back to Firefellow.</p>
     <div class="mt-5 flex justify-end">
       <button class="btn btn-ghost" onclick={() => app.cancelNexusLogin()}>Cancel</button>
     </div>
@@ -260,7 +260,7 @@
       <LoaderCircle size={18} class="animate-spin text-mute" />
       <div>
         <div id="closing-title" class="font-medium">Finishing deployment…</div>
-        <div class="text-[12.5px] text-dim">Hearth closes when your game folder is up to date.</div>
+        <div class="text-[12.5px] text-dim">Firefellow closes when your game folder is up to date.</div>
       </div>
     </div>
   </div>

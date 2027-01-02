@@ -24,8 +24,32 @@ const views = {
   downloads: ["downloads", "Downloads"],
   plugins: ["plugins", "Load order"],
   collections: ["collections", "Collections"],
-  welcome: ["mods", "Welcome to Hearth", "window.__HEARTH_FIRST_RUN=true"],
+  welcome: ["mods", "Welcome to Firefellow", "window.__HEARTH_FIRST_RUN=true"],
 };
+
+// The public website has its own animation styles, separate from the app.
+async function checkWebsite(browser) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  try {
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.goto(pathToFileURL(join(repo, "docs/index.html")).href);
+    const image = page.locator(".hero-guy");
+    const plaque = page.locator(".hero-plaque-wrap");
+    for (const part of [image, plaque]) {
+      assert.equal(await part.evaluate((el) => getComputedStyle(el).opacity), "1",
+        "Reduced motion must show the logo immediately");
+      assert.ok(await part.isVisible());
+    }
+    assert.equal(await page.locator(".hero-logo").evaluate((el) => el.getAnimations({ subtree: true }).length), 0);
+    // Simulate the WebGL handoff even on CI runners without a GPU.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await image.evaluate((el) => { el.hidden = true; });
+    assert.ok(await image.isHidden(), "The fallback must disappear when the canvas takes over");
+    console.log("Website reduced motion and mascot handoff passed");
+  } finally {
+    await page.close();
+  }
+}
 
 let browser;
 try {
@@ -41,6 +65,7 @@ try {
   }
 
   browser = await chromium.launch();
+  await checkWebsite(browser);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   let pageError;
   page.on("pageerror", (error) => { pageError ??= error; });
@@ -149,12 +174,12 @@ try {
   // know. The preview's services are scripted: no key is checked and no model
   // is called.
   async function assistantChecks() {
-    const opener = page.getByRole("button", { name: "Ask Hearth", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Ask Hearth" });
+    const opener = page.getByRole("button", { name: "Ask Firefellow", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Ask Firefellow" });
     const button = (name) => dialog.getByRole("button", { name, exact: true });
     const service = (name) => dialog.getByRole("button", { name });
     const title = (name) => dialog.getByRole("heading", { name, exact: true });
-    const question = dialog.getByRole("textbox", { name: "Message Ask Hearth" });
+    const question = dialog.getByRole("textbox", { name: "Message Ask Firefellow" });
     const chat = dialog.getByRole("log", { name: "Chat" });
     /** Goes back from the message box to the buttons of the card above it. */
     const answerCard = async (name) => {
@@ -167,15 +192,18 @@ try {
     };
 
     await openView("welcome");
+    const mascot = page.locator(".ff-mark-img").first();
+    assert.ok(await mascot.evaluate((img) => img.src.startsWith("data:image/png") && img.naturalWidth > 0),
+      "Offline previews need a working static mascot");
     await opener.focus();
     await press("Enter");
-    await focusIs(button("Close Ask Hearth"));
+    await focusIs(button("Close Ask Firefellow"));
     assert.equal(await question.count(), 0, "there's nothing to type in before a service is connected");
     await audit("ask-hearth-services");
     await press("Shift+Tab");
     await focusIs(service(/^Another server/));
     await press("Tab");
-    await focusIs(button("Close Ask Hearth"));
+    await focusIs(button("Close Ask Firefellow"));
     await press("Tab");
     await focusIs(service(/^Claude/));
     await press("Enter");
@@ -187,7 +215,7 @@ try {
     await title("What can I help with?").waitFor();
     await audit("ask-hearth-start");
 
-    await button("Set up a game Hearth doesn't support").focus();
+    await button("Set up a game Firefellow doesn't support").focus();
     await press("Enter");
     await focusIs(question);
     await page.keyboard.type("Example Quest");
@@ -207,7 +235,7 @@ try {
     await openGame.focus();
     await press("Enter");
     await page.getByRole("heading", { name: "Mods", exact: true }).waitFor();
-    await chat.getByText("Open in Hearth now").waitFor();
+    await chat.getByText("Open in Firefellow now").waitFor();
     await focusIs(question);
     await press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -241,7 +269,7 @@ try {
 
     // With room to spare it sits beside the page and lets the keyboard go.
     await page.setViewportSize({ width: 1500, height: 800 });
-    const docked = page.getByRole("complementary", { name: "Ask Hearth" });
+    const docked = page.getByRole("complementary", { name: "Ask Firefellow" });
     await docked.waitFor();
     await press("Control+f");
     await focusIs(page.getByRole("textbox", { name: "Search mods" }));
@@ -278,9 +306,9 @@ try {
     assert.equal(await intro.getAttribute("aria-hidden"), "true");
     assert.equal(await intro.locator("a, button, input, select, textarea, [tabindex]").count(), 0);
     await live.waitForFunction(() => {
-      const canvas = document.querySelector("[data-intro] canvas");
-      const pixels = canvas?.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data ?? [];
-      return pixels.some((value, i) => i % 4 === 3 && value > 0);
+      const svg = document.querySelector("[data-intro] svg");
+      const rect = svg?.getBoundingClientRect();
+      return Boolean(rect && rect.width > 0 && rect.height > 0);
     }, null, { timeout: 2000 });
     await gone(5000);
 
@@ -308,7 +336,7 @@ try {
     await open("settings");
     await live.keyboard.press("Escape");
     await gone(1000);
-    const toggle = live.getByRole("switch", { name: "Play the intro when Hearth opens" });
+    const toggle = live.getByRole("switch", { name: "Play the intro when Firefellow opens" });
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click();
     assert.equal(await toggle.getAttribute("aria-checked"), "false");

@@ -109,7 +109,7 @@ pub(super) fn setup_issues(game_root: &Path) -> Vec<Issue> {
             "missing-mod-engine",
             Severity::Warning,
             "Asset mods need Mod Engine 2",
-            "Regulation.bin and parts files are in Game/modengine2/mod, and modengine2_launcher.exe is not. Those files load through Mod Engine 2. Install it into Game/modengine2. Hearth does not download it.",
+            "Regulation.bin and parts files are in Game/modengine2/mod, and modengine2_launcher.exe is not. Those files load through Mod Engine 2. Install it into Game/modengine2. Firefellow does not download it.",
         ).with_fix(Fix::OpenUrl { url: ME2_RELEASES.into() }));
     }
     if hook && mod_engine {

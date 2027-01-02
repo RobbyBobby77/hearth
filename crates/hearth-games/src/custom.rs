@@ -62,7 +62,7 @@ pub struct SetupRequest {
 pub enum SetupProblem {
     #[error("Give the game's full name, up to {MAX_NAME} characters, without line breaks.")]
     Name,
-    #[error("Hearth already supports {0}. It doesn't need a setup: the player can add it on the Games page.")]
+    #[error("Firefellow already supports {0}. It doesn't need a setup: the player can add it on the Games page.")]
     AlreadySupported(String),
     #[error("program has to be a path to an .exe inside the game folder, such as Example.exe or Bin/Example.exe.")]
     ProgramPath,
@@ -74,9 +74,9 @@ pub enum SetupProblem {
     NeedsModsFolder,
     #[error("mods_folder has to be a folder inside the game, such as Mods or Data/Mods, without a drive letter or \"..\". If mods go straight into the game's own folders, use the game_folders layout.")]
     ModsFolderPath,
-    #[error("{0} looks like a folder for saves or personal files. Hearth doesn't put mods there.")]
+    #[error("{0} looks like a folder for saves or personal files. Firefellow doesn't put mods there.")]
     Personal(String),
-    #[error("{0} is a link to another place on the PC. Hearth only sets up folders that are really inside the game.")]
+    #[error("{0} is a link to another place on the PC. Firefellow only sets up folders that are really inside the game.")]
     Link(String),
     #[error("Fill in folders: the names of the game's top folders that mods add files to.")]
     NeedsFolders,

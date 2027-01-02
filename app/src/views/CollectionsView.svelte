@@ -337,17 +337,17 @@
         {#if c.error}<p class="mx-4 mb-3 text-[12.5px] text-bad">{c.error}</p>{/if}
         {#if live && c.limitedUntil}
           <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info" role="status">
-            Nexus Mods is limiting requests from your account, so downloads are waiting. Hearth continues at {formatClock(c.limitedUntil)}. You can leave Hearth open.
+            Nexus Mods is limiting requests from your account, so downloads are waiting. Firefellow continues at {formatClock(c.limitedUntil)}. You can leave Firefellow open.
           </p>
         {/if}
         {#if live && w.length}
           <p class="mx-4 mb-3 rounded-lg bg-info-lo px-3 py-2 text-[12.5px] text-info">
-            Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Hearth. Click <b>Slow download</b> and Hearth takes it from there and opens the next one.
+            Free Nexus accounts download one mod at a time. Click <b>Open next download</b>: the page opens right here in Firefellow. Click <b>Slow download</b> and Firefellow takes it from there and opens the next one.
           </p>
         {/if}
         {#if live && away.length}
           <p class="mx-4 mb-3 rounded-lg bg-warn-lo px-3 py-2 text-[12.5px] text-warn">
-            {away.length === 1 ? "1 mod comes" : `${away.length} mods come`} from outside Nexus Mods, so Hearth can't download {away.length === 1 ? "it" : "them"} for you. Follow the note next to {away.length === 1 ? "it" : "each one"}, or click <b>Skip</b> to finish the collection without {away.length === 1 ? "it" : "them"}.
+            {away.length === 1 ? "1 mod comes" : `${away.length} mods come`} from outside Nexus Mods, so Firefellow can't download {away.length === 1 ? "it" : "them"} for you. Follow the note next to {away.length === 1 ? "it" : "each one"}, or click <b>Skip</b> to finish the collection without {away.length === 1 ? "it" : "them"}.
           </p>
         {/if}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
@@ -446,7 +446,7 @@
       <h2 id="remove-collection-title" class="font-display text-[16px] font-semibold">Remove {c.name}?</h2>
       {#if c.remove.length}
         <p class="mt-2 text-dim">
-          Hearth removes the files it deployed for {plural(c.remove.length, "mod")} and deletes their installed files from Hearth. Any downloaded archives stay in Downloads so you can reinstall.
+          Firefellow removes the files it deployed for {plural(c.remove.length, "mod")} and deletes their installed files from Firefellow. Any downloaded archives stay in Downloads so you can reinstall.
         </p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
         <ul class="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to remove">
@@ -455,10 +455,10 @@
           {/each}
         </ul>
       {:else}
-        <p class="mt-2 text-dim">Every mod in this collection is still needed, so nothing is uninstalled. Hearth stops listing it as a collection.</p>
+        <p class="mt-2 text-dim">Every mod in this collection is still needed, so nothing is uninstalled. Firefellow stops listing it as a collection.</p>
       {/if}
       {#if c.keep.length}
-        <p class="mt-3 text-dim">Hearth keeps {c.keep.length === 1 ? "this mod" : `these ${c.keep.length} mods`}:</p>
+        <p class="mt-3 text-dim">Firefellow keeps {c.keep.length === 1 ? "this mod" : `these ${c.keep.length} mods`}:</p>
         <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
         <ul class="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to keep">
           {#each c.keep as kept (kept.modId)}
@@ -503,7 +503,7 @@
           <MousePointerClick size={16} class="mt-px shrink-0 text-info" />
           <div>
             <div class="font-medium text-fg">{toClick} downloads need a click on Nexus Mods</div>
-            <div class="mt-0.5 text-dim">Free accounts can't download automatically. Hearth opens each page in turn and continues on its own once you click <b>Slow download</b>. Everything after that is automatic. Nexus Premium downloads everything unattended.</div>
+            <div class="mt-0.5 text-dim">Free accounts can't download automatically. Firefellow opens each page in turn and continues on its own once you click <b>Slow download</b>. Everything after that is automatic. Nexus Premium downloads everything unattended.</div>
           </div>
         </div>
       {/if}

@@ -43,7 +43,7 @@ const files = (folder) => fs.existsSync(folder)
 const chatFile = (game) => path.join(data, "assistant", `${game}.json`);
 
 async function ask(question) {
-  await panel.getByLabel("Message Ask Hearth").fill(question);
+  await panel.getByLabel("Message Ask Firefellow").fill(question);
   await button("Send").click();
 }
 
@@ -88,7 +88,7 @@ try {
     check(await panel.getByText(step, { exact: true }).isVisible(), `the chat shows: ${step}`);
   }
   const guide = JSON.stringify((await chats()).at(-1).body.messages);
-  check(guide.includes("Set up a game Hearth doesn't support") && guide.includes("Pick the layout"), "the model read the game setup skill");
+  check(guide.includes("Set up a game Firefellow doesn't support") && guide.includes("Pick the layout"), "the model read the game setup skill");
 
   // The system's file picker can't be driven from here, so this is what it returns.
   await hearth((file) => window.__assistant.approve(window.__assistant.card, file), lanterns);
@@ -114,7 +114,7 @@ try {
   check(files(quest).join() === untouched.join(), "saving the setup doesn't touch the game folder");
   await button("Open game").click();
   await page.waitForFunction(() => window.__hearth.game?.name === "Example Quest" && window.__hearth.view === "mods");
-  await says("Open in Hearth now");
+  await says("Open in Firefellow now");
   const example = await hearth(() => ({ id: window.__hearth.game.id, custom: window.__hearth.game.custom }));
   check(example.custom && example.id.startsWith("custom-"), "the game opens as an experimental one");
   check(fs.existsSync(chatFile(example.id)), "the chat moves along to the new game");
@@ -133,10 +133,10 @@ try {
 
   await follow("nxm://someothergame/mods/1/files/1?user_id=1");
   const toast = page.getByLabel("Notifications");
-  await toast.getByText('Hearth doesn\'t support the game "someothergame" yet.').waitFor();
-  await toast.getByRole("button", { name: "Ask Hearth" }).first().click();
-  check((await panel.getByLabel("Message Ask Hearth").inputValue()).includes("someothergame"), "an error can be handed to Ask Hearth");
-  await panel.getByLabel("Message Ask Hearth").fill("");
+  await toast.getByText('Firefellow doesn\'t support the game "someothergame" yet.').waitFor();
+  await toast.getByRole("button", { name: "Ask Firefellow" }).first().click();
+  check((await panel.getByLabel("Message Ask Firefellow").inputValue()).includes("someothergame"), "an error can be handed to Ask Firefellow");
+  await panel.getByLabel("Message Ask Firefellow").fill("");
   await page.getByRole("button", { name: "Games", exact: true }).click();
   await page.getByRole("article", { name: "Example Quest" }).getByText("Experimental", { exact: true }).waitFor();
   await shot("08-games");
@@ -208,7 +208,7 @@ try {
   await ask("What changed?");
   await panel.getByRole("alert").getByText("Claude is having trouble right now.").waitFor();
   await shot("10-trouble");
-  check((await panel.getByLabel("Message Ask Hearth").inputValue()) === "What changed?", "a question without an answer goes back in the box");
+  check((await panel.getByLabel("Message Ask Firefellow").inputValue()) === "What changed?", "a question without an answer goes back in the box");
   check((await items()).length === before, "and isn't kept in the chat");
 
   // ---- other services ----------------------------------------------------------------
@@ -264,7 +264,7 @@ try {
   await page.waitForFunction((id) => window.__hearth.game?.id === id, example.id);
   const forget = () => hearth((id) => window.__hearth.removeCustomGame(window.__hearth.state.games.find((game) => game.id === id)), example.id);
   await forget();
-  await toast.getByText("still has mods in Hearth").waitFor();
+  await toast.getByText("still has mods in Firefellow").waitFor();
   await hearth(() => window.__hearth.removeMods([...window.__hearth.mods]));
   await page.waitForFunction(() => window.__hearth.mods.length === 0);
   await deployed();

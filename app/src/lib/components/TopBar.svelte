@@ -34,6 +34,7 @@
   import { desktop } from "../desktop.svelte";
   import { app, initials, type View } from "../state.svelte";
   import { updates } from "../updates.svelte";
+  import FirefellowLogo from "./FirefellowLogo.svelte";
   import ProfilesDialog from "./ProfilesDialog.svelte";
   import GameArt from "./GameArt.svelte";
   import { menuKeyboard } from "./menuKeyboard";
@@ -212,15 +213,9 @@
 
 <header class="relative z-20 flex h-12 shrink-0 items-stretch border-b border-line-soft bg-panel" data-tauri-drag-region={drag}>
   <!-- Brand -->
-  <div class="pointer-events-none flex items-center gap-2 pr-2 pl-3.5" data-tauri-drag-region={drag}>
-    <svg width="17" height="17" viewBox="0 -0.5 16 16" aria-hidden="true">
-      <path d="M2 13V8A6 6 0 0 1 14 8V13H11.6V8A3.6 3.6 0 0 0 4.4 8V13Z" fill="var(--color-dim)" />
-      <path
-        d="M8.6 6.5C8.6 8.2 10.4 9 10.4 10.8A2.4 2.4 0 0 1 5.6 10.8Q5.6 9.6 6.6 8.8L7.2 9.7Q7.2 8 8.6 6.5Z"
-        fill="var(--color-ember)"
-      />
-    </svg>
-    {#if setup}<span class="text-[12.5px] font-semibold tracking-wide text-dim">Hearth</span>{/if}
+  <div class="flex items-center gap-2 pr-2 pl-3" data-tauri-drag-region={drag}>
+    <FirefellowLogo variant="mark" size={25} interactive />
+    {#if setup}<span class="pointer-events-none text-[12.5px] font-semibold tracking-wide text-dim">Firefellow</span>{/if}
   </div>
 
   {#if setup}
@@ -372,14 +367,14 @@
   {#if app.ready}
     <button
       class="btn btn-ghost mr-1.5 self-center px-2 {app.assistantOpen ? 'bg-hover text-fg' : ''}"
-      title="Ask Hearth"
-      aria-label="Ask Hearth"
+      title="Ask Firefellow"
+      aria-label="Ask Firefellow"
       aria-haspopup="dialog"
       aria-expanded={app.assistantOpen}
       onclick={() => assistant.toggle()}
     >
       <Sparkles size={16} class="text-ember" />
-      <span class={setup ? "" : "hidden min-[1440px]:inline"}>Ask Hearth</span>
+      <span class={setup ? "" : "hidden min-[1440px]:inline"}>Ask Firefellow</span>
     </button>
   {/if}
 
@@ -403,11 +398,11 @@
           {#if updateMenu}
             <div class="absolute top-[calc(100%+8px)] right-0 z-30 w-[320px] rounded-[12px] border border-line bg-raised p-4 shadow-[var(--shadow-pop)]" style="animation: rise 120ms ease-out"
               use:menuKeyboard={{ trigger: updateTrigger ?? null, close: () => (updateMenu = false) }}>
-              <div id="app-update-title" class="font-display text-[15px] font-semibold">Hearth {updates.version} is ready</div>
+              <div id="app-update-title" class="font-display text-[15px] font-semibold">Firefellow {updates.version} is ready</div>
               {#if updates.notes}
                 <p id="app-update-notes" class="mt-1.5 max-h-40 overflow-y-auto text-[12.5px] whitespace-pre-line text-dim">{updates.notes}</p>
               {:else}
-                <p id="app-update-notes" class="mt-1.5 text-[12.5px] text-dim">It installs in a few seconds and Hearth reopens by itself. Your mods and settings stay as they are.</p>
+                <p id="app-update-notes" class="mt-1.5 text-[12.5px] text-dim">It installs in a few seconds and Firefellow reopens by itself. Your mods and settings stay as they are.</p>
               {/if}
               {#if updates.busyReason}
                 <p id="app-update-warning" class="mt-2 rounded-lg bg-warn-lo px-2.5 py-1.5 text-[12px] text-warn">{updates.busyReason} Restarting now stops it.</p>

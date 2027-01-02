@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
-    #[error("Hearth couldn't read or write \"{}\". Check free space and folder access, close any program using the file, then try again.", entry_label(.path))]
+    #[error("Firefellow couldn't read or write \"{}\". Check free space and folder access, close any program using the file, then try again.", entry_label(.path))]
     Io {
         path: PathBuf,
         #[source]
@@ -58,7 +58,7 @@ pub enum InstallError {
     MultiVolumeRar,
     #[error("This mod is an old-style solid RAR archive.")]
     SolidRar4,
-    #[error("{0} Hearth's 7-Zip fallback is missing. Extract this mod with 7-Zip and repackage it as a ZIP, or use a build of Hearth that includes 7-Zip.")]
+    #[error("{0} Firefellow's 7-Zip fallback is missing. Extract this mod with 7-Zip and repackage it as a ZIP, or use a build of Firefellow that includes 7-Zip.")]
     RarFallbackMissing(Box<InstallError>),
     #[error("7-Zip couldn't read this RAR archive. Extract it separately or ask the author for a ZIP or 7z.")]
     RarFallbackFailed,
@@ -70,13 +70,13 @@ pub enum InstallError {
     ArchiveEntryLimit { limit: usize },
     #[error("The file and folder names in this archive are too large to process.")]
     ArchiveNameLimit,
-    #[error("This archive needs more memory to unpack than Hearth allows.")]
+    #[error("This archive needs more memory to unpack than Firefellow allows.")]
     ArchiveMemoryLimit,
     #[error("The archive's {name} exceeds the {limit} byte limit.")]
     ArchiveFileLimit { name: &'static str, limit: u64 },
     #[error("This mod's {name} exceeds the {limit} byte limit.")]
     MetadataTooLarge { name: &'static str, limit: u64 },
-    #[error("Hearth won't unpack this archive: the file \"{}\" in it has a name Windows doesn't allow, points outside the mod's folder, or is a link. Ask the mod author for a fixed archive.", entry_label(.0))]
+    #[error("Firefellow won't unpack this archive: the file \"{}\" in it has a name Windows doesn't allow, points outside the mod's folder, or is a link. Ask the mod author for a fixed archive.", entry_label(.0))]
     UnsafePath(PathBuf),
     #[error("This archive is empty, or has only folders. There's nothing in it to install. Check the mod page for the right file.")]
     EmptyArchive,
@@ -84,7 +84,7 @@ pub enum InstallError {
     OnlyDocuments { example: String },
     #[error("This archive only holds another archive, {name}. Extract {name} from it, then install {name}.")]
     NestedArchive { name: String },
-    #[error("Hearth can't tell where this mod's files go in {game}, and no folder in it fits how {game} loads mods. Check that the mod is for {game}, and read its installation instructions.")]
+    #[error("Firefellow can't tell where this mod's files go in {game}, and no folder in it fits how {game} loads mods. Check that the mod is for {game}, and read its installation instructions.")]
     NotForGame { game: String },
     #[error("\"{0}\" isn't a text file.")]
     NotText(String),
@@ -96,7 +96,7 @@ pub enum InstallError {
     Cancelled,
     #[error("unsupported C# FOMOD installer (script.cs)")]
     UnsupportedScript,
-    #[error("Hearth couldn't read the mod installer configuration. Download the archive again or ask the author for a fixed installer.")]
+    #[error("Firefellow couldn't read the mod installer configuration. Download the archive again or ask the author for a fixed installer.")]
     InvalidFomod { path: PathBuf, message: String },
     #[error("FOMOD module dependencies are not satisfied")]
     UnmetDependencies,
@@ -107,7 +107,7 @@ pub enum InstallError {
 }
 
 const DAMAGED: &str = "This archive is incomplete or damaged. Download it again.";
-const UNSUPPORTED_FEATURE: &str = "This archive uses a compression method Hearth can't read. Extract it with 7-Zip and install the files as a new ZIP, or ask the author for another archive.";
+const UNSUPPORTED_FEATURE: &str = "This archive uses a compression method Firefellow can't read. Extract it with 7-Zip and install the files as a new ZIP, or ask the author for another archive.";
 const PASSWORD: &str = "This archive is password-protected. Extract it with the password, or ask the author for an archive without one.";
 
 fn zip_message(error: &zip::result::ZipError) -> &'static str {
@@ -139,7 +139,7 @@ fn rar_message(detail: &str) -> &'static str {
     if detail.to_ascii_lowercase().contains("checksum") {
         "This RAR archive is damaged: a file in it failed its checksum. Download it again."
     } else {
-        "Hearth couldn't read this RAR archive. It may be incomplete or damaged. Download it again, or ask the author for a ZIP or 7z."
+        "Firefellow couldn't read this RAR archive. It may be incomplete or damaged. Download it again, or ask the author for a ZIP or 7z."
     }
 }
 

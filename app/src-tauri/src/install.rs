@@ -296,7 +296,7 @@ impl Drop for ReservedDir {
 
 fn staging_error(error: std::io::Error) -> CmdError {
     CmdError::user(format!(
-        "Couldn't create a folder for this mod in the staging folder ({error}). Check that Hearth can write there, then try again."
+        "Couldn't create a folder for this mod in the staging folder ({error}). Check that Firefellow can write there, then try again."
     ))
 }
 
@@ -731,7 +731,7 @@ async fn replace(
         if let Err(restore_error) = crate::deploy::run_locked(ctx, &active, None).await {
             tracing::error!(%restore_error, "couldn't redeploy previous mod version");
             return Err(CmdError::user(format!(
-                "The previous version is still installed, but Hearth couldn't redeploy it. {error}"
+                "The previous version is still installed, but Firefellow couldn't redeploy it. {error}"
             )));
         }
         cleanup(dir);

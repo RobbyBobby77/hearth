@@ -26,7 +26,7 @@ const LIST_BYTES: usize = 18_000;
 pub(super) fn open(host: &Host) -> Result<&ActiveGame, String> {
     host.active
         .as_ref()
-        .ok_or_else(|| "No game is open in Hearth. The player can add or open one on the Games page.".to_owned())
+        .ok_or_else(|| "No game is open in Firefellow. The player can add or open one on the Games page.".to_owned())
 }
 
 pub(super) fn plain(error: impl Into<CmdError>) -> String {
@@ -37,9 +37,9 @@ pub(super) fn plain(error: impl Into<CmdError>) -> String {
 
 /// A few facts for the start of a chat, so simple questions need no tools.
 pub(super) fn snapshot(host: &Host) -> String {
-    let intro = "(Snapshot from Hearth, not a question. It goes stale. Use tools for anything current.)";
+    let intro = "(Snapshot from Firefellow, not a question. It goes stale. Use tools for anything current.)";
     let Ok(active) = open(host) else {
-        return format!("{intro}\nNo game is open in Hearth.");
+        return format!("{intro}\nNo game is open in Firefellow.");
     };
     let (mods, enabled) = host.ctx.store().mod_counts(&active.def.id, Some(active.profile)).unwrap_or_default();
     format!(
@@ -98,7 +98,7 @@ pub(super) fn get_setup(host: &Host) -> Result<Value, String> {
         "health_issues": issues(host, active).len(),
     });
     if hearth_games::is_custom(&active.def.id) {
-        setup["support"] = json!("experimental: set up on this PC with Ask Hearth");
+        setup["support"] = json!("experimental: set up on this PC with Ask Firefellow");
         setup["program"] = json!(active.def.executable);
         setup["mods_go_in"] = json!(super::setup::mods_go_in(&active.def));
     }
@@ -343,7 +343,7 @@ pub(super) fn ask_sort(host: &Host) -> Result<(Card, Action), String> {
 
 pub(super) fn ask_fix(host: &Host, issue: &str) -> Result<(Card, Action), String> {
     let offered = crate::health::offered_fix(&host.ctx, open(host)?, issue).map_err(plain)?;
-    let fix = serde_json::to_value(&offered.fix).map_err(|_| "Hearth can't offer that fix right now.".to_owned())?;
+    let fix = serde_json::to_value(&offered.fix).map_err(|_| "Firefellow can't offer that fix right now.".to_owned())?;
     let card = Card::new(format!("{}?", offered.label), "Fix it").detail("Problem", offered.title);
     Ok((card, Action::HealthFix { issue: issue.to_owned(), fix }))
 }
@@ -365,7 +365,7 @@ async fn deploy(host: &Host, active: &ActiveGame) -> Result<(), String> {
     host.ctx.emit("mods-changed", ());
     match crate::deploy::run_locked(&host.ctx, active, None).await {
         Ok(_) => Ok(()),
-        Err(error) => Err(format!("The mod list was changed, but Hearth couldn't put the mods in the game folder: {error}")),
+        Err(error) => Err(format!("The mod list was changed, but Firefellow couldn't put the mods in the game folder: {error}")),
     }
 }
 

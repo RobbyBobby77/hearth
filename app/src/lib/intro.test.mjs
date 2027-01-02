@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { attachFireShader, blinkAmount } from "./fireShader.ts";
 import { EFFECTS, WORDMARK, introEnabled, setIntroEnabled, themePalette, wordmark } from "./intro.ts";
 
 // A clock and animation frames the tests move by hand.
@@ -71,10 +72,11 @@ function played(name, { within = 60_000, fontSize = 20, until = 60_000 } = {}) {
   return { mark, drawn: [...drawn], finished };
 }
 
-test("the wordmark matches the website's", () => {
+test("the website hero renders the Firefellow emblem and wordmark", () => {
   const page = readFileSync(new URL("../../../docs/index.html", import.meta.url), "utf8");
-  const pre = page.match(/<pre class="ascii"[^>]*>\r?\n?([\s\S]*?)<\/pre>/)[1];
-  assert.deepEqual(pre.split(/\r?\n/).filter((line) => line.trim()), WORDMARK);
+  assert.match(page, /<div class="hero-logo"[^>]*aria-label="Firefellow">/);
+  assert.match(page, /src="assets\/firefellow-guy\.png"/);
+  assert.match(page, /src="assets\/firefellow-plaque\.png"/);
 });
 
 test("every effect ends on the finished wordmark in the theme's colors", () => {
@@ -148,6 +150,184 @@ test("theme colors come from the CSS tokens", () => {
   const odd = themePalette({ getPropertyValue: (name) => ({ "--color-fg": " #abc", "--color-bad": "rgb(1 2 3)" })[name] ?? "" });
   assert.deepEqual(odd.fg, [0xaa, 0xbb, 0xcc]);
   assert.deepEqual(odd.bad, [136, 136, 136], "an unreadable token falls back to gray");
+});
+
+test("firefellow eye blinks stay open most of the time and close briefly", () => {
+  assert.equal(blinkAmount(0.5), 0);
+  assert.equal(blinkAmount(2.0), 0);
+  assert.ok(blinkAmount(2.89) > 0.9, "primary blink peaks near closed");
+  assert.equal(blinkAmount(3.5), 0);
+  // Second cycle (cycle % 3 === 1) includes a quick double-blink
+  assert.ok(blinkAmount(4.1 + 3.18) > 0.9, "double-blink peaks near closed");
+});
+
+test("attachFireShader keeps at most one pending frame across resizes and clears all frames on destroy", () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCancel = globalThis.cancelAnimationFrame;
+  const prevImage = globalThis.Image;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const prevIntersectionObserver = globalThis.IntersectionObserver;
+
+  const pending = new Map();
+  let nextId = 1;
+  let now = 1000;
+  let lastImage = null;
+  let resizeCb = null;
+  let intersectCb = null;
+  let draws = 0;
+
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    pending.delete(id);
+  };
+  globalThis.Image = class FakeImage {
+    constructor() {
+      this.onload = null;
+      this.src = "";
+      lastImage = this;
+    }
+  };
+  globalThis.ResizeObserver = class FakeResizeObserver {
+    constructor(cb) {
+      resizeCb = cb;
+    }
+    observe() {}
+    disconnect() {
+      resizeCb = null;
+    }
+  };
+  globalThis.IntersectionObserver = class FakeIntersectionObserver {
+    constructor(cb) {
+      intersectCb = cb;
+    }
+    observe() {}
+    disconnect() {
+      intersectCb = null;
+    }
+  };
+
+  const gl = {
+    VERTEX_SHADER: 1,
+    FRAGMENT_SHADER: 2,
+    COMPILE_STATUS: 3,
+    LINK_STATUS: 4,
+    ARRAY_BUFFER: 5,
+    STATIC_DRAW: 6,
+    TEXTURE_2D: 7,
+    TEXTURE_WRAP_S: 8,
+    TEXTURE_WRAP_T: 9,
+    TEXTURE_MIN_FILTER: 10,
+    TEXTURE_MAG_FILTER: 11,
+    CLAMP_TO_EDGE: 12,
+    LINEAR: 13,
+    UNPACK_PREMULTIPLY_ALPHA_WEBGL: 14,
+    RGBA: 15,
+    UNSIGNED_BYTE: 16,
+    COLOR_BUFFER_BIT: 17,
+    FLOAT: 18,
+    TEXTURE0: 19,
+    TRIANGLE_STRIP: 20,
+    createShader: () => ({}),
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter: () => true,
+    deleteShader() {},
+    createProgram: () => ({}),
+    attachShader() {},
+    linkProgram() {},
+    getProgramParameter: () => true,
+    deleteProgram() {},
+    createBuffer: () => ({}),
+    bindBuffer() {},
+    bufferData() {},
+    deleteBuffer() {},
+    getAttribLocation: () => 0,
+    getUniformLocation: () => ({}),
+    createTexture: () => ({}),
+    bindTexture() {},
+    texParameteri() {},
+    pixelStorei() {},
+    texImage2D() {},
+    deleteTexture() {},
+    viewport() {},
+    clearColor() {},
+    clear() {},
+    useProgram() {},
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    activeTexture() {},
+    uniform1f() {},
+    uniform4f() {},
+    drawArrays() {
+      draws++;
+    },
+  };
+
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => gl,
+    getBoundingClientRect: () => ({ width: 120, height: 140 }),
+  };
+
+  const tickAll = () => {
+    now += 16;
+    const batch = [...pending.entries()];
+    pending.clear();
+    for (const [, cb] of batch) cb(now);
+  };
+
+  try {
+    const handle = attachFireShader(canvas, "data:image/png;base64,AA==");
+    assert.ok(handle, "shader attaches with WebGL context");
+    assert.equal(pending.size, 0, "no frame queued before image loads");
+
+    // Resize before image load should not queue a frame.
+    resizeCb?.();
+    assert.equal(pending.size, 0, "resize before load queues no frame");
+
+    // Image loads: renders once and queues exactly one animation frame.
+    lastImage.onload();
+    assert.equal(draws, 1, "initial frame draws immediately on load");
+    assert.equal(pending.size, 1, "exactly one pending callback after image load");
+
+    // Repeated resize notifications and animation ticks must never spawn duplicate loops.
+    resizeCb?.();
+    resizeCb?.();
+    assert.equal(pending.size, 1, "still one pending callback after two resize notifications");
+    tickAll();
+    assert.equal(pending.size, 1, "still one pending callback after first tick");
+    resizeCb?.();
+    handle.stoke(0.9);
+    tickAll();
+    assert.equal(pending.size, 1, "still one pending callback after resize, stoke, and second tick");
+
+    // Pausing or scrolling offscreen cancels the queued frame cleanly.
+    intersectCb?.([{ isIntersecting: false }]);
+    assert.equal(pending.size, 0, "offscreen cancels the pending frame");
+    intersectCb?.([{ isIntersecting: true }]);
+    assert.equal(pending.size, 1, "returning onscreen queues one frame");
+    handle.setPaused(true);
+    assert.equal(pending.size, 0, "pausing cancels the pending frame");
+    handle.setPaused(false);
+    assert.equal(pending.size, 1, "resuming queues one frame");
+
+    // Destroy immediately cancels all pending callbacks and ignores later stokes.
+    handle.destroy();
+    assert.equal(pending.size, 0, "zero pending callbacks immediately after destroy");
+    handle.stoke(1.0);
+    assert.equal(pending.size, 0, "stoke after destroy queues nothing");
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCancel;
+    globalThis.Image = prevImage;
+    globalThis.ResizeObserver = prevResizeObserver;
+    globalThis.IntersectionObserver = prevIntersectionObserver;
+  }
 });
 
 test("the intro is on unless turned off", () => {

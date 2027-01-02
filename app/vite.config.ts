@@ -12,6 +12,8 @@ export default defineConfig({
   build: {
     target: "es2022",
     sourcemap: false,
+    // The offline preview embeds assets. Keep the PNGs out of production JS.
+    assetsInlineLimit: process.env.HEARTH_PREVIEW ? () => true : undefined,
     // Single-chunk build for static design previews (HEARTH_PREVIEW=1).
     rollupOptions: process.env.HEARTH_PREVIEW ? { output: { inlineDynamicImports: true } } : {},
   },

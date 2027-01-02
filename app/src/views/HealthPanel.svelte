@@ -48,7 +48,7 @@
       {/key}
     {/if}
     {#if !app.healthReady}
-      <p role="status" class="text-dim">{app.healthFailed ? "Hearth couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements…" : "Run a check for this profile."}</p>
+      <p role="status" class="text-dim">{app.healthFailed ? "Firefellow couldn't finish checking this setup. Close programs using game files and try again." : app.checkingHealth ? "Reading mods and checking requirements…" : "Run a check for this profile."}</p>
     {:else if app.health.length === 0}
       <div class="grid h-40 place-items-center text-center text-dim">
         <div>
@@ -79,9 +79,9 @@
                 </div>
               {/if}
               <button class="mt-1.5 inline-flex items-center gap-1.5 rounded text-[12px] font-medium text-ember underline-offset-2 hover:underline"
-                aria-label="Ask Hearth about {i.title}"
-                onclick={() => assistant.askAbout(`Hearth's health check says: "${i.title}". ${i.detail} What should I do?`)}>
-                <Sparkles size={12} /> Ask Hearth
+                aria-label="Ask Firefellow about {i.title}"
+                onclick={() => assistant.askAbout(`Firefellow's health check says: "${i.title}". ${i.detail} What should I do?`)}>
+                <Sparkles size={12} /> Ask Firefellow
               </button>
             </div>
             {#if i.id.startsWith("collection-") || i.id.startsWith("save-")}

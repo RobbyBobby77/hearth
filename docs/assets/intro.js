@@ -1,322 +1,252 @@
-// The hero's ASCII wordmark, animated the way Omarchy's screensaver animates
-// its logo with terminal text effects: one effect plays, the finished wordmark
-// holds for a few seconds, then another effect redraws it. It only runs while
-// on screen and can be paused; with reduced motion it stays still. Colors
-// follow the page's theme.
-//
-// Like a terminal, it draws block and box characters as exact shapes on a
-// canvas, so neighbouring blocks join without seams. Without JavaScript the
-// plain-text wordmark in the page shows instead.
+// Drives Firefellow's real-time WebGL living-fire shader on the website hero
+// (rising multi-wave flame displacement, warm core flicker, natural blinking
+// eyelids, interactive stoke/hop on hover & click) while honoring
+// prefers-reduced-motion and the Pause/Play animation toggle.
 (() => {
-  const art = document.querySelector(".ascii");
-  if (!art) return;
-  const toggle = document.querySelector(".ascii-toggle");
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const lines = art.textContent.split("\n").filter((line) => line.trim());
-  const rows = lines.length;
-  const cols = Math.max(...lines.map((line) => line.length));
-  const FACE = "█";
-  const HOLD = 6500;
-  const rand = Math.random;
-  const pick = (text) => text[Math.floor(rand() * text.length)];
-  const NOISE = "░▒▓█▀▄■◆◇●○╬╫╪┼╳/\\|=+*#%@";
+  const hero = document.querySelector(".hero-logo");
+  const toggle = document.querySelector(".hero-logo-toggle");
+  const img = hero?.querySelector("img.hero-guy");
+  const stage = hero?.querySelector(".hero-guy-stage");
+  if (!hero || !img || !stage) return;
 
-  // One cell per character, so an effect can draw anything anywhere.
-  const cells = [];
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) cells.push({ r, c, ch: lines[r][c] ?? " ", shown: " ", color: "" });
-  }
-  const letters = cells.filter((cell) => cell.ch !== " ");
-
-  const canvas = document.createElement("canvas");
-  canvas.className = "ascii-canvas";
-  canvas.setAttribute("aria-hidden", "true");
-  art.after(canvas);
-  art.hidden = true;
-  const ctx = canvas.getContext("2d");
-  let size = { w: 0, h: 0, font: "" };
-  // Cells are 0.6 by 1.12 of the text's font size, in device pixels.
-  function measure() {
-    const fs = parseFloat(getComputedStyle(art).fontSize) || 16;
-    const dpr = window.devicePixelRatio || 1;
-    canvas.style.width = `${cols * fs * 0.6}px`;
-    canvas.style.height = `${rows * fs * 1.12}px`;
-    canvas.width = Math.round(cols * fs * 0.6 * dpr);
-    canvas.height = Math.round(rows * fs * 1.12 * dpr);
-    size = { w: fs * 0.6 * dpr, h: fs * 1.12 * dpr, font: `${Math.round(fs * dpr)}px "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace` };
-    render();
-  }
-
-  // Shapes for the characters the effects use; anything else is drawn as text.
-  const SHADE = { "░": 0.25, "▒": 0.5, "▓": 0.75 };
-  function shape(ch, c, r) {
-    const x0 = Math.round(c * size.w), x1 = Math.round((c + 1) * size.w);
-    const y0 = Math.round(r * size.h), y1 = Math.round((r + 1) * size.h);
-    const w = x1 - x0, h = y1 - y0;
-    const t = Math.max(1, Math.round(h / 14));
-    const g = Math.max(t, Math.round(w / 6));
-    const cx = x0 + Math.round(w / 2), cy = y0 + Math.round(h / 2);
-    // Double lines run at a and b (horizontal) and ax and bx (vertical).
-    const a = cy - g, b = cy + g, ax = cx - g, bx = cx + g;
-    const rect = (x, y, rw, rh) => ctx.fillRect(x, y, rw, rh);
-    switch (ch) {
-      case "█": return rect(x0, y0, w, h);
-      case "▀": return rect(x0, y0, w, Math.round(h / 2));
-      case "▄": return rect(x0, y0 + Math.round(h / 2), w, h - Math.round(h / 2));
-      case "░": case "▒": case "▓":
-        ctx.globalAlpha = SHADE[ch];
-        rect(x0, y0, w, h);
-        ctx.globalAlpha = 1;
-        return;
-      case "─": return rect(x0, cy - Math.floor(t / 2), w, t);
-      case "━": return rect(x0, cy - t, w, t * 2);
-      case "═": rect(x0, a, w, t); return rect(x0, b, w, t);
-      case "║": rect(ax, y0, t, h); return rect(bx, y0, t, h);
-      case "╔": rect(ax, a, x1 - ax, t); rect(ax, a, t, y1 - a); rect(bx, b, x1 - bx, t); return rect(bx, b, t, y1 - b);
-      case "╗": rect(x0, a, bx + t - x0, t); rect(bx, a, t, y1 - a); rect(x0, b, ax + t - x0, t); return rect(ax, b, t, y1 - b);
-      case "╚": rect(ax, y0, t, b + t - y0); rect(ax, b, x1 - ax, t); rect(bx, y0, t, a + t - y0); return rect(bx, a, x1 - bx, t);
-      case "╝": rect(bx, y0, t, b + t - y0); rect(x0, b, bx + t - x0, t); rect(ax, y0, t, a + t - y0); return rect(x0, a, ax + t - x0, t);
-      default:
-        ctx.font = size.font;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(ch, x0 + w / 2, y0 + h / 2);
-    }
-  }
-  function render() {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    for (const it of cells) {
-      if (it.shown === " ") continue;
-      ctx.fillStyle = it.color;
-      shape(it.shown, it.c, it.r);
-    }
-  }
-
-  // ---- Colors from the theme ----
-  let palette;
-  const rgb = (value) => {
-    const hex = value.trim().replace("#", "");
-    return /^[0-9a-f]{6}$/i.test(hex) ? [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) : [136, 136, 136];
-  };
-  function readPalette() {
-    const style = getComputedStyle(document.documentElement);
-    palette = Object.fromEntries(["bg", "fg", "mute", "ember", "ember-hi", "ok", "warn", "bad", "info"]
-      .map((name) => [name, rgb(style.getPropertyValue(`--color-${name}`))]));
-  }
-  const clamp = (t) => Math.min(1, Math.max(0, t));
-  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * clamp(t)));
-  const along = (stops, t) => {
-    const at = clamp(t) * (stops.length - 1);
-    const i = Math.min(stops.length - 2, Math.floor(at));
-    return mix(stops[i], stops[i + 1], at - i);
-  };
-  const final = (cell) => (cell.ch === FACE ? palette.ember : palette.mute);
-
-  function draw(cell, ch, color) {
-    cell.shown = ch;
-    cell.color = color ? `rgb(${color.join(",")})` : "";
-  }
-  function settle() {
-    readPalette();
-    for (const cell of cells) draw(cell, cell.ch, cell.ch === " " ? null : final(cell));
-    render();
-  }
-  // Effects that move characters build a frame first, then draw every cell.
-  function paint(frame) {
-    cells.forEach((cell, i) => {
-      const hit = frame.get(i);
-      draw(cell, hit ? hit[0] : " ", hit ? hit[1] : null);
-    });
-  }
-  // After an effect places a character: a bright flash that cools to its color.
-  const cool = (cell, since, from = palette.fg) => (since < 140 ? from : mix(from, final(cell), (since - 140) / 380));
-
-  // ---- Effects (t is milliseconds since the effect started) ----
-  const effects = {
-    burn: {
-      duration: 3100,
-      setup() {
-        for (const cell of letters) cell.at = (rows - 1 - cell.r) * 230 + (Math.abs(cell.c - cols / 2) / cols) * 500 + rand() * 260;
-      },
-      frame(t) {
-        const fire = [palette.fg, palette.warn, palette.bad, palette.ember];
-        const unlit = mix(palette.bg, palette.mute, 0.35);
-        for (const cell of cells) {
-          if (cell.ch === " ") continue;
-          const since = t - cell.at;
-          if (since < 0) draw(cell, cell.ch, unlit);
-          else if (since < 650) draw(cell, rand() < 0.35 ? pick("▓▒░█") : cell.ch, along(fire, since / 650));
-          else draw(cell, cell.ch, mix(palette.ember, final(cell), (since - 650) / 400));
-        }
-      },
-    },
-    decrypt: {
-      duration: 3000,
-      setup() {
-        for (const cell of letters) Object.assign(cell, { at: 300 + (cell.c / cols) * 1500 + rand() * 600, tick: -1e9 });
-      },
-      frame(t) {
-        for (const cell of letters) {
-          if (t >= cell.at) draw(cell, cell.ch, cool(cell, t - cell.at));
-          else {
-            if (t - cell.tick > 80) Object.assign(cell, { tick: t, noise: pick(NOISE), hue: mix(palette.mute, palette.ember, rand() * 0.7) });
-            draw(cell, cell.noise, cell.hue);
-          }
-        }
-      },
-    },
-    pour: {
-      duration: 2600,
-      setup() {
-        for (const cell of letters) cell.at = (rows - 1 - cell.r) * 260 + (cell.c / cols) * 380;
-      },
-      frame(t) {
-        const frame = new Map();
-        for (const cell of letters) {
-          const p = (t - cell.at) / 420;
-          if (p < 0) continue;
-          const row = p >= 1 ? cell.r : Math.floor(-1 + (cell.r + 1) * p * p);
-          if (row >= 0) frame.set(row * cols + cell.c, [cell.ch, p >= 1 ? cool(cell, t - cell.at - 420, palette["ember-hi"]) : palette["ember-hi"]]);
-        }
-        paint(frame);
-      },
-    },
-    rain: {
-      duration: 2700,
-      setup() {
-        for (const cell of letters) Object.assign(cell, { at: rand() * 1600, speed: 0.012 + rand() * 0.01 });
-      },
-      frame(t) {
-        const frame = new Map();
-        for (const cell of letters) {
-          if (t < cell.at) continue;
-          const landed = cell.at + cell.r / cell.speed;
-          const row = Math.min(cell.r, Math.floor((t - cell.at) * cell.speed));
-          frame.set(row * cols + cell.c, [cell.ch, t < landed ? palette.info : cool(cell, t - landed, palette.info)]);
-        }
-        paint(frame);
-      },
-    },
-    beams: {
-      duration: 2200,
-      setup() {
-        this.starts = Array.from({ length: rows }, (_, r) => r * 140 + rand() * 120);
-      },
-      frame(t) {
-        for (const cell of cells) {
-          const pos = cell.r % 2 ? cols - 1 - cell.c : cell.c;
-          const behind = (t - this.starts[cell.r]) * 0.06 - pos;
-          if (behind < 0) draw(cell, " ");
-          else if (behind < 1.5) draw(cell, cell.ch === " " ? "━" : cell.ch, palette.fg);
-          else if (cell.ch === " ") draw(cell, behind < 7 ? "─" : " ", behind < 7 ? mix(palette["ember-hi"], palette.bg, behind / 7) : null);
-          else draw(cell, cell.ch, mix(palette.fg, final(cell), (behind - 1.5) / 10));
-        }
-      },
-    },
-    matrix: {
-      duration: 3600,
-      setup() {
-        this.streams = Array.from({ length: cols }, () => ({ at: rand() * 900, speed: 0.008 + rand() * 0.008 }));
-        for (const cell of cells) {
-          const stream = this.streams[cell.c];
-          Object.assign(cell, { at: stream.at + cell.r / stream.speed + 500 + rand() * 900, tick: -1e9 });
-        }
-      },
-      frame(t) {
-        for (const cell of cells) {
-          const stream = this.streams[cell.c];
-          const depth = (t - stream.at) * stream.speed - cell.r;
-          if (cell.ch !== " " && t >= cell.at) draw(cell, cell.ch, cool(cell, t - cell.at, palette.ok));
-          else if (depth < 0 || (cell.ch === " " && depth > 4)) draw(cell, " ");
-          else {
-            if (depth < 1 || t - cell.tick > 120) Object.assign(cell, { tick: t, noise: pick(NOISE) });
-            draw(cell, cell.noise, depth < 1 ? palette.fg : mix(palette.ok, palette.bg, cell.ch === " " ? depth / 5 : 0.25));
-          }
-        }
-      },
-    },
-    sweep: {
-      duration: 1900,
-      frame(t) {
-        const band = 8;
-        const front = (t / 1400) * (cols + rows * 2 + band);
-        const shine = [palette.fg, palette["ember-hi"], palette.info];
-        for (const cell of letters) {
-          const d = front - (cell.c + cell.r * 2);
-          if (d < 0) draw(cell, " ");
-          else draw(cell, cell.ch, d < band ? along(shine, d / band) : mix(palette.info, final(cell), (d - band) / 12));
-        }
-      },
-    },
-  };
-
-  // ---- Playback ----
-  let effect = null;
-  let last = "";
-  let started = 0;
-  let drawn = 0;
-  let raf = 0;
-  let timer = 0;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let paused = false;
-  let onScreen = true;
+  let visible = true;
+  let stokeBoost = 0;
+  let raf = 0;
+  let simTime = 1.2;
+  let lastNow = performance.now();
 
-  function play(name) {
-    cancelAnimationFrame(raf);
-    readPalette();
-    effect = effects[name];
-    last = name;
-    for (const cell of cells) draw(cell, " ");
-    effect.setup?.();
-    started = drawn = performance.now();
-    raf = requestAnimationFrame(tick);
-  }
-  function tick(now) {
-    // About 30 frames a second, like a terminal.
-    if (now - drawn >= 33) {
-      drawn = now;
-      const t = now - started;
-      if (t >= effect.duration) return stop(true);
-      effect.frame(t);
-      render();
-    }
-    raf = requestAnimationFrame(tick);
-  }
-  function stop(next) {
-    cancelAnimationFrame(raf);
-    clearTimeout(timer);
-    effect = null;
-    settle();
-    if (next && !paused && onScreen && !still.matches) {
-      timer = setTimeout(() => play(pick(Object.keys(effects).filter((name) => name !== last))), HOLD);
-    }
-  }
-  function resume() {
-    if (!paused && onScreen && !still.matches && !effect) play(last ? pick(Object.keys(effects).filter((name) => name !== last)) : "burn");
+  const PAD_X = 0.16;
+  const PAD_TOP = 0.22;
+  const PAD_BOT = 0.05;
+  const scaleX = 1 / (1 + PAD_X * 2);
+  const scaleY = 1 / (1 + PAD_TOP + PAD_BOT);
+  const padLeft = PAD_X * scaleX;
+  const padTop = PAD_TOP * scaleY;
+
+  const VERT = `
+    attribute vec2 a_pos;
+    varying vec2 v_uv;
+    void main() {
+      v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+    }`;
+
+  const FRAG = `
+    precision mediump float;
+    uniform sampler2D u_tex;
+    uniform float u_time;
+    uniform float u_intensity;
+    uniform float u_blink;
+    uniform vec4 u_pad;
+    varying vec2 v_uv;
+    void main() {
+      vec2 p = vec2((v_uv.x - u_pad.x) / u_pad.z, (v_uv.y - u_pad.y) / u_pad.w);
+      vec2 faceCenter = vec2(0.515, 0.755);
+      float faceProtect = smoothstep(0.19, 0.43, length((p - faceCenter) * vec2(1.18, 1.42)));
+      float heightFactor = smoothstep(0.92, 0.12, p.y);
+      float sideBoost = 1.0 + 0.65 * smoothstep(0.17, 0.44, abs(p.x - 0.51));
+      float tipBoost = 1.0 + 0.55 * smoothstep(0.45, 0.06, p.y);
+      float t = u_time;
+      float plume = sin(p.y * 5.0 - t * 4.8 + sin(p.x * 3.8 + t * 2.3) * 0.7) * 0.036;
+      float lick  = sin(p.y * 12.2 - t * 8.6 + p.x * 7.8) * 0.017;
+      float micro = sin(p.y * 23.0 - t * 14.2 - p.x * 11.5) * 0.008;
+      float lift  = sin(p.x * 8.8 + t * 5.6) * 0.016 + cos(p.y * 9.0 - t * 7.4) * 0.012;
+      float mask = faceProtect * heightFactor * u_intensity;
+      vec2 sampleUv = p + vec2((plume + lick + micro) * sideBoost * tipBoost, lift * 0.9) * mask;
+      if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) { gl_FragColor = vec4(0.0); return; }
+      vec4 col = texture2D(u_tex, sampleUv);
+      if (col.a < 0.01) { gl_FragColor = vec4(0.0); return; }
+      vec3 rgb = col.rgb / col.a;
+      float waveGlow = (0.065 * sin(t * 7.6 - p.y * 6.5) + 0.04 * sin(t * 13.4 + p.x * 5.2)) * heightFactor * u_intensity;
+      rgb *= (1.0 + waveGlow);
+      float coreWarmth = smoothstep(0.55, 0.96, rgb.r) * (0.055 * sin(t * 5.4) + 0.035) * u_intensity;
+      rgb += vec3(0.14, 0.07, 0.01) * coreWarmth;
+      if (u_blink > 0.01) {
+        vec2 eyeL = vec2(106.0 / 297.0, 288.5 / 379.0);
+        vec2 eyeR = vec2(203.0 / 297.0, 288.5 / 379.0);
+        vec2 eyeRad = vec2(22.5 / 297.0, 33.0 / 379.0);
+        vec2 dL = (sampleUv - eyeL) / eyeRad;
+        vec2 dR = (sampleUv - eyeR) / eyeRad;
+        float inL = 1.0 - smoothstep(0.88, 1.04, length(dL));
+        float inR = 1.0 - smoothstep(0.88, 1.04, length(dR));
+        float lidEdge = mix(-1.12, 0.86, u_blink);
+        float cover = max(inL * (1.0 - smoothstep(lidEdge - 0.14, lidEdge + 0.06, dL.y)),
+                          inR * (1.0 - smoothstep(lidEdge - 0.14, lidEdge + 0.06, dR.y)));
+        float rim = max(inL * (1.0 - smoothstep(0.0, 0.22, abs(dL.y - lidEdge))),
+                        inR * (1.0 - smoothstep(0.0, 0.22, abs(dR.y - lidEdge)))) * smoothstep(0.08, 0.35, u_blink);
+        rgb = mix(rgb, vec3(0.996, 0.937, 0.706), cover * 0.96);
+        rgb = mix(rgb, vec3(0.34, 0.21, 0.12), rim * 0.92);
+      }
+      rgb = clamp(rgb, 0.0, 1.0);
+      gl_FragColor = vec4(rgb * col.a, col.a);
+    }`;
+
+  function blinkAmount(t) {
+    const period = 4.1;
+    const local = ((t % period) + period) % period;
+    if (local >= 2.8 && local <= 2.98) return Math.sin(((local - 2.8) / 0.18) * Math.PI);
+    if (Math.floor(t / period) % 3 === 1 && local >= 3.1 && local <= 3.26) return Math.sin(((local - 3.1) / 0.16) * Math.PI);
+    return 0;
   }
 
-  toggle?.addEventListener("click", () => {
-    paused = !paused;
-    toggle.textContent = paused ? "Play animation" : "Pause animation";
-    if (paused) stop(false);
-    else resume();
-  });
-  const motion = () => {
-    if (toggle) toggle.hidden = still.matches;
-    if (still.matches) stop(false);
-    else resume();
-  };
-  still.addEventListener("change", motion);
+  let gl = null;
+  let canvas = null;
+  let program = null;
+  let buf = null;
+  let tex = null;
+  let ready = false;
+  let posLoc = 0;
+  let uTime = null, uIntensity = null, uBlink = null, uPad = null;
+
+  function initWebGL() {
+    canvas = document.createElement("canvas");
+    canvas.className = "hero-guy-canvas";
+    canvas.setAttribute("aria-hidden", "true");
+    gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: true });
+    if (!gl) return false;
+
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null;
+    };
+    const vs = compile(gl.VERTEX_SHADER, VERT);
+    const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs || !fs) return false;
+    program = gl.createProgram();
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+
+    buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    posLoc = gl.getAttribLocation(program, "a_pos");
+    uTime = gl.getUniformLocation(program, "u_time");
+    uIntensity = gl.getUniformLocation(program, "u_intensity");
+    uBlink = gl.getUniformLocation(program, "u_blink");
+    uPad = gl.getUniformLocation(program, "u_pad");
+
+    tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    const upload = () => {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      img.after(canvas);
+      img.hidden = true;
+      ready = true;
+      renderFrame();
+      schedule();
+    };
+    if (img.complete && img.naturalWidth > 0) upload();
+    else img.addEventListener("load", upload, { once: true });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => {
+        if (!ready) return;
+        renderFrame();
+        schedule();
+      }).observe(canvas);
+    }
+    return true;
+  }
+
+  function resize() {
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width * dpr));
+    const h = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  }
+
+  function shouldAnimate() {
+    return ready && !paused && !reduced.matches && visible;
+  }
+
+  function cancel() {
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  }
+
+  function renderFrame() {
+    if (!ready || !gl) return;
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1f(uTime, simTime);
+    gl.uniform1f(uIntensity, reduced.matches ? 0 : 1.22 + stokeBoost);
+    gl.uniform1f(uBlink, reduced.matches ? 0 : blinkAmount(simTime));
+    gl.uniform4f(uPad, padLeft, padTop, scaleX, scaleY);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function onFrame(now) {
+    raf = 0;
+    const dt = Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
+    lastNow = now;
+    if (shouldAnimate()) {
+      simTime += dt;
+      stokeBoost = Math.max(0, stokeBoost - dt * 1.45);
+    }
+    renderFrame();
+    if (shouldAnimate()) raf = requestAnimationFrame(onFrame);
+  }
+
+  function schedule() {
+    if (!shouldAnimate() || raf) return;
+    lastNow = performance.now();
+    raf = requestAnimationFrame(onFrame);
+  }
+
+  function sync() {
+    const still = paused || reduced.matches;
+    hero.classList.toggle("is-paused", still);
+    if (toggle) {
+      toggle.hidden = reduced.matches;
+      toggle.textContent = paused ? "Play animation" : "Pause animation";
+    }
+    if (still) cancel();
+    else schedule();
+  }
+
+  function stoke() {
+    if (paused || reduced.matches) return;
+    stokeBoost = 0.95;
+    stage.classList.remove("is-hopping");
+    void stage.offsetWidth;
+    stage.classList.add("is-hopping");
+    schedule();
+  }
+
+  stage.addEventListener("mouseenter", stoke);
+  stage.addEventListener("pointerdown", stoke);
+  toggle?.addEventListener("click", () => { paused = !paused; sync(); });
+  reduced.addEventListener("change", sync);
   new IntersectionObserver(([entry]) => {
-    onScreen = entry.isIntersecting;
-    if (!onScreen) stop(false);
-    else resume();
-  }).observe(canvas);
-  // A new theme recolors the finished wordmark; a running effect picks it up next time.
-  addEventListener("hearth-theme", () => {
-    if (!effect) settle();
-  });
-  new ResizeObserver(measure).observe(canvas.parentElement);
-  measure();
-  settle();
-  motion();
+    visible = entry.isIntersecting;
+    if (visible) schedule();
+    else cancel();
+  }).observe(hero);
+
+  if (!reduced.matches) initWebGL();
+  sync();
 })();

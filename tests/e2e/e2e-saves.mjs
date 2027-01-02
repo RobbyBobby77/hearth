@@ -221,7 +221,7 @@ const outside = "[General]\r\nsTest=alpha\r\nsOutside=game\r\n";
 fs.writeFileSync(liveIni, outside);
 await textbox.fill("[General]\nsTest=stale\n");
 await editor.getByRole("button", { name: "Save", exact: true }).click();
-await editor.getByRole("alert").filter({ hasText: "changed outside Hearth" }).waitFor();
+await editor.getByRole("alert").filter({ hasText: "changed outside Firefellow" }).waitFor();
 check(read(liveIni) === outside && !(read(profileIni) ?? "").includes("sTest=stale"),
   "Save refuses to overwrite an INI that changed after the editor read it");
 await editor.getByRole("tab", { name: "Skyrim.ini", exact: true }).click();

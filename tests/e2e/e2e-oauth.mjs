@@ -35,7 +35,7 @@ await welcomeKey.click();
 await page.waitForFunction(() => window.__hearth.view === "browse" && window.__hearth.nexusGuide, null, { timeout: 10000 });
 await page.getByRole("button", { name: "Back to setup" }).click();
 await settle(500);
-check(await page.getByRole("heading", { name: "Welcome to Hearth" }).isVisible()
+check(await page.getByRole("heading", { name: "Welcome to Firefellow" }).isVisible()
   && await hearth(() => !window.__hearth.nexusGuide), "Back to setup returns to the welcome screen");
 
 await hearth(() => (window.__hearth.view = "settings"));
@@ -66,14 +66,14 @@ if (!authorize || new URL(authorize).origin !== mock) {
 }
 
 let callbackPage = "";
-for (let i = 0; i < 15 && !callbackPage.includes("You can close this tab and return to Hearth."); i++) {
+for (let i = 0; i < 15 && !callbackPage.includes("You can close this tab and return to Firefellow."); i++) {
   try {
     callbackPage = await (await fetch(authorize)).text();
   } catch {
     await settle(200);
   }
 }
-check(callbackPage.includes("You can close this tab and return to Hearth."), "callback page tells the user to return to Hearth");
+check(callbackPage.includes("You can close this tab and return to Firefellow."), "callback page tells the user to return to Firefellow");
 
 await page.waitForFunction(() => window.__hearth.state?.nexus?.name === "Tester", null, { timeout: 20000 });
 check(true, "signed in as Tester");

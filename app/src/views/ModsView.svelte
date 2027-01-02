@@ -913,7 +913,7 @@
       <h2 id="disable-all-title" class="font-display text-[16px] font-semibold">Turn off all {counts.enabled} mods?</h2>
       <p class="mt-2 text-dim">
         Your game will start without mods, which is a quick way to check whether a problem comes from a mod.
-        Hearth remembers which mods were on, so <b class="text-fg">Restore</b> turns exactly those back on. Nothing is uninstalled.
+        Firefellow remembers which mods were on, so <b class="text-fg">Restore</b> turns exactly those back on. Nothing is uninstalled.
       </p>
       <div class="mt-5 flex justify-end gap-2">
         <button class="btn btn-ghost" onclick={() => (confirmDisableAll = false)}>Cancel</button>
@@ -939,7 +939,7 @@
         <div class="flex justify-end"><button id="remove-mod-done" class="btn btn-outline" onclick={closeRemove}>Done</button></div>
       {:else}
         <h2 id="remove-mod-title" class="font-display text-[16px] font-semibold">Remove {removing.length === 1 ? removing[0].name : `${removing.length} mods`}?</h2>
-        <p class="mt-2 text-dim">Hearth removes the files it deployed to the game and deletes the installed mod files from Hearth. Any downloaded archives stay in Downloads so you can reinstall.</p>
+        <p class="mt-2 text-dim">Firefellow removes the files it deployed to the game and deletes the installed mod files from Firefellow. Any downloaded archives stay in Downloads so you can reinstall.</p>
         {#if removing.length > 1}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex (Long lists can be scrolled from the keyboard.) -->
           <ul class="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-3" tabindex="0" aria-label="Mods to remove">

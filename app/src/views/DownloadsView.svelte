@@ -59,7 +59,7 @@
       app.toast(
         "info",
         `Kept ${r.kept} older download${many ? "s" : ""}`,
-        `Hearth can't confirm ${many ? "these files are" : "this file is"} unchanged without checking ${many ? "them" : "it"}. Use Remove on ${many ? "each one" : "it"} to check and delete ${many ? "them" : "it"}.`,
+        `Firefellow can't confirm ${many ? "these files are" : "this file is"} unchanged without checking ${many ? "them" : "it"}. Use Remove on ${many ? "each one" : "it"} to check and delete ${many ? "them" : "it"}.`,
       );
     }
   }
@@ -147,7 +147,7 @@
                         {/if}
                       {:else if d.state === "failed"}
                         {#if d.interrupted}
-                          <span class="text-bad">Interrupted when Hearth closed.</span> {interruptedHint(d)}
+                          <span class="text-bad">Interrupted when Firefellow closed.</span> {interruptedHint(d)}
                         {:else}
                           <span class="text-bad">{d.error ?? "Failed"}</span>
                         {/if}

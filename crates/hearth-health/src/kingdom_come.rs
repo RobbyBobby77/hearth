@@ -48,7 +48,7 @@ pub(super) fn check_mod(staging: &Path, issues: &mut Vec<Issue>) {
             "broken-mod-manifest",
             Severity::Warning,
             "mod.manifest has no mod id",
-            "The manifest needs a <modid> or a <name>. Hearth kept the file the mod shipped and used the folder name as a fallback, but the game may skip a manifest it cannot read.",
+            "The manifest needs a <modid> or a <name>. Firefellow kept the file the mod shipped and used the folder name as a fallback, but the game may skip a manifest it cannot read.",
         ));
     }
 }
@@ -62,7 +62,7 @@ pub(super) fn xbox_issues(game_root: &Path) -> Vec<Issue> {
         "xbox-mods-folder",
         Severity::Warning,
         "Game Pass loads mods from Documents",
-        "This copy starts with gamelaunchhelper.exe. The Game Pass version reads mods from Documents\\kingdomcome_mods, and Hearth deploys into the game's Mods folder. Use the Steam, GOG, or Epic copy to load mods Hearth deploys.",
+        "This copy starts with gamelaunchhelper.exe. The Game Pass version reads mods from Documents\\kingdomcome_mods, and Firefellow deploys into the game's Mods folder. Use the Steam, GOG, or Epic copy to load mods Firefellow deploys.",
     )]
 }
 
@@ -188,7 +188,7 @@ pub fn user_cfg_issues(names: &[&str]) -> Vec<Issue> {
             Severity::Warning,
             "user.cfg is replaced, not merged",
             format!(
-                "{winner}'s user.cfg replaces the whole file from {earlier}. Hearth does not merge cvars. Put the lines you want into the mod that should win, and give that mod the higher priority."
+                "{winner}'s user.cfg replaces the whole file from {earlier}. Firefellow does not merge cvars. Put the lines you want into the mod that should win, and give that mod the higher priority."
             ),
         ));
     }
@@ -197,7 +197,7 @@ pub fn user_cfg_issues(names: &[&str]) -> Vec<Issue> {
             "user-cfg-launch-options",
             Severity::Info,
             "user.cfg needs launch options",
-            "Add -devmode +exec user.cfg to the game's launch options when a mod page asks for them. -devmode also opens the console. Some mods only need +exec user.cfg. Hearth does not change Steam, GOG, or Epic launch options.",
+            "Add -devmode +exec user.cfg to the game's launch options when a mod page asks for them. -devmode also opens the console. Some mods only need +exec user.cfg. Firefellow does not change Steam, GOG, or Epic launch options.",
         ));
     }
     issues

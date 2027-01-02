@@ -235,7 +235,7 @@ pub fn check_mod(input: &ModCheck<'_>) -> Vec<Issue> {
         } else {
             Issue::new(
                 "mod-files-unreadable", Severity::Info, "Couldn’t check the mod files",
-                "Hearth couldn’t read all of the mod’s folders. Check that the staging folder is accessible, then reinstall the mod if needed.",
+                "Firefellow couldn’t read all of the mod’s folders. Check that the staging folder is accessible, then reinstall the mod if needed.",
             )
         });
     }

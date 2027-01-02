@@ -271,7 +271,7 @@ fn mods_to_remove(store: &Store, game: &GameId, ids: Vec<ModId>, result: &mut Re
 fn delete_staging_dir(dir: &Path, root: &Path) -> CmdResult<()> {
     // Installations use a dedicated child of the staging root for each mod.
     if dir.file_name().is_none() || dir.parent() != Some(root) {
-        return Err(CmdError::user("The mod folder is outside Hearth's staging folders."));
+        return Err(CmdError::user("The mod folder is outside Firefellow's staging folders."));
     }
     match dir.symlink_metadata() {
         Ok(meta) => {
@@ -280,7 +280,7 @@ fn delete_staging_dir(dir: &Path, root: &Path) -> CmdResult<()> {
             // folder on disk by exactly that.
             let real = dir.canonicalize()?;
             if !meta.is_dir() || real.parent() != Some(root.canonicalize()?.as_path()) {
-                return Err(CmdError::user("The mod folder is no longer a Hearth staging folder."));
+                return Err(CmdError::user("The mod folder is no longer a Firefellow staging folder."));
             }
             std::fs::remove_dir_all(&real)?;
         }
@@ -319,7 +319,7 @@ pub(crate) async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResul
     match crate::deploy::run_locked_excluding(ctx, &active, ids).await {
         Ok(summary) => result.deployment = Some(summary),
         Err(error) => {
-            let reason = format!("Hearth couldn't update the game folder. {error}");
+            let reason = format!("Firefellow couldn't update the game folder. {error}");
             result.failures.extend(mods.iter().map(|m| RemoveModFailure {
                 mod_id: m.id,
                 reason: reason.clone(),
@@ -345,7 +345,7 @@ pub(crate) async fn remove_mod_batch(ctx: &Ctx, mod_ids: Vec<ModId>) -> CmdResul
             }
         }
         if let Err(error) = worker.store().finish_mod_removal(active.profile, &result.removed, &disabled) {
-            let reason = format!("Hearth couldn't update the mod list. {error}");
+            let reason = format!("Firefellow couldn't update the mod list. {error}");
             result.failures.extend(result.removed.drain(..).map(|mod_id| RemoveModFailure {
                 mod_id,
                 reason: reason.clone(),

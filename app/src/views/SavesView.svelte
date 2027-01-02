@@ -158,7 +158,7 @@
   <div class="p-5">
     <h2 id="delete-save-title" class="font-display text-[18px] font-semibold">Move this save to the Recycle Bin?</h2>
     <p class="mt-2 text-[13px] text-dim">
-      {pendingDelete?.fileName} can be restored from the Recycle Bin. Hearth will not delete it permanently.
+      {pendingDelete?.fileName} can be restored from the Recycle Bin. Firefellow will not delete it permanently.
       {#if pendingDelete?.character}{pendingDelete.character}{/if}
     </p>
     <div class="mt-5 flex justify-end gap-2">

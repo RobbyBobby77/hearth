@@ -45,9 +45,9 @@ await shot("01-welcome");
 
 // 0. First run: a welcome, not a list of every supported game.
 const text = (sel) => page.locator(sel).allInnerTexts().then((t) => t.join("\n"));
-check(await page.getByRole("heading", { name: "Welcome to Hearth" }).isVisible(), "first run shows the welcome screen");
+check(await page.getByRole("heading", { name: "Welcome to Firefellow" }).isVisible(), "first run shows the welcome screen");
 check((await page.locator('nav[aria-label="Main"]').count()) === 0, "no navigation before a game is set up");
-check(/developers aren't responsible for bans, and Hearth comes with no warranty/.test(await text("main")), "the welcome screen has the ban and no-warranty notice");
+check(/developers aren't responsible for bans, and Firefellow comes with no warranty/.test(await text("main")), "the welcome screen has the ban and no-warranty notice");
 // A supported game that isn't installed on this PC (which one depends on the machine).
 const hidden = await hearth(() => window.__hearth.state.games.find((g) => !g.detected.length)?.name);
 check(!(await text("main")).includes(hidden), `supported games stay hidden until asked for (${hidden})`);
@@ -543,7 +543,7 @@ const interruptedRow = page.locator('[data-download-group="failed"] .rounded-\\[
 const interruptedText = await interruptedRow.innerText();
 check(interruptedText.includes("Sample Lanterns") && await interruptedRow.getByRole("button", { name: "Retry Sample Lanterns", exact: true }).isVisible(),
   "a download from Nexus is listed by its mod name, with the file name beside it");
-check(interruptedText.includes("Interrupted when Hearth closed.") && !interruptedText.includes("Download it again")
+check(interruptedText.includes("Interrupted when Firefellow closed.") && !interruptedText.includes("Download it again")
   && interruptedText.includes(premium ? "Retry starts it over." : "Mod Manager Download"),
   `an interrupted download says what Retry does for this account (${premium ? "premium" : "free"})`);
 await shot("10-downloads-needs-you");
@@ -710,11 +710,11 @@ check(await page.locator("footer").getByRole("button", { name: "Deploy now", exa
 await shot("07-settings");
 
 const about = page.getByRole("region", { name: "About & credits" });
-check(await about.getByText(/^Hearth \d+\.\d+\.\d+/).isVisible(), "About shows the running Hearth version");
+check(await about.getByText(/^Firefellow \d+\.\d+\.\d+/).isVisible(), "About shows the running Firefellow version");
 check((await about.getByRole("link", { name: "Get the source code on GitHub" }).getAttribute("href"))
   === "https://github.com/RobbyBobby77/hearth", "About links to the source code");
 const ownRisk = await about.innerText();
-check(ownRisk.includes("aren't responsible for any ban") && ownRisk.includes("Hearth comes with no warranty")
+check(ownRisk.includes("aren't responsible for any ban") && ownRisk.includes("Firefellow comes with no warranty")
   && (await about.getByRole("link", { name: "GNU GPL v3", exact: true }).getAttribute("href")) === "https://github.com/RobbyBobby77/hearth/blob/main/LICENSE.md",
   "About has the ban and no-warranty notice and links to the full terms");
 const credits = about.getByText("Third-party credits", { exact: true });
@@ -735,7 +735,7 @@ await page.getByRole("button", { name: "Report a problem" }).click();
 const reportDialog = page.getByRole("dialog", { name: "Report a problem" });
 await reportDialog.waitFor();
 check(
-  await page.getByText("Hearth redacts known personal details and keys. Review the text before sharing the report.").isVisible(),
+  await page.getByText("Firefellow redacts known personal details and keys. Review the text before sharing the report.").isVisible(),
   "report preview asks the user to review the redacted text",
 );
 check(await hearth(() => window.__hearth.modalOpen === true), "report preview hides the native browser");

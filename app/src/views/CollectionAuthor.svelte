@@ -143,7 +143,7 @@
       }
     } catch (e) {
       // The native save dialog can fail (for example without its permission); say so instead of doing nothing.
-      app.toast("error", "Couldn't choose where to save the collection", `${errorText(e)} Try again, or restart Hearth if this keeps happening.`);
+      app.toast("error", "Couldn't choose where to save the collection", `${errorText(e)} Try again, or restart Firefellow if this keeps happening.`);
     } finally {
       saving = false;
     }
@@ -271,7 +271,7 @@
           <span class="min-w-0 truncate text-[12px] text-mute">{imagePath ?? "No image"}</span>
         </div>
         <p class="mt-4 rounded-lg bg-surface px-3 py-2 text-[12.5px] text-dim">
-          Hearth can't upload collections to Nexus Mods yet. Save the file, then on the Nexus Mods website open your collections and upload that archive.
+          Firefellow can't upload collections to Nexus Mods yet. Save the file, then on the Nexus Mods website open your collections and upload that archive.
         </p>
         {#if exports.length}
           <h3 class="mt-4 text-[13px] font-semibold">Saved files</h3>

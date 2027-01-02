@@ -192,7 +192,7 @@ fn failed_key_replacement(error: CmdError, entry: Result<keyring::Entry, CmdErro
     match delete_credential(entry) {
         Ok(()) => error,
         Err(cleanup) => CmdError::user(format!(
-            "{error}. Hearth also couldn't remove your saved Nexus Mods key from {CREDENTIAL_STORE} ({cleanup}). Remove the \"{KEYRING_SERVICE}\" entries there before reconnecting."
+            "{error}. Firefellow also couldn't remove your saved Nexus Mods key from {CREDENTIAL_STORE} ({cleanup}). Remove the \"{KEYRING_SERVICE}\" entries there before reconnecting."
         )),
     }
 }
@@ -207,10 +207,10 @@ fn clear_previous_oauth(
     // If OAuth could not be removed, the new key cannot become the current
     // credential on restart. Still clear the previous API key.
     let mut message = format!(
-        "Hearth couldn't remove your previous Nexus Mods OAuth login from {CREDENTIAL_STORE} ({error})."
+        "Firefellow couldn't remove your previous Nexus Mods OAuth login from {CREDENTIAL_STORE} ({error})."
     );
     if let Err(error) = delete_credential(key()) {
-        message.push_str(&format!(" Hearth also couldn't remove your saved Nexus Mods key ({error})."));
+        message.push_str(&format!(" Firefellow also couldn't remove your saved Nexus Mods key ({error})."));
     }
     message.push_str(&format!(" Remove the \"{KEYRING_SERVICE}\" entries there, then connect again."));
     Err(CmdError::user(message))
@@ -602,7 +602,7 @@ async fn connect(ctx: &Ctx, nexus: &NexusState, key: String) -> CmdResult<AppSta
     if nexus.generation.load(Ordering::Acquire) != generation {
         client.end_session().await;
         return Err(CmdError::user(
-            "Your Nexus Mods account changed while Hearth was checking the key. Paste it again if you still want to use it.",
+            "Your Nexus Mods account changed while Firefellow was checking the key. Paste it again if you still want to use it.",
         ));
     }
     // A browser login still finishing would otherwise replace this key.
@@ -674,7 +674,7 @@ pub async fn nexus_logout(
     // Signed out in Hearth, but the saved login is still on disk: say so.
     ctx.emit("state-changed", build_state(&ctx).ok());
     Err(CmdError::user(format!(
-        "Hearth signed you out, but couldn't remove your saved Nexus Mods login from {CREDENTIAL_STORE} ({}). Remove the \"{KEYRING_SERVICE}\" entries there by hand.",
+        "Firefellow signed you out, but couldn't remove your saved Nexus Mods login from {CREDENTIAL_STORE} ({}). Remove the \"{KEYRING_SERVICE}\" entries there by hand.",
         failures.join("; ")
     )))
 }
@@ -721,7 +721,7 @@ pub async fn nexus_oauth_login(
             progress.cancel();
             tracing::warn!("couldn't open the browser for nexus login");
             return Err(CmdError::user(
-                "Hearth couldn't open your browser. Try again, or use an API key instead.",
+                "Firefellow couldn't open your browser. Try again, or use an API key instead.",
             ));
         }
     }
@@ -791,7 +791,7 @@ async fn finish_oauth_login(
         end_and_revoke(Some(&client)).await;
         show_signed_out(ctx);
         return Err(CmdError::user(format!(
-            "Hearth couldn't remove your previous Nexus Mods API key from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then log in again."
+            "Firefellow couldn't remove your previous Nexus Mods API key from {CREDENTIAL_STORE} ({error}). Remove the \"{KEYRING_SERVICE}\" entries there, then log in again."
         )));
     }
     // Its own statement: the store guard must not live across an await.
@@ -845,7 +845,7 @@ async fn end_and_revoke(live: Option<&NexusClient>) {
 fn login_error(error: NexusError) -> CmdError {
     match error {
         NexusError::CallbackBusy => CmdError::user(format!(
-            "Port {} is already in use, so Hearth can't finish signing in. Close the other program using it and try again.",
+            "Port {} is already in use, so Firefellow can't finish signing in. Close the other program using it and try again.",
             oauth::REDIRECT_PORT
         )),
         NexusError::LoginTimeout => {

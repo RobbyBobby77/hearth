@@ -99,7 +99,7 @@
         </p>
       {/if}
       {#if fallback}
-        <p class="mt-2 text-dim">It's the profile you're using, so Hearth switches to <b class="text-fg">{fallback.name}</b> and updates your game folder to match.</p>
+        <p class="mt-2 text-dim">It's the profile you're using, so Firefellow switches to <b class="text-fg">{fallback.name}</b> and updates your game folder to match.</p>
       {/if}
       <div class="mt-5 flex justify-end gap-2">
         <button class="btn btn-ghost" disabled={busy} onclick={() => (deleting = null)}>Cancel</button>

@@ -340,7 +340,7 @@ impl ProfileFiles {
         if revision != revision_of(profile, separate, storage, editor_bytes(&source)?.as_deref()) {
             let name = spec.relative.rsplit(['/', '\\']).next().unwrap_or(&spec.relative);
             return Err(Error::Other(format!(
-                "{name} changed outside Hearth after you opened it, so Hearth didn't save. Select it again to load the new version, then redo your edit."
+                "{name} changed outside Firefellow after you opened it, so Firefellow didn't save. Select it again to load the new version, then redo your edit."
             )));
         }
         let state = self.load()?;
@@ -672,7 +672,7 @@ impl ProfileFiles {
             return Ok(());
         }
         Err(Error::Other(format!(
-            "{} in the game folder belongs to a deployed mod, so Hearth won't change it. Disable that mod, let Hearth deploy, then try again.",
+            "{} in the game folder belongs to a deployed mod, so Firefellow won't change it. Disable that mod, let Firefellow deploy, then try again.",
             spec.relative
         )))
     }
@@ -908,7 +908,7 @@ impl ProfileFiles {
             return self.migrate_legacy_layout(state);
         } else if state.live_layout != self.live_layout {
             return Err(Error::Other(
-                "The game settings folder changed. Restore the previous location before changing profiles or playing through Hearth.".into(),
+                "The game settings folder changed. Restore the previous location before changing profiles or playing through Firefellow.".into(),
             ));
         }
         Ok(state)
@@ -958,7 +958,7 @@ impl ProfileFiles {
         self.store(&state)?;
         tracing::info!(
             set_aside = %aside.display(),
-            "Game settings now use the Documents folder the game reads. Hearth set aside its earlier copies from the game folder; profile edits are kept and apply at the next profile switch or Play."
+            "Game settings now use the Documents folder the game reads. Firefellow set aside its earlier copies from the game folder; profile edits are kept and apply at the next profile switch or Play."
         );
         Ok(state)
     }
@@ -1616,7 +1616,7 @@ mod tests {
         let path = files.my_games.join("Skyrim.ini");
         fs::write(&path, "[General]\r\nsTest=from the game\r\n").unwrap();
         let error = files.write_ini(1, false, "Skyrim.ini", &opened.revision, "[General]\nsTest=edited\n").unwrap_err();
-        assert!(error.to_string().starts_with("Skyrim.ini changed outside Hearth"), "{error}");
+        assert!(error.to_string().starts_with("Skyrim.ini changed outside Firefellow"), "{error}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "[General]\r\nsTest=from the game\r\n");
 
         let fresh = files.read_ini(1, false, "Skyrim.ini").unwrap();

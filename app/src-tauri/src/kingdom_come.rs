@@ -17,7 +17,7 @@ use hearth_health::{ArchiveOverride, Issue};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-const EXTERNAL: &str = "Not from a Hearth mod";
+const EXTERNAL: &str = "Not from a Firefellow mod";
 const WORKSHOP: &str = "Steam Workshop";
 const STEAM_APP: &str = "1771300";
 
